@@ -4,6 +4,7 @@
 @import "./disciple.css";
 @import "./helios-light.css";
 @import "./sill.css";
+@import "./deck.css";
 @source "../css";
 @source "../js";
 @source "../../lib/dojo_web";

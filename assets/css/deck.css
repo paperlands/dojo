@@ -1,0 +1,216 @@
+/* === THE WELL — a parameter's resting form (design/deck, variant A) ========
+   Code owns the line. At rest there is no box: one 1px hairline under the
+   glyphs the field actually holds, dotted where the glyph is a choice. The tap
+   target bleeds out of flow, so a child's finger is never bought with the width
+   of the line. Nothing here measures text — `field-sizing: content` is the only
+   authority on width, and a second authority was the jump. The command word
+   keeps the deck's lint colour; the well supplies the ink for what you may
+   change, so a parameter never looks like the thing it belongs to. */
+
+:root {
+  /* Ink is one colour at two strengths, so "awake" can never drift from "rest". */
+  --well-ink-awake: var(--color-base-content);
+  --well-ink: color-mix(in oklch, var(--well-ink-awake) 84%, transparent);
+  --well-rule: color-mix(in oklch, var(--color-accent) 95%, var(--color-primary) 15%);
+  --well-rule-hover: color-mix(in oklch, var(--color-primary) 78%, var(--color-base-content) 12%);
+  --well-wash-hover: color-mix(in oklch, var(--color-primary) 10%, transparent);
+  --well-wash-awake: color-mix(in oklch, var(--color-accent-content) 11%, transparent);
+  --well-punct: color-mix(in oklch, var(--color-lint-commands) 72%, var(--color-base-content) 28%);
+  --well-caret: color-mix(in oklch, var(--color-base-content) 42%, transparent);
+  /* GEOMETRY — one lever per axis. The bleed is also the padding the control
+     mirrors, so widening it costs the line nothing; the air is the row's
+     rhythm. A finger moves both, below, without a second copy of any rule. */
+  --well-air: 1.25ch;
+  --well-bleed: 4.25px;
+}
+
+/* On paper the same grammar is a printed workbook: muted plum ink over a warm
+   hairline, and the amber is darker ink rather than more light. */
+:root[data-theme="light"] {
+  --well-ink-awake: var(--color-secondary-content);
+  --well-ink: color-mix(in oklch, var(--well-ink-awake) 82%, transparent);
+  --well-rule: color-mix(in oklch, var(--color-base-content) 42%, transparent);
+  --well-rule-hover: var(--helios-sun);
+  --well-wash-hover: color-mix(in oklch, var(--helios-sun) 10%, transparent);
+  --well-wash-awake: color-mix(in oklch, var(--color-accent-content) 10%, transparent);
+  --well-punct: color-mix(in oklch, var(--color-lint-commands) 75%, var(--color-secondary-content) 25%);
+  --well-caret: color-mix(in oklch, var(--color-secondary-content) 45%, transparent);
+}
+
+/* The arguments keep the code line's own rhythm: 1.25ch between them, so a
+   ~16px target kisses its neighbour without ever covering it. The row gap is
+   the two vertical bleeds added (5px + 6px): a wrapped line's invisible target
+   may touch the line above, never take its click. */
+.deck-args,
+.deck-let {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  row-gap: 11px;
+  margin-left: 1ch;
+}
+.deck-args { column-gap: var(--well-air); }
+
+.deck-dot {
+  color: var(--well-punct);
+  /* What a dot must give back so two wells kiss and never overlap: the bleed
+     reaches half a glyph past the dot's own advance, plus a pixel of breath. */
+  margin-inline: calc(var(--well-bleed) - 0.5ch + 1px);
+}
+.deck-sp {
+  display: inline-block;
+  width: var(--well-air);
+}
+.deck-dot,
+.deck-sp {
+  pointer-events: none;
+  user-select: none;
+}
+
+/* The well is layout-transparent: exactly as wide as its glyphs, so the rule
+   under it is the glyph's own measure — no box, no void, no clipping. It is
+   inline-FLEX, not inline: an inline box resolves its abs children against a
+   fragment, and the rule then measures the bleed instead of the glyphs. */
+.deck-well {
+  position: relative;
+  display: inline-flex;
+}
+
+/* The wake: a wash cradles the glyph and the rule becomes the beam. */
+.deck-well::before,
+.deck-well::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  transition: 180ms ease;
+}
+.deck-well::before {
+  inset: -1px -4px -2px -4px;
+}
+.deck-well::after {
+  left: 0;
+  right: 0;
+  bottom: 0; /* the line box's floor: it clears g/y/ without a chasm */
+  border-bottom: 1px solid var(--well-rule);
+}
+/* The picker differs by STYLE: an engine snaps every sub-pixel border to one
+   device pixel, so a "heavier" dotted rule is a wish, not a weight. */
+.deck-well--pick::after {
+  border-bottom-style: dotted;
+}
+
+/* The control bleeds out of flow: its margin box is the glyph width (the line
+   does not move), its border box is the tap target (26px tall). */
+.deck-field,
+.deck-pick {
+  position: relative;
+  z-index: 1;
+  box-sizing: content-box;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 15px;
+  color: var(--well-ink);
+  caret-color: var(--color-accent-content);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  /* Width is the browser's, 1ch..12ch for both control kinds: one statement, so
+     a field and a picker can never disagree about who measures the text. */
+  field-sizing: content;
+  min-width: 1ch;
+  max-width: 12ch;
+  /* The bleed: padding mirrored by an equal negative margin — the border box is
+     the 26px tap target, the margin box is the glyphs. The right padding is
+     also the caret's room; content sizing counts text, not the cursor. */
+  padding: 5px var(--well-bleed) 6px;
+  margin: -5px calc(-1 * var(--well-bleed)) -6px;
+  transition: 180ms ease;
+}
+
+/* An emptied field is the one with nothing to measure: while its placeholder is
+   what it says, it borrows the width to say it. Display only — the shell reads
+   `value || defaulted`, so a cleared field still fires its default. */
+.deck-field:placeholder-shown {
+  min-width: 8ch;
+}
+
+.deck-pick {
+  appearance: none;
+  /* 11px of caret lane stays in flow (the shared negative margin gives the
+     rest back), so the picker is as wide as the law it names and the `= 50`
+     after it never stands beside a 7ch void. Picking a shorter law therefore
+     moves the rest of the line, and it moves at once: a content width is
+     `auto` on both sides of the change, and `auto` to `auto` is not
+     animatable. The line got shorter; so does it. */
+  padding-right: calc(var(--well-bleed) + 11px);
+  cursor: pointer;
+}
+.deck-pick option {
+  background: var(--color-base-100);
+  color: var(--color-base-content);
+}
+
+.deck-caret {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  translate: 0 -48%;
+  width: 8px;
+  height: 8px;
+  color: var(--well-caret);
+  pointer-events: none;
+  transition: 180ms ease;
+}
+
+/* Hover: the ink wakes, the rule firms. */
+.deck-well:hover::before {
+  background: var(--well-wash-hover);
+}
+.deck-well:hover::after {
+  border-bottom-color: var(--well-rule-hover);
+}
+.deck-well:hover .deck-field,
+.deck-well:hover .deck-pick {
+  color: var(--well-ink-awake);
+}
+.deck-well:hover .deck-caret {
+  color: var(--well-rule-hover);
+}
+
+/* Focus: the beam, drawn last so a hand that also hovers still sees where the
+   keyboard is. */
+.deck-well:focus-within::before {
+  background: var(--well-wash-awake);
+}
+.deck-well:focus-within::after {
+  left: -2px;
+  right: -2px;
+  border-bottom-style: solid;
+  border-bottom-width: 1.5px;
+  border-bottom-color: var(--color-accent-content);
+  box-shadow: 0 1px 8px color-mix(in oklch, var(--color-accent-content) 55%, transparent);
+}
+.deck-well:focus-within .deck-field,
+.deck-well:focus-within .deck-pick {
+  color: var(--well-ink-awake);
+}
+@media (prefers-reduced-motion: reduce) {
+  .deck-well *,
+  .deck-well::before,
+  .deck-well::after {
+    transition: none;
+  }
+}
+
+/* A finger is not a cursor: 24x26 is the WCAG 2.5.8 floor, and it is 24px minus
+   one glyph of bleed per side — arithmetic, not a magic number, plus half a
+   pixel because an engine rounds a target down. The air comes with it, so a
+   wrapped row keeps its targets apart and a law never fuses. On a mouse this
+   block cannot match: the rendered deck is pixel-identical without it. */
+@media (any-pointer: coarse) {
+  :root {
+    --well-air: 2.5ch;
+    --well-bleed: calc((24px - 1ch) / 2 + 0.5px);
+  }
+}
