@@ -582,8 +582,16 @@ defmodule Dojo.Keep do
   """
   @spec letters(String.t(), String.t()) :: String.t() | nil
   def letters(message, root) when is_binary(message) and is_binary(root) do
-    with {:ok, e} <- decode(message),
-         %{} = sig <- Map.get(e, "signature_of"),
+    case decode(message) do
+      {:ok, entry} -> letters_from(entry, root)
+      _ -> nil
+    end
+  end
+
+  def letters(_, _), do: nil
+
+  defp letters_from(%{} = entry, root) when is_binary(root) do
+    with %{} = sig <- Map.get(entry, "signature_of"),
          signed when is_binary(signed) and signed != "" <- Map.get(sig, root) do
       signed
     else
@@ -591,7 +599,28 @@ defmodule Dojo.Keep do
     end
   end
 
-  def letters(_, _), do: nil
+  defp letters_from(_, _), do: nil
+
+  @doc """
+  The title a keep carries in its body, or nil — display only, never a name.
+  A keep that kept none has none: absence is a state.
+  """
+  @spec title_of(String.t() | map() | nil) :: String.t() | nil
+  def title_of(%{} = entry) do
+    case Map.get(entry, "title") do
+      title when is_binary(title) and title != "" -> title
+      _ -> nil
+    end
+  end
+
+  def title_of(message) when is_binary(message) do
+    case decode(message) do
+      {:ok, entry} -> title_of(entry)
+      _ -> nil
+    end
+  end
+
+  def title_of(_), do: nil
 
   @doc "The journal a keep belongs to — read from its bytes, never guessed."
   @spec root_of(String.t()) :: String.t() | nil
@@ -695,7 +724,10 @@ defmodule Dojo.Keep do
 
   defp before_author(q, _), do: q
 
-  defp minted?(ref), do: ref =~ ~r/^[0-9a-f]{64}$/
+  @doc "True when `ref` is a minted keep name — 64 lowercase hex characters."
+  @spec minted?(term()) :: boolean()
+  def minted?(ref) when is_binary(ref) and byte_size(ref) == 64, do: ref =~ ~r/\A[0-9a-f]{64}\z/
+  def minted?(_), do: false
 
   @doc """
   The picture beside a message, read back (id:kb-13, id:ka-seat).
@@ -718,6 +750,178 @@ defmodule Dojo.Keep do
   end
 
   def image_of(_), do: :none
+
+  # signature(8) + length(4) + "IHDR"(4) + width(4) + height(4): all a card needs.
+  @card_png <<0x89, "PNG\r\n", 0x1A, "\n">>
+  @card_head 24
+
+  @doc """
+  One keep as an unfurl sees it, or `:none` (id:la-fork-pull).
+
+  A fold, not the row: the picture's first bytes carry its size and the blob
+  itself never leaves the page cache — the card only names its URL.
+  """
+  @spec card(String.t()) :: {:ok, map()} | :none
+  def card(id) when is_binary(id) do
+    if minted?(id) do
+      case Reader.one(card_query(id)) do
+        nil -> :none
+        row -> {:ok, fold_card(row)}
+      end
+    else
+      :none
+    end
+  end
+
+  def card(_), do: :none
+
+  @doc """
+  One keep's card fold and picture bytes in a single PK query, or `:none`.
+  Only answers `:ok` when a picture blob is kept (id:kc-e-missing-image).
+  """
+  @spec card_image(String.t()) :: {:ok, map(), binary()} | :none
+  def card_image(id) when is_binary(id) do
+    if minted?(id) do
+      case Reader.one(card_image_query(id)) do
+        %{image: bytes} = row when is_binary(bytes) ->
+          head = binary_part(bytes, 0, min(byte_size(bytes), @card_head))
+          card = row |> Map.merge(%{bytes: byte_size(bytes), head: head}) |> fold_card()
+          {:ok, card, bytes}
+
+        _ ->
+          :none
+      end
+    else
+      :none
+    end
+  end
+
+  def card_image(_), do: :none
+
+  @doc """
+  Reads `{width, height}` from a PNG signature + 13-byte IHDR header (ISO/IEC 15948).
+  """
+  @spec png_dimensions(binary() | nil) :: {:ok, {pos_integer(), pos_integer()}} | :error
+  def png_dimensions(<<@card_png, 13::32, "IHDR", w::32, h::32, _::binary>>)
+      when w > 0 and h > 0 do
+    {:ok, {w, h}}
+  end
+
+  def png_dimensions(_), do: :error
+
+  defp card_query(id) do
+    from(k in "keeps",
+      where: k.id == ^id,
+      select: %{
+        id: k.id,
+        root: k.root,
+        message: k.message,
+        head: fragment("substr(?, 1, ?)", k.image, ^@card_head),
+        bytes: fragment("length(?)", k.image)
+      }
+    )
+  end
+
+  defp card_image_query(id) do
+    from(k in "keeps",
+      where: k.id == ^id and not is_nil(k.image),
+      select: %{
+        id: k.id,
+        root: k.root,
+        message: k.message,
+        image: k.image
+      }
+    )
+  end
+
+  defp fold_card(row) do
+    entry = decode_entry(row.message)
+    root = entry_root(entry) || row.root
+    ms = card_ms(entry)
+
+    %{
+      id: row.id,
+      root: root,
+      title: title_of(entry),
+      author: letters_from(entry, root),
+      lineage: lineage_of(entry, root),
+      drawn_at: card_iso(ms),
+      day: card_day(ms),
+      picture: card_picture(row.bytes, row.head)
+    }
+  end
+
+  defp decode_entry(message) when is_binary(message) do
+    case decode(message) do
+      {:ok, entry} -> entry
+      _ -> %{}
+    end
+  end
+
+  defp decode_entry(_), do: %{}
+
+  defp entry_root(%{"root" => root}) when is_binary(root) and root != "", do: root
+  defp entry_root(_), do: nil
+
+  # Peer letters in signature_of name a peer fork (live or kept); otherwise only
+  # a targetless origin with `prev` marks an unnamed fork birth (id:keep-kernel).
+  defp lineage_of(entry, root) do
+    case peer_letters(entry, root) do
+      peer when is_binary(peer) -> {:fork, peer}
+      nil -> if fork_birth?(entry), do: :fork, else: nil
+    end
+  end
+
+  defp peer_letters(%{"signature_of" => %{} = sig}, root) when is_binary(root) do
+    sig
+    |> Enum.sort()
+    |> Enum.find_value(fn
+      {k, v} when is_binary(k) and k != root and is_binary(v) and v != "" -> v
+      _ -> nil
+    end)
+  end
+
+  defp peer_letters(_, _), do: nil
+
+  defp fork_birth?(%{"prev" => prev} = entry) when is_binary(prev) and prev != "" do
+    case Map.get(entry, "target") do
+      t when is_binary(t) and t != "" -> false
+      _ -> true
+    end
+  end
+
+  defp fork_birth?(_), do: false
+
+  # The author's clock owns the moment; the room's share answer is another clock.
+  defp card_ms(%{"ts" => %{"t" => t}}) when is_integer(t) and t >= 0, do: t
+  defp card_ms(_), do: nil
+
+  defp card_iso(nil), do: nil
+
+  defp card_iso(ms) do
+    case DateTime.from_unix(ms, :millisecond) do
+      {:ok, at} -> DateTime.to_iso8601(at)
+      _ -> nil
+    end
+  end
+
+  defp card_day(nil), do: nil
+
+  defp card_day(ms) do
+    case DateTime.from_unix(ms, :millisecond) do
+      {:ok, at} -> at |> Calendar.strftime("%d %b %Y") |> String.replace_prefix("0", "")
+      _ -> nil
+    end
+  end
+
+  defp card_picture(nil, _head), do: nil
+
+  defp card_picture(_bytes, head) do
+    case png_dimensions(head) do
+      {:ok, {w, h}} -> %{width: w, height: h}
+      :error -> :unknown
+    end
+  end
 
   # ── pull (the read half of the fork word) ────────────────────────────
 

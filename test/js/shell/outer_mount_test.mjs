@@ -17,6 +17,18 @@ const pushes = []
 const forks = []
 const reaches = []
 const follows = []
+// The address bar is a fact store: the harness reads it as a Map.
+const bar = new Map()
+const link = {
+    read: (key) => (bar.has(key) ? bar.get(key) : null),
+    carry: (key, value) => {
+        const held = bar.has(key) ? bar.get(key) : null
+        if (value == null ? held == null : held === String(value)) return
+        if (value == null) bar.delete(key)
+        else bar.set(key, String(value))
+    },
+    address: () => "",
+}
 
 function makeArena() {
     return {
@@ -78,6 +90,7 @@ const exportsByFile = {
     "/kernel/arena.js": ["createArena"],
     "/kernel/attach.js": ["attach"],
     "/adapter.js": ["safePush"],
+    "/assets/js/link.js": ["link"],
 }
 
 registerHooks({
@@ -95,7 +108,7 @@ registerHooks({
     },
 })
 
-globalThis.__outerMountMocks = mock
+globalThis.__outerMountMocks = { ...mock, link }
 const { outer } = await import("../../../assets/js/hooks/shell/outer.js")
 const { makeShellHook } = await import("../../../assets/js/hooks/shell/lifecycle.js")
 
@@ -118,6 +131,7 @@ async function mount({ deferBoot = false } = {}) {
     reaches.length = 0
     follows.length = 0
     attends.length = 0
+    bar.clear()
     const selectionStatus = { dataset: {}, querySelector: () => null }
     const forkButton = { disabled: true }
     globalThis.document = {
@@ -275,10 +289,39 @@ async function mount({ deferBoot = false } = {}) {
         intent,
         selectPeer,
         close,
+        bar,
         resolveRequest,
         tick,
     }
 }
+
+describe("the address bar holds the fact, not the step", () => {
+    test("a keep names itself in the bar; a hand clears it", async () => {
+        const shell = await mount()
+        const keep = "/keeps/" + "a".repeat(64)
+
+        shell.see(keep, "fw 1")
+        assert.equal(shell.bar.get("addr"), keep)
+
+        // A hand is presence, not an address: the word leaves the bar.
+        shell.selectPeer(A)
+        shell.resolveRequest("restoreShell", { addr: A, view: "watch", draft_live: true, follow_peer: true })
+        await shell.tick()
+        shell.see(A, "fw 1")
+        assert.equal(shell.bar.has("addr"), false)
+    })
+
+    test("closing takes the name out of the bar", async () => {
+        const shell = await mount()
+        const keep = "/keeps/" + "b".repeat(64)
+
+        shell.see(keep, "fw 1")
+        assert.equal(shell.bar.get("addr"), keep)
+
+        shell.close()
+        assert.equal(shell.bar.has("addr"), false)
+    })
+})
 
 describe("explicit switch: displayed code is not yet the selected document", () => {
     test("waiting code is labelled and cannot be forked under the next peer", async () => {

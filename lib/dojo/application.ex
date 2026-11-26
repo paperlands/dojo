@@ -46,9 +46,11 @@ defmodule Dojo.Application do
         {DNSCluster, query: Application.get_env(:dojo, :dns_cluster_query) || :ignore},
         {Finch, name: Dojo.Finch},
         Dojo.Cache,
-        {PartitionSupervisor, child_spec: DynamicSupervisor, name: Dojo.Class},
-        DojoWeb.Endpoint
-      ] ++ local_network_children()
+        {PartitionSupervisor, child_spec: DynamicSupervisor, name: Dojo.Class}
+      ] ++
+        keep_card_children() ++
+        [DojoWeb.Endpoint] ++
+        local_network_children()
 
     # See https://hexdocs.pm/elixir/Supervisor.html
     # for other strategies and supported options
@@ -95,6 +97,10 @@ defmodule Dojo.Application do
   def config_change(changed, _new, removed) do
     DojoWeb.Endpoint.config_change(changed, removed)
     :ok
+  end
+
+  defp keep_card_children do
+    if DojoWeb.KeepCard.available?(), do: [DojoWeb.KeepCard.Server], else: []
   end
 
   defp local_network_children do

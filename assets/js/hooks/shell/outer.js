@@ -23,6 +23,7 @@ import { attach } from "../../kernel/attach.js"
 import { safePush } from "../../adapter.js"
 import { createOuterRecovery } from "./outer-recovery.js"
 import { createSelectionIntent, installSelection, releaseSelection, requestSelection } from "./selection-intent.js"
+import { link } from "../../link.js"
 import { dispatchPhx } from "./outer-shell-payload.js"
 
 // Events at mounted() — seeOuterShell rides the same reply that mounts this
@@ -77,7 +78,10 @@ export const outer = {
         // `fresh` is true only for the first ingestion of this exact payload;
         // a duplicate still reads as accepted but never pushes a second close.
         if (name === "outerClose" && fresh === true && payload?.local === true &&
-            intent.acceptedClose(payload)) hook.requestClose?.()
+            intent.acceptedClose(payload)) {
+            link.carry("addr", null)
+            hook.requestClose?.()
+        }
     },
     mount: mountOuter,
 };
@@ -482,6 +486,11 @@ function mountOuter(hook, { term, cm6 }) {
         }
 
         if (payload?.addr) shownAddr = payload.addr;
+        // The bar is a fact store (id:la-law): a keep is a name, a hand is
+        // presence. Replace, never push — the panel is the current fact, not a
+        // step, so back does not walk panels.
+        const fact = typeof payload?.addr === "string" && isKeep(payload.addr) ? payload.addr : null
+        if (fact || link.read("addr")) link.carry("addr", fact)
         // The name we last retargeted with IS outerName, so the change shows here.
         if (payload?.origin_name && payload.origin_name !== outerName) {
             outerName = payload.origin_name;

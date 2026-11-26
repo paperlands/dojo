@@ -1,0 +1,32 @@
+# The Geometry of Silence — 18 silver epicycle rings, inscribed hexagram, amber heart.
+hide
+
+def ring cx cy radius steps do
+  jmpto (cx + radius, cy)
+  loop steps do
+    let a = 360 * (count + 1) / steps
+    goto (cx + radius * cos(a), cy + radius * sin(a))
+  end
+end
+
+beColour silver
+bold 0.55
+ring 0 0 218 96
+
+loop 18 do
+  let a = 360 * count / 18
+  ring (82 * cos(a)) (82 * sin(a)) 126 72
+end
+
+beColour F3ECD8
+bold 0.75
+loop 6 do
+  let a1 = 60 * count - 90
+  let a2 = a1 + 120
+  jmpto (188 * cos(a1), 188 * sin(a1))
+  goto (188 * cos(a2), 188 * sin(a2))
+end
+
+beColour F49A37
+bold 0.85
+ring 0 0 36 60

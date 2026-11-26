@@ -77,7 +77,10 @@ defmodule Dojo.MixProject do
       # every module it recompiles, and the Gate's tracker calls the adapter by
       # atom every 3s. Deps are never purged — see vendor/phx_pubsub_partisan.
       {:phx_pubsub_partisan, path: "vendor/phx_pubsub_partisan"},
-      {:recon, "~> 2.5"}
+      {:recon, "~> 2.5"},
+      # Dynamic OG preview card rasterizer; gated out of :local Burrito builds
+      # so 32-bit/cross desktop installers never pull Rustler NIFs.
+      {:resvg, "~> 0.6.0", only: [:dev, :test, :prod]}
     ]
   end
 

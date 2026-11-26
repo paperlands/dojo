@@ -16,6 +16,9 @@ export const WORDS = Object.freeze({
     weave: "hooks/shell/weave.js",
     perf: "hooks/shell/inner.js",
     reveal: "hooks/shell/inner.js",
+    // Which subject the Outershell is showing: a keep names itself in the bar,
+    // a hand does not (outer.js owns the word).
+    addr: "hooks/shell/outer.js",
 })
 
 export const link = createLink(

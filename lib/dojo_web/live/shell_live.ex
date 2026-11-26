@@ -1,8 +1,9 @@
 defmodule DojoWeb.ShellLive do
   use DojoWeb, :live_shell
   require Logger
+  alias DojoWeb.KeepAddress
   alias DojoWeb.Session
-  alias DojoWeb.ShellLive.{OuterShell}
+  alias DojoWeb.ShellLive.OuterShell
   import DojoWeb.SVGComponents
   import DojoWeb.RiverComponent
 
@@ -59,9 +60,47 @@ defmodule DojoWeb.ShellLive do
 
     {:noreply,
      socket
+     |> seat_keep(params["addr"])
+     |> unfurl(params["addr"], clan)
      |> join_clan(clan)
      |> sync_session()}
   end
+
+  # A shared link names the keep its outershell shows (OuterShell.keep_addr/1):
+  # one address, and the room's own read door seats it. A tombstone still opens
+  # — an empty document, never a refusal.
+  defp seat_keep(socket, "/keeps/" <> _ = addr) do
+    if OuterShell.keep_ref(addr) do
+      socket
+      |> assign(:outershell, %OuterShell{addr: addr, active: true, follow_peer: false})
+      |> read_keep()
+    else
+      socket
+    end
+  end
+
+  defp seat_keep(socket, _addr), do: socket
+
+  # The link's card, read only for the dead render: a crawler never opens the
+  # socket, and it stops after the head (Slack range-fetches it). One PK read,
+  # and the picture's size comes from its first 24 bytes — never the blob.
+  defp unfurl(socket, addr, clan) when is_binary(addr) do
+    with false <- connected?(socket),
+         ref when is_binary(ref) <- KeepAddress.keep_ref(addr),
+         {:ok, card} <- Dojo.Keep.card(ref) do
+      meta = DojoWeb.KeepMeta.for(card, KeepAddress.origin(socket), clan: clan)
+
+      assign(socket,
+        page_title: meta.title,
+        keep_meta: meta.meta,
+        keep_canonical: meta.canonical
+      )
+    else
+      _ -> socket
+    end
+  end
+
+  defp unfurl(socket, _addr, _clan), do: socket
 
   defp join_clan(socket, clan) do
     uid = self_id(socket)

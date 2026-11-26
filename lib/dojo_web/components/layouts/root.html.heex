@@ -4,8 +4,28 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
     <meta name="csrf-token" content={get_csrf_token()} />
-    <meta name="description" content="Wrestle with math together" />
-    <meta property="og:image" content="/images/mathland.jpg" />
+    <%!-- A shared keep's card (id:la-fork-pull): the shell's own address, so
+         the meta rides the page the person lands on. Meta stays above the
+         bundle: a crawler reads the head and stops. --%>
+    <link :if={assigns[:keep_canonical]} rel="canonical" href={assigns[:keep_canonical]} />
+    <meta
+      :for={{kind, key, content} <- assigns[:keep_meta] || []}
+      :if={kind == :property}
+      property={key}
+      content={content}
+    />
+    <meta
+      :for={{kind, key, content} <- assigns[:keep_meta] || []}
+      :if={kind == :name}
+      name={key}
+      content={content}
+    />
+    <meta :if={!assigns[:keep_meta]} name="description" content="Wrestle with math together" />
+    <meta
+      :if={!assigns[:keep_meta]}
+      property="og:image"
+      content={DojoWeb.KeepAddress.default_og_image()}
+    />
     <link rel="icon" type="image/png" href="/favicon/favicon-96x96.png" sizes="96x96" />
     <link rel="icon" type="image/svg+xml" href="/favicon/favicon.svg" />
     <link rel="shortcut icon" href="/favicon/favicon.ico" />

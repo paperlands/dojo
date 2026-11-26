@@ -151,12 +151,11 @@ defmodule DojoWeb.ShellLive.OuterShell do
   so its subject wears the door it came from. Never a presence key.
   """
   @spec keep_addr(String.t()) :: String.t()
-  def keep_addr(id) when is_binary(id), do: "/keeps/" <> id
+  defdelegate keep_addr(id), to: DojoWeb.KeepAddress
 
   @doc "The keep a subject address names — the other half of `keep_addr/1`."
   @spec keep_ref(String.t()) :: String.t() | nil
-  def keep_ref("/keeps/" <> id), do: if(id =~ ~r/^[0-9a-f]{64}$/, do: id)
-  def keep_ref(_), do: nil
+  defdelegate keep_ref(addr), to: DojoWeb.KeepAddress
 
   @doc """
   The name a recording of this subject should carry.

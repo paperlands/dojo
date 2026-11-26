@@ -437,6 +437,26 @@ ceiling for both plus the message: =@max_text= / =@max_image= → =why:
 :too_big=. LiveView door: =shell_live= event ="keep"=. Read: =GET
 /keeps/:id/image= · =image_of/1=.
 
+** keep card & unfurl — dynamic Resvg preview plate and OG head
+:PROPERTIES:
+:ID: nav-keep-card
+:KEYWORDS: keep card unfurl og image twitter preview resvg svg png paperland velvet fontdb cache local
+:PATH: lib/dojo_web/keep_card.ex
+:END:
+Shared keeps unfurl from the shell's own dead-render head ([[id:la-fork-pull]]):
+=Dojo.Keep.card/1= folds title, author (=letters=), honest fork lineage
+(=nil | :fork | {:fork, peer}=), day and strict 13-byte IHDR PNG size without
+touching =keeps.clan=; =DojoWeb.KeepAddress= owns hex64 validation, canonical
+shell paths and proxy-safe origin; =DojoWeb.KeepMeta= emits bounded OG/Twitter
+tags pointing at content-fingerprinted =GET /keeps/:id/card.png?v=<8hex>=
+(=1200×630=). =DojoWeb.KeepCard= (=palette.ex=, =text.ex=, =layout.ex=,
+=svg.ex=, =server.ex=) composes PaperLand's borderless Velvet + Rising Sun Gate
+plate (deduplicated =<use href="#fig"/>=) and rasterizes via =:resvg= NIF with a
+warm bundled-font =fontdb=, O1–O4 =:protected= ETS FIFO cache (=max_entries= +
+=max_bytes=), and bounded single-flight queue. =:resvg= is gated out of =:local=
+Burrito builds (=only: [:dev, :test, :prod]=); fallbacks serve =/keeps/:id/image=
+or =no-cache= raw PNG.
+
 ** keep by-target — one index, three doors
 :PROPERTIES:
 :ID: nav-keep-by-target

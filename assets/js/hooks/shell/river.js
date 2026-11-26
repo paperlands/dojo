@@ -836,21 +836,15 @@ function mountRiver(hook) {
             const attempt = ++copyAttempt
             const id = at.id
             const newestId = view.newestId
-            const bytes = bytesOf(keeps, id)
-            let work = null
-            try {
-                work = bytes && (read(bytes).target ?? name(bytes))
-            } catch {
-                // No local bytes: only the exact server reading can earn a copy.
-            }
             const current = () => arena.alive && copyEpoch === epoch && attempt === copyAttempt &&
                 at.id === id && view.newestId === newestId
+            // The share address is the shell's own selector seat
+            // (id:la-fork-pull, id:la-mint): link.address carries server words
+            // (clan) and strips client words; exact-keep live gate only.
             const url = (async () => {
-                const ref = await liveForkRef({ id, work })
+                const ref = await liveForkRef({ id, work: null })
                 if (!current() || !ref) throw new Error("copy: stale or not live")
-                const address = link.address({ fork: ref })
-                if (!address) throw new Error("copy: no address")
-                return address
+                return link.address({ addr: `/keeps/${id}` })
             })()
             const took = await copyText(url)
             if (!current() || !took) return

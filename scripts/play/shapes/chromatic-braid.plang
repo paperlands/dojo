@@ -1,0 +1,23 @@
+# Chromatic Braid — rotating hexagons riding a sine wave.
+# Swap `beColour random` for `beColour (count / 36)` for a smooth prism sweep.
+hide
+bold 0.9
+
+def hex cx cy radius rot do
+  jmpto (cx + radius * cos(rot), cy + radius * sin(rot))
+  loop 6 do
+    let a = rot + 60 * (count + 1)
+    goto (cx + radius * cos(a), cy + radius * sin(a))
+  end
+end
+
+let total = 36
+loop total do
+  let t = count / (total - 1)
+  let cx = -385 + t * 770
+  let cy = 62 * sin(t * 450)
+  let radius = 58 + 58 * sin(t * 180)
+  let rot = t * 360
+  beColour random
+  hex cx cy radius rot
+end

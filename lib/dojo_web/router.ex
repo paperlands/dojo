@@ -14,6 +14,12 @@ defmodule DojoWeb.Router do
     plug :accepts, ["json"]
   end
 
+  # An app-open and its row behind one address (id:la-fork-pull). html first: a
+  # pasted link with no opinion loads the app, never a wall of JSON.
+  pipeline :read do
+    plug :accepts, ["html", "json"]
+  end
+
   scope "/paperlang", DojoWeb do
     get "/:version", PaperLangController, :show
     options "/:version", PaperLangController, :options
@@ -41,10 +47,22 @@ defmodule DojoWeb.Router do
     # One river, cursored (id:ka-door-shape). Revalidates — a work is a
     # continuant and its head moves.
     get "/keeps/:ref/history", KeepController, :history
-    # One moment, for the fork word (id:la-fork-pull).
-    get "/keeps/:ref", KeepController, :pull
-    # The picture (id:kb-13). Immutable — the id names an occurrent.
+  end
+
+  # Immutable picture and rendered unfurl card (id:kb-13, id:la-fork-pull).
+  # Outside `:api` so crawlers sending `Accept: image/png` never hit 406.
+  scope "/", DojoWeb do
     get "/keeps/:id/image", KeepController, :image
+    get "/keeps/:id/card.png", KeepController, :card
+  end
+
+  # One moment, two readers: a person is sent into the shell seated on the keep,
+  # the app asks for the row with `accept: application/json` (or `*/*` → html,
+  # the first format, so a pasted link always opens the app).
+  scope "/", DojoWeb do
+    pipe_through :read
+
+    get "/keeps/:ref", KeepController, :pull
   end
 
   # Enable LiveDashboard and Swoosh mailbox preview in development
