@@ -1,5 +1,3 @@
-// LineMaterial cache by style; stage-owned lifetime. (spec A3, id:child-ink)
-
 import { LineMaterial } from '../../../utils/three-addons/lines/LineMaterial.js'
 import { INK } from '../../ink.js'
 
@@ -55,7 +53,6 @@ export function createMaterialCache(opts = {}) {
             return get(`ink:${thickness || 2}`, 0xffffff, thickness, true)
         },
 
-        // A binding owns its variant lease, not a flag on the mesh. (id:child-ink)
         bindOpacity(mesh, opacity) {
             requireLive()
             const previous = bindings.get(mesh)
@@ -83,14 +80,13 @@ export function createMaterialCache(opts = {}) {
                 return entry.material
             }
             const material = Array.isArray(mesh.material) ? mesh.material.map(bind) : bind(mesh.material)
-            // Acquire before releasing: an unchanged array may still use the same variant.
+
             release(mesh)
             mesh.material = material
             bindings.set(mesh, { material, opacity, entries })
         },
         release,
 
-        // Base and leased materials share the surface's resolution. (id:host-surface)
         updateResolution(width, height) {
             resolution = { width, height }
             for (const mat of cache.values()) mat.resolution?.set(width, height)

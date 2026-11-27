@@ -1,7 +1,3 @@
-// Coreshell — my canvas (data-target="coreshell"): turtle, render, bridges, tabs.
-// Page law is weave/page.js; this surface only performs. (gw-t-node-address)
-// Adapters whole (S, scene/camera). bootShell + term-cell.register once.
-
 import { Turtle } from "../../turtling/turtle.js"
 import { publishCapture, currentDemand } from "../../turtling/capture.js"
 import { Recorder } from "../../turtling/export/recorder.js"
@@ -46,8 +42,6 @@ import { forkRef, link, pullKeep, pullWork, pullLegacy } from "../../link.js"
 import { fetchFragment, fragmentIndex } from "../../weave/fragments.js"
 import { transpile } from "../../weave/parse.js"
 
-
-// Events registered at mounted(); handlers returned once mount() stands.
 export const inner = {
     events: ["seeOuterShell", "relayCamera", "selfkeepCanvas", "outerkeepCanvas",
              "writeShell", "syncShell", "opBuffer", "forkBuffer"],
@@ -56,17 +50,14 @@ export const inner = {
 };
 
 function mountInner(hook, { term, cm6 }) {
-    // Order: bodies → organs → wiring → birth. Nothing publishes before birth.
-    // Arena releases are reverse-of-creation — register where made.
-    const arena = hook.arena.child();   // ownership begins at acquisition, not return
 
-    // BODIES — editor first and silent so organs below read a live term.shell.
+    const arena = hook.arena.child();
+
     const canvas = document.getElementById('core-canvas');
-    // The shell is an application: the recorder (and its encoder) is an
-    // instrument it opts into. A host that supplies none never loads it.
+
     const turtle = new Turtle(canvas, {
         instruments: { recorder: (c) => new Recorder(c, {}) },
-        // View-only: ?reveal=delayed withholds the law hints until a move.
+
         reveal: link.read('reveal'),
     });
     arena.add(() => turtle.dispose());
@@ -75,30 +66,25 @@ function mountInner(hook, { term, cm6 }) {
         if (!seen || !owner) return null
         return { body: { ...seen, buffer_id: authored?.buffer_id ?? null }, claim: owner }
     }
-    // The page routes camera controls. This stage is the subscriber's choice,
-    // and the subscriber releases the route. An embedded hatch does not listen.
+
     const stopCamera = cameraBridge.sub((payload) => turtle.stage.command(payload))
     arena.add(stopCamera)
-    // The shell owns the hand. An embedded hatch evaluates laws and does not listen.
+
     arena.add(turtle.attachHand())
-    // Stage cell — the one address for the live turtle (gw-t-dom-registry).
-    // Weave boot + revealAmbient read getStage(); no canvas.__turtle.
+
     arena.add(registerStage(turtle));
 
     const catchMark = createCatchMark(cm6, catchFromEditor)
     term.inner({
         onLineNumber: catchFromEditor,
         gutterMark: catchMark.extension,
-        // Reconcile the breakpoint at the edit, not at a notice about it. (id:nav-core-sill)
+
         onDoc: () => dial.disarm(),
     });
-    // Term cell — the one address for the coreshell Terminal (gw-t-dom-registry).
+
     register("coreshell", term, arena.add);
     if (!arena.alive) return { arena };
 
-    // Profiler overlay — opt-in via ?perf=1. Lazy-imported so it adds
-    // zero cost to normal sessions. Reports RAF idle-spin + GPU growth.
-    // Probe port rides the same gate (light-ladders-probe-port) — read/poke only.
     if (link.read('perf') != null) {
         import('../../turtling/profile/overlay.js')
             .then(m => { if (arena.alive) arena.add(m.attachProfilerOverlay(turtle)); })
@@ -108,7 +94,6 @@ function mountInner(hook, { term, cm6 }) {
             .catch(err => console.warn('probe failed to load:', err));
     }
 
-    // ORGANS — before any listener. Routing is read-side (claimant panels).
     turtle._onShout = (source, msg, payload) => {
         nerve()?.push(S.shout(source, msg, payload))
     }
@@ -120,12 +105,8 @@ function mountInner(hook, { term, cm6 }) {
 
     const slider  = mutators.slider('slider');
 
-    // Page law owns membership and order; this surface only performs.
     const law = pageLaw()
 
-    // One authored buffer at a time (D022) — child's edit/draft, never a seat
-    // or friend push. Names a PLACE too: draft authors the addr the peer
-    // pushes, so an addr alone cannot say whose figure the faults are.
     let authored = null
     let owner = getSource() ?? null
     let coreSourceRelease = null
@@ -178,24 +159,22 @@ function mountInner(hook, { term, cm6 }) {
     }
     arena.add(sill.destroy)
     arena.add(() => dial.close())
-    // A local accepted input is hatch news only for the authored seat; a foreign
-    // watched-seat gesture never opens self's reflection gate.
+
     turtle._onHandInput = (seatKey) => {
         if (!authored) return
-        // Exact membership in the page's own bindings; no private slot grammar here.
+
         if (law.bindingsOf(authored.addr, authored.place, SELF).some(({ slot }) => slot === seatKey)) {
             turtle.reflectChanged()
         }
     }
-    // Each place is judged alone. Same address, different seat. (id:outer-sill-lifetime)
+
     const disown = (addr, place = null) => {
         const mine = (x) => x?.addr === addr && (place == null || x.place === place)
         const wasAuthored = mine(authored)
         const wasOwner = mine(owner)
         if (wasAuthored) authored = null
         if (wasOwner) owner = null
-        // Only the owner is an authority edge. Clearing a figure does not
-        // revoke a grant that was never ours here. (id:outer-sill-lifetime)
+
         if (wasOwner) {
             if (place !== OUTERSHELL) dial.ended()
             if (place !== CORESHELL) outerPlayback.ended()
@@ -203,19 +182,15 @@ function mountInner(hook, { term, cm6 }) {
         if (wasAuthored || wasOwner) paintInstruments()
     }
 
-    // Attention is the address (D021). Live caret when we hold the shell;
-    // reached ledger otherwise. Cursor is the gate — when we hold it, we read it.
     const reached = new Map()
     const attentionOn = (addr) => (reached.has(addr) ? { line: reached.get(addr) } : null)
 
-    // Own editor reach — same organ/seam as outershell (editor/reach.js).
     const innerReach = mountReach(term.shell, {
         gate: () => law.hasPage(term.currentBufferId()),
         publish: (line) => scene.attend(term.currentBufferId(), line),
     })
     arena.add(innerReach.cleanup)
 
-    // Live caret for an addr whose editor we hold; null if elsewhere or tearing down.
     const cursorLine = (addr) => {
         if (addr !== term.currentBufferId()) return null
         const v = term.shell
@@ -224,8 +199,6 @@ function mountInner(hook, { term, cm6 }) {
         catch { return null }
     }
 
-    // D021 cursor law for the outer owner: the claim names the subject, the
-    // live editor names the line. No timer and no second coordinate.
     const outerCursorLine = () => {
         const outer = getTerm("outershell")
         const v = outer?.shell
@@ -240,13 +213,11 @@ function mountInner(hook, { term, cm6 }) {
         return attentionOn(addr)
     }
 
-    // Author's line for the wire — live caret when on screen, else ledger.
     const authoredAttention = () => {
         if (!authored) return null
         return seatingAttention(authored.addr, authored.place)
     }
 
-    // Reflect law (weave/reflect.js): surface lends bodies, law decides.
     const reflector = makeReflector({
         tree: (addr, place) => law.tree(addr, place)
             ?? turtle.programFor(law.seatOf(addr, place)) ?? null,
@@ -264,7 +235,7 @@ function mountInner(hook, { term, cm6 }) {
             attend: authoredAttention(),
         })
         if (!seen) return null
-        // Held offer + resident effective choices; unvisited offered roots survive.
+
         const bindings = law.bindingsOf(authored.addr, authored.place, SELF)
         const choices = captureChoices(
             law.choicesOf(authored.addr, authored.place, SELF),
@@ -274,12 +245,10 @@ function mountInner(hook, { term, cm6 }) {
         )
         return choices ? { ...seen, choices } : seen
     }
-    // Progress scoped to one place (shared scheduler); null reads the whole world.
+
     const progressAt = (place) =>
         worldProgress(turtle.scheduler, place ? law.slotsAt(place) : null)
 
-    // World cell registrant (id:cmp-query-cell): faces read current bodies on demand;
-    // `held` is scoped per place (id:outer-sill).
     const progressFor = (place) => ({ ...progressAt(place), held: heldAt(stageOf(turtle), place) })
     const worldFaces = {
         diagnostics: (addr, place) => askDiagnostics(addr, place),
@@ -290,7 +259,6 @@ function mountInner(hook, { term, cm6 }) {
         outerPort: outerPlayback.port,
     }
 
-    // Scoped by place so coreshell and outershell suns never cross (id:nav-nerve-helios).
     const sun = mountSun({
         read: () => progressFor(CORESHELL),
         place: CORESHELL, nerve,
@@ -302,14 +270,12 @@ function mountInner(hook, { term, cm6 }) {
         sun.tick()
     }
 
-
     const settle = (addr, at) => {
         if (!at) return
         if (addr === term.currentBufferId()) innerReach.reset(at.line)
         else scene.landed(addr, at.line)
     }
 
-    // Perform, settle attention, and wake instruments; witness fences self's hatch gate.
     const enact = (addr, ans, { witness = SELF } = {}) => {
         playback.perform(ans, { addr, witness })
         paintInstruments()
@@ -318,7 +284,6 @@ function mountInner(hook, { term, cm6 }) {
         if (ans.gone.length || ans.runs.length) worldChanged()
     }
 
-    // Claim attention on coreshell input; canvas clicks name neither place (id:light-ladders-place-axis).
     const claimCore = () => {
         if (outerDrafting()) return
         const addr = term.currentBufferId()
@@ -331,11 +296,9 @@ function mountInner(hook, { term, cm6 }) {
         for (const addr of law.orderOf(CORESHELL)) term.setTabActive(addr)
     }
 
-    // Coreshell wounds reader — asked directly of this surface's diagnostics face.
     const wounds = readWounds({ ask: () => askDiagnostics(term.currentBufferId(), CORESHELL) })
     arena.add(wounds.release)
 
-    // Render only the active owner claim; a committed claim is a no-op.
     const renderCore = ({ id, name, content, claim }) => {
         if (!claim || claim !== owner || authored?.claim === claim) return false
         const label = claim.name ?? name
@@ -349,7 +312,7 @@ function mountInner(hook, { term, cm6 }) {
         enact(id, law.observe(id, {
             name: label, doc: content, witness: SELF, place: CORESHELL,
             attention: seatingAttention(id),
-            // No origin choices materializes as explicit none (id:laws-construction-input).
+
             choices: admitted.choices === undefined ? null : admitted.choices,
         }))
         authored = { addr: id, place: CORESHELL, name: label, text: content, buffer_id: claim.buffer_id ?? null, claim }
@@ -365,7 +328,7 @@ function mountInner(hook, { term, cm6 }) {
     }
     const quietRender = temporal.quiet(renderCore, 100)
     arena.add(quietRender.cancel)
-    // Drop prior hold before publish so a reentrant claim keeps its own release (id:nav-core-sill).
+
     let sourceSeq = 0
     arena.add(term.sourceBridge.sub((claim) => {
         const seq = ++sourceSeq
@@ -379,7 +342,6 @@ function mountInner(hook, { term, cm6 }) {
         else quietRender(payload)
     }))
 
-    // Tab switches are surface-local — refresh dial, instruments, and wounds directly.
     let shown = term.currentBufferId()
     arena.add(term.bridge.sub(({ id }) => {
         if (id === shown) return
@@ -389,7 +351,6 @@ function mountInner(hook, { term, cm6 }) {
         wounds.changed()
     }));
 
-    // Hatch carries no ask (id:kc-p-join).
     const pacedHatch = temporal.pace(
         (payload, claim) => {
             if (claim && claim !== owner) return
@@ -403,7 +364,7 @@ function mountInner(hook, { term, cm6 }) {
     const announceCurrent = createCurrentAnnounce({
         read: () => reflection(),
         send: (current) => {
-            // Only coreshell carries local work/base; an outer draft borrows neither.
+
             const own = authored?.place === CORESHELL
             return pacedHatch(
                 currentDemand(
@@ -419,7 +380,6 @@ function mountInner(hook, { term, cm6 }) {
     arena.add(announceCurrent.release)
     arena.add(pacedHatch.cancel);
 
-    // Journal door (id:kb-3-owner) + wire edge (id:kb-9).
     const journal = createJournal();
     arena.add(() => journal.close());
     registerDoor(journal, arena.add);
@@ -431,7 +391,7 @@ function mountInner(hook, { term, cm6 }) {
         local: (r, n, opts) => journal.local(r, n, opts),
         source: (id) => journal.source(id),
         image: (id) => journal.image(id),
-        // Retained exact bytes only, no unsigned fallback (id:keep-auth-durable-proof).
+
         proof: (bytes) => journal.proof(bytes),
         share: async (id, shared) => {
             const out = await journal.share(id, shared)
@@ -441,7 +401,6 @@ function mountInner(hook, { term, cm6 }) {
     }
     const wire = createWire({ hook, door: wireDoor });
 
-    // Announce journal root at birth, on reconnect, and after hand recovery.
     const seatHand = (knownRoot = null) => {
         const read = typeof knownRoot === "string" && knownRoot
             ? Promise.resolve(knownRoot)
@@ -455,12 +414,9 @@ function mountInner(hook, { term, cm6 }) {
             .catch(() => {})
     }
 
-    // Join: snap now, one put, then announce. Identity recovery is the user's
-    // decision: prepare a fresh stream, never mint. Every await is fenced by the
-    // captured subject; a moved page keeps nothing. (id:keep-auth-write-guard)
     arena.add(registerKeeper(async (ask) => {
         const say = (msg) => nerve()?.push(S.system(msg))
-        // Dirty owner: no reflection, so no snapshot. Never mint an empty body.
+
         const seen = reflection()
         if (!seen) {
             say("keep not confirmed — try again")
@@ -483,12 +439,9 @@ function mountInner(hook, { term, cm6 }) {
             (term.currentBaseId?.() ?? null) === captured.baseId &&
             contentNow() === captured.value &&
             (term.projecting?.() === true) === captured.projected
-        // Base follows the REQUEST (river draft prev), else the core editor's
-        // captured base. Never invent core ancestry for an outer source.
+
         const requestedBase = ask.prev ?? (claim.place === CORESHELL ? captured.baseId : null) ?? null
-        // A prepared stream carries the requested reflection and its base; the
-        // old buffer keeps its work binding for reading. No mint: a second Keep
-        // returns the caption to the buffer this ask prepared. (id:keep-auth-write-guard)
+
         const prepare = (msg) => {
             const holder = term.getBufferInfo?.(captured.bufferId)
             const freshId = term.createBuffer?.(holder?.name ?? "", seen.source, null, null, requestedBase)
@@ -507,7 +460,7 @@ function mountInner(hook, { term, cm6 }) {
         if (!held()) return { cancelled: true }
 
         if (hand?.signing === "unavailable") {
-            // No secure context: refuse plainly. A keygen offer here would lie.
+
             say("keep needs a secure context — no new hand was created")
             return null
         }
@@ -533,8 +486,7 @@ function mountInner(hook, { term, cm6 }) {
                     : "could not create a new hand — keep again")
                 return null
             }
-            // A usable key restored during generation is not a new hand: the
-            // engine's CAS kept it, so keep the standing stream (no fork).
+
             const fresh = seated?.changed === true
             if (!held()) return { cancelled: true }
             void seatHand(seated?.root)
@@ -559,8 +511,7 @@ function mountInner(hook, { term, cm6 }) {
                 origin = null
             }
             if (!held()) return { cancelled: true }
-            // Missing evidence is not proof — a real door throws here; read it
-            // as unproven, never as an accusation.
+
             let proof = null
             if (typeof origin === "string") {
                 try {
@@ -575,12 +526,11 @@ function mountInner(hook, { term, cm6 }) {
             try {
                 targetless = read(origin).target == null
                 sameRoot = read(origin).root === handRoot
-            } catch { /* unreadable is not an origin */ }
+            } catch {  }
             eligible = typeof origin === "string" && name(origin) === captured.workId &&
                 targetless && sameRoot && proof != null
             if (!eligible) {
-                // Foreign/unknown/unproven: a fresh null-work stream, old keep
-                // stays readable. Silence here would be a silent fork.
+
                 const fork = confirmOnce(
                     "This hand can’t continue the old work. Start a new work from this draft? The old work stays unchanged.")
                 if (!fork) {
@@ -608,14 +558,14 @@ function mountInner(hook, { term, cm6 }) {
         const ids = {
             work_id: eligible ? captured.workId : null,
             buffer_id: captured.bufferId,
-            // Captured before the picture; the engine's birth-root check is last.
+
             root: handRoot,
         }
         let id
         try {
             id = await mintSnap(ask, document, ids, journal, path)
         } catch (e) {
-            // Another tab replaced the hand under us. Never remint or retry.
+
             if (!arena.alive || !held()) return null
             say(e?.code === "needs-hand" ? "keep needs a hand — keep again"
                 : e?.code === "stale-hand" ? "the hand changed — keep again"
@@ -627,13 +577,12 @@ function mountInner(hook, { term, cm6 }) {
             return null
         }
         if (!arena.alive) return id
-        // First keep is the work. Stash its name; later snaps set target.
+
         if (!captured.workId) term.adoptWork?.(id, captured.bufferId, null)
         if (claim.place === CORESHELL && !captured.projected && owner === claim) {
             term.adoptBase?.(id, captured.bufferId, ask.prev)
         }
-        // The first keep adopts work/base; the live ghost must carry them now,
-        // not only on the next unrelated edit.
+
         announceCurrent.sync()
         touched()
         void wire.announce()
@@ -653,25 +602,18 @@ function mountInner(hook, { term, cm6 }) {
         }
     }));
 
-    // The ink reads them; nothing is pushed into the editor but the breath
-    // (id:cmp-first-surface). A thunk, not a body: the current view, each breath.
     arena.add(mountDiagnosticsInk(cm6, { view: () => term.shell, wounds }))
 
-    // Seat base: pull standing health, never push (weave/seat-health.js —
-    // same organ outershell mounts, other subject).
     const health = seatHealth({ wounds: wounds.read, subject: term.currentBufferId })
-    // Lent for as long as THIS nerve is seated: it may mount after us and
-    // may be replaced under us — attach owns both (kernel/attach.js).
+
     attach(nerveSeat, (seated) => seated.health(health), arena.add)
     if (!arena.alive) return { arena }
     arena.add(wounds.watch(() => nerve()?.refresh()))
 
-    // Outer scene handlers (dual of bridged.js).
     const onObserve = ({ addr, name, code, claim }) => {
         if (claim && claim !== owner) return
         if (claim && authored?.claim === claim && authored.addr === addr) return
-        // Draft stands beside the peer's record: new drafts snapshot peer choices once;
-        // existing drafts keep their own and never live-follow later peer pushes.
+
         const existing = law.bindingsOf(addr, OUTERSHELL, SELF).length > 0
         const inherited = existing ? undefined : law.choicesOf(addr, OUTERSHELL, PEER)
         const admitted = admitChoices(inherited)
@@ -688,22 +630,22 @@ function mountInner(hook, { term, cm6 }) {
         announceCurrent.wake()
     }
     const onRestore = ({ addr, name, code }) => {
-        // Drop self's draft record so law restores the peer's held body without re-seating.
+
         disown(addr, OUTERSHELL)
         enact(addr, law.restore(addr, OUTERSHELL), { witness: PEER })
     }
     arena.add(scene.sub({
         claim: setOwner,
-        // Mount/run the reached cell (D021) and re-arm hatch if this buffer is reflected (D025 R4).
+
         attend: ({ addr, line, witness, claim }) => {
             if (claim && claim !== owner) return
             reached.set(addr, line)
-            // Witness scopes light: peer reach never steals attention from coreshell (P9).
+
             enact(addr, law.attend(addr, line, undefined, { witness }))
             if (authored?.addr === addr) turtle.attentionMoved()
         },
         remove: ({ ambientId, place }) => {
-            // Forget only at the asked place; closing outer never erases coreshell.
+
             disown(ambientId, place ?? null)
             reached.delete(ambientId)
             enact(ambientId, law.forget(ambientId, place))
@@ -717,13 +659,11 @@ function mountInner(hook, { term, cm6 }) {
         restore: onRestore,
     }));
 
-    // Seat peer code; outer owns reader attention. Fresh entries open on peer's
-    // attend.line; later hatches keep sticky order so body pushes don't re-aim.
     const onSeeOuterShell = (payload) => {
         if (selection()?.accepted(payload) === false) return
         if (!payload?.addr) return
         if (payload.state !== "success") return
-        // Prefer standing tree; plain tabs often hatch commands:[] with source only.
+
         const doc = (Array.isArray(payload.commands) && payload.commands.length > 0)
             ? payload.commands
             : (typeof payload.source === "string" && payload.source.length > 0
@@ -734,7 +674,7 @@ function mountInner(hook, { term, cm6 }) {
         const line = payload?.attend?.line
         const fresh = !law.orderOf(OUTERSHELL, PEER).includes(payload.addr)
         const attention = (fresh && line != null) ? { line } : null
-        // Absent means no news on a held record; fresh with no choices is explicit none (id:laws-construction-input).
+
         const admitted = admitChoices(payload.choices)
         if (!admitted.ok) {
             console.warn("[weave] unreadable peer choices; payload not seated")
@@ -747,7 +687,7 @@ function mountInner(hook, { term, cm6 }) {
         })
         enact(payload.addr, ans, { witness: PEER })
         const { source, merge } = ans
-        // Refresh merge baseline only in watch view (id:la-fork).
+
         if (merge && payload.buffer_id) {
             term.updateMergeOriginal(source, payload.addr, payload.buffer_id)
         }
@@ -813,7 +753,7 @@ function mountInner(hook, { term, cm6 }) {
     }
 
     return {
-        // Called by lifecycle once all organs stand (id:kb-9).
+
         birth: () => {
             registerWorld(worldFaces, arena.add)
             if (!arena.alive) return
@@ -821,7 +761,7 @@ function mountInner(hook, { term, cm6 }) {
                 if (!arena.alive) return
                 if (!owner) term.triggerBridge()
             })
-            // ?fork=<ref> is enacted once at birth, after organs stand (id:la-law).
+
             const ref = link.read("fork");
             if (ref) {
                 void forkRef(ref, {
@@ -843,7 +783,7 @@ function mountInner(hook, { term, cm6 }) {
 
         events: {
             seeOuterShell:  onSeeOuterShell,
-            // Owner-ready: settle local edits, then read CURRENT once.
+
             syncShell:      () => {
                 const commit = () => {
                     if (!owner) {
@@ -861,7 +801,7 @@ function mountInner(hook, { term, cm6 }) {
                 announceCurrent.sync(commit)
             },
             relayCamera:    ({ command }) => cameraCommand(command),
-            // Same ask fence as the river (id:kj-vet 6); file beside the keep.
+
             selfkeepCanvas:  ({ title })  => keepAndSave(title),
             outerkeepCanvas: ({ title })  => keepAndSave(title),
             writeShell:     executeCommand,
@@ -872,7 +812,6 @@ function mountInner(hook, { term, cm6 }) {
     };
 }
 
-// The page's own small consent (terminal.js precedent): absent/throw means no.
 function confirmOnce(message) {
     try {
         return typeof globalThis.confirm === "function" && globalThis.confirm(message) === true
@@ -881,7 +820,6 @@ function confirmOnce(message) {
     }
 }
 
-// The log owns the origin id. Recover it onto the tab, or stay put.
 async function reclaimWork(door, term) {
     try {
         const work = term.currentWorkId()
@@ -891,6 +829,6 @@ async function reclaimWork(door, term) {
         const recovered = adoptWork(listed, buf, work)
         if (recovered && recovered !== work) term.adoptWork?.(recovered, buf)
     } catch {
-        /* a shut door leaves the field as it is */
+
     }
 }

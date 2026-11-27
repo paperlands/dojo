@@ -1,11 +1,3 @@
-// A cone's own frame: the narrow opening, the lateral it spends, and the point
-// they name. (id:laws-freedom)
-//
-// The double nappe means θ and 180 − θ are one surface, so `openAngle` is the
-// narrow reading — spelled once. Every consumer (hand, display, meet, realize)
-// reads this frame instead of re-deriving `min(half, 180 − half)` and `|h|·tan`.
-// A half-angle of 90° is a plane and of 0° a line: `isOpenCone` says so.
-
 import { cross, unit } from "./vec3.js"
 
 export const RAD = Math.PI / 180
@@ -17,11 +9,8 @@ export const isOpenCone = (halfAngle) => {
     return open > 1e-9 && open < 90 - 1e-9
 }
 
-// The cross-section radius at height `h` of a cone whose narrow opening is `open`.
 export const coneLateral = (h, open) => Math.abs(h) * Math.tan(open * RAD)
 
-// The point of a cone by its own coordinates: a height h along the axis and an
-// azimuth φ. (id:laws-freedom)
 export function conePointOn(apex, a, u, v, h, phi, open) {
     const lat = coneLateral(h, open)
     const c = Math.cos(phi), s = Math.sin(phi)
@@ -29,8 +18,6 @@ export function conePointOn(apex, a, u, v, h, phi, open) {
     return [apex[0] + a[0] * h + off(0), apex[1] + a[1] * h + off(1), apex[2] + a[2] * h + off(2)]
 }
 
-// The cone's frame: a normalized axis, an in-plane basis, the narrow opening, and
-// the coordinate it names back. Null for a plane, a line, or a degenerate axis.
 export function coneFrame(apex, axis, halfAngle) {
     if (!Array.isArray(apex) || !Array.isArray(axis) || !(halfAngle > 0)) return null
     const open = openAngle(halfAngle)
@@ -49,10 +36,6 @@ export function coneFrame(apex, axis, halfAngle) {
     }
 }
 
-// Ray ∩ a cone. A double nappe, so the ray may hit both sides; the grab keeps the
-// side it started on (`prefer`). A miss clamps to the silhouette in the ray's own
-// plane — the tangency point — so the point rides the cone's edge, never flies.
-// Unwired by the hand (D039), kept as the pure meet. (id:laws-decl-anchor)
 export function touchCone(ray, cone, prefer = null) {
     const A = cone && Array.isArray(cone.apex) ? cone.apex : null
     const raw = cone && Array.isArray(cone.axis) ? cone.axis : null
@@ -103,8 +86,7 @@ export function touchCone(ray, cone, prefer = null) {
         }
         return hits.reduce((a, b) => (a.t <= b.t ? a : b)).at
     }
-    // A miss: the ray's nearest approach to the apex, laid onto the cone in its own
-    // coordinates — the point rides toward the silhouette, never flying.
+
     const tq = Math.max(0, -n / (s || 1))
     const vx = ox + dx * tq - A[0]
     const vy = oy + dy * tq - A[1]

@@ -7,7 +7,6 @@ defmodule DojoWeb.KeepCard.Text do
 
   @ellipsis "…"
 
-  # Adaptive PaperLang tiers for the lower-left colophon (max 2 lines).
   @title_tiers [
     %{font_size: 44, line_height: 50},
     %{font_size: 40, line_height: 46},

@@ -11,18 +11,9 @@ import {
 import {ColorConverter} from '../../utils/color.js'
 import { INK } from '../ink.js'
 
-// The head's on-screen size is invariant: its world scale tracks the camera
-// distance, snapped to a ratio ladder so it re-scales in uniform ~5% steps
-// rather than doubling at decade edges. (id:laws-decl-interface)
-//
-// Deliberately CPU-side. three's `onBeforeCompile` was tried for a GPU
-// vertex-shader version and is NOT invoked for the head material in this stack
-// (verified in-browser); `onBeforeRender` is the live seam. Revisit only with
-// that understood.
 const HEAD_SCALE_STEP = 1.05
 const HEAD_SCALE_LOG = Math.log(HEAD_SCALE_STEP)
-// The drawn head is 10% smaller than the symbolic size: `show 10` keeps its
-// meaning, only the footprint on screen shrinks.
+
 const HEAD_DRAW_SCALE = 0.9
 
 export default class Head {
@@ -31,7 +22,7 @@ export default class Head {
             head: INK,
             wireframe: "black"
         };
-        
+
         this.defaultPosition = [0, 0, 0];
         this.defaultRotation = {w:1, x:0, y:0, z:0};
 
@@ -46,18 +37,17 @@ export default class Head {
         this.turtleGroup = new Group();
 
         this.createTurtleMesh();
-        
-        // Render AFTER scene geometry, but still use depth test
+
         this.turtleGroup.renderOrder = 10000;
-        
+
         this.reset();
         scene.add(this.turtleGroup);
     }
 
     createTurtleMesh() {
-        // Single unified geometry - no overlapping meshes
+
         const headGeometry = new HeadGeometry(this.colors);
-        
+
         const headMaterial = new MeshBasicMaterial({
             vertexColors: true,
             wireframe: false,
@@ -65,19 +55,18 @@ export default class Head {
             depthTest: true,
             depthWrite: true
         });
-        
+
         this.turtleMesh = new Mesh(headGeometry, headMaterial);
         this.turtleMesh.renderOrder = 10001;
         this.turtleMesh.scale.setScalar(HEAD_DRAW_SCALE);
         this.turtleGroup.add(this.turtleMesh);
 
-        // Wireframe as separate layer - renders AFTER solid
         const edgeGeometry = new EdgeGeometry(this.colors);
         const edgeMaterial = new LineBasicMaterial({
             color: this.colors.wireframe,
             linewidth: 1,
             depthTest: true,
-            depthWrite: false // Don't write depth for lines
+            depthWrite: false
         });
 
         this.wireframeMesh = new LineSegments(edgeGeometry, edgeMaterial);
@@ -101,7 +90,7 @@ export default class Head {
     setHeadColor(color) {
         this.colors.head = ColorConverter.toRGBArray(color);
         this.colors.headkey = color;
-        
+
         this.turtleGroup.remove(this.turtleMesh);
         this.turtleGroup.remove(this.wireframeMesh);
 
@@ -125,8 +114,7 @@ export default class Head {
             this.current.size = size;
         }
     }
-    // Snap the invariant world scale to a ratio ladder: uniform in ratio, so a
-    // zoom never pops the head by more than HEAD_SCALE_STEP. (id:laws-decl-interface)
+
     scale(scaleFactor = 2) {
         const value = scaleFactor * this.current.size / 10
         if (!(value > 0)) return
@@ -142,9 +130,6 @@ export default class Head {
         this.turtleGroup.quaternion.copy(this.defaultRotation);
     }
 
-    // Free GPU geometry/materials and detach from the scene. The scene is
-    // dropped on stage teardown, but WebGL buffers need explicit disposal —
-    // GC won't reclaim them. Idempotent: safe to call once per Head lifetime.
     dispose() {
         this.turtleGroup.remove(this.turtleMesh);
         this.turtleGroup.remove(this.wireframeMesh);
@@ -161,103 +146,88 @@ class HeadGeometry extends BufferGeometry {
         super();
 
         const baseColor = colors.head || [1.0, 0.5, 0.1];
-        
-        // Create color variations for visual hierarchy
+
         const darkColor = ColorConverter.adjust(baseColor, 0.5)
-        const brightColor = ColorConverter.adjust(baseColor, 1.5)        
+        const brightColor = ColorConverter.adjust(baseColor, 1.5)
         const vertices = [];
         const vertexColors = [];
 
          this.addTriangle(vertices, vertexColors,
-            [6, 0, 0.5],     // Nose tip
-            [2, -2, -0.2],   // Left nose wing
-            [-1, -4, -0.1],  // Left wing tip (flattened)
+            [6, 0, 0.5],
+            [2, -2, -0.2],
+            [-1, -4, -0.1],
             baseColor
         );
 
-        // TOP surface for depth - right side (flattened)
         this.addTriangle(vertices, vertexColors,
-            [6, 0, 0.5],     // Nose tip
-            [-1, 4, -0.1],   // Right wing tip (flattened)
-            [2, 2, -0.2],    // Right nose wing
+            [6, 0, 0.5],
+            [-1, 4, -0.1],
+            [2, 2, -0.2],
             baseColor
         );
 
-        // TAIL - Left fold pointing toward center (flattened)
         this.addTriangle(vertices, vertexColors,
-            [-1, -4, -0.1],  // Left wing tip
-            [-2, -2, 0],     // Left tail fold point
-            [0, 0, 0],       // Center focus point
+            [-1, -4, -0.1],
+            [-2, -2, 0],
+            [0, 0, 0],
             baseColor
         );
 
-        // TAIL - Right fold pointing toward center (flattened)
         this.addTriangle(vertices, vertexColors,
-            [-1, 4, -0.1],   // Right wing tip
-            [0, 0, 0],       // Center focus point
-            [-2, 2, 0],      // Right tail fold point
+            [-1, 4, -0.1],
+            [0, 0, 0],
+            [-2, 2, 0],
             baseColor
         );
 
-        // Additional face triangles to fill out the flattened shape
-        // Central face triangle
         this.addTriangle(vertices, vertexColors,
-            [2, -2, -0.2],   // Left nose wing
-            [2, 2, -0.2],    // Right nose wing
-            [0, 0, -0.3],    // Center bottom
+            [2, -2, -0.2],
+            [2, 2, -0.2],
+            [0, 0, -0.3],
             baseColor
         );
 
-        // Back connection triangles (flattened)
         this.addTriangle(vertices, vertexColors,
-            [-1, -4, -0.1],  // Left wing tip
-            [-1, 4, -0.1],   // Right wing tip
-            [0, 0, -0.3],    // Center bottom
+            [-1, -4, -0.1],
+            [-1, 4, -0.1],
+            [0, 0, -0.3],
             baseColor
         );
 
-        // NOSE - Sharp nose pointing right (positive X direction)
         this.addTriangle(vertices, vertexColors,
-            [6, 0, 0.5],     // Sharp nose tip (pointing right, slightly raised)
-            [2, -2, -0.2],   // Left nose wing (flattened)
-            [2, 2, -0.2],    // Right nose wing (flattened)
+            [6, 0, 0.5],
+            [2, -2, -0.2],
+            [2, 2, -0.2],
             brightColor
         );
 
-
-        // BOTTOM surface for depth - creates minimal thickness (flattened)
         this.addTriangle(vertices, vertexColors,
-            [2, -2, -0.2],   // Left nose wing
-            [0, 0, -0.3],    // Bottom center (slightly lower for minimal thickness)
-            [-1, -4, -0.1],  // Left wing tip
+            [2, -2, -0.2],
+            [0, 0, -0.3],
+            [-1, -4, -0.1],
             darkColor
         );
 
-        // BOTTOM right side (flattened)
         this.addTriangle(vertices, vertexColors,
-            [2, 2, -0.2],    // Right nose wing
-            [-1, 4, -0.1],   // Right wing tip
-            [0, 0, -0.3],    // Bottom center
+            [2, 2, -0.2],
+            [-1, 4, -0.1],
+            [0, 0, -0.3],
             darkColor
         );
 
-
-        // BOTTOM KEEL/CHIN - for PITCH distinction (shows which way is down)
         this.addTriangle(vertices, vertexColors,
-            [2, 0, -0.8],    // Bottom keel point (hangs down)
-            [1, -1, -0.3],   // Left keel base
-            [1, 1, -0.3],    // Right keel base
-            darkColor  // Medium dark for bottom feature
+            [2, 0, -0.8],
+            [1, -1, -0.3],
+            [1, 1, -0.3],
+            darkColor
         );
 
-        // DIRECTIONAL ARROW ON TOP - clear forward indicator
         this.addTriangle(vertices, vertexColors,
-            [4, 0, 0.6],     // Arrow tip (pointing forward/right)
-            [3, -0.3, 0.4],  // Arrow left wing
-            [3, 0.3, 0.4],   // Arrow right wing
-            darkColor    // Dark shade for directional arrow
+            [4, 0, 0.6],
+            [3, -0.3, 0.4],
+            [3, 0.3, 0.4],
+            darkColor
         );
-
 
         this.setAttribute('position', new BufferAttribute(new Float32Array(vertices), 3));
         this.setAttribute('color', new BufferAttribute(new Float32Array(vertexColors), 3));
@@ -275,16 +245,14 @@ class HeadGeometry extends BufferGeometry {
     }
 }
 
-// Edge geometry for crisp outlines without z-fighting
 class EdgeGeometry extends BufferGeometry {
     constructor(colors = {}) {
         super();
 
         const vertices = [];
 
-        // Define outline edges only - no internal lines
          const outline = [
-    
+
     [5, 0, 0.2], [0, -2.5, 0.2],
     [0, -2.5, 0.2], [0, 2.5, 0.2],
     [0, 2.5, 0.2], [5, 0, 0.2],

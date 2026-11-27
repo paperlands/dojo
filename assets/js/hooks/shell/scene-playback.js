@@ -10,7 +10,6 @@ export function admitChoices(raw) {
     return choices ? { ok: true, choices } : { ok: false }
 }
 
-// Page law names the document root. Only its admitted local play can restart. (id:shell-scene-playback)
 export function createScenePlayback(turtle, { law, grantOf }) {
     const admissions = new Map()
     const slotOf = (place, addr) => addr == null ? null : law.seatOf(addr, place)
@@ -27,7 +26,7 @@ export function createScenePlayback(turtle, { law, grantOf }) {
         }
         for (const { slot, name, code, vocab, nodes, vocabNodes, choices } of answer.runs) {
             const offered = admitChoices(choices)
-            // Stage input is already materialized by page law.
+
             if (!offered.ok || offered.choices?.inputs.some(({ route }) => route.root !== "document")) continue
             const options = { hatch: false, vocab: vocab ?? null, nodes: nodes ?? null, vocabNodes: vocabNodes ?? null }
             if (offered.choices !== undefined) options.choices = offered.choices
@@ -42,7 +41,7 @@ export function createScenePlayback(turtle, { law, grantOf }) {
                 continue
             }
             if (!fresh && !(result?.success === true && sameIncarnation(prior?.play, play))) continue
-            // A green reuse keeps the prior offer unless new choices were materialized.
+
             const recipe = !fresh && choices === undefined && Object.hasOwn(prior.options, "choices")
                 ? { ...options, choices: prior.options.choices } : options
             admissions.set(slot, { addr, place, slot, play, name, code, options: recipe })

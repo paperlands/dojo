@@ -27,11 +27,11 @@ test("a child is not an origin; unknown or unreadable falls back", () => {
 const riverSource = readFileSync(
     new URL("../../../assets/js/hooks/shell/river.js", import.meta.url), "utf8")
 const readStart = riverSource.indexOf("    async function readPage(alive) {")
-const readEnd = riverSource.indexOf("\n    /** Index the page", readStart)
+const readEnd = riverSource.indexOf("\n    function reindex(", readStart)
 assert.ok(readStart >= 0 && readEnd > readStart, "readPage must keep one owner")
 const readPageSource = riverSource.slice(readStart, readEnd)
 const ghostStart = riverSource.indexOf("    async function readGhostPage(alive) {")
-const ghostEnd = riverSource.indexOf("\n    /** The door's page", ghostStart)
+const ghostEnd = riverSource.indexOf("\n    async function readPage(", ghostStart)
 assert.ok(ghostStart >= 0 && ghostEnd > ghostStart, "readGhostPage must keep one owner")
 const readGhostPageSource = riverSource.slice(ghostStart, ghostEnd)
 const NO_PAGE = Object.freeze({ versions: [], held: [] })

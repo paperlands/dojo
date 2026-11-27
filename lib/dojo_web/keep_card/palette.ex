@@ -15,20 +15,16 @@ defmodule DojoWeb.KeepCard.Palette do
   @font_display "PaperLang"
   @font_mono "FiraCode Nerd Font Mono"
 
-  # Deep obsidian floor and plum-velvet chamber
   @ground "#06020A"
   @velvet_heart "#221038"
   @velvet_mid "#12081F"
 
-  # Canonical Rising Sun Gate orange (logo.svg) and subtle upper Helios whisper
   @brand_seal "#FF9933"
   @top_whisper "#F49A37"
 
-  # Authorship pigments: solar author, selenic forked lineage
   @author_gold "#F5C77A"
   @peer_violet "#C084FC"
 
-  # Warm bone & parchment typography
   @ink "#F3ECD8"
   @ink_muted "#B5A79A"
 

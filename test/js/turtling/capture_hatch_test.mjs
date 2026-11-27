@@ -27,7 +27,7 @@ const hatchFn = "function " + stageSrc.slice(hatchStart, hatchEnd) + "return whi
 // The three production methods the keep path rides, sliced verbatim.
 const snapFn = "function " + grab(turtleSrc, "snap() {", "reflectChanged()").replace(/,\s*$/, "")
 const turtleHatchFn = "function " + grab(turtleSrc, "hatch() {", "snap() {")
-const disposeFn = "function " + grab(turtleSrc, "dispose() {", "// Compose the compositor's reframe")
+const disposeFn = "function " + grab(turtleSrc, "dispose() {", "_view() {")
 const keeperMintFn = grab(innerSrc, "const shot = await turtle.snap?.() ?? null", "if (!id) {")
 const owedFn = "function owed() { " + grab(turtleSrc, "if (this._snapOwed) {", "} else if (verdict.reason)") + " } }"
 const warnings = []

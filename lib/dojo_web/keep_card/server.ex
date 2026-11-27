@@ -209,7 +209,6 @@ defmodule DojoWeb.KeepCard.Server do
   defp enqueue_or_start(key, card, png_bytes, waiter, state) do
     case Map.fetch(state.waiters, key) do
       {:ok, existing} ->
-        # Single-flight: coalesce concurrent callers for the same keep card.
         {:noreply, %{state | waiters: Map.put(state.waiters, key, [waiter | existing])}}
 
       :error ->

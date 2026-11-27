@@ -1,14 +1,3 @@
-// A hand: how a pointer moves one kind of locus. (id:laws-decl-hand)
-//
-// One lifecycle for every locus — freeze a frame at pointer-down, then project each
-// move into a world request. A sphere's camera-plane disk and a cone's polar are
-// strategies of that shape, so the gesture routes by the locus's data instead of
-// branching on its kind. The frozen camera plane is the base every hand falls back
-// to; it lives in the gesture, so a hand only ever overrides the plane.
-// (id:laws-decl-anchor)
-//
-// Pure: rays, a projection and the lens functions in; a world point out.
-
 import { facingPlane, touchPlane } from "./handle.js"
 import { coneFrame, isOpenCone } from "./cone.js"
 import { dot, unit, sub, add, scale, finite3 } from "./vec3.js"
@@ -16,16 +5,9 @@ import { basisOf } from "./meet.js"
 import { CONE_RATE, CONE_EASE, DETENT_BAND, DETENT_HOLD } from "./feel.js"
 
 const wrapPi = (t) => Math.atan2(Math.sin(t), Math.cos(t))
-// The floor is ZERO, not the default epsilon: only an exactly-degenerate direction is left
-// as given. A tiny nonzero normal must still normalize, or a scaled facing changes the hand.
+
 const unit3 = (v) => unit(v, 0) ?? v
 
-// A cone's hand is the cone's own polar about the apex's projection, forward:
-// the pointer's screen ANGLE dials the azimuth and its screen RADIUS spends the
-// height at the drawn-scale rate, eased. A circle about the hub is a pure turn
-// that holds the height exactly — nothing can jump on a circle — and the azimuth
-// accumulates, so a full turn comes home. A straight pull moves the point at the
-// rate, never faster. (id:laws-decl-anchor)
 export function coneRig(cone, anchor, x, y, project) {
     const frame = cone && typeof project === 'function' && Array.isArray(cone.apex) && Array.isArray(cone.axis)
         ? coneFrame(cone.apex, cone.axis, cone.halfAngle)
@@ -39,7 +21,7 @@ export function coneRig(cone, anchor, x, y, project) {
     const phi0 = Math.atan2(dot(d, v), dot(d, u))
     const r0 = Math.hypot(x - hub.x, y - hub.y)
     const psi0 = Math.atan2(y - hub.y, x - hub.x)
-    // Which way the screen turns as the azimuth rises: the hand turns with it.
+
     const here = project(point(h0, phi0))
     const probe = project(point(h0, phi0 + 1e-3))
     let handed = 1
@@ -48,7 +30,7 @@ export function coneRig(cone, anchor, x, y, project) {
         const t1 = Math.atan2(probe.y - hub.y, probe.x - hub.x)
         if (Math.sin(t1 - t0) < 0) handed = -1
     }
-    // Pixels per world unit of height at the grab — the rate's denominator.
+
     const up = project(point(h0 + 1, phi0))
     const scale = here && up ? Math.hypot(up.x - here.x, up.y - here.y) : 1
     return {
@@ -57,9 +39,6 @@ export function coneRig(cone, anchor, x, y, project) {
     }
 }
 
-// The rig's point under the live pointer: the azimuth accumulates exactly (a dial
-// carries no memory of its own step size) and the height eases toward the rate's
-// target, so a circle holds the height and a pull never jumps. (id:laws-decl-anchor)
 export function coneTurn(rig, x, y) {
     const dx = x - rig.hub.x, dy = y - rig.hub.y
     const r = Math.hypot(dx, dy)
@@ -71,11 +50,6 @@ export function coneTurn(rig, x, y) {
     return rig.point(rig.h, rig.phi)
 }
 
-// A sphere's hand is its own face seen flat: the pointer meets the camera plane
-// through the centre, the grab's offset in that plane rides with it, and the point
-// lifts onto the near or far surface. Past the rim it rides the flat edge — the
-// paper circle in the paper view, so no z is invented and the hand never squeezes
-// toward a pole. A plane that misses refuses the claim. (id:laws-decl-anchor)
 export const sphereHand = {
     rejects: true,
     freeze({ anchor, ray, facing, locus }) {
@@ -106,24 +80,21 @@ export const sphereHand = {
         const vz = hit[2] - center[2] + disk[2]
         const r = Math.hypot(vx, vy, vz)
         let point
-        if (r >= radius) {                                     // outside the disk: ride the flat edge
+        if (r >= radius) {
             const k = radius / r
             point = [center[0] + vx * k, center[1] + vy * k, center[2] + vz * k]
         } else {
             const lift = (far ? 1 : -1) * Math.sqrt(radius * radius - r * r)
             point = [center[0] + vx + f[0] * lift, center[1] + vy + f[1] * lift, center[2] + vz + f[2] * lift]
         }
-        // The ball's own landmarks: a slight stickiness only the ball arms.
+
         return detents ? magnet(center, radius, point, detents) : point
     },
 }
 
 const RING = 96
-const GRAZE_PX = 2        // below this minor semi-axis the phase is not observable
+const GRAZE_PX = 2
 
-// A circle's hand follows the CURVE, not a plane through it: the frozen camera
-// plane proposes a point the law clamps back to the circle, and in an oblique view
-// that clamp IS the whole error. (id:laws-decl-handle, id:laws-decl-anchor)
 export function circleRig(locus, anchor, project) {
     const center = locus?.center, r = locus?.radius
     const b = basisOf(locus?.normal)
@@ -139,15 +110,13 @@ export function circleRig(locus, anchor, project) {
     for (let i = 0; i < RING; i++) {
         const phi = (i / RING) * Math.PI * 2
         const p = point(phi)
-        // A kept arc (a half-plane meet) offers only its own half: what is not there is
-        // not sampled, so it can neither be reached nor counted.
+
         const on = !keep || dot(sub(p, center), keep) >= -1e-9
         samples.push({ phi, screen: on && typeof project === 'function' ? project(p) : null })
     }
     const seen = samples.filter((s) => s.screen && Number.isFinite(s.screen.x) && Number.isFinite(s.screen.y))
     if (seen.length < RING / 2) return null
-    // A projected circle's screen covariance is diag(a²/2, b²/2): its smaller
-    // eigenvalue is the MINOR semi-axis, so grazing drives it to zero.
+
     let mx = 0, my = 0
     for (const s of seen) { mx += s.screen.x; my += s.screen.y }
     mx /= seen.length; my /= seen.length
@@ -166,29 +135,20 @@ export function circleRig(locus, anchor, project) {
     }
 }
 
-// The rig's point under the live pointer: the nearest sample of the PROJECTED ring.
-// (id:laws-decl-handle)
 export function circleTurn(rig, pointer, anchor, project) {
     const seed = rig.phaseOf(finite3(anchor) ? anchor : rig.point(rig.phase))
-    // Holding answers with the world point VERBATIM: what a hand that cannot move
-    // the point owes the finger is where the point is, not a re-derivation of it.
+
     const held = () => (finite3(anchor) ? [...anchor] : rig.point(rig.phase))
-    // Grazing the plane collapses the ellipse to a segment and the phase is not
-    // disclosed, so the hand HOLDS the accepted point instead of guessing.
+
     if (!rig.observable) return held()
-    // The hand seeds from the ACCEPTED point's phase, so a refused move advances
-    // nothing: the phase is READ from the world each move, never accumulated.
-    // (id:laws-decl-handle)
+
     const i0 = rig.index(Math.round((seed / (Math.PI * 2)) * RING))
     if (!rig.samples[i0].screen) return held()
     const dist = (i) => {
         const s = rig.samples[i].screen
         return s ? Math.hypot(pointer.x - s.x, pointer.y - s.y) : Infinity
     }
-    // Walk outward from the seed while a neighbour improves, both ways, and stop at the
-    // first that does not: that is the local minimum in the ACCEPTED point's own basin.
-    // It cannot reach the far branch — the climb halts at the barrier between them — so
-    // it needs no step cap to keep up with a fast finger. (id:laws-freedom)
+
     let best = i0
     let bestD = dist(i0)
     for (const dir of [1, -1]) {
@@ -202,8 +162,7 @@ export function circleTurn(rig, pointer, anchor, project) {
             at = j
         }
     }
-    // Then a ternary search BETWEEN the bracketing samples: a vertex fitted to three
-    // samples is only a guess, and a finger landing between samples inherits its error.
+
     const arc = (Math.PI * 2) / RING
     const live = (phi) => {
         const s = typeof project === 'function' ? project(rig.point(phi)) : null
@@ -224,7 +183,6 @@ export function circleTurn(rig, pointer, anchor, project) {
     return rig.point(phi)
 }
 
-// A circle's hand is the circle's own projection, inverted. (id:laws-decl-anchor)
 export const circleHand = {
     rejects: false,
     freeze({ anchor, project, locus }) {
@@ -235,7 +193,7 @@ export const circleHand = {
         return circleTurn(state.rig, pointer, anchor, project)
     },
 }
-// A cone's hand is its polar rig, frozen at the grab. (id:laws-decl-anchor)
+
 export const coneHand = {
     rejects: false,
     freeze({ anchor, project, pointer, locus }) {
@@ -247,8 +205,6 @@ export const coneHand = {
     },
 }
 
-// Which hand a locus's own data names. A curved surface overrides the frozen
-// camera plane; everything else keeps it. (id:laws-decl-anchor)
 export function handFor(locus) {
     if (locus?.kind === 'sphere' && locus.radius > 0 && Array.isArray(locus.center)) return sphereHand
     if (locus?.kind === 'cone' && Array.isArray(locus.apex) && isOpenCone(locus.halfAngle)) return coneHand
@@ -273,7 +229,7 @@ export function magnet(center, radius, point, opts = {}) {
     if (!point || !(radius > 0) || !(band > 0) || (!paper && !poles)) return point
     const d = [point[0] - center[0], point[1] - center[1], point[2] - center[2]]
     const u = unit(d)
-    if (!u) return point   // a point on the centre has no arm
+    if (!u) return point
     let best = null
     let bestAng = band
     const arming = (target) => {

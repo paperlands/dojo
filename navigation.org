@@ -1446,6 +1446,9 @@ laws. Holding two foci gives an ellipsoid; the plane cuts it into an ellipse.
 :KEYWORDS: span sum length budget distance independent bars
 :PATH: test/js/laws/shared_length_test.mjs
 :END:
+=length(A,B)= lowers to the same single-span law as =distance(A,B)=; the printer
+keeps the spelling. Fixed-span refusal and the read-only perimeter challenge are
+witnessed in =test/js/laws/span_law_test.mjs=.
 =length(F,P,G)= and =distance(F,P) + distance(P,G)= bind the same two spans.
 The independent-tip reach splits any correction by least squared displacement;
 the hand gives the grabbed tip priority. =scripts/play/rungs/shared-length.plang=
@@ -4745,3 +4748,17 @@ report book (one self-contained HTML); =--pdf= typesets the same walk — newest
 hand first, pandoc + XeTeX — from =keepbook.mjs --json=, one walk and two faces
 ([[file:scripts/ops/keepbook-pdf.mjs][keepbook-pdf.mjs]]). Runbook: read a clan,
 extract images, restore — [[file:scripts/ops/prodkeep.org][scripts/ops/prodkeep.org]] =ops-prodkeep=.
+
+** shell wire — single Elixir↔JS protocol table
+:PROPERTIES:
+:ID: nav-shell-wire
+:KEYWORDS: wire schema shell_live push_event handle_event dispatchPhx outerSelect forkBuffer offline reconnect contract
+:PATH: priv/shell/wire.json
+:END:
+One-screen table of every Shell LiveView / DOM =phx:= event: direction
+(=s->c=, =c->s=, =hybrid=, =dom=), reply flag, offline posture (=local=,
+=reconcile=, =best-effort=), and =seeOuterShell.keys= (consumed directly by
+=OuterShell.payload_keys/0= and JS =OUTER_SHELL_KEYS=). Cross-language drift
+checked by =test/dojo_web/live/shell_wire_test.exs= and
+=test/js/shell/wire_contract_test.mjs=.
+

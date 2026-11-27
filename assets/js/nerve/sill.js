@@ -1,18 +1,11 @@
-// Draws the pulled reading. A click runs the painted intent; the shell re-asks.
-// (id:nav-core-sill)
 import { createEffect, pulse, whenDone } from '../kernel/motion.js'
 import { controlsOf, sameVerb } from './controls.js'
 import { CLOSED, LAP_MS, OPEN, START_DEG, TRACK, dialAngle, nearestAngle, openAt, radians } from './ring.js'
 
-// Fallback if the exit animation never ends.
 const EXIT_MS = 700
 
-// ONE CRESCENT PER MOUNT. Static contours mask two turning light layers (band +
-// directional corona), driven directly by elapsed time with zero perpetual animation.
-// (id:nav-core-sill)
 let FACES = 0
 
-// The page's reduced-motion list, resolved once. (id:nav-core-sill)
 let CALM = null, CALM_SRC = null
 
 function reading(step) {
@@ -89,10 +82,7 @@ export function mountSill(el, { read }) {
     let painted = null
     let angle = null
     let lapOffset = 0
-    // ONE SILHOUETTE, TWO CONSUMERS: the clip that holds the light, and the mask that
-    // spends it on haze. Keyed on its INPUTS, never on the built string: a contour is two
-    // arrays and ~700 strings, so a still ring must not build one to discover it is idle.
-    // (id:nav-core-sill)
+
     let faceKey = null
     function faceTo(sealed, head) {
         const key = sealed ? 'sealed' : head
@@ -102,22 +92,13 @@ export function mountSill(el, { read }) {
         band?.setAttribute('d', d)
         coronaMask?.setAttribute('d', d)
     }
-    // TWO transients, ONE lifetime convention: a start supersedes, an end
-    // retires, and a completion only writes while its own start stands.
-    // (id:outer-sill-lifetime)
+
     const beat = createEffect()
     const sunset = createEffect()
 
-    // A successor takes presentation it OWNS. A predecessor may have left a glow
-    // or an exit on the shared host, with a completion that can no longer write
-    // here — so the state must not be inherited either. (id:outer-sill-lifetime)
     el.classList.remove('is-rewinding', 'is-leaving')
     el.removeAttribute('inert')
 
-    // One MediaQueryList for the page: asking matchMedia() again on every tick hands back
-    // a fresh list per instrument per frame. The cached list still tracks the OS setting
-    // live, and a host that swaps the source (a test shim) re-resolves once and only then.
-    // (id:nav-core-sill)
     const calm = () => {
         const source = typeof matchMedia === 'function' ? matchMedia : null
         if (source !== CALM_SRC) {
@@ -128,12 +109,12 @@ export function mountSill(el, { read }) {
     }
 
     function vanish() {
-        // A late sunset must not write a successor's host. (id:outer-sill-lifetime)
+
         sunset.end()
         if (!owned()) return
         el.classList.remove('is-leaving', 'is-caught')
         el.removeAttribute('inert')
-        // A hidden instrument advertises no play. (id:outer-sill)
+
         delete el.dataset.playback
         painted = null
         angle = null
@@ -150,31 +131,25 @@ export function mountSill(el, { read }) {
 
     function hide() {
         painted = null
-        // A beat outlives no instrument: the glow is this play's, not the next
-        // one's. Cancel it here, where the reading it belonged to dies.
-        // (id:outer-sill-lifetime)
-        // Only touch the host when there is an effect to retire: a concealment
-        // that writes nothing must record nothing. (id:outer-sill)
+
         if (el.classList.contains('is-rewinding')) {
             beat.end()
             el.classList.remove('is-rewinding')
         }
         if (el.hidden || el.classList.contains('is-leaving')) return
-        if (calm()) return vanish()   // reduced motion: no sunset, and no linger
+        if (calm()) return vanish()
         sunset.start((fenced) => {
             el.classList.add('is-leaving')
             el.setAttribute('inert', '')
-            // A late completion is not a statement about a successor.
+
             return whenDone(el, { animation: 'sill-exit', ms: EXIT_MS }, () => {
                 if (fenced()) vanish()
             })
         })
     }
-    // Still our nodes? A successor may own the element. (id:outer-sill-lifetime)
+
     const owned = () => el.contains(winder)
 
-    // The head's position IS elapsed time; discontinuities unwrap within ±180°
-    // so a rewind or reseat glides cleanly instead of whipping across laps.
     function turnTo(r) {
         if (!turns.length) return
         let next
@@ -207,8 +182,7 @@ export function mountSill(el, { read }) {
         if (dead || !owned()) return
         const r = read()
         if (!r) return hide()
-        // An instant the reader never supplied is not invented as zero: the
-        // instrument says nothing rather than a wrong time. (id:outer-sill)
+
         if (!Number.isFinite(r.ms) || r.ms < 0) return hide()
         revive()
         const step = Math.round(r.ms / 100)
@@ -222,17 +196,13 @@ export function mountSill(el, { read }) {
         if (painted?.phase !== r.phase) {
             el.dataset.playback = r.phase
             el.classList.toggle('is-resting', r.phase !== 'running')
-            // The seat stays named whether or not it may act. (id:nav-core-sill)
+
             dial.setAttribute('aria-label', shown.name)
         }
         turnTo(r)
-        // Closure is a STATE, not an animation: the settle bloom covers the frame the
-        // ring sheathes. While a play stands the band is a loaded brush whose wet end
-        // rides the head, so the silhouette is written with the light it holds.
-        // (id:nav-core-sill)
+
         faceTo(r.phase === 'finished', radians(angle ?? START_DEG))
-        // A control that cannot act says so, and an absent fact is not a grant.
-        // (id:outer-sill)
+
         if (!sameVerb(painted?.toggle, shown.toggle)) dial.disabled = shown.toggle == null
         if (!sameVerb(painted?.restart, shown.restart)) winder.disabled = shown.restart == null
         painted = {
@@ -241,19 +211,15 @@ export function mountSill(el, { read }) {
         }
         if (el.hidden) el.hidden = false
     }
-    // A PRESS RUNS THE VERB IT PAINTED OR NOTHING AT ALL. A world that moves under
-    // the pointer repaints instead of inverting the hand: an offer standing now
-    // that the hand never saw — another phase, another play's same-named verb — is
-    // not the one this click was for, so the click only re-offers it.
-    // Admission stays below, in dial.js. (id:outer-sill)
+
     function invoke(kind) {
         if (dead || !owned()) return { done: false, moved: false }
         const r = read()
         const now = controlsOf(r)[kind]
         const seen = painted?.[kind]
-        if (!now) { paint(); return { done: false, moved: false } }   // no offer, no act
+        if (!now) { paint(); return { done: false, moved: false } }
         if (!sameVerb(seen, now)) {
-            paint()                                   // the seat moved: re-offer, never act
+            paint()
             return { done: false, moved: true }
         }
         const done = r[now.method]() === true
@@ -261,13 +227,10 @@ export function mountSill(el, { read }) {
         return { done, moved: false }
     }
 
-    // The beat belongs to the reading that earned it: absent instrument, dead
-    // mount, or a successor's host means no beat at all. (id:outer-sill-lifetime)
     function acknowledge() {
         if (dead || !owned() || painted == null) return
         beat.start((fenced) => {
-            // A second accepted rewind must RESTART the named one-shot, not merely
-            // extend a class that is already there. (id:nav-core-sill)
+
             pulse(el, 'is-rewinding', { names: ['sill-rewind', 'sill-ack'], within: ['.sill-winder', '.sill-wave'] })
             const timer = setTimeout(() => {
                 if (fenced() && owned()) el.classList.remove('is-rewinding')
@@ -276,10 +239,8 @@ export function mountSill(el, { read }) {
         })
     }
 
-    // The winder's own gesture, and never a second beat for the same press. A
-    // replay that died with its reading donates no glow. (id:outer-sill-lifetime)
     function replay() {
-        // Only an act earns the beat; acknowledge refuses a reading already gone.
+
         if (invoke('restart').done) acknowledge()
     }
 
@@ -292,12 +253,12 @@ export function mountSill(el, { read }) {
         paint,
         destroy() {
             dead = true
-            // Retire first: a late completion writes nothing.
+
             beat.end()
             sunset.end()
             winder.removeEventListener('click', replay)
             dial.removeEventListener('click', toggle)
-            // A dead sill does not write a successor's host. (id:outer-sill-lifetime)
+
             if (!owned()) return
             el.classList.remove('is-rewinding', 'is-leaving')
             el.removeAttribute('inert')

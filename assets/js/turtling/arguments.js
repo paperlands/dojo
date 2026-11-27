@@ -6,8 +6,6 @@ export const consumerOf = state => state.strict ? 'construction' : state.rehears
 export const holeDomain = (holes, i) => holes?.[i] ?? 'measure'
 export const isTargetCall = spec => spec?.holes?.length === 1 && spec.holes[0] === 'target'
 
-// A scalar consumer selects a singleton's finite component; all other arrays stay arrays.
-// (id:notation-array-growth)
 const unwrapSingleton = value => Array.isArray(value) && value.length === 1 && (0 in value)
     && !Array.isArray(value[0]) && conditionOf(value[0]) === FINITE ? value[0] : value
 
@@ -17,8 +15,6 @@ function admit(value, expr, domain, state) {
     return conditionOf(scalar) === FINITE ? scalar : measure(scalar, { as: consumerOf(state), expr })
 }
 
-// Bare names retain beings; quoted spellings and local values take the expression door.
-// Calls and figure declarations share this acquisition. (id:being-facets-p2-seam)
 export function* acquireArgument(child, scope, state, domain, target) {
     if (child?.type === 'Value') {
         return target ? child.value : admit(child.value, spellingOf(child.value), domain, state)
@@ -52,8 +48,6 @@ function validateVector(value, state) {
     return value
 }
 
-// Complete permitted omissions only; z comes from the sampled world height.
-// (id:world-coordinate-phase-3)
 function completePoint(components, cursorHeight, state) {
     const point = [components[0] ?? 0, components[1] ?? 0, components[2] ?? cursorHeight]
     const bad = point.find(component => conditionOf(component) !== FINITE)
@@ -74,14 +68,11 @@ export function* bindTarget(raw, state, readCursorHeight) {
     return completePoint(parts, readCursorHeight(), state)
 }
 
-// A display reads a being's location; a word hole alone does not. (id:world-coordinate-phase-3)
 export function* bindDisplay(value, hole, display, state) {
     if (!display || hole !== 'word' || !isBeing(value)) return value
     return (yield* projectPosition(value, state.deps)) ?? value
 }
 
-// Retry the whole observation, closing its scope before offering the wait.
-// (id:being-facets-p4-sequence, D011)
 export function readPointArgs(nodes, scope, state, command) {
     return retryBlocked(() => {
         const evaluator = state.deps.mathEvaluator

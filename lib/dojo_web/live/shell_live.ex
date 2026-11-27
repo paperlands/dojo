@@ -53,7 +53,6 @@ defmodule DojoWeb.ShellLive do
      |> sync_session()}
   end
 
-  # Shared link seats its keep directly; a tombstone opens as an empty document.
   defp seat_keep(socket, "/keeps/" <> _ = addr) do
     if OuterShell.keep_ref(addr) do
       socket
@@ -66,7 +65,6 @@ defmodule DojoWeb.ShellLive do
 
   defp seat_keep(socket, _addr), do: socket
 
-  # Dead-render OpenGraph card for crawlers (PK read; PNG size from first 24 bytes).
   defp unfurl(socket, addr, clan) when is_binary(addr) do
     with false <- connected?(socket),
          ref when is_binary(ref) <- KeepAddress.keep_ref(addr),
@@ -91,7 +89,6 @@ defmodule DojoWeb.ShellLive do
     socket
     |> assign(clan: clan)
     |> start_async(:list_disciples, fn -> Dojo.Class.list_disciples("shell:" <> clan) end)
-    # Room lanterns minus self (id:ks-light, id:ks-delta); re-filtered on seatHand.
     |> start_async(:load_lanterns, fn -> Dojo.Keep.latest(clan, of: :root, except: self_root) end)
   end
 
@@ -137,7 +134,6 @@ defmodule DojoWeb.ShellLive do
     {:noreply, socket}
   end
 
-  # Coalesced single-root wake for :keep_shared and :leave.
   def handle_async({:keep_wake, root}, {:ok, {:ok, lamp, live}}, socket) do
     if root == socket.assigns[:root] do
       {:noreply, socket}
@@ -173,7 +169,6 @@ defmodule DojoWeb.ShellLive do
           socket
       end
 
-    # Table is ready; ask the client to publish CURRENT once.
     {:noreply, socket |> assign(:class, class) |> push_event("syncShell", %{})}
   end
 
@@ -208,8 +203,6 @@ defmodule DojoWeb.ShellLive do
       :unchanged -> {:noreply, socket}
     end
   end
-
-  # --- FollowLane effect interpreter ---
 
   defp follow_lane(socket),
     do: FollowLane.new(socket.assigns[:follow_gen], socket.assigns[:follow_read])
@@ -285,12 +278,10 @@ defmodule DojoWeb.ShellLive do
 
   defp bump_follow(socket), do: step_follow(socket, &FollowLane.bump/1)
 
-  # Selector metadata for client recovery, never a document.
   defp push_intent(socket) do
     push_event(socket, "outerIntent", OuterShell.selector(socket.assigns.outershell))
   end
 
-  # Presence enriches a retained selection without changing its selector.
   defp apply_selection(
          %{assigns: %{outershell: %OuterShell{addr: addr, origin: nil} = shell, disciples: dis}} =
            socket
@@ -315,7 +306,6 @@ defmodule DojoWeb.ShellLive do
     shell = OuterShell.observe(socket.assigns.outershell, turtle)
     socket = assign(socket, :outershell, shell)
 
-    # Suppress only `{time, path}` bumps (D025 R3).
     if OuterShell.reflect_changed?(prev, turtle) do
       case OuterShell.render_intent(shell) do
         {:push, source} ->
@@ -328,8 +318,6 @@ defmodule DojoWeb.ShellLive do
       socket
     end
   end
-
-  # Read-only projection of Tracker + Table meta, transitioned through RoomCensus.
 
   def handle_info(
         {:join, "class:shell" <> _, disciple},
@@ -378,7 +366,6 @@ defmodule DojoWeb.ShellLive do
     {:noreply, apply_hatch_version(socket, reg_key, version[:time], version[:state])}
   end
 
-  # Legacy 3-tuple from older nodes during rolling deploy.
   def handle_info(
         {Dojo.PubSub, :hatch_version, {reg_key, time, state}},
         socket
@@ -386,7 +373,6 @@ defmodule DojoWeb.ShellLive do
     {:noreply, apply_hatch_version(socket, reg_key, time, state)}
   end
 
-  # Wake hint after commit (D074/D077): verify via one coalesced async SQLite read.
   def handle_info(
         {Dojo.PubSub, :keep_shared, %{root: root, work: work, id: id} = event},
         socket
@@ -408,7 +394,6 @@ defmodule DojoWeb.ShellLive do
     {:noreply, socket |> assign(:class, nil) |> sync_session()}
   end
 
-  # Stale monitor from a previous hand's Table unseated during seatHand.
   def handle_info({:DOWN, _ref, :process, _pid, _reason}, socket), do: {:noreply, socket}
 
   def handle_info({:setting, key, value}, socket) do
@@ -422,15 +407,12 @@ defmodule DojoWeb.ShellLive do
     {:noreply, step_follow(socket, &FollowLane.timeout(&1, timer, active))}
   end
 
-  # --- OuterShell LiveComponent messages ---
-
   def handle_info({:outer_shell, :toggle_follow_peer}, socket) do
     socket =
       socket
       |> update(:outershell, &OuterShell.toggle_follow_peer/1)
       |> push_intent()
 
-    # Resuming an idle watch reads CURRENT now, not at the next hatch.
     socket =
       cond do
         socket.assigns.outershell.follow_peer -> fetch_latest(socket)
@@ -458,12 +440,8 @@ defmodule DojoWeb.ShellLive do
       |> apply_outer_view(shell)
       |> push_event("outerLive", %{live: live})
 
-    # Going live: pull their freshest code so the diff baseline (and your running
-    # draft's reference) is current right away, not at the next hatch.
     {:noreply, if(live, do: fetch_latest(socket), else: socket)}
   end
-
-  # --- Nerve signal relay ---
 
   def handle_info({Dojo.PubSub, :nerve, signal}, socket) do
     ref =
@@ -476,12 +454,10 @@ defmodule DojoWeb.ShellLive do
   end
 
   def handle_info(event, socket) do
-    IO.inspect(event, label: "pokemon catch event")
-
+    Logger.debug("ShellLive ignoring unexpected message: #{inspect(event)}")
     {:noreply, socket}
   end
 
-  # Validate journal root at the door; idempotent on reconnect, unseats old Table on newHand.
   def handle_event("seatHand", %{"root" => root}, socket) do
     if Dojo.Keep.minted?(root) do
       {:noreply, seat_hand(socket, root)}
@@ -520,18 +496,8 @@ defmodule DojoWeb.ShellLive do
     {:noreply, socket}
   end
 
-  def handle_event(
-        "hatchTurtle",
-        %{"commands" => _commands},
-        socket
-      ) do
-    {:noreply, socket}
-  end
-
-  # Unready or partial reflect: syncShell will read CURRENT once the Table stands.
   def handle_event("hatchTurtle", _payload, socket), do: {:noreply, socket}
 
-  # Install recovery selection before presence; enrichment/fetch lands once the peer is known.
   def handle_event("restoreShell", payload, socket) when is_map(payload) do
     case OuterShell.restore(payload) do
       {:ok, shell} ->
@@ -552,7 +518,6 @@ defmodule DojoWeb.ShellLive do
 
   def handle_event("restoreShell", _payload, socket), do: {:noreply, socket}
 
-  # Install selection before reading; an empty Table waits for the peer's next hatch.
   def handle_event(
         "seeTurtle",
         %{"addr" => addr},
@@ -574,7 +539,6 @@ defmodule DojoWeb.ShellLive do
     end
   end
 
-  # Weave open is client-local (lvdx-5); only update chrome assigns, never re-push seeOuterShell.
   def handle_event(
         "seeWeave",
         %{"addr" => addr, "name" => name, "source" => source} = payload,
@@ -604,18 +568,15 @@ defmodule DojoWeb.ShellLive do
     {:reply, OuterShell.chrome_selector(outershell), socket}
   end
 
-  # Empty seeTurtle = server-initiated close (client has not run local cleanup).
   def handle_event("seeTurtle", _, socket) do
     {:noreply, reset_outershell(socket, notify: true)}
   end
 
-  # Client already ran cleanup; reply with the canonical closed selector.
   def handle_event("closeTurtle", _, socket) do
     socket = reset_outershell(socket)
     {:reply, OuterShell.closed_selector(), socket}
   end
 
-  # A draft names its subject (O1); on mismatch re-assert the selector to retire ghosts.
   def handle_event("outerDraft", %{"addr" => addr}, socket)
       when is_binary(addr) and addr != "" do
     %{addr: selected} = socket.assigns.outershell
@@ -635,7 +596,6 @@ defmodule DojoWeb.ShellLive do
 
   def handle_event("outerDraft", _payload, socket), do: {:noreply, socket}
 
-  # Windowed viewport pull: fetch hatch meta only for newly visible hands (D003).
   def handle_event(
         "seeDisciples",
         %{"visible_disciples" => visible_names},
@@ -657,14 +617,12 @@ defmodule DojoWeb.ShellLive do
     end
   end
 
-  # Client `ts` rides untouched; Nerve annotates received_at (gw-t-clock).
   def handle_event("nerveGlobal", %{"target" => target, "body" => body} = params, socket) do
     %{assigns: %{clan: clan, root: root}} = socket
     if is_binary(root), do: Dojo.Nerve.chat(clan, root, target, body, params["ts"])
     {:noreply, socket}
   end
 
-  # Silence when unready is not an answer: the entry stays kept locally.
   def handle_event(
         "keep",
         payload,
@@ -678,26 +636,8 @@ defmodule DojoWeb.ShellLive do
 
   def handle_event("keep", _payload, socket), do: {:noreply, socket}
 
-  # pokemon clause
-  def handle_event(
-        e,
-        p,
-        socket
-      ) do
-    IO.inspect("pokemon handle event: " <> e)
-    IO.inspect(p, label: "pokemon params")
-
-    {:noreply, socket}
-  end
-
-  # pokemon clause
-  def handle_call(
-        _e,
-        p,
-        socket
-      ) do
-    IO.inspect(p, label: "pokemon params")
-
+  def handle_event(event, params, socket) do
+    Logger.debug("ShellLive ignoring unexpected event #{inspect(event)}: #{inspect(params)}")
     {:noreply, socket}
   end
 
@@ -765,8 +705,6 @@ defmodule DojoWeb.ShellLive do
     end
   end
 
-  # Forward attention directly from hatch meta — no time gate (second-resolution
-  # drops sub-second moves) and no :node check (keeps self-watch working).
   defp push_attend(socket, reg_key, %{attend: attend}) when not is_nil(attend) do
     outershell = socket.assigns.outershell
 
@@ -790,14 +728,11 @@ defmodule DojoWeb.ShellLive do
     end
   end
 
-  # Bypass the time gate on go-live/resume so the baseline jumps to CURRENT immediately.
   defp fetch_latest(socket), do: fetch_watch(socket, socket.assigns.outershell.addr)
 
   defp fetch_watch(socket, addr) when is_binary(addr), do: demand_follow(socket, addr)
   defp fetch_watch(socket, _addr), do: socket
 
-  # Reset chrome assigns and retire in-flight follow reads. Client owns canvas
-  # cleanup; pass `notify: true` only when the server initiated the close.
   defp reset_outershell(socket, opts \\ []) do
     socket =
       socket
@@ -808,7 +743,6 @@ defmodule DojoWeb.ShellLive do
     if opts[:notify], do: push_event(socket, "outerClose", %{}), else: socket
   end
 
-  # A keep subject is read once by id, never followed (id:la-fork-pull).
   defp read_keep(%{assigns: %{outershell: %OuterShell{addr: addr}}} = socket)
        when is_binary(addr) do
     case OuterShell.keep_ref(addr) do
@@ -819,7 +753,6 @@ defmodule DojoWeb.ShellLive do
 
   defp read_keep(socket), do: socket
 
-  # Drop stale completions after a selection change; tombstones open empty.
   defp open_keep(%{assigns: %{outershell: %OuterShell{addr: addr}}} = socket, keep) do
     if addr == OuterShell.keep_addr(keep.id), do: observe_keep(socket, keep), else: socket
   end
@@ -872,8 +805,6 @@ defmodule DojoWeb.ShellLive do
     |> sync_session()
   end
 
-  # Presence :keep carries the work id (target || id). `current: false` skips
-  # live presence/focus updates while still admitting and broadcasting the wake.
   defp publish_latest_keep(socket, %{why: _}, _payload), do: socket
 
   defp publish_latest_keep(
@@ -928,7 +859,6 @@ defmodule DojoWeb.ShellLive do
 
   defp broadcast_keep_shared(_clan, _payload, _name, _work_id, _id, _current?), do: :ok
 
-  # One coalesced async wake per root for both :keep_shared and :leave.
   defp wake_keep(%{assigns: %{clan: clan, root: self_root}} = socket, root, name, live_event)
        when is_binary(clan) and is_binary(root) do
     if root == self_root or not Dojo.Keep.minted?(root) do
@@ -1000,7 +930,6 @@ defmodule DojoWeb.ShellLive do
 
   defp push_peer_keep(socket, _outershell, _reg_key, _root, _work, _id, _name), do: socket
 
-  # A departed hand leaves its clan-scoped lamp (id:ks-delta, id:ks-name).
   defp relight(socket, %{root: root} = leaving) when is_binary(root),
     do: wake_keep(socket, root, Map.get(leaving, :name), nil)
 

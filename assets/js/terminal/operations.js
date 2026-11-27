@@ -1,16 +1,4 @@
-// CM6 operations — text transformation, context extraction, command dispatch.
-//
-// Position model:
-//   CM5 used {line: 0-indexed, ch} objects throughout.
-//   CM6 uses integer character offsets. All positions entering/leaving this
-//   module are in CM5 {line, ch} form (for API compatibility with commands)
-//   but internally converted to/from offsets via posToOffset / offsetToPos.
-
 import { blockDelta } from "../turtling/parse.js"
-
-// ---------------------------------------------------------------------------
-// Position helpers
-// ---------------------------------------------------------------------------
 
 const posToOffset = (state, pos) =>
     state.doc.line(pos.line + 1).from + pos.ch;
@@ -20,12 +8,6 @@ const offsetToPos = (state, offset) => {
     return { line: line.number - 1, ch: offset - line.from };
 };
 
-// ---------------------------------------------------------------------------
-// Structural indent — nesting depth from do/end pairs
-// ---------------------------------------------------------------------------
-
-// Scan lines 1..lineNumber via the one blockDelta (id:gw-grammar).
-// Returns indent in spaces (depth * 2, matching PaperLang convention).
 const structuralIndent = (doc, lineNumber) => {
     let depth = 0;
     for (let ln = 1; ln <= lineNumber; ln++) {
@@ -34,24 +16,16 @@ const structuralIndent = (doc, lineNumber) => {
     return Math.max(0, depth) * 2;
 };
 
-// ---------------------------------------------------------------------------
-// Core primitives
-// ---------------------------------------------------------------------------
-
-// Text replacement. Returns the new end position as {line, ch}.
 const transform = (view, range, text, _origin = null) => {
     const state = view.state;
     const from = posToOffset(state, range.from);
     const to   = range.to ? posToOffset(state, range.to) : from;
     view.dispatch({ changes: { from, to, insert: text } });
-    // Compute resulting end position from the updated state
+
     const newOffset = from + text.length;
     return { from: range.from, to: offsetToPos(view.state, newOffset) };
 };
 
-// Move cursor to end of inserted range, scroll into view, and illuminate
-// every changed line so students see exactly what code was inserted.
-// For single-line cmd: flashes one line. For ctrl blocks: flashes the whole block.
 const flash = (view, range, cm6) => {
     if (!view || !range || !cm6) return;
     const { EditorSelection, EditorView } = cm6;
@@ -60,8 +34,7 @@ const flash = (view, range, cm6) => {
         selection: EditorSelection.cursor(endOffset),
         effects: EditorView.scrollIntoView(endOffset, { y: 'nearest' }),
     });
-    // After CM6 re-renders, animate every line in the changed range.
-    // range uses 0-indexed line numbers (from offsetToPos); doc.line() is 1-indexed.
+
     requestAnimationFrame(() => {
         const state    = view.state;
         const fromLine = range.from.line;
@@ -76,18 +49,17 @@ const flash = (view, range, cm6) => {
                     [{ backgroundColor: 'rgba(255, 255, 255, 0.24)' }, { backgroundColor: '' }],
                     { duration: 700, easing: 'ease-out' }
                 );
-            } catch (_) { /* line not in viewport — skip */ }
+            } catch (_) {  }
         }
     });
 };
 
-// Context snapshot: current cursor, line text, selection, indent.
 const getContext = (view) => {
     const state = view.state;
     const cursorOffset = state.selection.main.head;
     const lineInfo     = state.doc.lineAt(cursorOffset);
     const line         = lineInfo.text;
-    const lineNum      = lineInfo.number - 1; // 0-indexed
+    const lineNum      = lineInfo.number - 1;
     const ch           = cursorOffset - lineInfo.from;
     const indent       = line.match(/^(\s*)/)[1].length;
     const structIndent = structuralIndent(state.doc, lineInfo.number);
@@ -111,15 +83,10 @@ const getContext = (view) => {
     };
 };
 
-// ---------------------------------------------------------------------------
-// Command handlers
-// ---------------------------------------------------------------------------
-
 const commands = {
-    // undo: delegate to CM6 command from @codemirror/commands
+
     undo: (view, _instruction, cm6) => cm6.undo(view),
 
-    // Command insertion — replace current line or append a new one.
     cmd: (view, { command: cmd, args = [], batch = true }, cm6) => {
         const { view: v, cursor, line, indent, structIndent } = getContext(view);
         const argText    = formatArgs(args || [], cmd);
@@ -159,10 +126,6 @@ const commands = {
         }
     },
 
-    // Control structure wrapping — wraps selection in do/end block.
-    // Full-line intelligent: expands selection to line boundaries and reads
-    // lines from the document, so indent handling is pure regardless of
-    // where the user's cursor landed during selection.
     ctrl: (view, { control: ctrl, args = [] }, cm6) => {
         const { view: v, selection, structIndent } = getContext(view);
         const { EditorSelection } = cm6;
@@ -177,15 +140,14 @@ const commands = {
         if (hasSelection) {
             const fromLine = selection.from.line;
             let toLine = selection.to.line;
-            // Selection ending at col 0 means cursor wrapped to next line — exclude it
+
             if (selection.to.ch === 0 && toLine > fromLine) toLine--;
 
-            // Read full lines from document — not from selection text
             for (let ln = fromLine; ln <= toLine; ln++) {
                 const text = state.doc.line(ln + 1).text;
                 if (text.trim()) lines.push(text);
             }
-            // Expand selection to full line boundaries for clean replacement
+
             const lastLineInfo = state.doc.line(toLine + 1);
             fullSel = {
                 from: { line: fromLine, ch: 0 },
@@ -194,9 +156,6 @@ const commands = {
             };
         }
 
-        // Derive indent from selection context, not cursor position.
-        // The selected lines know their own depth — wrapper sits at their
-        // outermost level, body nudges in by 2.
         const hasBody = lines.length > 0;
         const baseIndent = hasBody
             ? " ".repeat(Math.min(...lines.map(l => l.match(/^(\s*)/)[1].length)))
@@ -220,7 +179,7 @@ const commands = {
 
         if (hasBody) {
             flash(v, range, cm6);
-            // Move cursor to end of wrapped body
+
             const targetLine = range.to.line - (ctrl === "def" ? 2 : 1);
             if (targetLine >= 0) {
                 const lineInfo = view.state.doc.line(targetLine + 1);
@@ -228,10 +187,9 @@ const commands = {
                 view.dispatch({ selection: EditorSelection.cursor(pos) });
             }
         } else {
-            // No selection — cursor on the `do` line so next cmd goes inside the block.
-            // structuralIndent at the do line yields the inner indent level.
-            const doLine = range.from.line + 1; // 0-indexed
-            const lineInfo = view.state.doc.line(doLine + 1); // 1-indexed
+
+            const doLine = range.from.line + 1;
+            const lineInfo = view.state.doc.line(doLine + 1);
             view.dispatch({ selection: EditorSelection.cursor(lineInfo.to) });
             flash(v, range, cm6);
         }
@@ -239,12 +197,6 @@ const commands = {
     },
 };
 
-// ---------------------------------------------------------------------------
-// Argument formatting
-// ---------------------------------------------------------------------------
-
-// Pure string builder — args are already resolved values.
-// `let` births the place, then the law — else the target is unknown. (id:laws-vision)
 const formatArgs = (args = [], cmd) => {
     if (cmd === "let") {
         const [name, attr, eq, num] = args;
@@ -259,10 +211,6 @@ const formatArgs = (args = [], cmd) => {
 
 const padBlock = (text, n) =>
     text.split("\n").map((line) => "".padEnd(n) + line).join("\n");
-
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
 
 const execute = (view, instruction, cm6) => {
     try {

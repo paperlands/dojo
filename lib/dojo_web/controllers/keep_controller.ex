@@ -7,20 +7,10 @@ defmodule DojoWeb.KeepController do
   @unversioned_png "public, max-age=300"
   @fallback_png "no-cache"
 
-  # One moment, two readers (id:la-fork-pull). The address a person pastes and
-  # the address a client fetches are the same; the accept header picks the
-  # answer, never a second URL. A person lands in the app, seated on the keep —
-  # the Outershell already reads a keep by name (OuterShell.keep_addr/1), so a
-  # shared link is the app's own address, not a page beside it.
   def pull(conn, %{"ref" => ref} = params) do
     if open?(conn, params), do: open(conn, ref, params), else: row(conn, ref, params)
   end
 
-  # A named reading is a client asking for the row, and the app never answers
-  # it. Otherwise the accept plug picked the format; a caller that never
-  # negotiated — the domain tests drive this action directly — gets the row,
-  # the answer the door has always given. Reading `conn.params` here would
-  # force a parse the action does not need.
   defp open?(conn, params) do
     is_nil(params["read"]) and negotiated_html?(conn)
   end
@@ -55,9 +45,6 @@ defmodule DojoWeb.KeepController do
     end
   end
 
-  # The shared moment opens the shell, seated on that keep. The browser URL is
-  # the app's own selector (`addr`), so one link loads one page — no preview
-  # beside the room, no second address space.
   defp open(conn, ref, params) do
     if KeepAddress.valid_id?(ref) do
       conn
@@ -138,8 +125,6 @@ defmodule DojoWeb.KeepController do
   defp put_of(opts, of) when of in ~w(target root), do: Keyword.put(opts, :of, of)
   defp put_of(opts, _), do: opts
 
-  # The codec is the domain's (id:ka-cursor). Two clocks, so two decoders —
-  # the door picks; garbage is no cursor.
   defp put_decoded(opts, key, raw, decode) do
     case decode.(raw) do
       nil -> opts
@@ -159,8 +144,6 @@ defmodule DojoWeb.KeepController do
         send_png(conn, bytes, @immutable_png)
 
       :none ->
-        # Absent is a NAMED state, never an error (id:kc-e-missing-image): the
-        # keep may be whole and its picture simply not here yet.
         send_resp(conn, 404, "")
     end
   end

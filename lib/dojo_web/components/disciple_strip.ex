@@ -62,7 +62,6 @@ defmodule DojoWeb.DiscipleStrip do
         click: click,
         label: seat_label(hour, assigns.win),
         focus?: DiscipleWindow.focus?(assigns.win, assigns.outershell),
-        # A living seat with a last keep can be peeked; a dark seat already shows it.
         peekable?: assigns.win.kept != nil and hour != :kept
       )
 
@@ -135,9 +134,6 @@ defmodule DojoWeb.DiscipleStrip do
     """
   end
 
-  # What a hand that cannot see the picture hears. A lamp is opened by its
-  # work, so the door says the work's name — and whose it is, when its keep
-  # signed letters (id:kc-sign, id:ks-name). Absence is named, never guessed.
   defp seat_label(:kept, %{kept: %{title: title}, name: name}) do
     if is_binary(name) and name != "" do
       "open #{title}, kept by #{name}"
@@ -151,9 +147,6 @@ defmodule DojoWeb.DiscipleStrip do
 
   defp seat_label(_hour, _win), do: "open window"
 
-  # One seat, one command, one door: the subject the shown face can NAME. A
-  # living hand is selected by addr; a lamp by the keep's room address, read
-  # once and never followed (id:la-fork-pull). A keepless lamp names nothing.
   defp seat_click(:kept, %{kept: %{id: id}, name: name}) when is_binary(id),
     do: select(OuterShell.keep_addr(id), name, false)
 
@@ -161,7 +154,6 @@ defmodule DojoWeb.DiscipleStrip do
 
   defp seat_click(_hour, win), do: select(win.hand, win.name, true)
 
-  # A local departure at raw arrival — the client owns open vs close, never us.
   defp select(addr, name, follow_peer) do
     JS.dispatch("phx:outerSelect",
       to: "body",
@@ -175,9 +167,6 @@ defmodule DojoWeb.DiscipleStrip do
     )
   end
 
-  # Time since the room last met this lamp — a snapshot at render, coarse on
-  # purpose (the strip is not a clock). `at` is `shared_at`, the room's ms. The
-  # vocabulary is the design's: just now · Nm · Nh · yesterday · Nd · last week.
   defp ago(at) when is_integer(at) do
     secs = div(System.system_time(:millisecond) - at, 1000)
 
@@ -194,6 +183,5 @@ defmodule DojoWeb.DiscipleStrip do
 
   defp ago(_), do: ""
 
-  # A reg_key carries `:` and base64; url_encode64 keeps the id selector-safe.
   defp seat_id(hand), do: "win-" <> Base.url_encode64(hand, padding: false)
 end

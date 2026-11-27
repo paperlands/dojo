@@ -1,31 +1,12 @@
-// laws/meet.js — a lean algebra of named solution sets, and their meet.
-// (id:laws-freedom, id:relationships-todo-coordinate-authoring)
-//
-// A truth contributes ONE set: a coordinate a plane, a distance a sphere. The
-// active truths meet. Where the meet is not named it is `unresolved` — never a
-// wrong point. Adding a geometric phenomenon means adding one constructor and the
-// meets it participates in; the shape of the algebra does not change.
-//
-// The set kinds, bounded to unbounded:
-//   point · points · line · circle · plane · sphere · space
-// plus the empty answer and two method statuses: empty · uncertain · unresolved.
-
 import { meetPlaneSphere, REL_TOL, ACCEPT_TOL } from "./relationships.js"
 import { selectAngle } from "./angle.js"
 import { sub, add, scale, dot, cross, len, finite3, unit as unitKernel, directionBetween, INVALID } from "./vec3.js"
 import { openAngle, coneLateral } from "./cone.js"
 
-// A direction below meet's conditioning threshold is not one; the tolerance is
-// meet's policy, so it is passed, not defaulted. (id:laws-contradiction)
 const unit = (v) => unitKernel(v, REL_TOL)
-// ACCEPT_TOL is a LENGTH budget. Where a quantity is a SQUARED length BY NATURE — the squared
-// radius h² of an intersection circle — it compares against its square. A discriminant is not
-// that: it is coefficient-scaled, so it is classified by the ROOT APARTNESS (a length), never
-// against a fixed epsilon. (id:cull-hunt-dimensional-tolerance)
+
 const ACCEPT_TOL2 = ACCEPT_TOL * ACCEPT_TOL
 
-
-// An orthonormal frame for a plane: n and a tangent pair, without the camera.
 export function basisOf(normal) {
     const n = unit(normal)
     if (!n) return null
@@ -34,7 +15,6 @@ export function basisOf(normal) {
     return { n, u, v: cross(n, u) }
 }
 
-// A closed ring in that plane. The circle and the sphere's silhouette both are this.
 export function ringOf(center, normal, radius, segments = 72) {
     const b = basisOf(normal)
     if (!b || !finite3(center) || !(radius > 0)) return null
@@ -62,11 +42,6 @@ export const halfplane = (point, normal, dir) => ({ kind: "halfplane", point: [.
 export const sphere = (center, radius) => ({ kind: "sphere", center: [...center], radius })
 export const cone = (apex, axis, halfAngle) => ({ kind: "cone", apex: [...apex], axis: [...unit(axis) ?? axis], halfAngle })
 
-// The angle locus: the directions at exactly `degrees` from the axis through the apex —
-// ONE nappe, EXCLUDING the apex, where the arm has no direction at all. It takes the
-// angle VERBATIM, and that is why it is not a cone: a cone names its NARROW opening, so
-// there θ and 180 − θ are one surface and both nappes plus the apex are its members.
-// (id:laws-freedom)
 export const angle = (apex, axis, degrees) => ({ kind: "angle", apex: [...apex], axis: [...unit(axis) ?? axis], degrees })
 
 export const conic = (shape, origin, u, v, normal, Q) => ({ kind: "conic", shape, origin: [...origin], u: [...u], v: [...v], normal: [...normal], Q: [...Q] })
@@ -90,8 +65,6 @@ export function twoFocus(f, g, budget) {
         ? { kind: 'ellipsoid', center, axis: scale(d, 1 / gap), a, b, foci: [f, g] } : UNRESOLVED
 }
 
-// A central section, not an arbitrary plane cut. The projected major axis
-// has length 1/sqrt((c/a)^2+(s/b)^2) on the section.
 export function centralSection(e, pl) {
     if (Math.abs(dot(pl.normal, sub(e.center, pl.point))) > ACCEPT_TOL) return UNRESOLVED
     const s = dot(e.axis, pl.normal)
@@ -126,27 +99,17 @@ function cutSegment(s, other) {
     return cut
 }
 
-// ---------------------------------------------------------------- named meets
-
-// Two planes meet in a line. `1 − c²` cancels away every significant digit as the
-// planes approach parallel (c → 1), so the sine comes from the cross product —
-// computed without cancellation. Order matters: exact parallelism is decided
-// first (same plane, or a real contradiction), then a real but unresolvable angle
-// is UNCERTAIN, and only then is the line computed. REL_TOL is a declared
-// conditioning threshold, not the limit of what doubles can represent.
-// (id:laws-contradiction, id:laws-freedom)
 function meetPlanePlane(a, b) {
     const c = dot(a.normal, b.normal)
     const cr = cross(a.normal, b.normal)
-    const s2 = dot(cr, cr)                 // sin²θ, stable as θ → 0
+    const s2 = dot(cr, cr)
     const d1 = dot(a.normal, a.point), d2 = dot(b.normal, b.point)
     if (s2 === 0) {
-        // Exactly parallel: one plane, or two planes that never meet.
+
         return Math.abs(dot(a.normal, b.point) - d1) <= ACCEPT_TOL ? a : EMPTY
     }
     if (s2 <= REL_TOL * REL_TOL) {
-        // A real angle below the conditioning threshold: the crossing line is not
-        // established, and it is certainly not the plane itself.
+
         return UNCERTAIN
     }
     const p = add(scale(a.normal, (d1 - c * d2) / s2), scale(b.normal, (d2 - c * d1) / s2))
@@ -154,7 +117,6 @@ function meetPlanePlane(a, b) {
     const dir = unit(cr)
     return dir ? line(p, dir) : UNRESOLVED
 }
-
 
 function onHalf(hp, p) {
     return dot(sub(p, hp.point), hp.dir) >= -ACCEPT_TOL
@@ -185,7 +147,7 @@ function clipToHalf(set, hp) {
         if (!Number.isFinite(t)) return UNRESOLVED
         if (set.kind === "ray") {
             if (gd > 0 && t <= 0) return set
-            // A positive finite segment is unnamed, not empty. (id:laws-meet-axioms)
+
             if (gd < 0) return t < 0 ? EMPTY : t === 0 ? point(set.point) : UNRESOLVED
         }
         const origin = add(set.point, scale(set.dir, t))
@@ -200,8 +162,7 @@ function meetHalfplane(hp, other) {
     if (other.kind !== "halfplane") return clipToHalf(meet(supporting(hp), other), hp)
     const cut = meetPlanePlane(supporting(hp), supporting(other))
     if (cut.kind !== "plane") return clipToHalf(clipToHalf(cut, hp), other)
-    // Coplanar halves can bound an unnamed strip or wedge; clipping must not
-    // recreate a half-plane and recurse without reducing it. (id:laws-meet-axioms)
+
     if (len(cross(hp.dir, other.dir)) !== 0) return UNRESOLVED
     const boundary = unit(cross(hp.normal, hp.dir))
     if (!boundary || !unit(other.dir)) return UNRESOLVED
@@ -212,22 +173,16 @@ function meetHalfplane(hp, other) {
     return gap === 0 ? line(hp.point, boundary) : UNRESOLVED
 }
 
-// A line and a plane. `den = n·dir` is the sine of the line's angle to the plane,
-// so a near-parallel line crosses it far away — the same illusion as the
-// plane-plane case. Order matters: an exactly parallel line lies in the plane or
-// never meets it; a real angle below the conditioning threshold is UNCERTAIN.
-// (id:laws-contradiction, id:laws-freedom)
 function meetPlaneLine(pl, ln) {
     const den = dot(pl.normal, ln.dir)
     const d = dot(pl.normal, pl.point)
     const offset = dot(pl.normal, ln.point) - d
     if (den === 0) {
-        // Exactly parallel: the line lies in the plane, or never meets it.
+
         return Math.abs(offset) <= ACCEPT_TOL ? ln : EMPTY
     }
     if (Math.abs(den) <= REL_TOL) {
-        // A real angle below the conditioning threshold: the far crossing is not
-        // established, and it is certainly not the line lying in the plane.
+
         return UNCERTAIN
     }
     const t = -offset / den
@@ -239,29 +194,25 @@ function meetLineSphere(ln, sp) {
     const b = dot(m, ln.dir)
     const c = dot(m, m) - sp.radius * sp.radius
     const disc = b * b - c
-    // disc = radius² − (perpendicular distance)²: a SQUARED length. A miss within the LENGTH
-    // budget is a tangent point; the two roots are real once they are further apart than it.
+
     if (disc < -2 * sp.radius * ACCEPT_TOL) return EMPTY
-    const s = Math.sqrt(Math.max(0, disc))   // half the root separation, a length
+    const s = Math.sqrt(Math.max(0, disc))
     if (s <= ACCEPT_TOL) return point(add(ln.point, scale(ln.dir, -b)))
     return points([add(ln.point, scale(ln.dir, -b + s)), add(ln.point, scale(ln.dir, -b - s))])
 }
 
 function meetSphereSphere(a, b) {
-    // Valid operands BEFORE any geometric early return: coerced arithmetic (null,
-    // numeric strings) looks finite for a malformed coordinate, and a finite
-    // result establishes nothing about its operands. Never a guess.
+
     if (!finite3(a.center) || !finite3(b.center)) return UNRESOLVED
     const d = len(sub(b.center, a.center))
-    // A separation that is not a finite number is neither a coincidence nor a named
-    // meet: an unanswerable question shares no answer with a coincidence. (P2)
+
     if (!Number.isFinite(d)) return UNRESOLVED
     if (d <= REL_TOL) return Math.abs(a.radius - b.radius) <= ACCEPT_TOL ? a : EMPTY
-    // Separated or nested by more than the LENGTH budget: no shared point. (units, not h²)
+
     if (d > a.radius + b.radius + ACCEPT_TOL) return EMPTY
     if (d < Math.abs(a.radius - b.radius) - ACCEPT_TOL) return EMPTY
     const u = directionBetween(a.center, b.center)
-    if (u === INVALID) return UNRESOLVED   // handled before any geometry consumes it
+    if (u === INVALID) return UNRESOLVED
     const x = (a.radius * a.radius - b.radius * b.radius + d * d) / (2 * d)
     const h2 = a.radius * a.radius - x * x
     const center = add(a.center, scale(u, x))
@@ -281,15 +232,12 @@ function meetsPoint(pt, set) {
 const ORDER = ["space", "empty", "uncertain", "unresolved", "point", "points", "ray", "line", "segment", "circle", "halfplane", "plane", "sphere", "angle", "cone", "conic", "ellipsoid"]
 const rank = (k) => ORDER.indexOf(k)
 
-// Named geometry is plain data; state copies it without learning its fields. (D058)
 export function copyLocus(set) {
     if (!set || rank(set.kind) < 0 ||
         [SPACE, EMPTY, UNCERTAIN, UNRESOLVED].some((result) => result.kind === set.kind)) return null
     return structuredClone(set)
 }
 
-// The meet of two named sets. Commutative by canonical pair order; a pair with no
-// named meet is UNRESOLVED, never a guess. (id:laws-freedom)
 export function meet(a, b) {
     if (!a) return b ?? UNRESOLVED
     if (!b) return a
@@ -353,8 +301,7 @@ function meetLineLine(a, b) {
         return len(cross(between, a.dir)) <= ACCEPT_TOL ? a : EMPTY
     }
     if (sine <= REL_TOL) return UNCERTAIN
-    // |between·n|/|n| is the separation of two non-parallel lines. A separation
-    // beyond the length budget is an empty intersection, never the perpendicular foot.
+
     const separation = Math.abs(dot(between, n)) / sine
     if (!Number.isFinite(separation)) return UNRESOLVED
     if (separation > ACCEPT_TOL) return EMPTY
@@ -363,8 +310,6 @@ function meetLineLine(a, b) {
     return finite3(at) && meetsPoint({ at }, a) && meetsPoint({ at }, b) ? point(at) : UNRESOLVED
 }
 
-// A line and a circle: 0, 1 or 2 points. Cross the circle's plane first; a line
-// parallel to that plane must lie in it to meet at all. (id:laws-freedom)
 function meetLineCircle(ln, ci) {
     const n = ci.normal, d = ln.dir
     const m = sub(ln.point, ci.center)
@@ -382,22 +327,20 @@ function meetLineCircle(ln, ci) {
     return points([add(foot, scale(d, s)), add(foot, scale(d, -s))])
 }
 
-// Two circles: named only when they share a plane; then a 2-D two-circle meet.
 function meetCircleCircle(a, b) {
-    // Valid operands BEFORE any geometric early return — including the coincidence
-    // branch below, which must never answer with a malformed locus.
+
     if (!finite3(a.center) || !finite3(b.center)) return UNRESOLVED
     if (len(cross(a.normal, b.normal)) > REL_TOL) return UNRESOLVED
     if (Math.abs(dot(a.normal, sub(b.center, a.center))) > ACCEPT_TOL) return UNRESOLVED
     const d = len(sub(b.center, a.center))
-    if (!Number.isFinite(d)) return UNRESOLVED   // an unaskable separation names no meet (P2)
+    if (!Number.isFinite(d)) return UNRESOLVED
     if (d <= REL_TOL) return Math.abs(a.radius - b.radius) <= ACCEPT_TOL ? a : EMPTY
     if (d > a.radius + b.radius + ACCEPT_TOL) return EMPTY
     if (d < Math.abs(a.radius - b.radius) - ACCEPT_TOL) return EMPTY
     const x = (a.radius * a.radius - b.radius * b.radius + d * d) / (2 * d)
     const h2 = a.radius * a.radius - x * x
     const u = directionBetween(a.center, b.center)
-    if (u === INVALID) return UNRESOLVED   // invalid input is not the coincident pair (P2)
+    if (u === INVALID) return UNRESOLVED
     const foot = add(a.center, scale(u ?? [1, 0, 0], x))
     if (h2 <= ACCEPT_TOL2) return point(foot)
     const perp = unit(cross(a.normal, sub(b.center, a.center)))
@@ -405,7 +348,6 @@ function meetCircleCircle(a, b) {
     return perp ? points([add(foot, scale(perp, s)), add(foot, scale(perp, -s))]) : UNRESOLVED
 }
 
-// A circle cut by a plane: the plane's line (or coincidence) with the circle.
 function meetCirclePlane(ci, pl) {
     if (Math.abs(1 - Math.abs(dot(ci.normal, pl.normal))) <= 1e-9) {
         return Math.abs(dot(ci.normal, sub(pl.point, ci.center))) <= ACCEPT_TOL ? ci : EMPTY
@@ -414,8 +356,6 @@ function meetCirclePlane(ci, pl) {
     return cut.kind === "line" ? meetLineCircle(cut, ci) : (cut.kind === "empty" ? EMPTY : UNRESOLVED)
 }
 
-// A circle cut by a sphere: the sphere's meet with the circle's plane, then two
-// circles in that plane. (id:laws-freedom)
 function meetCircleSphere(ci, sp) {
     const inPlane = meetPlaneSphere(plane(ci.center, ci.normal), sp.center, sp.radius)
     if (inPlane.kind === "empty") return EMPTY
@@ -426,8 +366,6 @@ function meetCircleSphere(ci, sp) {
     return inPlane.kind === "circle" ? meetCircleCircle(ci, inPlane) : UNRESOLVED
 }
 
-// A right circular cone: a fixed angle from an axis through an apex. The first
-// quadric here — its plane sections are the conics. (id:laws-freedom)
 const RAD = Math.PI / 180
 const DEG = 180 / Math.PI
 const coneCos = (c) => Math.cos(openAngle(c.halfAngle) * RAD)
@@ -435,7 +373,7 @@ const coneCos = (c) => Math.cos(openAngle(c.halfAngle) * RAD)
 function meetsCone(pt, c) {
     const d = sub(pt.at, c.apex)
     const r = len(d)
-    if (r <= REL_TOL) return true   // the vertex is on every nappe
+    if (r <= REL_TOL) return true
     const angle = Math.acos(Math.max(-1, Math.min(1, dot(d, c.axis) / r))) * DEG
     return Math.abs(angle - c.halfAngle) <= ACCEPT_TOL || Math.abs(angle - (180 - c.halfAngle)) <= ACCEPT_TOL
 }
@@ -452,9 +390,7 @@ function meetLineCone(ln, c) {
         return point(add(ln.point, scale(ln.dir, -qc / qb)))
     }
     const disc = qb * qb - 4 * qa * qc
-    // Roots apart by a DISTANCE; a discriminant is a squared, coefficient-scaled quantity.
-    // Classify by the apartness (arc length); the sign is taken against that same scale.
-    // (id:cull-hunt-dimensional-tolerance)
+
     const at = (t) => add(ln.point, scale(ln.dir, t))
     const mid = -qb / (2 * qa)
     const apart = Math.sqrt(Math.abs(disc)) / (2 * Math.abs(qa))
@@ -464,7 +400,7 @@ function meetLineCone(ln, c) {
 }
 
 function meetPlaneCone(pl, c) {
-    // Perpendicular plane: a circle (or the vertex). Oblique: a conic section.
+
     if (Math.abs(Math.abs(dot(pl.normal, c.axis)) - 1) <= 1e-9) {
         const h = dot(c.axis, sub(pl.point, c.apex))
         if (Math.abs(h) <= ACCEPT_TOL) return point([...c.apex])
@@ -474,9 +410,6 @@ function meetPlaneCone(pl, c) {
     return coneSection(pl, c)
 }
 
-// The section of a cone by an oblique plane: a conic, in the plane's own (u,v).
-// The quadratic's discriminant names the family — ellipse, parabola, hyperbola.
-// (id:laws-freedom)
 function coneSection(pl, c) {
     const n = unit(pl.normal)
     const b = basisOf(n)
@@ -529,7 +462,7 @@ function meetLineConic(ln, co) {
     }
     const disc = qb * qb - 4 * qa * qc
     const mid = -qb / (2 * qa)
-    const apart = Math.sqrt(Math.abs(disc)) / (2 * Math.abs(qa))   // arc length
+    const apart = Math.sqrt(Math.abs(disc)) / (2 * Math.abs(qa))
     if (apart <= ACCEPT_TOL) return point(world(mid))
     if (disc < 0) return EMPTY
     return points([world(mid - apart), world(mid + apart)])
@@ -543,9 +476,6 @@ function meetConicPlane(co, pl) {
     return cut.kind === "line" ? meetLineConic(cut, co) : (cut.kind === "empty" ? EMPTY : UNRESOLVED)
 }
 
-// A bounded sample of a conic for the display: scan u, solve for v, one ordered
-// point per branch. A trace, not the locus — the quadratic is the locus.
-// (id:laws-freedom)
 function conicScale(co) {
     const [A, B, C, D, E, F] = co.Q
     const lead = Math.max(Math.abs(A), Math.abs(C), Math.abs(B) / 2)
@@ -594,8 +524,6 @@ export function conicSamples(co, { range: rangeOverride = null, steps = 96 } = {
     return branches.filter((b) => b.length > 1)
 }
 
-// Reduce in order, stopping at the first empty/uncertain/unresolved result.
-// Later operands do not participate in binary status precedence. (id:laws-meet-axioms)
 export function meetAll(sets) {
     let cur = SPACE
     for (const s of sets) {
@@ -606,7 +534,6 @@ export function meetAll(sets) {
     return cur
 }
 
-// Degrees of freedom a named set leaves. `null` when the set is not named.
 export function dofOf(set) {
     switch (set?.kind) {
         case "space": return 3
@@ -614,7 +541,7 @@ export function dofOf(set) {
         case "halfplane": return 2
         case "sphere": return 2
         case "cone": return (set.halfAngle <= 1e-9 || set.halfAngle >= 180 - 1e-9) ? 1 : 2
-        // A straight angle is a RAY; an interior one is a surface. Read verbatim.
+
         case "angle": return (set.degrees <= 1e-9 || set.degrees >= 180 - 1e-9) ? 1 : 2
         case "conic": return 1
         case "ellipsoid": return 2
@@ -629,9 +556,6 @@ export function dofOf(set) {
     }
 }
 
-// The nearest point of a named set to a request. A finite set of candidates is
-// resolved by policy: keep the current branch when it is still valid, else the
-// nearest. (id:laws-freedom)
 export function nearest(set, target, { keep = null, margin = 0, policy = null } = {}) {
     if (!set || !finite3(target)) return { ok: false, kind: "unresolved" }
     switch (set.kind) {
@@ -642,9 +566,7 @@ export function nearest(set, target, { keep = null, margin = 0, policy = null } 
             let best = null, bestD = Infinity
             for (const p of candidates) { const d = len(sub(p, target)); if (d < bestD) { bestD = d; best = p } }
             if (!best) return { ok: false, kind: "unresolved" }
-            // The current branch is kept only while the request cannot improve on
-            // it by more than the margin. A deliberate move toward the other branch
-            // crosses; an ambiguous one does not. (id:laws-freedom)
+
             if (keep && candidates.some((p) => samePoint(p, keep)) && len(sub(keep, target)) <= bestD + margin) {
                 return { ok: true, at: [...keep], branch: "kept" }
             }
@@ -671,8 +593,8 @@ export function nearest(set, target, { keep = null, margin = 0, policy = null } 
         }
         case "sphere": {
             const u = directionBetween(set.center, target)
-            if (u === INVALID) return { ok: false, kind: "unresolved" }   // not the coincident answer (P2)
-            return { ok: true, at: add(set.center, scale(u ?? [1, 0, 0], set.radius)) }   // coincident: a stated direction
+            if (u === INVALID) return { ok: false, kind: "unresolved" }
+            return { ok: true, at: add(set.center, scale(u ?? [1, 0, 0], set.radius)) }
         }
         case "circle": {
             const n = set.normal
@@ -706,16 +628,12 @@ export function nearest(set, target, { keep = null, margin = 0, policy = null } 
             }
             const p = unit(dir) ?? [1, 0, 0]
             if (held) {
-                // A held point speaks the cone's own coordinates: its height rides the
-                // wish and its azimuth is the wish's, so crossing the apex plane passes
-                // through the apex and out the other nappe — continuous, no teleport.
-                // (id:laws-freedom)
+
                 if (!(open < 90 - 1e-9)) return { ok: true, at: add(set.apex, perpRaw) }
                 const lateral = coneLateral(h, open)
                 return { ok: true, at: add(set.apex, add(scale(set.axis, h), scale(p, lateral))) }
             }
-            // A plain projection keeps the radius and sets the angle, on the nappe the
-            // folded opening and the wish's side name. (id:laws-freedom)
+
             const axial = h / r
             const ax = scale(set.axis, axial < 0 ? -1 : 1)
             const u = add(scale(ax, Math.cos(open * RAD)), scale(p, Math.sin(open * RAD)))
@@ -730,16 +648,14 @@ export function nearest(set, target, { keep = null, margin = 0, policy = null } 
         }
         case "conic": {
             if (set.axes) return nearestAlignedEllipse(set, target)
-            // Projecting onto a conic is a quartic; a bounded trace is the disclosed
-            // policy, never a claim of the exact locus. (id:laws-freedom)
+
             const branches = conicSamples(set, { steps: 128 })
             let best = null, bestD = Infinity
             for (const b of branches) for (const p of b) { const d = len(sub(p, target)); if (d < bestD) { bestD = d; best = p } }
             return best ? { ok: true, at: [...best], branch: "sampled" } : { ok: false, kind: "unresolved" }
         }
         case "angle": {
-            // ONE selection, shared with realizeAngle(), so the two entry points cannot
-            // drift. The policy is the caller's and is passed through.
+
             const picked = selectAngle(set, target, policy ?? undefined)
             if (!picked.ok) return { ok: false, kind: "unresolved", reason: picked.reason }
             const declared = picked.azimuth === "declared" || picked.arm === "declared"

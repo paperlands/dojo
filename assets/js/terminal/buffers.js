@@ -1,25 +1,6 @@
-// Buffer collection — pure data management.
-// Zero imports. Zero side effects. Every function returns a new value.
-//
-// A buffer is a plain value:
-//   { id, work_id, base_id, name, content, mode, created, lastModified, origin }
-//   origin: null | { addr, buffer_id, source, time, name, root? } — fork lineage
-//            root is the peer's device root (signature_of on first keep).
-//   work_id: the origin keep this tab is of, once kept. Null until the first
-//            put. Then stash that keep's name. Never a minted nonce.
-//   base_id: exact keep this buffer continues; null means unknown, never HEAD.
-//
-// A collection is a plain value:
-//   { items: Map<id, buffer>, currentId: string | null }
-//
-// Mints: { name, id }. Blank tab has no work. Rejoin / fork-from-keep passes
-// opts.work_id = origin keep id.
-
 const DEFAULT_CONTENT = `label 'hello.' 10\njmp 50`;
 const DEFAULT_MODE = 'plang';
 const DEFAULT_NAME = 'Papert';
-
-// --- Construction ---
 
 export const createCollection = (mints) => {
     const id = mints.id();
@@ -56,10 +37,6 @@ export const loadCollection = (serialized, mints) => {
     return { items, currentId };
 };
 
-// --- Transitions (all return new collections) ---
-
-// A blank tab is a NEW river (id:kb-vet2-work). Pass opts.work_id to rejoin
-// an existing one (same river, or fork-from-keep).
 export const addBuffer = (collection, opts = {}, mints) => {
     const id = mints.id();
     const buffer = {
@@ -117,10 +94,6 @@ export const updateContent = (collection, id, content) => {
     return { items, currentId: collection.currentId };
 };
 
-// Where the reader last was in this buffer — an offset, not a line: this never
-// crosses the reflect projection a friend's attention does, so there is nothing
-// to translate. Attention that DOES cross the seam is line-addressed instead
-// (attention is the address, D021).
 export const updateAttend = (collection, id, offset) => {
     if (!collection.items.has(id)) return collection;
     const items = new Map(collection.items);
@@ -128,7 +101,6 @@ export const updateAttend = (collection, id, offset) => {
     return { items, currentId: collection.currentId };
 };
 
-// Stash the origin keep on this tab (keep kernel).
 export const setWorkId = (collection, id, work_id) => {
     if (!collection.items.has(id) || typeof work_id !== "string" || !work_id) {
         return collection
@@ -148,8 +120,6 @@ export const setBaseId = (collection, id, base_id) => {
     return { items, currentId: collection.currentId }
 };
 
-// --- Navigation ---
-
 export const nextId = (collection) => {
     const ids = Array.from(collection.items.keys());
     const idx = ids.indexOf(collection.currentId);
@@ -161,8 +131,6 @@ export const prevId = (collection) => {
     const idx = ids.indexOf(collection.currentId);
     return ids[idx === 0 ? ids.length - 1 : idx - 1];
 };
-
-// --- Query ---
 
 export const currentBuffer = (collection) =>
     collection.currentId ? collection.items.get(collection.currentId) ?? null : null;
@@ -176,8 +144,6 @@ export const bufferList = (collection) =>
         modified: b.lastModified,
         hasOrigin: b.origin !== null,
     }));
-
-// --- Serialization ---
 
 export const serialize = (collection) => {
     const data = {};
@@ -199,10 +165,6 @@ export const serialize = (collection) => {
     return data;
 };
 
-// --- Internal ---
-
-// Legacy rows may still carry a minted nonce; keep it until adoptWork heals.
-// Missing work_id stays null — the first keep names the work.
 const fillDefaults = (raw, mints) => ({
     id: raw.id ?? mints.id(),
     work_id: typeof raw.work_id === "string" && raw.work_id ? raw.work_id : null,

@@ -149,7 +149,6 @@ defmodule DojoWeb.KeepCard.Layout do
       u = clamp((r - 0.85) / (1.85 - 0.85), 0.0, 1.0)
       t = u * u * (3.0 - 2.0 * u)
 
-      # Golden-ratio poise (~765px) for compact/tall works, centering to 600px for wide waves
       cx = lerp(765.0, 600.0, t)
       wide_bottom = excl.top - @clearance
       bottom = lerp(552.0, wide_bottom, t)
@@ -173,7 +172,6 @@ defmodule DojoWeb.KeepCard.Layout do
         aspect: r
       }
 
-      # Deep plum-velvet chamber centered behind the figure for jewel contrast across all hues
       velvet = %{
         cx: cx,
         cy: image.y + image.h * 0.48,
@@ -183,7 +181,6 @@ defmodule DojoWeb.KeepCard.Layout do
 
       {image, velvet}
     else
-      # Intentionally empty velvet chamber: no counterfeit mathematical geometry
       {nil, %{cx: 600.0, cy: 270.0, rx: 560.0, ry: 410.0}}
     end
   end

@@ -1,30 +1,10 @@
-// Paint the columns — morph in place, never flash-replace (id:kr-helios).
-//
-// A new keep ARRIVES into the rail; the rail does not wipe. So this is a
-// reconcile keyed by the fold's own keys (id:kr-mirror): trunk columns are
-// keyed by their keep's id and are reused untouched, divergent columns are
-// keyed by distance past the meet and trade contents in place. That is why a
-// swap moves the futures and leaves the trunk standing — the keys say so, and
-// no animation has to be told which seats are common.
-//
-// Column shape is the surface. East kinds (present, draft) are the key
-// itself — no parallel boolean flags. KIND in atoms is the only catalogue
-// of seat shapes; fill only picks a key and runs it.
-
 import { name } from "../keep/entry.js"
 import { column, KIND, ripple, wear } from "./atoms.js"
 import { DRAFT, isOpen } from "./mode.js"
 
-/**
- * @param {HTMLElement} rail - the scrolling wheel
- * @param {{key: string, sky: string|null, water: string|null, trunk: boolean, meet: boolean, face?: string|null}[]} columns
- * @param {{kept: (id: string) => boolean, faceOf: (id: string) => string|null}} law
- * @returns {{seats: Map<string, HTMLElement>, arrived: string[]}} sky seats by keep id
- */
 export function paint(rail, columns, { kept, faceOf }) {
     const held = new Map()
-    // A stray is anything that is not a column — the empty river's word is the
-    // only one, and it must not survive the first keep.
+
     const strays = []
     for (const el of rail.children) {
         if (el.dataset?.key) held.set(el.dataset.key, el)
@@ -61,8 +41,7 @@ export function paint(rail, columns, { kept, faceOf }) {
             seats.set(id, skySeat)
             if (fresh) arrived.push(id)
         }
-        // appendChild on a standing child is a move, not a rebuild — the DOM
-        // node, its animations and its place all survive the reorder.
+
         rail.appendChild(el)
     }
 
@@ -70,16 +49,13 @@ export function paint(rail, columns, { kept, faceOf }) {
     return { seats, arrived }
 }
 
-/** Bytes claim a keep seat; open east keys name their shape; else a slot. */
 function kindOf(place, bytes, key) {
     if (bytes) return "seat"
-    // Column key IS the kind — present and draft stay two places (id:kr-meridian).
+
     if (place === "sky" && isOpen(key)) return key
     return "slot"
 }
 
-// One surface of one column. Absence is a slot of the same size, so the
-// message stays whole where a line reached less far than its sibling.
 function fill(col, place, bytes, {
     key,
     water = false,
@@ -103,7 +79,7 @@ function fill(col, place, bytes, {
     if (!bytes) {
         delete el.dataset.id
         if (wanted === DRAFT) wear(el, { kept: false, face })
-        // Only keep seats answer the seats map; east opens are places, not ids.
+
         return null
     }
 
@@ -114,7 +90,6 @@ function fill(col, place, bytes, {
     return el
 }
 
-// Sky above the waterline, water below — order is the geometry (id:kr-geo).
 function insert(col, place, el) {
     if (place === "sky") col.prepend(el)
     else {

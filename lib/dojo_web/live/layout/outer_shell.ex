@@ -27,7 +27,6 @@ defmodule DojoWeb.ShellLive.OuterShell do
 
   defstruct addr: nil,
             name: "friend",
-            # Device root of the hand being watched — letters' peer key (id:kc-sign).
             root: nil,
             follow_peer: true,
             active: false,
@@ -36,31 +35,22 @@ defmodule DojoWeb.ShellLive.OuterShell do
             view: :watch,
             draft_live: true
 
-  # --- Observation: one clause, no branching on view ---
-
   def observe(%__MODULE__{} = shell, %Turtle{state: :success} = turtle) do
     %{shell | origin: turtle, last_good: turtle}
   end
 
   def observe(%__MODULE__{} = shell, %Turtle{} = turtle) do
-    # error (or any non-success): keep the last good for look-back / baseline
     %{shell | origin: turtle}
   end
 
   def observe(shell, _), do: shell
 
-  # --- Render intent: {:push, turtle} | :hold ---
-
   def render_intent(%__MODULE__{view: :recall, last_good: %Turtle{} = good}), do: {:push, good}
-  # Hold until a known success arrives for the recall baseline.
   def render_intent(%__MODULE__{view: :recall}), do: :hold
-  # Frozen draft holds its current editor baseline.
   def render_intent(%__MODULE__{view: :draft, draft_live: false}), do: :hold
   def render_intent(%__MODULE__{view: :draft, origin: %Turtle{} = origin}), do: {:push, origin}
   def render_intent(%__MODULE__{origin: %Turtle{} = origin}), do: {:push, origin}
   def render_intent(_), do: :hold
-
-  # --- Selection & Recovery: pure constructors and chrome enrichment ---
 
   @selector_views %{"watch" => :watch, "draft" => :draft, "recall" => :recall}
   @selector_keys [:addr, :view, :draft_live, :follow_peer]
@@ -145,9 +135,6 @@ defmodule DojoWeb.ShellLive.OuterShell do
 
   defp put_non_empty(shell, _field, _val), do: shell
 
-  # --- UI actions: just set the selector ---
-
-  # Drafts start running, including when the peer's code is broken.
   def draft(%__MODULE__{} = shell), do: %{shell | view: :draft, draft_live: true}
 
   def toggle_draft_live(%__MODULE__{draft_live: draft_live} = shell),
@@ -160,8 +147,6 @@ defmodule DojoWeb.ShellLive.OuterShell do
   def recall(shell), do: shell
 
   def watch(%__MODULE__{} = shell), do: %{shell | view: :watch, draft_live: true}
-
-  # --- Queries ---
 
   def last_time(%__MODULE__{last_good: %Turtle{time: t}}) when is_integer(t), do: t
   def last_time(_), do: 0
@@ -186,29 +171,15 @@ defmodule DojoWeb.ShellLive.OuterShell do
 
   def active_follow_addr(_), do: nil
 
-  # seeOuterShell envelope keys — Turtle fields + shell overlay. Client dual:
-  # OUTER_SHELL_KEYS / outerShellPayload in hooks/shell/outer-shell-payload.js.
-  # Keep both lists in lockstep (outershell_test + outer_shell_payload_test).
-  @payload_keys [
-    :state,
-    :path,
-    :commands,
-    :attend,
-    :diagnostics,
-    :source,
-    :choices,
-    :time,
-    :buffer_id,
-    :work_id,
-    :base_id,
-    :addr,
-    :origin_name,
-    :root,
-    :view,
-    :draft_live
-  ]
+  @wire_path Path.expand("../../../../priv/shell/wire.json", __DIR__)
+  @external_resource @wire_path
+  @payload_keys @wire_path
+                |> File.read!()
+                |> Jason.decode!()
+                |> get_in(["events", "seeOuterShell", "keys"])
+                |> Enum.map(&String.to_atom/1)
 
-  @doc "The seeOuterShell contract (atoms). Dual of JS OUTER_SHELL_KEYS."
+  @doc "The seeOuterShell contract (atoms), sourced from priv/shell/wire.json."
   def payload_keys, do: @payload_keys
 
   @doc """
@@ -253,8 +224,6 @@ defmodule DojoWeb.ShellLive.OuterShell do
 
   def creation_title(_), do: "a creation"
 
-  # Name the BUMP, never the fields that matter: a field added to the reflect is
-  # covered the day it is added and can never mint a second gate (D025 R3).
   @bump %{time: nil, path: nil}
 
   @doc """

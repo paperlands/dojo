@@ -27,7 +27,6 @@ defmodule DojoWeb.KeepCard do
     @external_resource path
   end
 
-  # Deterministic 8-hex fingerprint of all plate code + brand/font assets.
   @version @plate_inputs
            |> Enum.reduce(:crypto.hash_init(:sha256), fn path, acc ->
              :crypto.hash_update(acc, File.read!(path))
@@ -96,7 +95,6 @@ defmodule DojoWeb.KeepCard do
     if available?() do
       with {:ok, db} <- ensure_fontdb(fontdb) do
         svg = card |> render_svg(png_bytes) |> IO.iodata_to_binary()
-        # resvg requires a resources_dir string; "" exposes zero filesystem paths.
         opts = [fontdb: db, resources_dir: ""]
         call_resvg(:svg_string_to_png_binary, [svg, opts])
       end
@@ -123,7 +121,6 @@ defmodule DojoWeb.KeepCard do
     end
   end
 
-  # Runtime dispatch keeps Resvg out of :local compile graphs (zero warnings).
   defp call_resvg(fun, args), do: apply(Resvg, fun, args)
 
   defp ensure_fontdb(ref) when is_reference(ref), do: {:ok, ref}

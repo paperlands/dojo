@@ -7,8 +7,6 @@ defmodule Dojo.Hotspot.Darwin do
 
   @internet_sharing_plist "/System/Library/LaunchDaemons/com.apple.InternetSharing.plist"
 
-  # ── Public API ───────────────────────────────────────────────────────
-
   @spec start(String.t(), String.t()) :: :ok | {:error, term()}
   def start(_ssid, _password) do
     case System.find_executable("launchctl") do

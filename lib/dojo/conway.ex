@@ -3,7 +3,6 @@ defmodule Dojo.Conway do
   2-D cellular game of life representation
   TODO abstract 1D elementary and 2D
   """
-  # square of size size
   def genesis(name, size, generations, initial_life \\ nil) do
     board = seed(size, initial_life)
     print_board(board, name, size, 0)
@@ -18,8 +17,6 @@ defmodule Dojo.Conway do
 
       reason ->
         reason
-        # _  ->
-        #   "specified lifetime ended"
     end
   end
 
@@ -27,19 +24,6 @@ defmodule Dojo.Conway do
     board = seed(size, initial_life)
     print_board(board, name, size, 0)
     _reason = reduce_generate(name, size, generations, board, 1)
-
-    # case reason do
-    #   :all_dead ->
-    #     "no more life."
-
-    #   :static ->
-    #     "no movement"
-
-    #   reason ->
-    #     reason
-    #     # _  ->
-    #     #   "specified lifetime ended"
-    # end
   end
 
   defp new_board(n) do
@@ -47,7 +31,6 @@ defmodule Dojo.Conway do
   end
 
   defp seed(n, points) do
-    # randomly seed board
     if points do
       points
     else
@@ -108,14 +91,6 @@ defmodule Dojo.Conway do
   defp print_board(_board, _name, _n, _generation) do
     :ok
   end
-
-  # defp print_board(board, name, n, generation) do
-  #   IO.puts "#{name}: generation #{generation}"
-  #   Enum.each(1..n, fn y ->
-  #     Enum.map(1..n, fn x -> if board[{x,y}]==1, do: "⬛", else: "⬜" end)
-  #     |> IO.puts
-  #   end)
-  # end
 
   defp print_board(board, n) do
     Enum.map(1..n, fn y ->

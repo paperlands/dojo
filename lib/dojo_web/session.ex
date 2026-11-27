@@ -80,11 +80,6 @@ defmodule DojoWeb.Session do
     {:cont, socket}
   end
 
-  # ── Locale-aware gettext ──────────────────────────────────────────────
-  # Referencing @locale in templates creates a change-tracking dependency,
-  # so LiveView re-evaluates these expressions when the locale assign changes.
-  # The actual translation reads from the process dictionary (set by put_locale).
-
   def t(_locale, msgid) do
     Gettext.gettext(DojoWeb.Gettext, msgid)
   end
@@ -92,8 +87,6 @@ defmodule DojoWeb.Session do
   def t(_locale, msgid, bindings) do
     Gettext.gettext(DojoWeb.Gettext, msgid, bindings)
   end
-
-  # ── Settings API ──────────────────────────────────────────────────────
 
   def apply_setting(socket, :locale, locale) when locale in @supported_locales do
     Gettext.put_locale(DojoWeb.Gettext, locale)
@@ -118,9 +111,6 @@ defmodule DojoWeb.Session do
     socket
   end
 
-  # ── Session Hydration ─────────────────────────────────────────────────
-
-  # careful of client and server state race. id is the person key (id:ki-mint).
   defp mutate_session(%{"active" => true} = sess, _) do
     atomised_sess =
       for {key, val} <- sess, reduce: %{} do
@@ -130,7 +120,6 @@ defmodule DojoWeb.Session do
     struct(%__MODULE__{}, atomised_sess) |> ensure_author_id()
   end
 
-  # false first load — no person key yet; BootLive mints at login.
   defp mutate_session(_, _), do: {%__MODULE__{}, :kept}
 
   defp hydrate_session(acc, key, val) when key in ["name", "id", "active", "last_opened"] do

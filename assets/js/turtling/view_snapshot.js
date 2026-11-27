@@ -1,11 +1,6 @@
-// One rendered frame's effective view: frozen numbers and two pure helpers.
-// screen = projection · worldToView · world; units are CSS content-local px.
-// (id:host-embedding-slice-1-view)
-
 import { Matrix4, Quaternion, Vector3 } from '../utils/three-entry.js'
 import { snapshotFact } from './observation.js'
 
-// Allow matrix-inversion roundoff at clip edges, far below a CSS pixel.
 const CLIP_EPSILON = 1e-9
 const finite3 = (v) => Array.isArray(v) && v.length >= 3
     && Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2])
@@ -17,7 +12,6 @@ const elementsOf = (matrix) => {
     return copy.every(Number.isFinite) ? copy : null
 }
 
-// A reframe is an SE3: quaternion {x,y,z,w} plus position. null is identity.
 function reframeMatrix(reframe) {
     if (!reframe) return null
     const r = reframe.rotation, p = reframe.position
@@ -31,7 +25,6 @@ function reframeMatrix(reframe) {
     )
 }
 
-/** World→view = C⁻¹ · R, derived from the pose, never read from a copy. */
 export function worldToViewOf(camera, reframe = null) {
     const world = camera?.matrixWorld
     if (!elementsOf(world)) return null
@@ -44,7 +37,6 @@ export function worldToViewOf(camera, reframe = null) {
     return view
 }
 
-/** Freeze one frame's view; matrices may be Matrix4 or plain arrays. */
 export function createViewSnapshot({
     status, reason = null, frame = null, time = null,
     width = 0, height = 0, dpr = 1, worldToView = null, projection = null,
@@ -65,7 +57,6 @@ export function createViewSnapshot({
     })
 }
 
-// P · worldToView, or null when either side is missing.
 function combined(view) {
     if (!view || view.status !== 'ready') return null
     if (!view.worldToView || !view.projection) return null
@@ -74,7 +65,6 @@ function combined(view) {
         .multiply(new Matrix4().fromArray(view.worldToView))
 }
 
-/** World point → content-local px, or null (behind eye, off-frame, non-finite). */
 export function projectPoint(view, world) {
     if (!finite3(world)) return null
     if (!view || view.status !== 'ready' || !(view.width > 0) || !(view.height > 0)) return null
@@ -93,7 +83,6 @@ export function projectPoint(view, world) {
     }
 }
 
-/** Content-local pixel → world ray (eye origin, unit direction), or null. */
 export function unprojectRay(view, x, y) {
     if (!view || view.status !== 'ready' || !(view.width > 0) || !(view.height > 0)) return null
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null
@@ -111,7 +100,7 @@ export function unprojectRay(view, x, y) {
     const direction = new Vector3().subVectors(far, near)
     if (!Number.isFinite(direction.lengthSq()) || direction.lengthSq() === 0) return null
     direction.normalize()
-    // worldToView maps world→view, so view-space origin (0,0,0) is the eye.
+
     const eye = new Vector3(0, 0, 0).applyMatrix4(
         new Matrix4().fromArray(view.worldToView).invert())
     return {

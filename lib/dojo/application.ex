@@ -1,6 +1,4 @@
 defmodule Dojo.Application do
-  # See https://hexdocs.pm/elixir/Application.html
-  # for more information on OTP Applications
   @moduledoc false
 
   use Application
@@ -15,8 +13,6 @@ defmodule Dojo.Application do
       [
         DojoWeb.Telemetry,
         {Registry, keys: :unique, name: Dojo.TableRegistry},
-        # TaskSupervisor must start before PubSub — the Partisan PubSub handler
-        # dispatches local delivery via TaskSupervisor.start_child
         {Task.Supervisor, name: Dojo.TaskSupervisor},
         %{
           id: Dojo.PubSub.Supervisor,
@@ -35,9 +31,6 @@ defmodule Dojo.Application do
                [strategy: :rest_for_one]
              ]}
         },
-        # Dojo.Repo stays shut (id:kb-10). Keep's two halfs: one writer, one read pool.
-        # The schema is raised here, not by a release_command: Fly mounts no
-        # volume on that machine, so it would migrate a disk nobody keeps.
         {Ecto.Migrator,
          repos: Application.fetch_env!(:dojo, :ecto_repos),
          skip: not Application.get_env(:dojo, :migrate_on_boot, false)},
@@ -52,16 +45,10 @@ defmodule Dojo.Application do
         [DojoWeb.Endpoint] ++
         local_network_children()
 
-    # See https://hexdocs.pm/elixir/Supervisor.html
-    # for other strategies and supported options
     opts = [strategy: :one_for_one, name: Dojo.Supervisor]
 
-    # 2. Start the main supervision tree
-    # This blocks until all children are started synchronously
     case Supervisor.start_link(children, opts) do
       {:ok, pid} ->
-        # 3. Execute Post-Start Hook after the endpoint is bound and ready.
-        # Browser open happens here so we don't race against port binding.
         if Application.get_env(:dojo, :boot_display, true) do
           Task.Supervisor.start_child(Dojo.TaskSupervisor, &post_start_hook/0)
         end
@@ -71,18 +58,10 @@ defmodule Dojo.Application do
       error ->
         error
     end
-
-    # Supervisor.start_link(children, opts)
   end
 
-  # Tell Phoenix to update the endpoint configuration
-  # whenever the application is updated.
   @impl true
   def prep_stop(state) do
-    # Disable the discovery agent first — this synchronously waits for any
-    # in-flight lookup/2 to finish, then prevents further lookups.
-    # Without this, a lookup could send a TTL=120 announcement immediately
-    # after our TTL=0 goodbye, undoing it.
     try do
       :partisan_peer_discovery_agent.disable()
     catch
@@ -107,9 +86,6 @@ defmodule Dojo.Application do
     if Application.get_env(:dojo, :discovery) == :local do
       adapter = Application.get_env(:dojo, :cluster_adapter)
 
-      # Discovery is peripheral: losing the LAN must degrade clustering, never
-      # take the endpoint with it. Its own restart budget keeps a flapping
-      # network child from spending Dojo.Supervisor's 3-in-5s and killing the app.
       [
         %{
           id: Dojo.Cluster.Supervisor,
@@ -137,7 +113,6 @@ defmodule Dojo.Application do
   end
 
   defp post_start_hook do
-    # Endpoint is bound by the time this task runs, so the browser won't race.
     DojoCLI.Boot.display()
   end
 end

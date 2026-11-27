@@ -1,13 +1,3 @@
-// The surface is fixed here; scoped word declarations come later. (id:tower-surface)
-/**
- * @typedef {Object} Operator
- * @property {string} lexeme
- * @property {'infix'|'prefix'} fixity
- * @property {'left'|'right'} assoc
- * @property {number} prec
- */
-
-/** @type {ReadonlyArray<Readonly<Operator>>} */
 export const OPERATOR_ROWS = Object.freeze([
     { lexeme: '||',  fixity: 'infix', assoc: 'left',  prec: 1 },
     { lexeme: '&&',  fixity: 'infix', assoc: 'left',  prec: 2 },

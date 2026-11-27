@@ -12,8 +12,6 @@ defmodule DojoWeb.ShellLive.RoomCensus do
       and ordering descending.
   """
 
-  # --- Live hands (`disciples` map) ---
-
   @doc """
   Upsert a peer's presence entry while preserving hatch weather (`:meta`)
   that Phoenix Tracker does not own across `Gate.change` re-joins.
@@ -54,8 +52,6 @@ defmodule DojoWeb.ShellLive.RoomCensus do
   end
 
   def attach_keep(_hands, _reg_key, _root, _work), do: :unchanged
-
-  # --- Hatch weather join-semilattice ---
 
   @doc """
   Monotone weather merge for one live hand.
@@ -153,8 +149,6 @@ defmodule DojoWeb.ShellLive.RoomCensus do
 
   def find_reg_key(_hands, _root), do: nil
 
-  # --- Durable lamps (`lanterns` list) ---
-
   @doc """
   Merge two lists of lamps keyed by `root`, keeping the newest `{at, id}` per
   root (incoming wins ties) and ordering descending by `{at, id}`.
@@ -189,8 +183,6 @@ defmodule DojoWeb.ShellLive.RoomCensus do
 
   def put_name(lamp, _name), do: lamp
 
-  # --- Viewport window (`visible_disciples` MapSet) ---
-
   @doc """
   Diff the strip viewport against the previously visible set.
   Returns `:unchanged` or `{:changed, new_visible, newly_entered}`.
@@ -206,8 +198,6 @@ defmodule DojoWeb.ShellLive.RoomCensus do
       {:changed, new_visible, MapSet.difference(new_visible, old_visible)}
     end
   end
-
-  # --- internals ---
 
   defp retain_meta(hand, %{meta: meta}) when not is_nil(meta), do: Map.put(hand, :meta, meta)
   defp retain_meta(hand, _prev), do: hand

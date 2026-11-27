@@ -32,9 +32,6 @@ defmodule DojoWeb.ShellLive.DiscipleWindow do
 
   alias DojoWeb.ShellLive.OuterShell
 
-  # `key` is the seat's DOM identity (root when known, else reg_key) so a seat
-  # slides dark↔lit without remounting (id:ks-light). `hand` is the live reg_key
-  # (nil when dark); `now` and `kept` never cross (id:keep-ms-api-live).
   defstruct [:key, :hand, :name, :now, :kept, :depth]
 
   @type t :: %__MODULE__{
@@ -99,7 +96,6 @@ defmodule DojoWeb.ShellLive.DiscipleWindow do
     |> Enum.map(&of/1)
   end
 
-  # Exclude present hands from the dark run; `:root` is read from presence, never resolved (D009).
   defp present_roots(disciples) do
     for {_reg_key, dis} <- disciples,
         r = Map.get(dis, :root),
@@ -121,7 +117,6 @@ defmodule DojoWeb.ShellLive.DiscipleWindow do
     root = Map.get(dis, :root)
 
     %__MODULE__{
-      # Keying by root cannot collide: reg_key is `topic:root`, collapsing tabs to one seat.
       key: if(is_binary(root), do: root, else: reg_key),
       hand: reg_key,
       name: Map.get(dis, :name),
@@ -149,14 +144,11 @@ defmodule DojoWeb.ShellLive.DiscipleWindow do
     }
   end
 
-  # Lamp letters come from the keep's own `signature_of` (id:kc-sign), else nil.
   defp name_of(%{name: name}) when is_binary(name) and name != "", do: name
 
   defp name_of(%{root: root, message: message}), do: Dojo.Keep.letters(message, root)
   defp name_of(_), do: nil
 
-  # Lamp face: image URL only when a blob exists (id:kc-e-missing-image);
-  # `id` rides so a lamp opens by keep id, never presence addr (id:la-fork-pull).
   defp kept_of(%{id: id, at: at} = row) do
     %{
       id: id,
@@ -168,7 +160,6 @@ defmodule DojoWeb.ShellLive.DiscipleWindow do
 
   defp kept_of(_), do: nil
 
-  # The title rides inside the message bytes; a keep with none is "untitled".
   defp title_of(message) when is_binary(message) do
     case Jason.decode(message) do
       {:ok, %{"title" => t}} when is_binary(t) and t != "" -> t
@@ -178,7 +169,6 @@ defmodule DojoWeb.ShellLive.DiscipleWindow do
 
   defp title_of(_), do: "untitled"
 
-  # A hand that is here always has a now; what may be unknown is what they drew.
   defp now_of(%{meta: %{path: path, state: state}} = dis) when is_binary(path),
     do: %{src: "//#{Map.get(dis, :addr)}/#{path}", state: state}
 

@@ -1,7 +1,3 @@
-// CM6 extension array builder.
-// Pure factory — receives CM6 module + callback channels.
-// Returns { extensions, compartments }. Does NOT capture any external `this`.
-
 import { createPlangExtensions } from "../editor/plang-mode.js"
 import { createIndentGuidesExtension } from "../editor/indent-guides.js"
 import { createDoEndMatchingExtension } from "../editor/do-end-matching.js"
@@ -42,7 +38,7 @@ export const buildExtensions = (cm6, {
     const mergeCompartment = new Compartment();
 
     const extensions = [
-        // Layout: editor fills container, scroller handles overflow
+
         EditorView.theme({
             '&': { height: '100%' },
             '.cm-scroller': { overflow: 'auto' },
@@ -55,17 +51,14 @@ export const buildExtensions = (cm6, {
         indentOnInput(),
         history(),
         EditorView.lineWrapping,
-        // Reserve bottom margin so cursor doesn't sit flush against mobile keyboard edge
+
         EditorView.scrollMargins.of(() => ({ bottom: 32 })),
 
-        // A focus may move the viewport. It may not touch the page.
-        // Not on a read-only surface.
         EditorView.domEventHandlers({
             focus: (event, view) => {
                 setTimeout(() => {
                     if (!view.hasFocus || view.state.readOnly) return;
-                    // Mid-select: do not scroll the page out from under a range the
-                    // user is still painting.
+
                     if (!view.state.selection.main.empty) return;
                     view.dispatch({ selection: view.state.selection, scrollIntoView: true });
                 }, 100);
@@ -73,9 +66,6 @@ export const buildExtensions = (cm6, {
             },
         }),
 
-        // Lit-link navigation — touch a [[portal]] in the prose, be elsewhere
-        // (id:gw-grammar). Only fires on a primary click that lands inside a
-        // `[[…]]` span; every other click falls through to normal editing.
         EditorView.domEventHandlers({
             mousedown: (event, view) => {
                 if (!onLitLink || event.button !== 0) return false;
@@ -98,11 +88,8 @@ export const buildExtensions = (cm6, {
 
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
 
-        // Diagnostics ink infrastructure (editor/diagnostics.js): the gutter
-        // marker; the underline rides setDiagnostics per ask.
         ...createDiagnosticsExtension(cm6),
 
-        // Gutter mousedown → select whole line
         gutter({
             domEventHandlers: {
                 mousedown: (view, line) => {
@@ -113,7 +100,6 @@ export const buildExtensions = (cm6, {
             }
         }),
 
-        // Keyboard shortcuts — dispatched via callbacks, not `this`
         keymap.of([
             ...(onLineNumber ? [{ key: 'Alt-Enter', run: view =>
                 onLineNumber(view, view.state.doc.lineAt(view.state.selection.main.head).number),
@@ -126,30 +112,21 @@ export const buildExtensions = (cm6, {
             { key: 'Ctrl-,', run: () => { onSwitchPrev?.(); return true; } },
         ]),
 
-        // Doc change → the coordinator's single content writer, SYNCHRONOUSLY.
-        // The write-through and the persistence it schedules must not wait on a
-        // paint: a hidden tab, an unload before the next frame, or a throttled
-        // rAF would silently lose the edit — the collection never moves, and the
-        // flush paths then persist a stale copy. Render is the coordinator's to
-        // defer behind this fact; content is not.
         EditorView.updateListener.of((update) => {
             if (update.docChanged) onDocChange?.(update.state.doc.toString())
             if (update.selectionSet) onSelectionChange?.(update.state.selection)
         }),
 
-        // Mobile: suppress autocorrect/autocapitalize
         EditorView.contentAttributes.of({
             autocorrect: 'off',
             autocapitalize: 'none',
             spellcheck: 'false',
         }),
 
-        // Visual aids
         createIndentGuidesExtension(cm6),
         createDoEndMatchingExtension(cm6),
         createCodeCellActivationExtension(cm6),
 
-        // Compartment slots — reconfigured live by the coordinator
         themeCompartment.of([]),
         langCompartment.of([]),
         mergeCompartment.of([]),
@@ -160,8 +137,6 @@ export const buildExtensions = (cm6, {
     return { extensions, compartments };
 };
 
-// Re-apply compartment values after setState() resets them.
-// Isolated here so the coordinator doesn't need to know about plang imports.
 export const reapplyCompartments = (view, compartments, cm6, themeKey, themes) => {
     const effects = [
         compartments.lang.reconfigure(createPlangExtensions(cm6)),

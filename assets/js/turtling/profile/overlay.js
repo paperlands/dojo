@@ -1,39 +1,20 @@
-// In-browser profiler overlay — DOM panel, never touches WebGL.
-//
-// Quantifies the two render-layer costs the headless harness cannot see:
-//   • RAF idle-spin (root cause #1): frames that do a full renderer.render()
-//     while nothing is animating (scheduler.done / no ambients, not recording).
-//     A high "idle fps" is the persistent-CPU smoking gun.
-//   • GPU object growth (root cause #3): renderer.info geometries/textures and
-//     the material cache size climbing across redraws = leak.
-//
-// Attach by loading /shell?perf=1, or from devtools:
-//   import("/assets/js/turtling/profile/overlay.js").then(m => m.attachProfilerOverlay(getStage()))
-//
-// Passive: it wraps turtle.onFrame to count frames and samples state on its own
-// setInterval, so it keeps reporting even while the render loop is idle. It does
-// not call requestRender(), so observing the system does not perturb it.
-
 const FMT = (n, d = 0) => Number(n).toFixed(d)
 const MB = (bytes) => FMT(bytes / 1048576, 1)
 
 export function attachProfilerOverlay(turtle, opts = {}) {
     if (!turtle) { console.warn("[profiler] no turtle instance"); return () => {} }
-    if (turtle.__profilerDetach) return turtle.__profilerDetach  // idempotent
+    if (turtle.__profilerDetach) return turtle.__profilerDetach
 
     const sampleMs = opts.sampleMs ?? 500
 
-    // --- Frame accounting (updated inside the wrapped onFrame) ---
     let frames = 0
-    let idleFrames = 0          // full renders with nothing animating
+    let idleFrames = 0
     let lastFrameTs = 0
-    let frameDtSum = 0          // ms, since last sample
+    let frameDtSum = 0
     let frameDtMax = 0
     let framesSinceSample = 0
     let idleSinceSample = 0
 
-    // A frame is "idle/wasted" if it rendered while there is nothing to animate:
-    // no compositor (no ambients) or the scheduler is done, and not recording.
     const isIdleFrame = () => {
         const rec = turtle.stage?.recorder?.isRecording
         if (rec) return false
@@ -41,7 +22,6 @@ export function attachProfilerOverlay(turtle, opts = {}) {
         return !!turtle.scheduler?.done
     }
 
-    // --- Wrap onFrame (instance method) to count without changing behavior ---
     const originalOnFrame = turtle.onFrame.bind(turtle)
     turtle.onFrame = (t) => {
         const dt = lastFrameTs ? (t - lastFrameTs) : 0
@@ -53,7 +33,6 @@ export function attachProfilerOverlay(turtle, opts = {}) {
         return originalOnFrame(t)
     }
 
-    // --- DOM panel ---
     const el = document.createElement("div")
 el.style.cssText = [
     "position:fixed", "bottom:8px", "right:8px", "z-index:2147483647",
@@ -118,7 +97,7 @@ const sample = () => {
         `mat cache:   ${matCache}`,
         `frames total:${frames}  idle:${idleFrames}`,
     ]
-    el.dataset.raw = lines.join("\n")   // clipboard gets clean text
+    el.dataset.raw = lines.join("\n")
     el.textContent = lines.join("\n") + "\n  ── click to copy ──"
 
         framesSinceSample = 0

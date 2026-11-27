@@ -1,10 +1,3 @@
-// The slider thumb. Dragging is tracked on the DOCUMENT, not the thumb — the
-// pointer routinely leaves the 24px handle mid-drag — which makes teardown the
-// whole story. LiveView remounts this hook, so each mount that leaves a
-// document-level mousemove/mouseup behind stacks another one forever. Hence
-// handlers held on `this`, taken back by destroyed(): an inline `.bind(this)`
-// would be unremovable even in principle, the bound wrapper discarded at the
-// call site with no handle left to pass removeEventListener.
 const Draggables = {
   mounted() {
     this.onDown = this.startDrag.bind(this);
@@ -25,7 +18,7 @@ const Draggables = {
 
   startDrag(e) {
     this.isDragging = true;
-    //this.updateValue(e);
+
   },
 
   drag(e) {

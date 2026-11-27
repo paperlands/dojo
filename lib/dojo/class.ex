@@ -11,7 +11,6 @@ defmodule Dojo.Class do
     DynamicSupervisor.init(strategy: :one_for_one)
   end
 
-  # Caps lookup → dying Table → start-fresh retries under churn.
   @max_join_retries 3
 
   def join(pid, book, %Dojo.Disciple{root: root} = disciple)
@@ -27,8 +26,6 @@ defmodule Dojo.Class do
     class
   end
 
-  # Attach to the singleton Table or start a fresh one. A Table self-stops when
-  # its last watcher leaves, so Registry may still return a dying pid.
   defp attach(_pid, _topic_str, _disciple, reg_key, 0) do
     {:error, {:join_retries_exhausted, reg_key}}
   end
@@ -46,7 +43,6 @@ defmodule Dojo.Class do
     end
   end
 
-  # Tolerate graceful teardown (:noproc/:normal/:shutdown); let real failures raise.
   defp try_add_watcher(table_pid, pid) do
     Table.add_watcher(table_pid, pid)
     :ok
@@ -71,7 +67,6 @@ defmodule Dojo.Class do
       {:ok, table_pid} ->
         {:ok, table_pid}
 
-      # Another tab won the Registry name; attach to it, or re-lookup if it is already dying.
       {:error, {:already_started, table_pid}} ->
         case try_add_watcher(table_pid, pid) do
           :ok -> {:ok, table_pid}

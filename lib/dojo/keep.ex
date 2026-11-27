@@ -27,22 +27,14 @@ defmodule Dojo.Keep do
 
   @type reason :: :unparseable | :shape | :name | :too_big | :auth
 
-  # The keeps table columns — STRICT migration is the schema; this is the
-  # one map both insert_all and tests build. Not an Ecto schema, not a
-  # changeset (id:kb-11). image last: queries that omit it skip blob pages.
   @keep_cols ~w(id clan root kind target ts_t ts_n message shared_at shared_node inserted_at image)a
 
-  # Ceilings: footprint (~15× measured) + latency (one writer stalls the room).
-  # Measured: msg ~298 B, source ~850 B, image ~17 KB (id:kb-source).
   @max_text 256 * 1024
   @max_image 256 * 1024
 
-  # One ship → one fact (id:kb-12). Shared: target; refused: why; silence: nil.
   @type fact :: %{id: String.t(), at: integer(), node: String.t(), target: String.t() | nil}
   @type refusal :: %{id: String.t(), at: integer(), node: String.t(), why: reason()}
   @type reply :: fact() | refusal() | nil
-
-  # ── project (pure) ───────────────────────────────────────────────────
 
   @doc """
   Project message → row columns. Id is a claim; name is derived (mismatch → `:name`).
@@ -57,7 +49,6 @@ defmodule Dojo.Keep do
          :ok <- name_matches?(id, claimed_id) do
       {:ok,
        %{
-         # whose journal · what sort · what about · when (t) · which (n)
          id: id,
          root: e["root"],
          kind: e["kind"],
@@ -79,8 +70,6 @@ defmodule Dojo.Keep do
   def hash(text) when is_binary(text) do
     :crypto.hash(:sha256, text) |> Base.encode16(case: :lower)
   end
-
-  # ── receive (one ship) ───────────────────────────────────────────────
 
   @doc """
   Signed own-root ship. Authentication precedes every database write; receipts
@@ -106,15 +95,9 @@ defmodule Dojo.Keep do
   def receive(%{"id" => id}, _opts) when is_binary(id), do: refuse(id, :shape)
   def receive(_, _), do: silence()
 
-  # ── private: receive path ────────────────────────────────────────────
-
-  # Pre-cut binds (keep-cut IV). Frozen.
   defp admit(cols, source, image, evidence, clan, author_id) do
     %{at: at, node: node} = stamp()
 
-    # One transaction holds the bindings and the log (id:kb-source-keys) — a
-    # `roots` row or destination receipt outliving a failed keep would be
-    # authority the log never gave.
     outcome =
       Repo.transact(fn ->
         with :ok <- note_root(cols.root, clan, author_id, at),
@@ -130,7 +113,6 @@ defmodule Dojo.Keep do
       {:ok, :kept} ->
         case fact_of(cols.id) do
           %{} = fact -> fact
-          # Insert vanished — pool blip, not an answer.
           nil -> silence()
         end
 
@@ -140,9 +122,6 @@ defmodule Dojo.Keep do
     end
   end
 
-  # Bookkeeping, not a fence (keep-cut IV). The row records where a root was
-  # first seen; nothing reads it for permission, so a first arrival cannot
-  # preempt a later authenticated hand. author_id is history, never compared.
   defp note_root(root, clan, author_id, at) do
     Repo.insert_all(
       "roots",
@@ -154,7 +133,6 @@ defmodule Dojo.Keep do
     :ok
   end
 
-  # Independent destination evidence: first receipt per (room, keep).
   defp note_receipt(clan, id, at, node) do
     Repo.insert_all(
       "clan_keeps",
@@ -166,9 +144,6 @@ defmodule Dojo.Keep do
     :ok
   end
 
-  # Content-addressed, so it needs no fence and no read-back: identical text
-  # lands under an identical name (id:kb-vet5-referent). The key is DERIVED —
-  # the message's own source_id is never read, which would be a sixth field.
   defp put_source(nil), do: :ok
 
   defp put_source(text) do
@@ -200,7 +175,6 @@ defmodule Dojo.Keep do
       shared_at: at,
       shared_node: node,
       inserted_at: DateTime.utc_now(:millisecond) |> DateTime.to_iso8601(),
-      # Schemaless insert_all has no dumper — {:blob, _} is what STRICT wants.
       image: dump_image(image)
     }
   end
@@ -229,9 +203,6 @@ defmodule Dojo.Keep do
   defp dump_image(nil), do: nil
   defp dump_image(bytes) when is_binary(bytes), do: {:blob, bytes}
 
-  # The reply is the row's share-fact. The stored image digest lets a client
-  # compare the bytes it holds with the bytes this node kept; an ack alone does
-  # not identify a referent. Read pool after commit. (id:keep-foundation-retention)
   defp fact_of(id) do
     case Reader.one(
            from(k in "keeps",
@@ -255,7 +226,6 @@ defmodule Dojo.Keep do
     end
   end
 
-  # Pre-cut read doors (keep-cut III). Selectors are not the contract.
   @selectors [:target, :root]
   @page 12
   @page_max 200
@@ -306,8 +276,6 @@ defmodule Dojo.Keep do
 
   def history(_, _), do: {[], nil}
 
-  # A room page ranks delivered metadata in SQL, then fetches message bytes for
-  # at most `n` rows. Nothing materialises a room into the BEAM.
   defp room_page(clan, :root, opts) do
     case Keyword.fetch(opts, :root) do
       {:ok, root} ->
@@ -324,7 +292,6 @@ defmodule Dojo.Keep do
 
   defp room_page(clan, :target, opts), do: run_room_page(clan, :target, opts)
 
-  # Single-root lamp lookup: flat LIMIT 1 without a room-wide window scan.
   defp run_single_root(clan, root, n) do
     rows =
       from(k in "keeps",
@@ -370,9 +337,6 @@ defmodule Dojo.Keep do
   defp decorate_room_row(row, :target),
     do: Map.put(row, :proof, public_proof(row))
 
-  # Eligibility is origin membership on the delivered keep; the head is the
-  # newest author tuple per work in this room. Legacy only when no keep claims
-  # the id and a frozen works key exists.
   defp page_works(clan, cursor, n) do
     origin =
       origin_root(dynamic([], coalesce(parent_as(:member).target, parent_as(:member).id)))
@@ -424,7 +388,6 @@ defmodule Dojo.Keep do
     |> with_proof()
   end
 
-  # The room's census is its delivered set, filtered directly on k.root.
   defp page_roots(clan, except, cursor, n) do
     heads =
       from(k in "keeps",
@@ -464,7 +427,6 @@ defmodule Dojo.Keep do
     |> with_proof()
   end
 
-  # Message bytes for the selected rows only. History and head stay global.
   defp keep_rows(q, :target) do
     from(h in subquery(q),
       join: k in "keeps",
@@ -504,8 +466,6 @@ defmodule Dojo.Keep do
 
   defp room_cursor_filter(q, _), do: q
 
-  # A keep id never falls back to legacy works (keep-cut IV): origin, known
-  # child (empty), or legacy works only when no keep claims the id.
   defp target_depth(id) do
     cond do
       Reader.one(origin_root(id)) != nil -> modern_depth(id)
@@ -514,7 +474,6 @@ defmodule Dojo.Keep do
     end
   end
 
-  # An origin never authenticates an unsigned child (id:keep-auth-write-guard).
   defp member_proof do
     from(p in "keep_proofs",
       join: e in "keep_evidence",
@@ -541,8 +500,6 @@ defmodule Dojo.Keep do
     from(k in "keeps", where: k.root == ^id)
   end
 
-  # One wrapper, two clocks. The clock picks order, cursor, and whether the
-  # stamp rides — so a fan row cannot grow (t, n) by accident (id:ka-law).
   defp page(q, opts, :author) do
     n = bound(opts)
 
@@ -563,14 +520,10 @@ defmodule Dojo.Keep do
   defp next_of(rows, n, _codec) when length(rows) < n, do: nil
   defp next_of(rows, _n, codec), do: codec.(List.last(rows))
 
-  # Author's clock — sound for one hand (one work or journal), never a room.
   defp by_author(q), do: order_by(q, [..., k], desc: k.ts_t, desc: k.ts_n, desc: k.id)
 
-  # Legacy river owner fence (id:ka-hijack). Scalar subquery keeps the target index (id:ka-vet 65).
   defp owner_query(work_id), do: from(w in "works", where: w.work_id == ^work_id, select: w.root)
 
-  # One origin proof for scalar reads and the room query (id:keep-auth-origin-seam).
-  # Only admitted exact-byte proof and its root/key evidence establish an origin.
   defp origin_root(work_id) do
     proof = dynamic([o], o.id == ^work_id and is_nil(o.target))
 
@@ -667,8 +620,6 @@ defmodule Dojo.Keep do
 
   def root_of(_), do: nil
 
-  # Shared row shape (id:kc-law 3, id:ka-seat); stamp_row/1 adds `(t, n)` only
-  # for depth queries so a fan row can never leak an author cursor (id:ka-law).
   defp river_row(q) do
     select(q, [..., k], %{
       id: k.id,
@@ -742,7 +693,6 @@ defmodule Dojo.Keep do
 
   def after_room(_), do: nil
 
-  # One tuple, three terms: (t, n, id). A two-term seek is the skip.
   defp before_author(q, %{t: t, n: n, id: id})
        when is_integer(t) and is_integer(n) and is_binary(id) do
     where(
@@ -782,7 +732,6 @@ defmodule Dojo.Keep do
 
   def image_of(_), do: :none
 
-  # signature(8) + length(4) + "IHDR"(4) + width(4) + height(4): all a card needs.
   @card_png <<0x89, "PNG\r\n", 0x1A, "\n">>
   @card_head 24
 
@@ -894,8 +843,6 @@ defmodule Dojo.Keep do
   defp entry_root(%{"root" => root}) when is_binary(root) and root != "", do: root
   defp entry_root(_), do: nil
 
-  # Peer letters in signature_of name a peer fork (live or kept); otherwise only
-  # a targetless origin with `prev` marks an unnamed fork birth (id:keep-kernel).
   defp lineage_of(entry, root) do
     case peer_letters(entry, root) do
       peer when is_binary(peer) -> {:fork, peer}
@@ -923,7 +870,6 @@ defmodule Dojo.Keep do
 
   defp fork_birth?(_), do: false
 
-  # The author's clock owns the moment; the room's share answer is another clock.
   defp card_ms(%{"ts" => %{"t" => t}}) when is_integer(t) and t >= 0, do: t
   defp card_ms(_), do: nil
 
@@ -953,8 +899,6 @@ defmodule Dojo.Keep do
       :error -> :unknown
     end
   end
-
-  # ── pull (the read half of the fork word) ────────────────────────────
 
   @doc """
   That exact keep, or nothing. No head fallback (keep-cut III).
@@ -1025,7 +969,6 @@ defmodule Dojo.Keep do
     end
   end
 
-  # Pull half lives on the read pool (id:kb-10) — WAL readers, not the writer.
   defp by_id(id) do
     Reader.one(
       from(k in "keeps",
@@ -1074,9 +1017,6 @@ defmodule Dojo.Keep do
     }
   end
 
-  # Legacy HEAD via works (keep-cut III/IV). Not the contract — get is get.
-  # [⚠] A scalar subquery, not a join — measured: a join drives from `works`
-  # and discards `keeps_head_idx` (id:ka-vet 65).
   defp legacy_head(target) do
     Reader.one(
       from(k in "keeps",
@@ -1089,8 +1029,6 @@ defmodule Dojo.Keep do
     )
   end
 
-  # Read-side fold only — the WRITE path never reads source_id (id:kb-11-derive
-  # stands). hash(text) == source_id by construction; missing → tombstone.
   defp source_of(message) do
     with {:ok, e} <- decode(message),
          sid when is_binary(sid) <- Map.get(e, "source_id"),
@@ -1109,9 +1047,6 @@ defmodule Dojo.Keep do
     end
   end
 
-  # ── private: the ceiling ─────────────────────────────────────────────
-
-  # One sentence for the message and both referents (id:kb-vet5-referent).
   defp within(text, max) when byte_size(text) <= max, do: :ok
   defp within(_, _), do: {:error, :too_big}
 
@@ -1122,7 +1057,6 @@ defmodule Dojo.Keep do
 
   defp referent(_), do: {:error, :shape}
 
-  # Twin of referent/1 — the picture rides the same ship. Absent is nil.
   defp picture(nil), do: {:ok, nil}
 
   defp picture(encoded) when is_binary(encoded) do
@@ -1154,16 +1088,10 @@ defmodule Dojo.Keep do
     end
   end
 
-  # why is for us, not the journal (id:kc-c-shared).
   defp note_refuse(id, why) do
     Logger.debug(fn -> ["keep refuse ", id, " ", Atom.to_string(why)] end)
   end
 
-  # ── private: project ─────────────────────────────────────────────────
-
-  # Skeleton as data (id:kb-5-skeleton). Neither language owns it —
-  # priv/keep is the keep's home; JS and this module are both guests.
-  # Two hand-written predicates diverged once (id:kb-vet5 42); one table cannot.
   @skeleton_path Path.expand("../../priv/keep/skeleton.json", __DIR__)
   @external_resource @skeleton_path
   @skeleton @skeleton_path |> File.read!() |> Jason.decode!()
@@ -1176,9 +1104,6 @@ defmodule Dojo.Keep do
     end
   end
 
-  # Catalog fields, right types. Meaning is never judged (id:kc-c-room).
-  # The law is @skeleton; this is its interpreter — twin of entry.unshaped.
-  # Bounds live beside types in the catalog (id:keep-auth-durable-proof).
   defp shaped?(e) when is_map(e) do
     Enum.reduce_while(@skeleton, :ok, fn %{"field" => field, "type" => type} = rule, :ok ->
       value = fetch_path(e, field)
@@ -1189,7 +1114,6 @@ defmodule Dojo.Keep do
     end)
   end
 
-  # A missing key or a null is the same: not a value (id:kc-r-absence).
   defp fetch_path(e, path) do
     path
     |> String.split(".")
@@ -1205,7 +1129,6 @@ defmodule Dojo.Keep do
     end)
   end
 
-  # Catalog vocabulary and bounds, interpreted without new field policy.
   defp within_max?(_, nil), do: true
   defp within_max?({:ok, value}, max), do: value <= max
 

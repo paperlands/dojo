@@ -1,11 +1,6 @@
-// EditorView lifecycle — CM6 view operations.
-// Stateful by necessity (EditorView is mutable), but isolated.
-// Knows nothing about buffers, bridges, tabs, or persistence.
-
 export const createInnerView = (element, cm6, extensions) => {
     const { EditorView, EditorState } = cm6;
 
-    // CM6 cannot target a textarea directly; create a wrapper div alongside.
     const wrapper = document.createElement('div');
     wrapper.style.height = '100%';
     element.parentNode.insertBefore(wrapper, element);
@@ -19,8 +14,6 @@ export const createInnerView = (element, cm6, extensions) => {
     return { view, wrapper };
 };
 
-// Outer view starts read-only, but read-only lives in a Compartment so the
-// review surface can become editable when the user drafts a change in place.
 export const createOuterView = (element, cm6, extensions, readOnlyCompartment) => {
     const { EditorView, EditorState } = cm6;
 
@@ -54,10 +47,6 @@ export const setContent = (view, content) => {
     });
 };
 
-// The smallest true edit: shared head, shared tail, replace the middle. CM6
-// anchors scroll and maps selection THROUGH changes, so replacing the whole
-// document leaves nothing to anchor to — the watcher's page then jumps on every
-// keystroke the friend makes (pres-p1 milestone 8).
 export const minimalChange = (from, to) => {
     if (from === to) return null;
     const max = Math.min(from.length, to.length);
@@ -69,7 +58,6 @@ export const minimalChange = (from, to) => {
     return { from: head, to: from.length - tail, insert: to.slice(head, to.length - tail) };
 };
 
-// Replace only what changed, so the watcher keeps their place while it works.
 export const updateOuter = (view, code) => {
     if (!view) return;
     const change = minimalChange(view.state.doc.toString(), code);
@@ -92,7 +80,6 @@ export const cursorTo = (view, cm6, offset) => {
     });
 };
 
-// Toggle # comments on selected lines — single dispatch for atomic undo.
 export const toggleComment = (view) => {
     const state = view.state;
     const changes = [];

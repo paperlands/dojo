@@ -1,4 +1,3 @@
-// whats in the BOX
 Box = {
   mounted() {
     this.handleEvent("initSession", (sess) => this.initSession(sess));
@@ -22,7 +21,7 @@ Box = {
     localStorage.setItem("session", JSON.stringify(session));
   },
 
-  updated() { // gets called when the elem changes
+  updated() {
 
   },
 };

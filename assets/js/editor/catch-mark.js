@@ -1,4 +1,3 @@
-// The number is the breakpoint. The line wash only arrives on an actual catch.
 export function createCatchMark({ Decoration, EditorView, StateEffect, StateField, GutterMarker, gutter }, choose) {
     if (![Decoration, EditorView, StateEffect, StateField, GutterMarker, gutter]
         .every(api => typeof api === 'function' || typeof api === 'object' && api != null)) {
@@ -48,7 +47,7 @@ export function createCatchMark({ Decoration, EditorView, StateEffect, StateFiel
             domEventHandlers: {
                 mousedown: (view, block, e) => {
                     if (e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false
-                    // Not a caret. Focusing can edit the page under the catch.
+
                     e.preventDefault()
                     return choose(view, view.state.doc.lineAt(block.from).number)
                 },

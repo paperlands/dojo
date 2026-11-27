@@ -171,8 +171,6 @@ defmodule DojoWeb.ShellLive.FollowLane do
     {%{retired | gen: retired.gen + 1}, effects}
   end
 
-  # --- internals ---
-
   defp current?(%__MODULE__{gen: gen}, gen, addr, addr) when is_binary(addr), do: true
   defp current?(_lane, _gen, _addr, _active_addr), do: false
 

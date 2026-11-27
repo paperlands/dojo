@@ -1,6 +1,3 @@
-// River — keep surface for one work (id:kr-orient).
-// fold → paint → chrome → effects. Truths: keeps, view, seal.
-
 import { createArena } from "../../kernel/arena.js"
 import { attach } from "../../kernel/attach.js"
 import { link, liveForkRef, pullHistory, pullKeep } from "../../link.js"
@@ -28,18 +25,16 @@ import { clear as clearKeeps, faceOf, ingest, prune } from "../../river/keeps.js
 
 export const river = {
     events: ["seeOuterShell", "outerSelect", "outerClose", "peerKeep"],
-    // Only seeOuterShell: outer.js must stay sole first-ingester of local
-    // outerClose so its `fresh` gate still sends closeTurtle.
+
+    // Only seeOuterShell: outer.js must stay sole first-ingester of outerClose.
     arrive: (name, payload) => {
         if (name === "seeOuterShell") selection()?.arrive(name, payload)
     },
     mount: mountRiver,
 }
 
-/** No door, no work, or a sour read — the fold still runs, on nothing. */
 const NO_PAGE = Object.freeze({ versions: [], held: [] })
 
-/** Where a work's history lives: its exact origin's root, else the active root. */
 export function pageRootOf({ origin, work, fallback }) {
     if (typeof origin !== "string" || name(origin) !== work) return fallback
     try {
@@ -52,7 +47,6 @@ export function pageRootOf({ origin, work, fallback }) {
     }
 }
 
-/** One clock for the ceremony — monotonic where the browser offers it. */
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now())
 
 function emptyView() {
@@ -65,7 +59,7 @@ function emptyView() {
 }
 
 function mountRiver(hook) {
-    const arena = hook.arena.child()   // ownership begins at acquisition, not return
+    const arena = hook.arena.child()
     const root = hook.el
     const rail = root.querySelector("[data-rail]")
     const sun = root.querySelector("[data-sun]")
@@ -81,7 +75,6 @@ function mountRiver(hook) {
 
     const term = termSeatOf("coreshell")
 
-    // ?action=share holds the sharing sky open (id:la-vocabulary).
     const flag = document.getElementById("river-state")
     if (flag) {
         if (link.read("action") === "share") flag.classList.add("is-open")
@@ -94,36 +87,32 @@ function mountRiver(hook) {
         arena.add(() => mo.disconnect())
     }
 
-    // ── independent truths ───────────────────────────────────────────
     let work = null
-    /** Live outer ghost context; null when attention is on this hand. */
+
     let peer = null
-    /** Which hand's river is in focus while a ghost is open. */
+
     let focus = "core"
-    /** The exact base only when both currents actually share it. */
+
     let forkBase = null
-    /** Ids seen on each current, for attention without a mode bar. */
+
     let lanes = { core: new Set(), peer: new Set() }
-    /** Chosen line head for the mirror (null = newest). */
+
     let lineHead = null
     let at = { key: PRESENT, id: null }
-    /** @type {{from: string, text: string, title: string, face: string|null}|null} */
+
     let draft = null
-    /** @type {Map<string, {bytes: string, source?: string, face?: string}>} */
+
     const keeps = new Map()
     let view = emptyView()
-    /** @type {{title: string, at: number, head: string|null}|null} */
+
     let seal = null
     let epoch = 0
 
-    // Guards, not truths. landHold is a setTimeout (remaining HOLD_MIN).
-    // Elapsed time is not evidence: a slow answer earns a notice, never a
-    // failure. Only the answered outcome settles the seal (producer liveness).
     const sealGuard = temporal.quiet(() => {
         if (seal) nerve()?.push(S.system("keep not confirmed yet — still waiting"))
     }, BEAT.KEEP_GUARD_MS)
     const flareOut = temporal.quiet(cool, BEAT.IGNITE_MS)
-    /** @type {ReturnType<typeof setTimeout> | null} */
+
     let landHoldT = null
 
     const baseTitle = () => {
@@ -140,8 +129,6 @@ function mountRiver(hook) {
         paintFocus()
     }
 
-    // One peer rule keyed by addr (id:surface-shape law 4): new subject resets
-    // the walk; news about the same subject merges in place without yanking.
     function reconcilePeer(next) {
         const sameSubject = peer?.addr === next.addr
         const hadWork = Boolean(peer?.work)
@@ -171,8 +158,6 @@ function mountRiver(hook) {
         })
     }
 
-    // Post-commit wake from ShellLive: hatchTurtle can announce work_id before
-    // SQLite commits the keep, so refold again once the room holds it.
     function onPeerKeep(payload) {
         if (!peer || !payload || payload.addr !== peer.addr) return
         reconcilePeer({
@@ -220,8 +205,6 @@ function mountRiver(hook) {
         if (work) writeDraft(work, next)
     }
 
-    // ── refold: door → keeps + fold → paint → chrome → effects ───────
-
     async function refold({ ignite = false, rest = null } = {}) {
         const my = ++epoch
         const alive = () => arena.alive && my === epoch
@@ -233,7 +216,6 @@ function mountRiver(hook) {
 
         const folded = peer ? compareFold(page, ghostPage, peer) : reindex(page)
 
-        // Land is fold-derived (id:kr-land) — mint grows newestId past seal.head.
         if (!ignite && seal && landed(seal.head, folded.newestId)) {
             const wait = Math.max(0, BEAT.HOLD_MIN_MS - (now() - seal.at))
             if (wait > 0) {
@@ -256,7 +238,6 @@ function mountRiver(hook) {
         say()
     }
 
-    /** The child moved to another work: forget this fold, wear that work's draft. */
     function reseat() {
         const workNow = term.get()?.currentWorkId() ?? null
         if (workNow === work) return false
@@ -268,7 +249,6 @@ function mountRiver(hook) {
         return true
     }
 
-    /** The focused ghost's lazy page. */
     async function readGhostPage(alive) {
         const ghost = peer
         if (!ghost?.work) return NO_PAGE
@@ -293,33 +273,29 @@ function mountRiver(hook) {
         return { versions, held: [] }
     }
 
-    /** The door's page, folded to this work. A shut or sour door is no page. */
     async function readPage(alive) {
         const door = getDoor()
         const shell = term.get()
         if (!door || !work) return NO_PAGE
         try {
-            // Index context from exact origin bytes, not write authority.
+
             let origin = null
             try { origin = await door.get(work) } catch { origin = null }
             if (!alive()) return NO_PAGE
-            // Known history needs no read-or-minting signer. root() only
-            // supplies an index when the exact origin cannot.
+
             let rootName = pageRootOf({ origin, work, fallback: null })
             if (!rootName) {
                 rootName = await door.root()
                 if (!alive()) return NO_PAGE
             }
-            // REACH, not PAGE — this page is filtered down to one work, so it
-            // must reach past the author's other rivers (id:ka-reach). SAME
-            // depth on both sides: that is what kb-8-page's proof requires.
+
             const [listed, held] = await Promise.all([
                 door.list(rootName, REACH),
                 door.local(rootName, REACH),
             ])
             if (!alive()) return NO_PAGE
             let versions = ofWork(listed, work)
-            // Journal owns the origin; recover onto the tab if the field is empty.
+
             if (versions.length === 0) {
                 const recovered = adoptWork(listed, shell?.currentBufferId?.(), work)
                 if (recovered && recovered !== work) {
@@ -334,7 +310,6 @@ function mountRiver(hook) {
         }
     }
 
-    /** Index the page, drop what nothing points at, fold the geometry. */
     function reindex({ versions, held }) {
         ingest(keeps, versions)
         const want = new Set(versions.map(name))
@@ -357,7 +332,6 @@ function mountRiver(hook) {
         return folded
     }
 
-    /** One river, one confluence, two currents (compare). */
     function compareFold(core, ghost, context) {
         const coreVersions = core?.versions ?? []
         const peerVersions = ghost?.versions ?? []
@@ -373,8 +347,7 @@ function mountRiver(hook) {
         }
         const currentBase = term.get()?.currentBaseId?.() ?? null
         const coreBase = coreHeadBase ?? currentBase
-        // The fork point can be an ancestor in the peer page, not the peer's
-        // current base; the core head's prev names where this branch began.
+
         const base = coreBase && peerIds.has(coreBase)
             ? coreBase
             : (contextBase && coreBase === contextBase ? contextBase : null)
@@ -443,7 +416,6 @@ function mountRiver(hook) {
         }
     }
 
-    /** Paint: rail, sky, and — on a landing — the arrival ceremony. */
     function markFork() {
         for (const el of rail.querySelectorAll("[data-fork]")) {
             delete el.dataset.fork
@@ -502,10 +474,9 @@ function mountRiver(hook) {
         flare()
     }
 
-    /** @param {HTMLElement | null | undefined} seatEl */
     function lightLand(seatEl) {
         if (!seatEl) return
-        // LAND IS THREE KEYFRAMES on purpose: the seat, its face, its open ring.
+
         pulse(seatEl, "is-landing", { names: ["river-land", "river-land-face", "river-land-radiate"], within: "*" })
         whenDone(seatEl, { ms: BEAT.LAND_MS }, () => seatEl.classList.remove("is-landing"))
     }
@@ -517,13 +488,11 @@ function mountRiver(hook) {
         flareOut()
     }
 
-    /** The sky lets the land go — and re-folds, because the seal has passed. */
     function cool() {
         sun?.classList.remove("flare")
         void refold()
     }
 
-    /** Dual of flare: the sun reddens, the word comes back, the nerve says why. */
     function blush() {
         if (!sun) return
         pulse(sun, "blush", { names: ["river-blush"] })
@@ -542,13 +511,6 @@ function mountRiver(hook) {
         say()
     }
 
-    /**
-     * The room's picture for a keep we no longer hold bytes for (id:kb-13).
-     *
-     * Best-effort by nature: a drop is a fact, never an exception
-     * (id:kc-c-wire). Offline, or a keep the room never got, simply has no
-     * face — which is the state kc-e-missing-image already names.
-     */
     async function roomFace(id) {
         try {
             const res = await fetch(`/keeps/${id}/image`, { headers: { accept: "image/png" } })
@@ -558,7 +520,6 @@ function mountRiver(hook) {
         }
     }
 
-    /** Face for the seat under the sun; epoch+row so a stale open never sticks. */
     async function openFace() {
         const door = getDoor()
         const id = at.id
@@ -573,19 +534,13 @@ function mountRiver(hook) {
         } catch {
             return
         }
-        // THE PICTURE ARRIVES ON THE WALK (id:kb-13). A held blob may have
-        // been evicted — lawful precisely because the room holds it
-        // (id:kc-evict) — and until this fetch existed that law was true about
-        // the bytes and false about reachability: the seat just stayed
-        // faceless forever. Immutable at the door, so the browser cache makes
-        // the second walk free (id:ka-seat).
+
         if (blob == null) blob = await roomFace(id)
         if (!arena.alive || my !== epoch) return
         if (keeps.get(id) !== row || row.face) {
             return
         }
-        // Still absent is a NAMED state, never an error (id:kc-e-missing-image):
-        // the message is whole and re-runs the turtle. A void, not a blank.
+
         if (blob == null) return
 
         const url = URL.createObjectURL(blob)
@@ -602,8 +557,6 @@ function mountRiver(hook) {
             if (dSeat) wear(dSeat, { kept: false, face: url })
         }
     }
-
-    // ── chrome ───────────────────────────────────────────────────────
 
     function say() {
         paintChrome({
@@ -645,8 +598,6 @@ function mountRiver(hook) {
         void refold({ ignite: true, rest: HEAD })
     }
 
-    // ── standing ─────────────────────────────────────────────────────
-
     function onCenter(where) {
         at = where ?? { key: PRESENT, id: null }
         root.dataset.centered = at.id ?? at.key
@@ -659,7 +610,6 @@ function mountRiver(hook) {
         projectStanding()
     }
 
-    /** setValue: text and project mode together. */
     function hold(text, project, base_id = null) {
         const shell = term.get()
         if (!shell) return
@@ -667,10 +617,9 @@ function mountRiver(hook) {
         shell.setValue(text, { project, base_id })
     }
 
-    /** Editor holds whatever the standing seat names. */
     function projectStanding() {
         if (at.key === PRESENT) {
-            // The buffer owns the head. Missing is not an empty program.
+
             const text = term.get()?.headContent?.()
             if (typeof text === "string") hold(text, false)
         } else if (at.key === DRAFT) {
@@ -680,7 +629,6 @@ function mountRiver(hook) {
         }
     }
 
-    /** Fill source field on the keep row, then project into the editor. */
     async function stand(id) {
         const door = getDoor()
         const row = keeps.get(id)
@@ -746,8 +694,6 @@ function mountRiver(hook) {
         void refold({ rest: DRAFT })
     }
 
-    // ── the gesture ──────────────────────────────────────────────────
-
     function discardDraft() {
         if (!draft) return
         message.value = ""
@@ -757,7 +703,6 @@ function mountRiver(hook) {
         void refold({ rest: PRESENT })
     }
 
-    /** Lit ring predicate — light, tap, Enter share it (id:kr-ready). */
     function ready() {
         if (focus === "peer" && peer) return false
         return modeOf({
@@ -768,22 +713,18 @@ function mountRiver(hook) {
         }).ready
     }
 
-    /** @returns {boolean} true when a keep was asked */
     function commitKeep() {
         if (!ready()) return false
         const title = message.value.trim()
         if (at.key === DRAFT && draft) setDraft({ ...draft, title: "" })
         beginSeal(title)
-        const mine = seal   // the seal that ISSUED this ask (id:ownership-o1)
+        const mine = seal
         const prev = at.key === DRAFT && draft?.from ? draft.from : null
-        // Self: session letters from the shell. Peer: live presence name, else origin.name.
-        // The ask's answer belongs to THIS subject. Recovery/fork preparation
-        // may move the selection to a new stream; the old seal ends quietly and
-        // the caption returns only to the stream this ask actually prepared.
+
         const asked = term.get()?.currentBufferId?.() ?? null
         const restoreCaption = () => {
             if (typeof title !== "string" || !title) return
-            if (message.value) return   // a freshly entered word wins
+            if (message.value) return
             message.value = title
             if (at.key === DRAFT && draft) setDraft({ ...draft, title })
             say()
@@ -793,21 +734,19 @@ function mountRiver(hook) {
             name: sessionName(),
             peer: peerOf(term.get()),
         }).then((answer) => {
-            if (!arena.alive) return   // a remount may share the bufferId
+            if (!arena.alive) return
             const current = term.get()?.currentBufferId?.() ?? null
             if (answer?.prepared) {
-                // createBuffer's refold may have already ended this seal. A
-                // NEWER seal still owns the seat; otherwise return the word to
-                // the stream this ask prepared — never an unrelated one.
+
                 if (seal !== mine && seal != null) return
                 if (current !== answer.prepared.bufferId) return
                 if (seal === mine) endSeal()
                 restoreCaption()
                 return
             }
-            if (seal !== mine) return   // a newer seal owns the seat
+            if (seal !== mine) return
             if (current !== asked) {
-                endSeal()   // a moved subject neither blushes nor carries the old word
+                endSeal()
                 return
             }
             if (answer?.cancelled) {
@@ -821,7 +760,6 @@ function mountRiver(hook) {
         return true
     }
 
-    /** A tap on the seat already under the sun keeps, when the ring is lit. */
     function onTap(where) {
         if (where?.key !== at.key) return false
         return commitKeep()
@@ -873,9 +811,7 @@ function mountRiver(hook) {
             const newestId = view.newestId
             const current = () => arena.alive && copyEpoch === epoch && attempt === copyAttempt &&
                 at.id === id && view.newestId === newestId
-            // The share address is the shell's own selector seat
-            // (id:la-fork-pull, id:la-mint): link.address carries server words
-            // (clan) and strips client words; exact-keep live gate only.
+
             const url = (async () => {
                 const ref = await liveForkRef({ id, work: null })
                 if (!current() || !ref) throw new Error("copy: stale or not live")
@@ -889,14 +825,11 @@ function mountRiver(hook) {
         })
     }
 
-    // ── swap: touch the water (id:kr-mirror) ─────────────────────────
     arena.on(rail, "click", (e) => {
         if (!view.siblingHead || !e.target.closest?.(".river-water")) return
         lineHead = view.siblingHead
         void refold()
     })
-
-    // ── edges ────────────────────────────────────────────────────────
 
     arena.add(watchTouched(() => { void refold() }))
 
@@ -930,4 +863,3 @@ function mountRiver(hook) {
         arena,
     }
 }
-

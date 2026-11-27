@@ -1,19 +1,3 @@
-// =============================================================================
-// WEAVE — the walk surface (shell/weave, id:weave-tending).
-//
-// COLLAPSED: the weave owns no panel, no page renderer, no posture. A
-// fragment page is a DOCUMENT — fetched as static text (weave/fragments.js),
-// pressed to a literate buffer (weave/parse.js), parsed by the one parser —
-// then the OUTERSHELL is invoked (seeWeave → seeOuterShell), the one review
-// surface for another's source. The library is a non-live friend: page in
-// the outer viewer, figure through inner's seeOuterShell, fork and close
-// inherited. Appearance-in-PLACE has one center.
-//
-// What remains HERE is only what did not exist: the resolver's scope law
-// (weave/resolve.js) wired to portals, and the HEARTH — the walk trail,
-// amber shanshui. The hook root IS the path.
-// =============================================================================
-
 import { fetchFragment, fragmentIndex } from "../../weave/fragments.js"
 import { transpile } from "../../weave/parse.js"
 import { resolve, parseAddress } from "../../weave/resolve.js"
@@ -35,24 +19,20 @@ export const weave = {
 }
 
 const TRAIL_MAX = 12
-// The corpus doorway (codex/child.org) — the seed step on an empty path.
+
 const DOORWAY = "the-chase"
 
 function mountWeave(hook, boot = {}) {
-    // One lifetime — every organ registers its release here; async
-    // continuations ask the same liveness (kernel/arena.js; hook adopts it).
-    const arena = hook.arena.child()   // ownership begins at acquisition, not return
+
+    const arena = hook.arena.child()
     const trailEl = hook.el
     const stage = () => boot.turtle ?? getStage()
     const nerve = () => boot.nerve ?? seatedNerve()
-    // Who walks — source of every walk signal (kind carries 'walk'; source
-    // is the walker: keep's prefix law, per-source FIFO).
+
     const walker = () => boot.walker ?? "?"
 
-    // The address the child stands at — the newest fragment step's target.
     let hereAddr = null
-    // Route epoch orders unresolved lookups only; a resolved fragment departs
-    // through the owner, so ambient reveals never cancel a live fetch.
+
     let routeEpoch = 0
     const beginRoute = () => {
         routeEpoch++
@@ -73,11 +53,8 @@ function mountWeave(hook, boot = {}) {
         return selection() === controller && controller.owns(owner)
     }
 
-    // Hearth projection of walk signals — derived at emit time, capped.
     const trail = []
 
-    // The child's own making only — library figures mount under ~/ and are not
-    // in the ambient shadow tier (one ambient address, D006: key is identity).
     function ambientNames() {
         const children = stage()?.scheduler?.root?.children
         if (!children) return []
@@ -90,7 +67,7 @@ function mountWeave(hook, boot = {}) {
     }
 
     function emitWalk(from, to, ref = null, walkKind = null) {
-        // Local store only — no adapter carries walk to the socket.
+
         const sig = S.walk(walker(), from, to, ref)
         nerve()?.push(sig)
         trail.unshift({ ...sig, walkKind })
@@ -101,8 +78,6 @@ function mountWeave(hook, boot = {}) {
     function renderTrail() {
         trailEl.replaceChildren()
 
-        // An empty path seeds one step naming the doorway — an empty screen
-        // is an invitation to act.
         if (trail.length === 0) {
             const li = document.createElement("span")
             li.className = "weave-trail-step"
@@ -153,9 +128,6 @@ function mountWeave(hook, boot = {}) {
         }
     }
 
-    // The scope law, wired to every portal — including the editor's and the
-    // outer viewer's lit links, which land here through the navigator cell
-    // when no ambient answers (nerve/reveal.js).
     async function followPortal(word) {
         if (!arena.alive) return
         const route = beginRoute()
@@ -168,15 +140,12 @@ function mountWeave(hook, boot = {}) {
             : word
         const ref = r.kind === "fragment" ? { id: r.id } : null
 
-        // Emit BEFORE the move — the trail is the residue of intention.
-        // An unborn word leaves a gold step: the invitation, kept mortal.
         emitWalk(hereAddr, to, ref, r.kind)
 
         if (r.kind === "ambient") revealAmbient(r.name)
         else if (r.kind === "fragment") await openPage(r.name, { id: r.id, title: r.title }, route)
     }
 
-    // Express the subject first; press the document after its fetch.
     async function openPage(name, meta = {}, route = null) {
         if (!name) return
         const myRoute = route ?? beginRoute()
@@ -193,7 +162,7 @@ function mountWeave(hook, boot = {}) {
         if (!stillOwns(myRoute, intentCell, owner)) return
 
         if (text == null) {
-            // Not (yet) born — the gold step is the whole answer.
+
             if (trail[0]?.target !== name) emitWalk(hereAddr, name, null, "unborn")
             return
         }
@@ -203,18 +172,13 @@ function mountWeave(hook, boot = {}) {
         const prev = hereAddr
         hereAddr = addr
 
-        // Every arrival leaves a step — deep-links and the doorway included;
-        // a portal-borne arrival already walked (followPortal emits first).
         if (trail[0]?.target !== addr) {
             emitWalk(prev, addr, id ? { id } : null, "fragment")
         }
 
-        // Local open (lvdx-5): outer handlers already have the pressed buffer.
-        // onSeeOuterShell owns the open flag. Server is informed only — no ferry.
-        // Full envelope via outerShellPayload — same keys as OuterShell.payload/2.
         const pageName = meta.title ?? title ?? name
         const diags = diagnostics(ast, [], addr)
-        // `t` alone — %Turtle{time:} is an LWW key compared across hands (D008).
+
         const ts = stamp().t
         const payload = outerShellPayload({
             addr,
@@ -226,7 +190,7 @@ function mountWeave(hook, boot = {}) {
             view: "watch",
             draft_live: true,
             time: ts,
-            // path / attend / buffer_id — library has none; builder keeps keys as null
+
         })
 
         if (intentCell && !intentCell.install(owner, payload)) return
@@ -242,15 +206,11 @@ function mountWeave(hook, boot = {}) {
         )
     }
 
-    // Portals anywhere (editor ink, outer viewer) fall through to the scope
-    // law when no ambient answers.
     arena.add(registerNavigator((word) => followPortal(word)))
 
-    // The path shows from the first breath — seeded with the doorway.
     renderTrail()
     arena.add(() => trailEl.replaceChildren())
 
-    // Deep-link: ?weave=spirals opens the page (id:la-vocabulary).
     const seed = link.read("weave")
     if (seed) openPage(seed)
 

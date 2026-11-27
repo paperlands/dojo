@@ -10,9 +10,6 @@ defmodule Dojo.Disciple do
   @type t :: %__MODULE__{
           name: String.t(),
           action: String.t(),
-          # `node` and `meta` cross the presence / rolling-deploy seam: `node` is
-          # a display string, a partisan node atom, or a legacy `{reg_key, node}`
-          # tuple (see table_address/1). Occupancy identity is device `root`.
           node: term(),
           meta: term(),
           phx_ref: binary() | nil,

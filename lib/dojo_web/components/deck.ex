@@ -7,17 +7,9 @@ defmodule DojoWeb.DeckLive do
 
   @law_attrs ~w(distance x y z tilt bearing)
 
-  # The one wake a card wears when it is fired: by the click, or by Enter in one
-  # of its own fields. Both classes are literal because Tailwind reads this file
-  # as text — a name built with `#{}` is a class it never generates.
   @wake "fill-secondary-content drop-shadow-md drop-shadow-secondary-content"
   @wake_fade "ease-out duration-1200"
 
-  # Each entry is {command, message id, line}. A line is a keyword list of wells,
-  # or a tagged shape when it carries syntax worth drawing. Either way the shell
-  # reads the wells back in order as `cmdparam-<command>-<arg>`: an argument's
-  # NAME is a DOM id and its POSITION is the command's wire order. Renaming or
-  # reordering a well changes what the deck writes — contract, not cosmetics.
   @primitives %{
     command: [
       {"fw", "Move Forward", [length: 50]},
@@ -65,9 +57,6 @@ defmodule DojoWeb.DeckLive do
     {:ok, assign(socket, locale: locale, primitive: primitive)}
   end
 
-  # A line is nil, a keyword list of wells, or a tagged shape when it carries
-  # syntax worth drawing; `{:t, msgid}` marks a default that is also a message.
-  # Nothing here names a command, so the view never has to.
   defp localize(nil, _locale), do: nil
   defp localize({:law, options, vals}, locale), do: {:law, options, localize(vals, locale)}
 
@@ -292,8 +281,6 @@ defmodule DojoWeb.DeckLive do
     """
   end
 
-  # The well owns the mark; the control owns the width. One span for the
-  # hairline and its wake, so every field wears the same grammar (design/deck).
   attr :pick, :boolean, default: false
   slot :inner_block, required: true
 
@@ -315,11 +302,9 @@ defmodule DojoWeb.DeckLive do
     """
   end
 
-  # The shell reads every well back by name, in the order the line draws them.
   defp args({:law, _options, vals}), do: Keyword.keys(vals)
   defp args(vals), do: Keyword.keys(vals || [])
 
-  # A card's wake: the icon lights, then lets go. One beat for one action.
   defp write_shell(key, cmd, line) do
     JS.dispatch("phx:writeShell", detail: %{key => cmd, "args" => args(line)})
     |> JS.add_class(@wake, to: "#cmdicon-#{cmd}")

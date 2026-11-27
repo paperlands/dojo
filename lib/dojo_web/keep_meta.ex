@@ -105,7 +105,6 @@ defmodule DojoWeb.KeepMeta do
 
   defp resolve_image(%{picture: nil}, _origin, _card_image?, _opts), do: nil
 
-  # Only advertise the rasterized 1200×630 plate when the stored blob is a valid PNG.
   defp resolve_image(%{id: id, picture: %{width: _, height: _}}, origin, true, opts) do
     version = Keyword.get_lazy(opts, :card_version, &KeepCard.version/0)
     {width, height} = KeepCard.dimensions()
@@ -158,8 +157,6 @@ defmodule DojoWeb.KeepMeta do
 
   defp size(_unknown), do: []
 
-  # A card without a picture advertises none: absence is a state, not a
-  # fallback image (id:kc-e-missing-image).
   defp twitter(title, description, nil, _alt) do
     [
       {:name, "twitter:card", "summary"},

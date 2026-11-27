@@ -1,8 +1,6 @@
 defmodule Dojo.Gate do
   use Phoenix.Tracker
 
-  # disciple tracker ::: quis custodiet ipsos custodes
-
   def start_link(opts) do
     opts = Keyword.merge([name: __MODULE__], opts)
     Phoenix.Tracker.start_link(__MODULE__, opts, opts)
@@ -14,7 +12,6 @@ defmodule Dojo.Gate do
   end
 
   def handle_diff(diff, state) do
-    # Inline broadcast: send/2 is non-blocking and preserves backpressure on the shard.
     for {topic, {joins, leaves}} <- diff do
       for {_key, meta} <- joins do
         Phoenix.PubSub.direct_broadcast!(
@@ -48,7 +45,6 @@ defmodule Dojo.Gate do
       when is_binary(reg_key) do
     addr = routable_addr()
 
-    # Keyed by reg_key (`topic:root`), never display name.
     meta = %{
       action: state,
       name: name,

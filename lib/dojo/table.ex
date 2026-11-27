@@ -38,12 +38,10 @@ defmodule Dojo.Table do
     GenServer.call(table_pid, {:change_meta, delta})
   end
 
-  # Document reads always ask the owner — cache projections may outlive an incarnation.
   def last({reg_key, target_node}, event) do
     fetch_state(reg_key, target_node, event, :last)
   end
 
-  # Local cache hit answers only for an owner on this node (id:ownership-o4).
   def last_meta({reg_key, target_node}, event) do
     case cached(reg_key, event, target_node) do
       nil -> fetch_state(reg_key, target_node, event, :last_meta)
@@ -81,7 +79,6 @@ defmodule Dojo.Table do
   def local_fetch(reg_key, event, call_type \\ :last) do
     GenServer.call({:via, Registry, {Dojo.TableRegistry, reg_key}}, {call_type, event}, 5000)
   catch
-    # Table absent or self-stopping as its last watcher leaves.
     :exit, {reason, _} when reason in [:noproc, :normal, :shutdown] ->
       {:error, :table_not_found_on_node}
 
@@ -101,8 +98,6 @@ defmodule Dojo.Table do
   def init(%{track_pid: lv_pid, topic: topic, disciple: disciple, reg_key: reg_key}) do
     mon_ref = Process.monitor(lv_pid)
 
-    # Track under Table's own pid so presence survives while any tab watches.
-    # reg_key and node stay separate meta fields; callers use Disciple.table_address/1.
     {:ok, ref} =
       Dojo.Gate.track(self(), topic, %{disciple | node: :partisan.node(), reg_key: reg_key})
 
@@ -127,8 +122,6 @@ defmodule Dojo.Table do
         {:publish, {_source, _msg, %{state: :error, commands: []} = store}, :hatch},
         %{last: %{hatch: %{commands: [_ | _] = cmds}}} = state
       ) do
-    # Hydrate an empty error tree from the last good hatch. The `commands: []`
-    # guard keeps whole error documents intact (D022).
     hydrated_store = %{store | commands: cmds}
 
     {:noreply,
@@ -145,8 +138,6 @@ defmodule Dojo.Table do
     end
   end
 
-  # Sole writer of the read-only Cache projection (D008); inline so mailbox
-  # order guarantees terminate/2 retraction is last. Read by last_meta/2 only.
   defp record(%{last: last, reg_key: reg_key} = state, event, store) do
     project(reg_key, event, store)
     %{state | last: Map.put(last, event, store)}
@@ -242,13 +233,11 @@ defmodule Dojo.Table do
   end
 
   def terminate(_reason, %{reg_key: reg_key, last: last}) do
-    # Retract this owner's projections so a dead incarnation never answers for the next.
     for event <- Map.keys(last), do: unproject(reg_key, event)
     unproject(reg_key, :hatch)
     :ok
   end
 
-  # Best-effort projection write/retract; runs inline so mailbox order is preserved.
   defp project(reg_key, event, store) do
     Cache.put({__MODULE__, :last, reg_key, event}, store, ttl: @ttl)
     :ok
@@ -273,10 +262,8 @@ defmodule Dojo.Table do
   end
 
   defp broadcast_hatch(topic, reg_key, store) do
-    # `attend` rides meta so cursor moves never trigger a document fetch (D025 R3).
     meta = Map.take(store, [:path, :state, :time, :attend])
 
-    # Local subscribers get full meta inline; remote nodes get a compact version signal.
     Phoenix.PubSub.local_broadcast(
       Dojo.PubSub,
       topic,

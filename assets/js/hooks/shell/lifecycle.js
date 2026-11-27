@@ -1,5 +1,3 @@
-// Mount-patch events arrive before async boot. Ingest now; deliver after birth.
-// The installation owns resources at acquisition, not at mount return. (id:shell-installation)
 import { createArena } from "../../kernel/arena.js";
 
 export function makeShellHook({ boot, surfaces }) {
@@ -27,7 +25,7 @@ export function makeShellHook({ boot, surfaces }) {
             const receive = (name, payload) => {
                 if (!arena.alive) return;
                 if (pending) {
-                    // Reserve the position before ingestion can dispatch another arrival.
+
                     pending.push([name, payload]);
                     try { program.arrive?.(name, payload, this); }
                     catch (error) { fail(error); }
@@ -50,7 +48,7 @@ export function makeShellHook({ boot, surfaces }) {
                     }
                 }
                 surface.birth?.();
-                // Birth and handlers can dispatch or destroy. New arrivals join the tail.
+
                 for (let i = 0; arena.alive && i < pending.length; i++) {
                     const [name, payload] = pending[i];
                     surface.events[name](payload);

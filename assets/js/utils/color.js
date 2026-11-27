@@ -1,7 +1,7 @@
 import {
     Color,
 } from './three-entry.js'
-// Utility class to convert various color formats to RGB arrays
+
 export class ColorConverter {
     static toRGBArray(color) {
         if (Array.isArray(color)) {
@@ -38,9 +38,8 @@ export class ColorConverter {
                 Math.min(color[1] * 1.5, 1.0),
                 Math.min(color[2] * 1.5, 1.0)
             ];
-            
+
         }
 
     }
 }
-
