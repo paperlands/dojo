@@ -8,6 +8,7 @@ import { name, read } from "../../keep/entry.js"
 import { REACH } from "../../keep/page.js"
 import { adoptWork, ofWork } from "../../keep/work.js"
 import { askKeep, doorSeat, getDoor, peerOf, watchTouched } from "../../keep/cell.js"
+import { selection } from "./selection-intent.js"
 import { sessionName } from "./session-name.js"
 import { nerve } from "../nerve.js"
 import { signals as S } from "../../nerve/store.js"
@@ -26,7 +27,12 @@ import { DRAFT, modeOf, PRESENT } from "../../river/mode.js"
 import { clear as clearKeeps, faceOf, ingest, prune } from "../../river/keeps.js"
 
 export const river = {
-    events: [],
+    events: ["seeOuterShell", "outerSelect", "outerClose", "peerKeep"],
+    // Only seeOuterShell: outer.js must stay sole first-ingester of local
+    // outerClose so its `fresh` gate still sends closeTurtle.
+    arrive: (name, payload) => {
+        if (name === "seeOuterShell") selection()?.arrive(name, payload)
+    },
     mount: mountRiver,
 }
 
@@ -134,38 +140,67 @@ function mountRiver(hook) {
         paintFocus()
     }
 
-    const bindOuter = (name, fn) => {
-        if (typeof window === "undefined") return
-        window.addEventListener(name, fn)
-        arena.add(() => window.removeEventListener(name, fn))
+    // One peer rule keyed by addr (id:surface-shape law 4): new subject resets
+    // the walk; news about the same subject merges in place without yanking.
+    function reconcilePeer(next) {
+        const sameSubject = peer?.addr === next.addr
+        const hadWork = Boolean(peer?.work)
+        peer = next
+        if (!sameSubject) {
+            forkBase = null
+            lineHead = null
+            at = { key: PRESENT, id: null }
+            focus = peer.work ? "peer" : "core"
+            paintFocus()
+            void refold({ rest: PRESENT })
+            return
+        }
+        if (!peer.work) setFocus("core")
+        else if (!hadWork) setFocus("peer")
+        void refold()
     }
-    bindOuter("phx:seeOuterShell", (event) => {
-        const payload = event?.detail
+
+    function onSeeOuterShell(payload) {
+        if (selection()?.accepted(payload) === false) return
         if (!payload?.addr) return
-        forkBase = null
-        peer = {
+        reconcilePeer({
             addr: payload.addr,
             name: typeof payload.origin_name === "string" ? payload.origin_name : null,
-            root: typeof payload.root === "string" ? payload.root : null,
             work: typeof payload.work_id === "string" ? payload.work_id : null,
             base: typeof payload.base_id === "string" ? payload.base_id : null,
-        }
-        focus = peer.work ? "peer" : "core"
-        at = { key: PRESENT, id: null }
-        lineHead = null
-        paintFocus()
-        void refold({ rest: PRESENT })
-    })
-    const leavePeer = () => {
+        })
+    }
+
+    // Post-commit wake from ShellLive: hatchTurtle can announce work_id before
+    // SQLite commits the keep, so refold again once the room holds it.
+    function onPeerKeep(payload) {
+        if (!peer || !payload || payload.addr !== peer.addr) return
+        reconcilePeer({
+            ...peer,
+            name: typeof payload.name === "string" && payload.name ? payload.name : peer.name,
+            work: typeof payload.work === "string" ? payload.work : peer.work,
+        })
+    }
+
+    function leavePeer() {
         if (!peer) return
         peer = null
         focus = "core"
         forkBase = null
+        lanes = { core: new Set(), peer: new Set() }
         paintFocus()
         void refold({ rest: PRESENT })
     }
-    bindOuter("phx:outerSelect", leavePeer)
-    bindOuter("phx:outerClose", leavePeer)
+
+    function onOuterSelect(payload) {
+        if (!payload || typeof payload.addr !== "string" || !payload.addr) return
+        leavePeer()
+    }
+
+    function onOuterClose(payload) {
+        if (payload?.local !== true && selection()?.pending() != null) return
+        leavePeer()
+    }
 
     const wheel = mountWheel(rail, { onCenter, onSettle, onTap })
     arena.on(rail, "pointerover", (event) => {
@@ -885,6 +920,14 @@ function mountRiver(hook) {
         io.observe(root)
     }
 
-    return { events: {}, arena }
+    return {
+        events: {
+            seeOuterShell: onSeeOuterShell,
+            outerSelect: onOuterSelect,
+            outerClose: onOuterClose,
+            peerKeep: onPeerKeep,
+        },
+        arena,
+    }
 }
 

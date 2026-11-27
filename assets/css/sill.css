@@ -1,8 +1,32 @@
 /* The arc is held by the shell; Helios keeps its own seat and lifetime. */
-.core-instruments { --sill-axis: 76px; }
+.core-instruments {
+  --sill-axis: 54px;
+  /* ONE RAIL FOR THE FACTS. The glyph keeps the meridian; every number starts here, so
+     the count above and the reading beside the ring are one column, not a 5.6px
+     near-miss the eye keeps trying to straighten. Left-aligned, because the leading
+     digit is the digit that must not move when a count grows or a tenth carries. */
+  --sill-reading: calc(var(--sill-axis, 54px) + 26px);
+}
 .core-instruments:has(.nerve-sill:not([hidden])) .nerve-helios {
-  padding-left: calc(var(--sill-axis, 76px) - 2.5ch);
+  padding-left: calc(var(--sill-axis, 54px) - 2.5ch);
   padding-bottom: 1ch;
+}
+/* The glyph's box is pinned to 5ch so the rail lands exactly; flex-centering with
+   nowrap keeps hyphenated sky cells on one line and centred even if a fallback face
+   or letter-spacing runs wider than 5ch. */
+.core-instruments:has(.nerve-sill:not([hidden])) .nerve-helios .nerve-msg {
+  display: flex;
+  justify-content: center;
+  width: 5ch;
+  min-width: 0;
+  flex: none;
+  white-space: nowrap;
+}
+/* 3ch is the glyph box's own 5ch plus the line's .5ch gap, minus the 2.5ch the line is
+   padded by: everything the rail has to step over. Only while the sill can be seen —
+   with the dial gone, the count keeps its snug place beside the glyph. */
+.core-instruments:has(.nerve-sill:not([hidden])) .nerve-helios-count {
+  margin-left: calc(var(--sill-reading, 80px) - var(--sill-axis, 54px) - 3ch);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -13,15 +37,20 @@
   .core-instruments .nerve-hud-status-line.nerve-helios {
     transition: padding-left var(--helios-light-in);
   }
+  /* The count steps onto the rail in the same breath the glyph steps onto the axis. */
+  .core-instruments .nerve-helios-count {
+    transition: margin-left var(--helios-light-in);
+  }
 }
 
 .nerve-sill {
   /* NO axis declaration here: a stack owns `--sill-axis`, and a value set on the
      instrument would shadow the stack's. Use sites fall back instead. */
   --sill-winder-width: 32px;
-  --sill-finished: #fde68a;
-  --sill-finished-glow: color-mix(in oklch, var(--sill-finished) 28%, transparent);
-  --sill-finished-bloom: color-mix(in oklch, var(--sill-finished) 58%, transparent);
+  /* THE ACKNOWLEDGEMENT GOLD, not a second amber: completion, the winder's echo and the
+     rewind chord are one reward, so the closed ring wears the same ink the glyph does.
+     (id:nav-core-sill) */
+  --sill-finished: var(--ack-ink);
   position: relative;
   width: 130px;
   height: 44px;
@@ -51,34 +80,35 @@
 .nerve-sill .sill-winder {
   left: 0;
   width: var(--sill-winder-width);
-  /* OUR NORMAL ICON ORANGE — primary, the colour every glyph in the deck wears —
-     with the copy glyph's soft two-ring halo at rest (river.css .river-copy). */
-  color: var(--helios-sun);
-  opacity: 0.92;
-  filter:
-    drop-shadow(0 0 3px var(--helios-glow-55))
-    drop-shadow(0 0 8px var(--helios-glow-28));
+  /* THE WINDER IS A VERB, NOT A PHASE. While a play has the light, a restart is not
+     what the hand wants, so the glyph stands in the ROOM's shadow — the ground's own
+     hue, never a dimmed lamp — and only the day's end hands it the sun's orange. Bone
+     stays the moon's alone, so a held ring and a waiting verb can never be one
+     material. The colour carries the value; opacity is spent on availability only. */
+  color: var(--sill-cold);
+  filter: none;
 }
 .nerve-sill .sill-winder svg {
   position: absolute;
   width: 13px;
   height: 13px;
-  left: 9px;
-  top: 7px;
+  /* Couples the winder to the ring at ~10px, matching the reading's right flank. */
+  left: 14px;
+  top: 15.5px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.25;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-/* THE ACTIVE RING IS THE HOVER. The copy glyph's press, one step earlier: the
-   halo widens to two broader rings and the icon lifts. Nothing is recoloured —
-   the hand says "a control is here", the sun keeps saying which instrument.
-   Keyboard focus takes the amber ring above instead, so the pointer and the keys
+/* THE ACTIVE RING IS THE HOVER, AND THE HOVER WARMS. The copy glyph's press, one step
+   earlier: the halo widens to two broader rings, the icon lifts, and the cold glyph
+   takes the sun's own colour — the hand learns which instrument this verb belongs to
+   before it presses. Keyboard focus takes the amber ring instead, so pointer and keys
    never borrow each other's voice. */
 @media (hover: hover) {
   .nerve-sill .sill-winder:hover {
-    opacity: 1;
+    color: var(--helios-sun);
     filter:
       drop-shadow(0 0 5px var(--helios-glow-80))
       drop-shadow(0 0 14px var(--helios-glow-35));
@@ -95,106 +125,199 @@
    winder (a glyph that IS an affordance) dims, and the hint that says "a control
    is here" goes away. (id:nav-core-sill) */
 .nerve-sill button:disabled { cursor: default; pointer-events: none; }
-.nerve-sill .sill-winder:disabled { opacity: .45; filter: none; }
-.nerve-sill .sill-dial:disabled + .sill-time .sill-action { display: none; }
+.nerve-sill .sill-winder:disabled { opacity: .26; filter: none; }
 
 .nerve-sill .sill-dial { inset: 0 0 0 var(--sill-winder-width); }
-.nerve-sill .sill-arc {
+/* THE FACE. One contour carries the phase — open while a play stands, closed once it
+   ends — and elapsed time turns both the rim light and its masked corona. (id:nav-core-sill) */
+.nerve-sill .sill-ring {
   position: absolute;
-  left: calc(var(--sill-axis, 76px) - var(--sill-winder-width));
-  top: 1px;
-  transform: translateX(-50%);
-  width: 108px;
-  height: 16px;
+  /* Centred on the stack's axis; the dial itself begins at the winder's width. */
+  left: calc(var(--sill-axis, 54px) - var(--sill-winder-width) - 20px);
+  top: 2px;
+  width: 40px;
+  height: 40px;
+}
+.nerve-sill .sill-defs { position: absolute; width: 0; height: 0; pointer-events: none; }
+/* The corona is the band's OWN contour, blurred, masking a turning gradient: one
+   silhouette serves ink and haze, so the glow can never disagree with the ink it
+   surrounds. The head writes it; a still ring re-blurs nothing. (id:nav-core-sill) */
+.nerve-sill .sill-corona {
+  position: absolute;
+  inset: -8px;
+  overflow: hidden;
+  opacity: var(--sill-haze);
+  pointer-events: none;
+}
+.nerve-sill .sill-face { position: absolute; inset: 0; pointer-events: none; }
+.nerve-sill .sill-corona > svg,
+.nerve-sill .sill-face > svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
   overflow: visible;
+}
+.nerve-sill .sill-head { stop-color: var(--sill-light); }
+.nerve-sill .sill-tail { stop-color: var(--sill-tail); }
+.nerve-sill .sill-glow { stop-color: var(--sill-light); }
+/* Seeded at the aperture's opening tip (99deg); JS writes the elapsed angle as
+   facts arrive, and the compositor interpolates between them. Zero keyframes. */
+.nerve-sill .sill-turn {
+  transform-origin: 50% 50%;
+  transform: rotate(99deg);
+}
+.nerve-sill .sill-wave {
   fill: none;
-  color: var(--color-base-content);
-}
-.nerve-sill .sill-arc path { vector-effect: non-scaling-stroke; }
-.nerve-sill .sill-rim-fade stop { stop-color: currentColor; }
-.nerve-sill:not(.is-resting) .sill-rim-fade .sill-rim-reflection {
-  stop-color: color-mix(in oklab, var(--sill-live) 45%, var(--helios-ink));
-}
-.nerve-sill .sill-rim { /* the rim's gradient is its own attribute: one per mount */ }
-.nerve-sill .sill-ticks { stroke: color-mix(in oklch, currentColor 30%, transparent); }
-/* A lit needle, not a second sun. The readout stays still and clear. */
-.nerve-sill .sill-cut {
-  stroke: var(--sill-live);
-  stroke-width: 1.5px;
+  stroke: var(--ack-ink);
+  stroke-width: 4px;
   stroke-linecap: round;
-  filter: drop-shadow(0 0 3px var(--helios-glow-55));
+  stroke-dasharray: .18 .82;
+  opacity: 0;
 }
-.nerve-sill .sill-shadow { stroke: var(--helios-glow-28); stroke-linecap: round; }
-.nerve-sill.is-resting .sill-cut { stroke: var(--sill-held); filter: none; }
-.nerve-sill.is-resting .sill-shadow { stroke: color-mix(in oklch, var(--sill-held) 35%, transparent); }
-.nerve-sill[data-playback="fault"] .sill-cut { stroke: var(--nerve-wound); }
-.nerve-sill[data-playback="fault"] .sill-rim-reflection,
-.nerve-sill[data-playback="fault"] .sill-shadow {
-  color: var(--nerve-wound);
+@media (prefers-reduced-motion: no-preference) {
+  .nerve-sill .sill-turn { transition: transform 300ms linear; }
+  /* Settlement glides the head to zenith on the Helios curve as the ring closes. */
+  .nerve-sill[data-playback="finished"] .sill-turn {
+    transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  /* AN ACCEPTED REWIND IS A CHORD: one wave leaves the aperture and rides the
+     tapered band, in the same breath as the winder's own beat. */
+  .nerve-sill.is-rewinding .sill-wave {
+    animation: sill-ack 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  @keyframes sill-ack {
+    0% { stroke-dashoffset: .18; opacity: 0; }
+    12% { opacity: .95; }
+    100% { stroke-dashoffset: -1; opacity: 0; }
+  }
 }
-.nerve-sill[data-playback="fault"] .sill-shadow {
-  stroke: color-mix(in oklch, currentColor 32%, transparent);
+/* ONE LAMP PER STATE. Ink, tail and haze are one binding, so a phase cannot half-change:
+   a hold cools to bone and goes still, completion closes and settles to gold, a fault
+   stalls red, a catch burns amber. The lamp is the WETTED head; the tail is the same ink
+   after it dried — the band's silhouette spends it, never a second colour. Paper emits
+   nothing: it is ink density, and on paper the dry tail is thinner ink, not fainter. */
+.nerve-sill {
+  --sill-light: oklch(from var(--sill-live) calc(l * .94) calc(c * .92) h);
+  --sill-tail-factor: .68;
+  --sill-tail-chroma: .66;
+  --sill-tail: oklch(from var(--sill-light) calc(l * var(--sill-tail-factor)) calc(c * var(--sill-tail-chroma)) h);
+  --sill-haze: .29;
 }
-/* Completion warms the instrument. Only an available Restart shares the cue;
-   a disabled winder stays quiet even when the play has finished. */
-.nerve-sill[data-playback="finished"] .sill-cut {
-  stroke: var(--sill-finished);
-  filter: drop-shadow(0 0 6px var(--sill-finished-glow));
+.nerve-sill.is-resting { --sill-light: oklch(from var(--sill-held) calc(l * .83) c h); --sill-haze: 0; }
+/* A catch is a live play held in place: full lamp, one amber with the caught line. */
+.nerve-sill.is-caught { --sill-light: var(--sill-live); --sill-haze: .25; }
+.nerve-sill[data-playback="finished"] { --sill-light: var(--sill-finished); --sill-haze: .22; }
+.nerve-sill[data-playback="fault"] { --sill-light: var(--nerve-wound); --sill-haze: 0; }
+/* Paper's ring is the SUN's own ink, not a deepened copy of it: on a light ground two
+   inks a tenth of a lightness apart do not read as two lamps, they read as a printing
+   error. The study's darker paper lamp is refused for the same reason the proof exists. */
+:root[data-theme="light"] .nerve-sill {
+  --sill-light: var(--sill-live);
+  --sill-tail-factor: 1.10;
+  --sill-tail-chroma: .82;
+  --sill-haze: 0;
 }
-.nerve-sill[data-playback="finished"] .sill-shadow { stroke: var(--sill-finished-glow); }
+:root[data-theme="light"] .nerve-sill.is-resting { --sill-light: oklch(from var(--sill-held) calc(l * 1.07) c h); }
+:root[data-theme="light"] .nerve-sill.is-caught { --sill-light: var(--sill-live); --sill-haze: 0; }
+:root[data-theme="light"] .nerve-sill[data-playback="finished"] {
+  --sill-light: var(--sill-finished);
+  --sill-haze: 0;
+}
+:root[data-theme="light"] .nerve-sill[data-playback="fault"] {
+  --sill-light: oklch(from var(--nerve-wound) calc(l * .76) calc(c * .82) h);
+}
+:root[data-theme="light"] .nerve-sill.is-caught .sill-time { text-shadow: none; }
+:root[data-theme="light"] .nerve-sill.is-caught .sill-action { filter: none; }
+/* THE INTERIOR CARRIES THE PHASE; THE VERB TAKES ITS PLACE UNDER THE HAND. */
+.nerve-sill .sill-center {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: var(--sill-light);
+}
+.nerve-sill .sill-phase, .nerve-sill .sill-action { grid-area: 1 / 1; width: 13px; height: 13px; overflow: visible; }
+.nerve-sill .sill-phase > *, .nerve-sill .sill-action > * { display: none; }
+.nerve-sill .sill-action { visibility: hidden; fill: currentColor; }
+.nerve-sill .sill-pause, .nerve-sill .sill-replay {
+  fill: none; stroke: currentColor; stroke-width: 1.5px;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.nerve-sill[data-playback="paused"] .sill-moon,
+.nerve-sill[data-playback="fault"] .sill-stall,
+.nerve-sill[data-playback="running"] .sill-pause,
+.nerve-sill[data-playback="paused"] .sill-play,
+.nerve-sill[data-playback="finished"] .sill-replay,
+.nerve-sill[data-playback="fault"] .sill-replay { display: block; }
+/* The moon keeps its bone while the ring is caught: the hold is the hold. */
+.nerve-sill.is-caught .sill-phase { color: var(--sill-held); }
+.nerve-sill .sill-dial:enabled:focus-visible .sill-phase { visibility: hidden; }
+.nerve-sill .sill-dial:enabled:focus-visible .sill-action { visibility: visible; }
+@media (hover: hover) {
+  .nerve-sill .sill-dial:enabled:hover .sill-phase { visibility: hidden; }
+  .nerve-sill .sill-dial:enabled:hover .sill-action { visibility: visible; }
+}
+/* The reading stands beside the ring, on its equator, close enough to be one mark. */
+.nerve-sill .sill-time {
+  position: absolute;
+  left: var(--sill-reading, calc(var(--sill-axis, 54px) + 26px));
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  pointer-events: none;
+  text-align: left;
+}
+/* THE MEASUREMENT KEEPS ITS VOICE DOWN WHILE IT IS THE SUBJECT. A tenth of a second
+   ticking ten times a second was the brightest mark in a quiet instrument — louder
+   than the ring it describes. While a play runs the reading stands at caption value
+   and steps back to full ink the instant it holds, ends or stops: stillness is when a
+   number becomes a fact. (id:nav-core-sill) */
+.nerve-sill[data-playback="running"] .sill-time { color: var(--helios-caption); }
+/* PAPER DOES NOT RECEDE, and it must not be made to. Its full ink is only 4.7:1 on the
+   page — there is no contrast to spend, and thinning the digits to "quiet" would put a
+   numeral at 2.5:1. The recession is a dark-room move: 9:1 of headroom, and a reading
+   still effortless at caption value. Stillness on paper is the ring's job alone. */
+/* The unit rides the digits and never leads them — a lead only the dark ground can
+   afford; on paper the same 4.7:1 ceiling applies, so the unit keeps full ink. */
+.nerve-sill .sill-time small { color: inherit; opacity: .72; }
+:root[data-theme="light"] .nerve-sill .sill-time small { opacity: 1; }
+/* THE DAY IS OVER, SO THE VERB IS THE LIGHT. The cold glyph takes the sun's own orange
+   at the end — the one moment a restart is what the hand wants — and keeps the gold
+   OUT of it: gold is the acknowledgement's (a press landed), never a standing state.
+   A disabled winder stays quiet even here. (id:nav-core-sill) */
 .nerve-sill[data-playback="finished"] .sill-winder:where(:enabled) {
-  color: var(--sill-finished);
+  color: var(--helios-sun);
 }
 .nerve-sill[data-playback="finished"] .sill-winder:where(:enabled:not(:hover, :active)) {
-  filter: drop-shadow(0 0 4px var(--sill-finished-glow));
+  filter:
+    drop-shadow(0 0 4px var(--helios-glow-55))
+    drop-shadow(0 0 10px var(--helios-glow-28));
 }
 
 @media (prefers-reduced-motion: no-preference) {
   @keyframes sill-settle {
-    from { filter: drop-shadow(0 0 3px var(--helios-glow-55)); }
-    35% {
-      filter:
-        drop-shadow(0 0 5px var(--sill-finished-bloom))
-        drop-shadow(0 0 14px var(--sill-finished-glow));
-    }
-    to { filter: drop-shadow(0 0 6px var(--sill-finished-glow)); }
+    from { opacity: 0; }
+    35% { opacity: calc(var(--sill-haze) * 2.4); }
+    to { opacity: var(--sill-haze); }
   }
-  .nerve-sill[data-playback="finished"] .sill-cut {
+  .nerve-sill[data-playback="finished"] .sill-corona {
     animation: sill-settle 900ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 }
-.nerve-sill .sill-time {
-  position: absolute;
-  top: 22px;
-  left: var(--sill-axis, 76px);
-  transform: translateX(-50%);
-  white-space: nowrap;
-  pointer-events: none;
-}
-.nerve-sill .sill-time small { color: var(--helios-caption); }
-.nerve-sill .sill-action {
-  position: absolute;
-  visibility: hidden;
-  width: 12px;
-  height: 12px;
-  top: 50%;
-  left: calc(100% + .75ch);
-  transform: translateY(-50%);
-  color: var(--helios-caption);
-  fill: currentColor;
-}
-.nerve-sill .sill-play, .nerve-sill.is-resting .sill-pause { display: none; }
-.nerve-sill.is-resting .sill-play { display: block; }
-.nerve-sill .sill-pause { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
-.nerve-sill .sill-dial:focus-visible + .sill-time .sill-action { visibility: visible; }
-@media (hover: hover) {
-  .nerve-sill .sill-dial:hover + .sill-time .sill-action { visibility: visible; }
-}
 @media (prefers-reduced-motion: no-preference) {
   .nerve-sill:not([hidden]):not(.is-leaving) { animation: helios-arrive var(--helios-light-in) both; }
-  .nerve-sill .sill-cut { transition: stroke var(--helios-ink-in), filter var(--helios-light-in); }
-  .nerve-sill .sill-shadow { transition: stroke var(--helios-ink-in); }
+  .nerve-sill :is(.sill-head, .sill-tail, .sill-glow) { transition: stop-color var(--helios-ink-in); }
+  .nerve-sill .sill-center { transition: color var(--helios-ink-in); }
+  .nerve-sill .sill-corona { transition: opacity var(--helios-light-in); }
+  .nerve-sill .sill-ring { transition: transform var(--helios-light-in); }
+  .nerve-sill .sill-dial:enabled:active .sill-ring { transform: scale(0.97); }
   .nerve-sill .sill-winder { transition: opacity 200ms ease, color var(--helios-ink-in), filter 200ms ease; }
+  /* A hold lifts the reading from whisper to ink over one ink change, never a snap. */
+  .nerve-sill .sill-time { transition: color var(--helios-ink-in); }
   .nerve-sill .sill-winder svg { transform-origin: 50% 50%; transition: transform var(--helios-light-in); }
   .nerve-sill .sill-winder:active svg { transform: scale(0.96); }
   .nerve-sill .sill-hands { transform-origin: 9px 9px; transition: transform var(--helios-light-in); }
@@ -221,21 +344,13 @@
   }
   /* Go still first. The settle bloom is a hello at the end of a day, not a
      goodbye; a leaving instrument has no business still breathing. */
-  .nerve-sill.is-leaving .sill-cut,
-  .nerve-sill.is-leaving .sill-winder { animation: none; }
+  .nerve-sill.is-leaving :is(.sill-corona, .sill-winder) { animation: none; }
+  .nerve-sill.is-leaving .sill-turn { transition: none; }
 }
 
-/* One amber cue: the number, the caught line, and the whole resting instrument.
-   The needle alone was too quiet to read as a stop. */
+/* One amber cue: the number, the caught line, and the whole resting instrument. The
+   catch is one PHASE, not a second set of strokes — the lamp it lights is the ring. */
 .nerve-sill.is-caught { color: var(--helios-sun); }
-.nerve-sill.is-caught .sill-arc { color: var(--helios-sun); }
-.nerve-sill.is-caught .sill-cut {
-  stroke: var(--helios-sun);
-  filter: drop-shadow(0 0 4px var(--helios-glow-core)) drop-shadow(0 0 13px var(--helios-glow-55));
-}
-.nerve-sill.is-caught .sill-shadow { stroke: var(--helios-glow-55); }
-.nerve-sill.is-caught .sill-rim-reflection { stop-color: var(--helios-glow-55); }
-.nerve-sill.is-caught .sill-ticks { stroke: var(--helios-glow-42); }
 /* The readout is a marked glyph too: the caught instant wears the same light as
    the line number that stopped it — no chip, no fill. The action icon carries
    the glow as a filter, text-shadow having nothing to light up in an SVG. */
@@ -245,7 +360,7 @@
 }
 /* The unit keeps the lamp's colour rather than a caption's — it rides the same
    light, so it is lit, not merely adjacent to it. */
-.nerve-sill.is-caught .sill-time small { color: var(--helios-sun); }
+.nerve-sill.is-caught .sill-time small { color: var(--helios-sun); opacity: 1; }
 .nerve-sill.is-caught .sill-action {
   color: var(--helios-sun);
   filter:
@@ -256,30 +371,36 @@
 /* Beat base `.cm-gutter { overflow:hidden }` — the glow needs the frame. */
 .cm-gutter.cm-catchNumbers { overflow: visible; }
 .cm-catchNumbers .cm-gutterElement { cursor: pointer; }
-.cm-catchNumbers .cm-gutterElement:hover { color: var(--helios-sun); }
-/* The glyph is the mark: no chip behind the number. Every gutter number is
-   already saffron, so weight and the marked-glyph glow carry it — armed rests,
-   hit takes the live rings. */
-.cm-catchNumbers :is(.cm-catch-armed, .cm-catch-hit) {
+/* Scoped with .cm-editor + .cm-gutterElement (0,4,0) to beat CodeMirror's themed
+   `.ͼN .cm-lineNumbers .cm-gutterElement` (0,3,0) without !important or :hover luck. */
+.cm-editor .cm-catchNumbers .cm-gutterElement:not(.cm-catch-hit):not(.cm-catch-unavailable):hover { color: var(--helios-moon); }
+/* THE GLYPH IS THE MARK, NEVER A CHIP. Armed is a poised hold — bone white, bold,
+   zero bloom — so it separates from the saffron gutter without burning a lamp before
+   the turtle arrives. Only an actual HIT ignites into sun amber and live bloom. */
+.cm-editor .cm-catchNumbers .cm-gutterElement.cm-catch-armed {
+  color: var(--helios-moon);
+  font-weight: 700;
+  text-shadow: none;
+}
+.cm-editor .cm-catchNumbers .cm-gutterElement.cm-catch-hit {
   color: var(--helios-sun);
   font-weight: 700;
-  text-shadow: var(--helios-glyph-glow);
+  text-shadow: var(--helios-glyph-glow-live);
 }
-.cm-catchNumbers .cm-catch-hit { text-shadow: var(--helios-glyph-glow-live); }
+:root[data-theme="light"] .cm-editor .cm-catchNumbers .cm-gutterElement.cm-catch-hit { text-shadow: none; }
 
 /* THE MARK THAT MOVED SAYS SO. A rewind (or any run that re-sets the catch)
    hands the number a fresh element, so this beat plays exactly when the mark
    takes a new place — the line the new day starts on, where the eye already is.
-   A HIT is a different fact and keeps the sun and its live ring below; only a
-   re-set wears the gold the winder's acknowledgement wears. Reduced motion
-   loses the beat, never the mark. */
+   The acknowledgement chord lands in gold and settles home to bone; paper carries
+   the same beat in gold ink without emitting shadow. */
 @media (prefers-reduced-motion: no-preference) {
-  .cm-catchNumbers .cm-catch-armed {
+  .cm-editor .cm-catchNumbers .cm-gutterElement.cm-catch-armed {
     animation: catch-arm-ack 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
   @keyframes catch-arm-ack {
     0%, 45% {
-      color: var(--ack-core);
+      color: var(--ack-ink);
       text-shadow:
         0 0 2px var(--ack-70),
         0 0 10px var(--ack-32);
@@ -287,14 +408,26 @@
       animation-timing-function: linear;
     }
     100% {
-      color: var(--helios-sun);
-      text-shadow: var(--helios-glyph-glow);
+      color: var(--helios-moon);
+      text-shadow: none;
+    }
+  }
+  :root[data-theme="light"] .cm-editor .cm-catchNumbers .cm-gutterElement.cm-catch-armed {
+    animation: catch-arm-ack-paper 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  @keyframes catch-arm-ack-paper {
+    0%, 45% {
+      color: var(--ack-ink);
+      animation-timing-function: linear;
+    }
+    100% {
+      color: var(--helios-moon);
     }
   }
 }
-.cm-catchNumbers .cm-catch-unavailable {
-  color: var(--helios-caption);
-  opacity: .6;
+/* Refused site wears the room's own shadow — same voice as an unavailable verb. */
+.cm-editor .cm-catchNumbers .cm-gutterElement.cm-catch-unavailable {
+  color: var(--sill-cold);
   text-decoration: underline dotted;
   text-underline-offset: .22em;
 }
@@ -306,30 +439,15 @@
   .cm-editor .cm-line.cm-catch-flash {
     animation: catch-flash 650ms cubic-bezier(.22, 1, .36, 1);
   }
-  .nerve-sill.is-caught .sill-arc { animation: sill-catch-arrive 520ms cubic-bezier(.22, 1, .36, 1); }
-  .nerve-sill.is-caught .sill-cut { animation: sill-catch-needle 520ms cubic-bezier(.22, 1, .36, 1); }
 }
 @keyframes catch-flash {
   from { background-color: var(--helios-glow-28); }
   to { background-color: transparent; }
 }
 
-@keyframes sill-catch-arrive {
-  from { opacity: .45; }
-  to { opacity: 1; }
-}
-@keyframes sill-catch-needle {
-  from { filter: drop-shadow(0 0 2px var(--helios-glow-core)); }
-  45% { filter: drop-shadow(0 0 4px var(--helios-glow-core)) drop-shadow(0 0 20px var(--helios-glow-80)); }
-  to { filter: drop-shadow(0 0 4px var(--helios-glow-core)) drop-shadow(0 0 13px var(--helios-glow-55)); }
-}
-
-/* An accepted rewind is a quicker, brighter beat than the finish glow.
-   Its light takes precedence over the standing phase. */
-.nerve-sill.is-rewinding .sill-winder { color: var(--ack-core); }
-.nerve-sill.is-rewinding .sill-cut { stroke: var(--ack-core); }
-.nerve-sill.is-rewinding .sill-shadow { stroke: var(--ack-32); }
-.nerve-sill.is-rewinding .sill-rim-reflection { stop-color: var(--ack-70); }
+/* A rewind is a quicker, brighter beat than the finish glow: the winder wears the
+   acknowledgement, and the wave in the ring carries it around the band. */
+.nerve-sill.is-rewinding .sill-winder { color: var(--ack-ink); }
 
 @media (prefers-reduced-motion: no-preference) {
   /* Arrival only — to the halo the caught needle already wears in gold. */
@@ -353,5 +471,6 @@
   .nerve-sill.is-rewinding .sill-winder {
     animation: sill-rewind 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
+  :root[data-theme="light"] .nerve-sill.is-rewinding .sill-winder { animation: none; }
 }
 

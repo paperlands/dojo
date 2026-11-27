@@ -44,6 +44,7 @@ defmodule DojoWeb.ShellLive do
        clan: nil,
        outershell: %OuterShell{},
        class: nil,
+       pending_keep: nil,
        disciples: %{},
        lanterns: [],
        visible_disciples: MapSet.new()
@@ -161,7 +162,7 @@ defmodule DojoWeb.ShellLive do
   end
 
   def handle_async(:load_lanterns, {:ok, {lanterns, _cursor}}, socket) do
-    {:noreply, assign(socket, :lanterns, lanterns)}
+    {:noreply, assign(socket, :lanterns, merge_lanterns(lanterns, socket.assigns.lanterns))}
   end
 
   def handle_async(:load_lanterns, {:exit, reason}, socket) do
@@ -183,6 +184,17 @@ defmodule DojoWeb.ShellLive do
 
   def handle_async(:join_disciples, {:ok, class}, %{assigns: %{clan: _clan}} = socket) do
     Process.monitor(class)
+
+    socket =
+      case socket.assigns[:pending_keep] do
+        work_id when is_binary(work_id) ->
+          Dojo.Table.change_meta(class, {:keep, work_id})
+          assign(socket, :pending_keep, nil)
+
+        _ ->
+          socket
+      end
+
     # The owner stands only after the Table is attached. This is the one
     # readiness request: the client answers by reading CURRENT, never a queue.
     {:noreply, socket |> assign(:class, class) |> push_event("syncShell", %{})}
@@ -452,9 +464,16 @@ defmodule DojoWeb.ShellLive do
       ) do
     reg_key = Dojo.Disciple.reg_key(disciple)
     # Gate.change re-joins under a new phx_ref; hatch meta is not Tracker state.
-    disciple = disciple |> retain_hatch_meta(d[reg_key]) |> with_root()
+    disciple =
+      disciple
+      |> retain_hatch_meta(d[reg_key])
+      |> with_root()
+      |> retain_root(d[reg_key])
 
-    socket = assign(socket, :disciples, Map.put(d, reg_key, disciple))
+    socket =
+      socket
+      |> assign(:disciples, Map.put(d, reg_key, disciple))
+      |> sync_outer_root(reg_key, disciple[:root])
 
     if socket.assigns.outershell.addr == reg_key,
       do: {:noreply, apply_selection(socket)},
@@ -504,6 +523,26 @@ defmodule DojoWeb.ShellLive do
         socket
       ) do
     {:noreply, apply_hatch_version(socket, reg_key, time, state)}
+  end
+
+  # Wake hint after a keep commits (D074/D077): read the single clan-scoped
+  # lantern row from SQLite rather than trusting PubSub payload bytes.
+  def handle_info(
+        {Dojo.PubSub, :keep_shared, %{root: root, work: work, id: id} = event},
+        socket
+      )
+      when is_binary(root) and is_binary(work) and is_binary(id) do
+    if is_binary(event[:author_id]) and event[:author_id] == self_id(socket) do
+      {:noreply, socket}
+    else
+      case fetch_lantern(socket, root, event[:name]) do
+        {:ok, lamp} ->
+          {:noreply, socket |> put_lantern(lamp) |> sync_peer_keep(event, root, work, id)}
+
+        :none ->
+          {:noreply, socket}
+      end
+    end
   end
 
   def handle_info({Dojo.Controls, command, arg}, socket) do
@@ -1030,56 +1069,181 @@ defmodule DojoWeb.ShellLive do
     end
   end
 
-  # Presence :keep should be the origin id (keep-cut VI). Pre-cut still ships target.
-  # An ephemeral false hint suppresses only this live publication; receive/admit/
-  # settle are untouched. Absent/true keeps the legacy active behavior.
-  defp publish_latest_keep(
-         %{assigns: %{class: class}} = socket,
-         %{target: target},
-         %{"current" => false}
-       )
-       when is_pid(class) and is_binary(target) do
-    socket
-  end
+  # Presence :keep is the work id — target for continuations, id for origins.
+  # An ephemeral current:false hint suppresses only live presence/focus updates;
+  # admission and the clan wake hint still run (keep-cut VI).
+  defp publish_latest_keep(socket, %{why: _}, _payload), do: socket
 
   defp publish_latest_keep(
-         %{assigns: %{class: class}} = socket,
-         %{target: target},
-         _payload
+         %{assigns: %{class: class, clan: clan, session: %Session{name: name} = session}} =
+           socket,
+         %{id: id, target: target},
+         payload
        )
-       when is_pid(class) and is_binary(target) do
-    Dojo.Table.change_meta(class, {:keep, target})
+       when is_binary(id) do
+    work_id = target || id
+    current? = payload["current"] != false
+
+    socket =
+      cond do
+        not current? ->
+          socket
+
+        is_pid(class) ->
+          Dojo.Table.change_meta(class, {:keep, work_id})
+          socket
+
+        true ->
+          assign(socket, :pending_keep, work_id)
+      end
+
+    broadcast_keep_shared(clan, payload, session, name, work_id, id, current?)
     socket
   end
 
   defp publish_latest_keep(socket, _, _), do: socket
 
-  # A departed hand leaves its lamp — the head of its journal (id:ks-delta). The
-  # root is already on the disciple (owner_of, resolved upstream), so we ask the
-  # log only for the fresh head and key it by that root. The living name is still
-  # on the leaving hand — history does not join authors; copy it (id:ks-name).
-  # A hand with no root made no keep: nothing to leave, no query, no harm.
-  defp relight(%{assigns: %{lanterns: lanterns}} = socket, %{root: root} = leaving)
-       when is_binary(root) do
-    case Dojo.Keep.history(root, of: :root) do
-      {[lamp | _], _} ->
-        lamp = put_name(lamp, Map.get(leaving, :name))
-        assign(socket, :lanterns, [lamp | Enum.reject(lanterns, &(&1.root == root))])
+  defp broadcast_keep_shared(clan, payload, session, name, work_id, id, current?)
+       when is_binary(clan) do
+    case Dojo.Keep.root_of(payload["message"]) do
+      root when is_binary(root) ->
+        author_id = Session.author_id(session)
+
+        Dojo.PubSub.publish(
+          %{
+            root: root,
+            work: work_id,
+            id: id,
+            author_id: author_id,
+            name: name,
+            reg_key: "class:shell:#{clan}:#{author_id}",
+            current: current?
+          },
+          :keep_shared,
+          "class:shell:" <> clan
+        )
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp broadcast_keep_shared(_clan, _payload, _session, _name, _work_id, _id, _current?), do: :ok
+
+  defp sync_peer_keep(socket, %{current: false}, _root, _work, _id), do: socket
+
+  defp sync_peer_keep(
+         %{assigns: %{disciples: dis, outershell: outershell}} = socket,
+         %{reg_key: reg_key} = event,
+         root,
+         work,
+         id
+       )
+       when is_binary(reg_key) do
+    if Dojo.Keep.owner_of(work) == root do
+      socket = attach_peer_keep(socket, dis, reg_key, root, work)
+      push_peer_keep(socket, outershell, reg_key, root, work, id, event[:name])
+    else
+      socket
+    end
+  end
+
+  defp sync_peer_keep(socket, _event, _root, _work, _id), do: socket
+
+  defp attach_peer_keep(socket, dis, reg_key, root, work) do
+    case dis[reg_key] do
+      %{} = disciple ->
+        updated = disciple |> Map.put(:keep, work) |> Map.put(:root, root)
+        assign(socket, :disciples, Map.put(dis, reg_key, updated))
 
       _ ->
         socket
     end
   end
 
+  defp push_peer_keep(
+         socket,
+         %OuterShell{active: true, addr: reg_key},
+         reg_key,
+         root,
+         work,
+         id,
+         name
+       ) do
+    socket
+    |> sync_outer_root(reg_key, root)
+    |> push_event("peerKeep", %{addr: reg_key, root: root, work: work, id: id, name: name})
+  end
+
+  defp push_peer_keep(socket, _outershell, _reg_key, _root, _work, _id, _name), do: socket
+
+  # A departed hand leaves its clan-scoped lamp (id:ks-delta, id:ks-name).
+  defp relight(socket, %{root: root} = leaving) when is_binary(root) do
+    case fetch_lantern(socket, root, Map.get(leaving, :name)) do
+      {:ok, lamp} -> put_lantern(socket, lamp)
+      :none -> socket
+    end
+  end
+
   defp relight(socket, _leaving), do: socket
+
+  defp fetch_lantern(%{assigns: %{clan: clan}} = socket, root, name)
+       when is_binary(clan) and is_binary(root) do
+    case Dojo.Keep.latest(clan, of: :root, root: root, except: self_id(socket), n: 1) do
+      {[lamp | _], _} -> {:ok, put_name(lamp, name)}
+      _ -> :none
+    end
+  end
+
+  defp fetch_lantern(_socket, _root, _name), do: :none
+
+  defp put_lantern(%{assigns: %{lanterns: lanterns}} = socket, lamp) do
+    assign(socket, :lanterns, merge_lanterns(lanterns, [lamp]))
+  end
+
+  defp merge_lanterns([], incoming), do: incoming
+  defp merge_lanterns(existing, []), do: existing
+
+  defp merge_lanterns(existing, incoming) do
+    (existing ++ incoming)
+    |> Enum.reduce(%{}, fn lamp, acc ->
+      Map.update(acc, lamp.root, lamp, &newer_lantern(&1, lamp))
+    end)
+    |> Map.values()
+    |> Enum.sort_by(&lantern_order/1, :desc)
+  end
+
+  defp newer_lantern(current, candidate) do
+    if lantern_order(candidate) >= lantern_order(current), do: candidate, else: current
+  end
+
+  defp lantern_order(lamp), do: {lamp[:at] || 0, lamp[:id] || ""}
 
   defp put_name(lamp, name) when is_binary(name) and name != "", do: Map.put(lamp, :name, name)
   defp put_name(lamp, _), do: lamp
+
+  defp sync_outer_root(
+         %{assigns: %{outershell: %OuterShell{addr: addr, root: current} = shell}} = socket,
+         addr,
+         root
+       )
+       when is_binary(root) and current != root do
+    assign(socket, :outershell, %{shell | root: root})
+  end
+
+  defp sync_outer_root(socket, _reg_key, _root), do: socket
 
   defp retain_hatch_meta(disciple, %{meta: meta}) when not is_nil(meta),
     do: Map.put(disciple, :meta, meta)
 
   defp retain_hatch_meta(disciple, _), do: disciple
+
+  defp retain_root(%{root: root} = disciple, _prev) when is_binary(root), do: disciple
+
+  defp retain_root(disciple, %{root: root}) when is_binary(root),
+    do: Map.put(disciple, :root, root)
+
+  defp retain_root(disciple, _prev), do: disciple
 
   def slider(assigns) do
     ~H"""

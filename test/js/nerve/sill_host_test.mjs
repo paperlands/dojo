@@ -38,15 +38,26 @@ class Host {
         this.replaceChildren = () => { this._nodes = null }
         this.contains = (node) => node === this._nodes?.['.sill-winder']
         this.querySelector = (sel) => this._nodes?.[sel] ?? null
+        this.querySelectorAll = (sel) => this._lists?.[sel] ?? []
     }
     get innerHTML() { return this._html ?? '' }
     set innerHTML(html) {
         this._html = html
         const node = () => {
             const listeners = new Map()
+            const attrs = new Map()
+            let transform = ''
             const n = {
                 textContent: '', disabled: false, _classes: new Set(),
-                setAttribute() {}, removeAttribute() {},
+                _attrs: attrs, _transformWrites: 0,
+                style: {
+                    get transform() { return transform },
+                    set transform(v) { transform = v; n._transformWrites++ },
+                },
+                setAttribute(k, v) { attrs.set(k, v) },
+                getAttribute(k) { return attrs.get(k) ?? null },
+                removeAttribute(k) { attrs.delete(k) },
+                getAnimations() { return [] },
                 addEventListener(name, fn) {
                     if (!listeners.has(name)) listeners.set(name, [])
                     listeners.get(name).push(fn)
@@ -59,9 +70,15 @@ class Host {
             }
             return n
         }
-        const winder = node(), dial = node(), ticks = node(), time = node()
-        dial.setAttribute = () => {}
-        this._nodes = { '.sill-winder': winder, '.sill-dial': dial, '.sill-ticks': ticks, '.sill-time span': time }
+        const winder = node(), dial = node(), band = node(), coronaMask = node(), wave = node()
+        const coronaTurn = node(), faceTurn = node(), time = node(), unit = node()
+        unit.textContent = 's'
+        this._nodes = {
+            '.sill-winder': winder, '.sill-dial': dial, '.sill-band': band,
+            '.sill-corona-mask': coronaMask, '.sill-wave': wave,
+            '.sill-time span': time, '.sill-time small': unit,
+        }
+        this._lists = { '.sill-turn': [coronaTurn, faceTurn] }
     }
 }
 
@@ -337,11 +354,18 @@ test('a second accepted rewind restarts the acknowledgement', (t) => {
     sill.paint()
 
     const winder = host.querySelector('.sill-winder')
+    const wave = host.querySelector('.sill-wave')
     let restarts = 0
+    let waveRestarts = 0
     host.getAnimations = () => []                       // the named path is available
     winder.getAnimations = () => [{
         animationName: 'sill-rewind',
         cancel() { restarts++ },
+        play() {},
+    }]
+    wave.getAnimations = () => [{
+        animationName: 'sill-ack',
+        cancel() { waveRestarts++ },
         play() {},
     }]
 
@@ -349,7 +373,8 @@ test('a second accepted rewind restarts the acknowledgement', (t) => {
     t.mock.timers.tick(300)
     winder.click()                                      // inside the first beat
 
-    assert.equal(restarts, 2, 'each accepted rewind restarts its own animation')
+    assert.equal(restarts, 2, 'each accepted rewind restarts its own winder animation')
+    assert.equal(waveRestarts, 2, 'and restarts the chord riding the band')
 })
 
 // The beat belongs to the winder's gesture, not to the replay method: the dial's
@@ -369,3 +394,115 @@ test('the winder acknowledges a restart; the dial does not', (t) => {
     host.querySelector('.sill-winder').click()
     assert.equal(host.classList.contains('is-rewinding'), true, 'the winder is')
 })
+
+const degOf = (node) => Number(node.style.transform.match(/rotate\((-?[\d.]+)deg\)/)?.[1])
+
+test('elapsed time turns both band and corona in lockstep and skips redundant writes', () => {
+    const host = new Host()
+    let ms = 0
+    const sill = mountSill(host, {
+        read: () => ({ key: 'A:1', ms, phase: 'running', caught: false, can: {} }),
+    })
+    sill.paint()
+    const [coronaTurn, faceTurn] = host.querySelectorAll('.sill-turn')
+    assert.equal(coronaTurn.style.transform, 'rotate(99deg)')
+    assert.equal(faceTurn.style.transform, 'rotate(99deg)')
+
+    sill.paint()                                        // same instant: zero redundant writes
+    assert.equal(coronaTurn._transformWrites, 1)
+    assert.equal(faceTurn._transformWrites, 1)
+
+    ms = 1300                                           // quarter lap = +90°
+    sill.paint()
+    assert.equal(degOf(coronaTurn), 189)
+    assert.equal(degOf(faceTurn), 189)
+    assert.equal(coronaTurn._transformWrites, 2)
+    assert.equal(faceTurn._transformWrites, 2)
+})
+
+test('settlement closes both contours and glides the head to the nearest zenith', () => {
+    const host = new Host()
+    let current = { key: 'A:1', ms: 3000, phase: 'running', caught: false, can: {} }
+    const sill = mountSill(host, { read: () => current })
+    sill.paint()
+    const [coronaTurn, faceTurn] = host.querySelectorAll('.sill-turn')
+    const before = degOf(faceTurn)                      // ~306.69°
+
+    current = { key: 'A:1', ms: 3000, phase: 'finished', caught: false, can: {} }
+    sill.paint()
+    assert.equal(degOf(faceTurn), 360, 'glides forward to nearest zenith (360°)')
+    assert.equal(degOf(coronaTurn), 360, 'corona shares the zenith settle')
+    assert.ok(Math.abs(degOf(faceTurn) - before) < 60)
+    assert.equal(
+        host.querySelector('.sill-band').getAttribute('d'),
+        host.querySelector('.sill-corona-mask').getAttribute('d'),
+        'band and corona mask share the closed contour',
+    )
+
+    const writes = faceTurn._transformWrites
+    sill.paint()                                        // idle repaints after settle write nothing
+    assert.equal(faceTurn._transformWrites, writes)
+})
+
+test('a rewind after multiple laps unwraps within half a turn instead of whipping back', () => {
+    const host = new Host()
+    let current = { key: 'A:1', ms: 0, phase: 'running', caught: false, can: {} }
+    const sill = mountSill(host, { read: () => current })
+    for (let t = 0; t <= 26000; t += 2600) {            // 5 full laps -> 1899°
+        current = { key: 'A:1', ms: t, phase: 'running', caught: false, can: {} }
+        sill.paint()
+    }
+    const [, faceTurn] = host.querySelectorAll('.sill-turn')
+    const atEnd = degOf(faceTurn)
+    assert.equal(atEnd, 1899)
+
+    // Rewind to 0ms (new incarnation): stays at 1899° (0° whip), then advances smoothly.
+    current = { key: 'A:2', ms: 0, phase: 'running', caught: false, can: {} }
+    sill.paint()
+    assert.ok(Math.abs(degOf(faceTurn) - atEnd) <= 180, 'rewind never spins backward across laps')
+
+    current = { key: 'A:2', ms: 1300, phase: 'running', caught: false, can: {} }
+    sill.paint()
+    assert.equal(degOf(faceTurn), 1989, 'continuous advance resumes from the unwrapped lap')
+})
+
+test('reduced motion holds the dial calm without per-tick rotation writes', () => {
+    const prior = globalThis.matchMedia
+    globalThis.matchMedia = () => ({ matches: true })
+    try {
+        const host = new Host()
+        let current = { key: 'A:1', ms: 0, phase: 'running', caught: false, can: {} }
+        const sill = mountSill(host, { read: () => current })
+        sill.paint()
+        const [, faceTurn] = host.querySelectorAll('.sill-turn')
+        assert.equal(degOf(faceTurn), 99)
+
+        current = { key: 'A:1', ms: 2400, phase: 'running', caught: false, can: {} }
+        sill.paint()
+        assert.equal(faceTurn._transformWrites, 1, 'no rotation writes while running under reduced motion')
+
+        current = { key: 'A:1', ms: 2400, phase: 'finished', caught: false, can: {} }
+        sill.paint()
+        assert.equal(degOf(faceTurn), 0, 'finished rests calmly at zenith')
+    } finally {
+        if (prior === undefined) delete globalThis.matchMedia
+        else globalThis.matchMedia = prior
+    }
+})
+
+test('readings past a minute format as m:ss.t and drop the seconds suffix', () => {
+    const host = new Host()
+    let ms = 4200
+    const sill = mountSill(host, {
+        read: () => ({ key: 'A:1', ms, phase: 'running', caught: false, can: {} }),
+    })
+    sill.paint()
+    assert.equal(host.querySelector('.sill-time span').textContent, '4.2')
+    assert.equal(host.querySelector('.sill-time small').textContent, 's')
+
+    ms = 62400
+    sill.paint()
+    assert.equal(host.querySelector('.sill-time span').textContent, '1:02.4')
+    assert.equal(host.querySelector('.sill-time small').textContent, '')
+})
+

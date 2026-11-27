@@ -26,13 +26,12 @@ export function createCatchMark({ Decoration, EditorView, StateEffect, StateFiel
         }
         eq(other) { return this.number === other.number && this.state === other.state }
         toDOM() {
+            if (this.state !== 'unavailable') return document.createTextNode(String(this.number))
             const el = document.createElement('span')
             el.textContent = String(this.number)
-            if (this.state === 'unavailable') el.title = 'No catchable command on this line'
+            el.title = 'No catchable command on this line'
             return el
         }
-        eq(other) { return this.number === other.number && this.elementClass === other.elementClass }
-        toDOM() { return document.createTextNode(String(this.number)) }
     }
     const spacer = view => new NumberMark(view.state.doc.lines, null)
     return {
