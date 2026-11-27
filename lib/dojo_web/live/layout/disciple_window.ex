@@ -32,14 +32,9 @@ defmodule DojoWeb.ShellLive.DiscipleWindow do
 
   alias DojoWeb.ShellLive.OuterShell
 
-  # `key` is the seat's DOM identity — the ROOT for a journal-seat, the reg_key
-  # for a rootless trailer. `hand` is the live click/focus id (a reg_key), nil
-  # when the seat is dark. The two were one field once; splitting them is what
-  # lets one seat persist dark→lit→dark under a single key (id:ks-light).
-  #
-  # A present hand may carry BOTH faces: `now` (weather, shown) and `kept` (its
-  # last keep). They never cross — CSS shows one, peek/leave reveals the other
-  # (id:keep-ms-api-live). `depth` dims a dark seat by how far back it sits.
+  # `key` is the seat's DOM identity (root when known, else reg_key) so a seat
+  # slides dark↔lit without remounting (id:ks-light). `hand` is the live reg_key
+  # (nil when dark); `now` and `kept` never cross (id:keep-ms-api-live).
   defstruct [:key, :hand, :name, :now, :kept, :depth]
 
   @type t :: %__MODULE__{
@@ -68,7 +63,7 @@ defmodule DojoWeb.ShellLive.DiscipleWindow do
   morphdom moves the node, never tears it down — no image blink (id:ks-crossing).
   The two runs are composed, never sorted together (id:ka-cursor).
 
-  Self is already gone — filtered in the fan query (id:ks-delta).
+  Self is excluded before projection (id:ks-delta).
   """
   @spec strip(map(), [map()]) :: [t()]
   def strip(disciples, lanterns) when is_map(disciples) and is_list(lanterns) do
@@ -104,11 +99,7 @@ defmodule DojoWeb.ShellLive.DiscipleWindow do
     |> Enum.map(&of/1)
   end
 
-  # The roots present hands stand on — the dark run excludes these, so a live
-  # hand is never also a lamp. `:root` is resolved upstream from the work_id
-  # presence carries (`Keep.owner_of`, the works bind id:ka-works-bind),
-  # authoritative for *any* river. This module reads it, never resolves it
-  # (D009). An unshared hand has no `:root` and dims nothing.
+  # Exclude present hands from the dark run; `:root` is read from presence, never resolved (D009).
   defp present_roots(disciples) do
     for {_reg_key, dis} <- disciples,
         r = Map.get(dis, :root),
@@ -118,9 +109,8 @@ defmodule DojoWeb.ShellLive.DiscipleWindow do
   end
 
   @doc """
-  One presence entry → one living window. A hand with a resolved journal is keyed
-  by its `root` (the seat persists into the dark run when it leaves); a hand with
-  none is keyed by `reg_key`. `hand` is always the reg_key — the click/focus id.
+  One presence entry → one living window. A hand is keyed by its `root` (the
+  seat persists into the dark run when it leaves); `hand` is always `reg_key`.
 
   `now` is the shown face (weather). `kept` — the hand's own last keep, if the
   room has one — is carried too but never shown by default: it is the peek, and
@@ -131,9 +121,7 @@ defmodule DojoWeb.ShellLive.DiscipleWindow do
     root = Map.get(dis, :root)
 
     %__MODULE__{
-      # Keying by root cannot collide: reg_key is `topic:author_id` (class.ex),
-      # so tabs collapse to one entry; a root has one author at a time after
-      # attach (id:ki-bind) — two entries never share a root, no dedupe needed.
+      # Keying by root cannot collide: reg_key is `topic:root`, collapsing tabs to one seat.
       key: if(is_binary(root), do: root, else: reg_key),
       hand: reg_key,
       name: Map.get(dis, :name),
@@ -161,19 +149,14 @@ defmodule DojoWeb.ShellLive.DiscipleWindow do
     }
   end
 
-  # Display does not walk: a lamp's letters are its keep's own signature, never
-  # the retired `authors` table (id:kc-sign — letters from signature_of, else
-  # nil). Absence is named, not guessed from presence.
+  # Lamp letters come from the keep's own `signature_of` (id:kc-sign), else nil.
   defp name_of(%{name: name}) when is_binary(name) and name != "", do: name
 
   defp name_of(%{root: root, message: message}), do: Dojo.Keep.letters(message, root)
   defp name_of(_), do: nil
 
-  # A keep row → the lamp face: the immutable image only when the room holds
-  # one (`face`, id:ka-seat). Absent picture is a named state — never a URL
-  # that 404s into turtlehead (id:kc-e-missing-image). Title + room clock still.
-  # `nil` when the hand has kept nothing. The `id` rides: a lamp is opened by
-  # the work's name, never by a presence address (id:la-fork-pull).
+  # Lamp face: image URL only when a blob exists (id:kc-e-missing-image);
+  # `id` rides so a lamp opens by keep id, never presence addr (id:la-fork-pull).
   defp kept_of(%{id: id, at: at} = row) do
     %{
       id: id,

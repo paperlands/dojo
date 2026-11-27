@@ -90,14 +90,14 @@ defmodule Dojo.Keep do
   def receive(%{"id" => id, "message" => message} = payload, opts)
       when is_binary(id) and is_binary(message) do
     clan = Keyword.fetch!(opts, :clan)
-    author_id = Keyword.fetch!(opts, :author_id)
+    author_id = Keyword.get(opts, :author_id)
 
     with :ok <- within(message, @max_text),
          {:ok, source} <- referent(payload["source"]),
          {:ok, image} <- picture(payload["image"]),
          {:ok, cols} <- project(message, id),
          {:ok, evidence} <- Dojo.Keep.Auth.verify(message, cols.root, payload["proof"]) do
-      admit(cols, source, image, evidence, clan, author_id)
+      admit(cols, source, image, evidence, clan, author_id || cols.root)
     else
       {:error, why} -> refuse(id, why)
     end
@@ -308,7 +308,48 @@ defmodule Dojo.Keep do
 
   # A room page ranks delivered metadata in SQL, then fetches message bytes for
   # at most `n` rows. Nothing materialises a room into the BEAM.
-  defp room_page(clan, sel, opts) do
+  defp room_page(clan, :root, opts) do
+    case Keyword.fetch(opts, :root) do
+      {:ok, root} ->
+        cond do
+          not minted?(root) -> {[], nil}
+          opts[:except] == root -> {[], nil}
+          true -> run_single_root(clan, root, bound(opts))
+        end
+
+      :error ->
+        run_room_page(clan, :root, opts)
+    end
+  end
+
+  defp room_page(clan, :target, opts), do: run_room_page(clan, :target, opts)
+
+  # Single-root lamp lookup: flat LIMIT 1 without a room-wide window scan.
+  defp run_single_root(clan, root, n) do
+    rows =
+      from(k in "keeps",
+        join: ck in "clan_keeps",
+        on: ck.id == k.id,
+        where: ck.clan == ^clan and k.root == ^root,
+        order_by: [desc: k.ts_t, desc: k.ts_n, desc: k.id],
+        limit: 1,
+        select: %{
+          id: k.id,
+          root: k.root,
+          message: k.message,
+          face: not is_nil(k.image),
+          at: ck.at,
+          node: ck.node
+        }
+      )
+      |> with_proof()
+      |> Reader.all()
+      |> Enum.map(&(&1 |> Map.put(:name, nil) |> Map.put(:proof, public_proof(&1))))
+
+    {rows, next_of(rows, n, &room_cursor/1)}
+  end
+
+  defp run_room_page(clan, sel, opts) do
     n = bound(opts)
     cursor = Keyword.get(opts, :after)
 
@@ -318,10 +359,16 @@ defmodule Dojo.Keep do
         :target -> page_works(clan, cursor, n)
       end
       |> Reader.all()
-      |> Enum.map(&Map.put(&1, :proof, public_proof(&1)))
+      |> Enum.map(&decorate_room_row(&1, sel))
 
     {rows, next_of(rows, n, &room_cursor/1)}
   end
+
+  defp decorate_room_row(row, :root),
+    do: row |> Map.put(:name, nil) |> Map.put(:proof, public_proof(row))
+
+  defp decorate_room_row(row, :target),
+    do: Map.put(row, :proof, public_proof(row))
 
   # Eligibility is origin membership on the delivered keep; the head is the
   # newest author tuple per work in this room. Legacy only when no keep claims
@@ -377,15 +424,12 @@ defmodule Dojo.Keep do
     |> with_proof()
   end
 
-  # The room's census is its delivered set, not the first room that saw the
-  # root. `roots` rides along for letters and self-skip only.
+  # The room's census is its delivered set, filtered directly on k.root.
   defp page_roots(clan, except, cursor, n) do
     heads =
       from(k in "keeps",
         join: ck in "clan_keeps",
         on: ck.id == k.id,
-        left_join: r in "roots",
-        on: r.root == k.root,
         where: ck.clan == ^clan,
         windows: [
           by_root: [
@@ -404,7 +448,7 @@ defmodule Dojo.Keep do
 
     heads =
       if is_binary(except) do
-        where(heads, [k, ck, r], is_nil(r.author_id) or r.author_id != ^except)
+        where(heads, [k], k.root != ^except)
       else
         heads
       end
@@ -442,16 +486,11 @@ defmodule Dojo.Keep do
     from(h in subquery(q),
       join: k in "keeps",
       on: k.id == h.id,
-      left_join: r in "roots",
-      on: r.root == h.root,
-      left_join: a in "authors",
-      on: a.author_id == r.author_id,
       order_by: [desc: h.at, desc: h.id],
       select: %{
         id: h.id,
         root: h.root,
         message: k.message,
-        name: a.name,
         face: not is_nil(k.image),
         at: h.at,
         node: h.node
@@ -465,10 +504,8 @@ defmodule Dojo.Keep do
 
   defp room_cursor_filter(q, _), do: q
 
-  # Pre-cut fence through works (keep-cut IV). A root owns itself.
-  # An id that is a keep is never re-read as a legacy work: origin, or known
-  # child (no members), never works. Legacy survives only for ids nothing
-  # claims — and only while a frozen works key exists.
+  # A keep id never falls back to legacy works (keep-cut IV): origin, known
+  # child (empty), or legacy works only when no keep claims the id.
   defp target_depth(id) do
     cond do
       Reader.one(origin_root(id)) != nil -> modern_depth(id)
@@ -526,13 +563,10 @@ defmodule Dojo.Keep do
   defp next_of(rows, n, _codec) when length(rows) < n, do: nil
   defp next_of(rows, _n, codec), do: codec.(List.last(rows))
 
-  # THE AUTHOR'S CLOCK, DECLARED ONCE. Sound wherever the domain is one hand
-  # — one work, or one journal. Never used to order a room.
+  # Author's clock — sound for one hand (one work or journal), never a room.
   defp by_author(q), do: order_by(q, [..., k], desc: k.ts_t, desc: k.ts_n, desc: k.id)
 
-  # The hand a river belongs to — the fence id:ka-hijack exists for, asked by
-  # each legacy read. Scalar subquery, never a join, so the target index
-  # survives (id:ka-vet 65).
+  # Legacy river owner fence (id:ka-hijack). Scalar subquery keeps the target index (id:ka-vet 65).
   defp owner_query(work_id), do: from(w in "works", where: w.work_id == ^work_id, select: w.root)
 
   # One origin proof for scalar reads and the room query (id:keep-auth-origin-seam).
@@ -633,11 +667,8 @@ defmodule Dojo.Keep do
 
   def root_of(_), do: nil
 
-  # One row shape, two doors. The message rides whole so the reader derives
-  # the name (id:kc-law 3); the picture is one immutable GET away (id:ka-seat).
-  #
-  # [⚑] NO STAMP HERE. Depth merges `(t, n)` on; the fan must not, because a
-  # cursor cannot cross a hop (id:ka-law). The row shape is the fence.
+  # Shared row shape (id:kc-law 3, id:ka-seat); stamp_row/1 adds `(t, n)` only
+  # for depth queries so a fan row can never leak an author cursor (id:ka-law).
   defp river_row(q) do
     select(q, [..., k], %{
       id: k.id,

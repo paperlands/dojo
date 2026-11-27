@@ -14,9 +14,7 @@ defmodule Dojo.Gate do
   end
 
   def handle_diff(diff, state) do
-    # Inline delivery: direct_broadcast! sends to local Handler via send/2, non-blocking.
-    # Previous Task.Supervisor wrapper removed backpressure — under load, unbounded
-    # tasks accumulated. Inline gives natural backpressure to the Tracker shard.
+    # Inline broadcast: send/2 is non-blocking and preserves backpressure on the shard.
     for {topic, {joins, leaves}} <- diff do
       for {_key, meta} <- joins do
         Phoenix.PubSub.direct_broadcast!(
@@ -44,18 +42,17 @@ defmodule Dojo.Gate do
         name: name,
         action: state,
         node: node,
-        author_id: author_id,
+        root: root,
         reg_key: reg_key
       })
       when is_binary(reg_key) do
     addr = routable_addr()
 
-    # Tracker key is reg_key, never the display name (id:ki-presence).
-    # Two children named Alice must not collide; letters ride in meta.
+    # Keyed by reg_key (`topic:root`), never display name.
     meta = %{
       action: state,
       name: name,
-      author_id: author_id,
+      root: root,
       node: node,
       reg_key: reg_key,
       addr: addr,

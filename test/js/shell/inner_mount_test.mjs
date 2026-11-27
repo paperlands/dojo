@@ -2181,3 +2181,41 @@ describe("mounted Outer draft playback", () => {
         assert.equal(captured.replay(), false)
     })
 })
+
+describe("seatHand — device root occupancy handshake (keep-cut II)", () => {
+    const seats = () => pushes.filter(([name]) => name === "seatHand").map(([, p]) => p)
+
+    test("pushes seatHand on birth and again on reconnected", async () => {
+        const root = "a".repeat(64)
+        const gate = deferred()
+        gate.resolve(root)
+        const { hook } = await mount({ gate })
+        await until(() => seats().length === 1, "birth seatHand")
+        assert.deepEqual(seats(), [{ root }])
+
+        hook.reconnected()
+        await until(() => seats().length === 2, "reconnected seatHand")
+        assert.deepEqual(seats(), [{ root }, { root }])
+    })
+
+    test("re-seats with the new root after explicit newHand recovery", async () => {
+        const oldRoot = "a".repeat(64)
+        const freshRoot = "c".repeat(64)
+        const gate = deferred()
+        gate.resolve(oldRoot)
+        const { term, fire } = await mount({ gate })
+        await until(() => seats().length === 1, "initial seatHand")
+
+        fire("syncShell")
+        term.currentBaseId = () => null
+        term.currentWorkId = () => null
+        handReading = { root: oldRoot, signing: "keyless" }
+        confirmAnswer = true
+        newHandResult = { root: freshRoot, changed: true }
+
+        const res = await keeper({ title: "recover" })
+        assert.ok(res?.prepared)
+        await until(() => seats().length === 2, "post-newHand seatHand")
+        assert.deepEqual(seats(), [{ root: oldRoot }, { root: freshRoot }])
+    })
+})

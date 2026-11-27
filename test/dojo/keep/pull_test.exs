@@ -138,11 +138,11 @@ defmodule Dojo.Keep.PullTest do
       refute Map.has_key?(row, :name), "name belongs to the root fan, not every keep row"
     end
 
-    test "except: my author id drops my own journals from the fan (id:ks-delta)" do
+    test "except: my root drops my own journal from the fan (id:ks-delta, keep-cut II)" do
       ship(snap("fw 10"))
 
       assert {[%{root: @root}], _} = Keep.latest(@clan, of: :root)
-      assert {[], _} = Keep.latest(@clan, of: :root, except: @author)
+      assert {[], _} = Keep.latest(@clan, of: :root, except: @root)
     end
 
     test "of: :root does not mint letters — attach/remember withdrawn" do
@@ -608,5 +608,46 @@ defmodule Dojo.Keep.PullTest do
     assert Keep.pull("the-chase") == :none
     assert Keep.pull(String.duplicate("A", 64)) == :none
     assert Keep.pull(nil) == :none
+  end
+
+  describe "latest with root filter — single clan-scoped lantern" do
+    test "returns only that root's newest keep in the requested clan" do
+      other_root = Dojo.KeepSigning.root(String.duplicate("b", 64))
+      other_work = String.duplicate("9", 64)
+      bind_legacy(other_work, other_root)
+
+      a1 = snap("a1", t: 1_000, title: "a1")
+      a2 = snap("a2", t: 2_000, title: "a2")
+      b1 = snap("b1", t: 3_000, title: "b1", root: other_root, target: other_work)
+      a_elsewhere = snap("a3", t: 9_000, title: "a3 elsewhere")
+
+      ship(a1, source: "a1", clan: @clan, author_id: "alice", name: "Alice")
+      ship(a2, source: "a2", clan: @clan, author_id: "alice", name: "Alice")
+      ship(b1, source: "b1", clan: @clan, author_id: "bob", name: "Bob")
+      ship(a_elsewhere, source: "a3", clan: "other-clan", author_id: "alice", name: "Alice")
+
+      assert {[lamp], _cursor} = Keep.latest(@clan, of: :root, root: @root, n: 1)
+      assert lamp.root == @root
+      assert lamp.id == Keep.hash(a2)
+
+      assert {[elsewhere], _cursor} = Keep.latest("other-clan", of: :root, root: @root, n: 1)
+      assert elsewhere.id == Keep.hash(a_elsewhere)
+
+      assert {[], nil} = Keep.latest("empty-clan", of: :root, root: @root, n: 1)
+    end
+
+    test "respects except and fails closed on non-minted root" do
+      other_root = Dojo.KeepSigning.root(String.duplicate("c", 64))
+      a1 = snap("a1", t: 1_000, title: "a1")
+      ship(a1, source: "a1", clan: @clan, name: "Alice")
+
+      assert {[], nil} = Keep.latest(@clan, of: :root, root: @root, except: @root, n: 1)
+      assert {[lamp], _} = Keep.latest(@clan, of: :root, root: @root, except: other_root, n: 1)
+      assert lamp.id == Keep.hash(a1)
+
+      assert {[], nil} = Keep.latest(@clan, of: :root, root: nil, n: 1)
+      assert {[], nil} = Keep.latest(@clan, of: :root, root: "", n: 1)
+      assert {[], nil} = Keep.latest(@clan, of: :root, root: "not-a-minted-root", n: 1)
+    end
   end
 end

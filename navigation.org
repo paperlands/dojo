@@ -118,8 +118,8 @@ projection (=async_cache_put=). Briefly diverged as WIP; reconciled by =1d19ad4=
 :PATH: lib/dojo/gate.ex
 :END:
 Decision 002: presence doubles as metadata transport. Tracker key is
-Law: =reg_key = "#{topic}:#{root}"= ([[file:specs/weave/keep-carve.org][keep-carve]]
-=kc-repro=). Door still keys =topic:author_id= until the occupancy cut.
+=reg_key = "#{topic}:#{root}"= (keep-cut II; [[file:specs/weave/keep-carve.org][keep-carve]]
+=kc-repro=), seated from the browser journal via =seatHand=.
 
 ** persistence — nebulex cache as primary store
 :PROPERTIES:
@@ -420,7 +420,7 @@ No schema, no changeset. Name is derived ([[id:keep-kernel]]).
 :PATH: lib/dojo/keep.ex
 :END:
 Pre-cut: =receive= still binds. Law is =put= then =share= then hang ([[id:keep-cut]] IV).
-Door still takes =author_id= until phase II. LiveView event ="keep"=.
+Keep path takes no person key (keep-cut II); =:author_id= defaults to =root=. LiveView event ="keep"=.
 
 ** keep referents — what a keep points at
 :PROPERTIES:
@@ -767,6 +767,35 @@ against its own absence: the rescue at =partisan_adapter.ex::lookup= and
 :PATH: lib/dojo_web/live/shell_live.ex
 :END:
 From a JS =pushEvent= name, jump with =C-c d e= or grep =handle_event("name"=.
+State transitions live in the pure core modules under =lib/dojo_web/live/layout/=:
+=OuterShell= (selector & snapshots), [[id:nav-follow-lane][FollowLane]] (single owned read lane),
+and [[id:nav-room-census][RoomCensus]] (hands, weather, lamps, viewport).
+
+** follow lane — one owned peer-read state machine
+:PROPERTIES:
+:ID: nav-follow-lane
+:KEYWORDS: follow_lane follow_read follow_gen follow_code retry backoff coalesce again demand retire bump
+:PATH: lib/dojo_web/live/layout/follow_lane.ex::def demand
+:MODULE: lib/dojo_web/live/layout/follow_lane.ex test/dojo_web/live/layout/follow_lane_test.exs
+:END:
+Pure zero-I/O state machine for the single owned peer-read lane (=gen= + =slot=).
+At most one async =:follow_code= read OR one backoff timer exists at any moment;
+extra hatch demands coalesce into one =again= bit. Transitions return
+={lane, effects}= interpreted by =ShellLive.step_follow/2=.
+
+** room census — hands, weather semilattice, lamps, viewport
+:PROPERTIES:
+:ID: nav-room-census
+:KEYWORDS: room_census disciples lanterns lamps visible_disciples weather put_hand drop_hand put_weather merge_lamps viewport hydrate_path
+:PATH: lib/dojo_web/live/layout/room_census.ex::def put_weather
+:MODULE: lib/dojo_web/live/layout/room_census.ex test/dojo_web/live/layout/room_census_test.exs
+:END:
+Pure join-semilattice projections for the room strip: =put_hand/3= retains
+non-Tracker =:meta= across =Gate.change= (presence owns =:root= natively);
+=drop_hand/3= fences leaves by =phx_ref=; =put_weather/4= joins hatch weather
+monotonically and hydrates missing thumbnail =path= asynchronously without
+regressing newer state; =merge_lamps/2= and =without_root/2= deduplicate and
+self-filter durable lamps by =root= ordered desc by ={at, id}=.
 
 ** outer shell layout — zones around the editor
 :PROPERTIES:
@@ -1029,6 +1058,14 @@ cursor is honest about the grab point, not the drawn one.
 :KEYWORDS: deck cards command control flip
 :PATH: lib/dojo_web/components/deck.ex
 :END:
+Card anatomy is the deck; a parameter's grammar is =assets/css/deck.css= (A ·
+ink & hairline) — [[id:nav-field-width]].
+A primitive's arguments are a *line*: a keyword list of wells, or a tagged shape
+(=let= is ={:law, vals}=) when the line carries syntax worth drawing. The view
+switches on the shape, never on the command's name — the table says what a line
+is, the view only knows how to draw one. A well's name is a DOM id
+(=cmdparam-<command>-<arg>=) and its position is the command's wire order, so
+renaming or reordering one changes what the deck writes.
 
 ** play rig — drive the live shell headlessly (CDP)
 :PROPERTIES:
@@ -1280,6 +1317,9 @@ name text is an index, not an end-of-walk existence requirement. [[id:laws-order
 [[id:laws-build-p1a-verdict]] · [[id:laws-build-p1b-verdict]] · [[id:laws-build-p1c-verdict]] · [[id:laws-build-p1d-verdict]]. A read of a
 declared-but-unreached local name is a located =Use before introduction=. Fence:
 =declaration_test.mjs= ordered-birth tests.
+A bare reseat of a free joint can reuse =programFollowing= through =followOffer=;
+=birth= checks the whole candidate before =settleAttempt= publishes it, or leaves the prefix intact.
+See =test/js/laws/attempt_test.mjs= for the interpolated ten-link recipe and pinned control.
 
 ** one acquisition — a name finds the same being wherever it is written
 :PROPERTIES:
@@ -3436,29 +3476,47 @@ unknown name mounts nothing. Peers, not nesting ([[id:lex-unmarked]]).
 ** field width — the browser measures, nothing else may
 :PROPERTIES:
 :ID: nav-field-width
-:KEYWORDS: field width field-sizing content autosize tab name cmdparam deck hydration jump resize second authority
+:KEYWORDS: field width field-sizing content autosize tab name cmdparam deck well hairline caret hydration jump resize second authority
+:PATH: assets/css/deck.css
 :PATH: lib/dojo_web/components/deck.ex
 :PATH: assets/js/terminal/tabber.js
 :END:
-A text field's width is =field-sizing: content= plus =min-w=/=max-w= clamps
-(=min-w-[1ch]= on a tab name, =max-w-[8ch]= on a deck parameter, =w-[8ch]= on
-the law dropdown). Measured widths — inline =style= or JS — are a SECOND
-authority, and a second authority was the jump: the server painted each
-parameter at its =max-w=, then =.AutoCh= re-sized it to its placeholder after
-paint, while =Tabber.resizeInput= used =n + 0.5ch= and the tab's inline
-handlers used =n + 1ch= and =n= in turn. All four are gone; a tab now sizes
-nothing. The cost is honest: Firefox stable (152) ignores the property and
-shows a clamped fixed box — no growth, but no jump either. Pinned by
+A text field's width is =field-sizing: content= plus clamps (=min-w-[1ch]= on
+a tab name, =1ch=–=12ch= on a deck parameter, =1ch= on the law picker).
+Measured widths — inline =style= or JS — are a SECOND authority, and a second
+authority was the jump: the server painted each parameter at its =max-w=, then
+=.AutoCh= re-sized it to its placeholder after paint, while
+=Tabber.resizeInput= used =n + 0.5ch= and the tab's inline handlers used
+=n + 1ch= and =n= in turn. All four are gone; a tab now sizes nothing. The cost
+is honest: Firefox stable (152) ignores the property and shows a clamped fixed
+box — no growth, but no jump either. Pinned by
 =test/dojo_web/components/deck_test.exs=, which fails if a measured width
 comes back.
-Half a =ch= of =pr=[0.5ch]= keeps the caret off the ceiling: content sizing
-counts text, not the cursor behind it.
-Floors are fingers, not glyphs: =min-w-6= (24px, WCAG 2.5.8) on every
-parameter and on both rename fields — content sizing gives growth, the floor
-gives a child something to hit. Width only, never height: an input centres its
-line box, so =min-h= lands between the digits and the =border-b-2= rule, and
-the rule is the affordance — it must stay under the writing. =.well_class=
-already carries the persistent =bg-base-200/50=, so nothing else is needed.
+Deck parameters wear A · ink & hairline (=design/deck/variants.html=, wired in
+=assets/css/deck.css=): no resting box, one 1px rule under the glyphs the field
+actually holds — dotted where the glyph is a choice, with a caret in an 11px
+lane that stays in flow so the =50= after it never sits beside a void. The 26px
+tap target is the bleed mirrored by an equal negative =margin=, so a child's
+finger costs the line nothing; the =.deck-well= span owns ::before (wash) and
+::after (rule), the control owns only the ink. Height is never floored — a
+=min-h= lands between the digits and the rule. The well is
+=inline-flex=, never =inline=: an inline box resolves its absolute children
+against a fragment, and the rule then measures the bleed instead of the glyphs.
+Argument rows carry =row-gap= equal to the two vertical bleeds, so a wrapped
+line's invisible target cannot take the click above it.
+Two levers, =--well-air= and =--well-bleed=, carry the geometry; the dot's
+margin is derived from the bleed, because a dot must give back what the wells
+reach past it. A finger is not a cursor: =@media (any-pointer: coarse)= moves
+both — the bleed to =(24px - 1ch) / 2=, so a one-glyph field is a 24x26 target
+(WCAG 2.5.8), and the air with it, or a law fuses and a wrapped row overlaps. On
+a mouse the block cannot match: the rendered deck is pixel-identical without it.
+All of it is measured on the live shell by =scripts/verify/deck_well.mjs=:
+no shear, no overlap, a glyph-wide rule, quiet focus, a speaking empty field,
+wrapped rows apart, 24x26 for a finger.
+Half a =ch= of =pr=[0.5ch]= keeps the caret off the ceiling on tab names:
+content sizing counts text, not the cursor behind it. Rename fields keep
+=min-w-6= (24px, WCAG 2.5.8) — content sizing gives growth, the floor gives a
+child something to hit.
 
 ** shell lifecycle — the boot seam law
 :PROPERTIES:
@@ -4171,17 +4229,35 @@ Helios. A timed, solitary authored seat may hold or restart; seek is not wired.
 The shell template's =.shell-bottom= grid owns placement for the bottom-left
 instrument stack and the centered disciple strip. On narrow screens the strip
 takes its own row only when open and populated; no instrument needs its height.
-Helios lights the glyph, not its count. Sill's tip shares the running amber,
-cools on pause, and settles to pale gold at completion. An enabled Restart
-echoes the finish gold; a disabled one stays dim. The quicker rewind pulse
-acknowledges an accepted command. Reduced motion keeps the colour without a pulse.
+Helios lights the glyph, not its count. The sill's FACE is one annular contour
+(=assets/js/nerve/ring.js=): open while a play stands, closed once it ends, and
+one light that walks its rim. The open band is a LOADED BRUSH — wettest where the
+head stands, dried thinner behind it — so the silhouette is a function of the
+head and is written only when the head moves; the ink's gradient and the corona's
+mask both read that one contour. Edge and light share the running amber, cool on
+pause, and settle to the acknowledgement gold at completion. The WINDER is a verb,
+not a phase: it stands in the room's own shadow (=--sill-cold=, the ground's hue and
+not a dimmed lamp) while a play has the light, takes the sun's own orange once the day
+ends and a restart is what the hand wants, dims further when it cannot act, and wears
+gold only for the beat — a press landed is an event, never a standing state. Bone is
+then the moon's alone. The READING keeps its voice down while it is the subject: caption
+value while a play runs (9:1 on the dark ground), full ink the instant it holds, ends or
+stops, because stillness is when a number becomes a fact. Paper does not recede — its
+full ink is 4.7:1, so nothing is left to spend. Reduced motion keeps the colour without
+a pulse.
 A real compositor hold freezes both glyph and time. The settled clock is ASKED
 too: =scheduler.end= is stamped at the =done= edge (the tick that walked), because
 =lastTickTime= goes on advancing through idle and camera frames — =paint()= keeps
 no memory of it. Once the run has no more work, terminal frame errors paint the
 dial with the Nerve wound ink; notices do not.
-The arc and readout share =--sill-axis=; compact visual spacing leaves the
-44px hit targets intact.
+The ring is centred on =--sill-axis= and the count above it and the readout beside it
+share =--sill-reading= (=--sill-axis= + 26px), so the instrument reads as three columns:
+the waiting verb, the light, the facts. The readout stands on the ring's equator, so
+the face and the time read as one mark; compact visual spacing leaves the 44px
+hit targets intact. Contours are static states: only =data-playback= rewrites
+them, while elapsed time turns both the rim gradient and its static-blurred
+corona mask via compositor transitions (=300ms linear=, gliding to zenith on
+finish) — zero perpetual keyframes and zero per-frame geometry.
 Painting references and rationale: =design/sill/README.org=.
 Live pass: =node scripts/verify/sill_browser.mjs=.
 Debugger study: [[id:debugger-priors][A debugger for a living drawing]]. The [[id:debugger-priors-worktree][stop and hand-motion witnesses]]

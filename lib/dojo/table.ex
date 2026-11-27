@@ -1,20 +1,15 @@
 defmodule Dojo.Table do
-  # a bit like a tuplespace per learner
   use GenServer
   alias Dojo.Cache
   @ttl 10 * 60 * 1000
   @debounce_ms 100
 
   @typedoc """
-  A table's GenServer state — a tuplespace per learner.
-
-  `last` OWNS each disciple's latest stores keyed by event (`:hatch`, …); the
-  Cache is its single read-only projection (decision 008). The `%{state | …}`
-  update path throughout this module is now checked against this shape by the
-  1.20 type system, so a typo'd key is a compile-time bug.
+  Per-hand GenServer state. `last` owns the latest stores by event (`:hatch`, …);
+  `Cache` is its inline read-only projection (D008).
   """
   @type t :: %{
-          watchers: MapSet.t(pid()),
+          watchers: %{optional(pid()) => reference()},
           topic: String.t(),
           reg_key: String.t(),
           disciple: Dojo.Disciple.t(),
@@ -28,26 +23,27 @@ defmodule Dojo.Table do
     GenServer.cast(pid, {:publish, msg, event})
   end
 
-  # Public APIs for watcher management and metadata changes
-
   def add_watcher(table_pid, liveview_pid) do
     GenServer.call(table_pid, {:add_watcher, liveview_pid})
+  end
+
+  def remove_watcher(table_pid, liveview_pid) do
+    GenServer.call(table_pid, {:remove_watcher, liveview_pid})
+  catch
+    :exit, {reason, _} when reason in [:noproc, :normal, :shutdown] -> :ok
+    :exit, {{:shutdown, _}, _} -> :ok
   end
 
   def change_meta(table_pid, {_key, _value} = delta) do
     GenServer.call(table_pid, {:change_meta, delta})
   end
 
-  # Content always asks the owner. A projection can outlive the incarnation that
-  # wrote it (terminate/2 retracts best-effort, TTL is minutes), and a document
-  # read is a claim about current state — not a hint. Shares fetch_state/4.
+  # Document reads always ask the owner — cache projections may outlive an incarnation.
   def last({reg_key, target_node}, event) do
     fetch_state(reg_key, target_node, event, :last)
   end
 
-  # A cache hit is last-known state of whichever owner wrote it — recovery
-  # material, never a liveness claim. It answers only for an owner on THIS
-  # node: anything else is another incarnation's copy. (id:ownership-o4)
+  # Local cache hit answers only for an owner on this node (id:ownership-o4).
   def last_meta({reg_key, target_node}, event) do
     case cached(reg_key, event, target_node) do
       nil -> fetch_state(reg_key, target_node, event, :last_meta)
@@ -55,8 +51,6 @@ defmodule Dojo.Table do
     end
   end
 
-  # The projection is written by the owner's own mailbox, so a hit means that
-  # owner runs here. A foreign owner must be asked, never substituted.
   defp cached(reg_key, event, target_node) do
     if target_node == :partisan.node() do
       Cache.get!({__MODULE__, :last, reg_key, event})
@@ -87,8 +81,7 @@ defmodule Dojo.Table do
   def local_fetch(reg_key, event, call_type \\ :last) do
     GenServer.call({:via, Registry, {Dojo.TableRegistry, reg_key}}, {call_type, event}, 5000)
   catch
-    # Table absent or tearing down mid-call (self-stops with :normal when its
-    # last watcher leaves) — same gone-from-under-us family as Class.attach.
+    # Table absent or self-stopping as its last watcher leaves.
     :exit, {reason, _} when reason in [:noproc, :normal, :shutdown] ->
       {:error, :table_not_found_on_node}
 
@@ -101,31 +94,25 @@ defmodule Dojo.Table do
   end
 
   def start_link(args) do
-    # Register using deterministic reg_key: "#{topic}:#{author_id}"
-    # (id:ki-presence). Singleton per person+clan with stable cache/presence keys.
     GenServer.start_link(__MODULE__, args, name: via_tuple(args.reg_key))
   end
 
   @spec init(map()) :: {:ok, t()}
   def init(%{track_pid: lv_pid, topic: topic, disciple: disciple, reg_key: reg_key}) do
-    # Monitor the initial LiveView PID as a watcher
-    Process.monitor(lv_pid)
+    mon_ref = Process.monitor(lv_pid)
 
-    # Track presence with Table's own PID (self), not the LiveView PID
-    # This allows presence to survive as long as ANY tab is connected.
-    # reg_key and node ride as SEPARATE meta fields (no embedded tuple);
-    # readers compose the RPC address via Dojo.Disciple.table_address/1.
+    # Track under Table's own pid so presence survives while any tab watches.
+    # reg_key and node stay separate meta fields; callers use Disciple.table_address/1.
     {:ok, ref} =
       Dojo.Gate.track(self(), topic, %{disciple | node: :partisan.node(), reg_key: reg_key})
 
-    # Subscribe to network roam events so we can refresh stale addr in presence
     if Application.get_env(:dojo, :routing_strategy) == Dojo.Cluster.Routing.Local do
       Phoenix.PubSub.subscribe(Dojo.PubSub, "system:network")
     end
 
     {:ok,
      %{
-       watchers: MapSet.new([lv_pid]),
+       watchers: %{lv_pid => mon_ref},
        topic: topic,
        reg_key: reg_key,
        disciple: %{disciple | phx_ref: ref},
@@ -140,10 +127,8 @@ defmodule Dojo.Table do
         {:publish, {_source, _msg, %{state: :error, commands: []} = store}, :hatch},
         %{last: %{hatch: %{commands: [_ | _] = cmds}}} = state
       ) do
-    # A faulting turtle that carried no tree of its own — hydrate from the last
-    # good hatch so the watcher still sees code. The `commands: []` guard is
-    # load-bearing: now that the reflect carries the DOCUMENT (D022) an error
-    # store normally arrives whole, and hydrating over it would lose the page.
+    # Hydrate an empty error tree from the last good hatch. The `commands: []`
+    # guard keeps whole error documents intact (D022).
     hydrated_store = %{store | commands: cmds}
 
     {:noreply,
@@ -160,12 +145,8 @@ defmodule Dojo.Table do
     end
   end
 
-  # ── The one write path (Phase 4 / decision 008) ─────────────────────────
-  # `state.last` is the OWNER of a disciple's latest stores. The Cache is its
-  # single DECLARED read-only projection — written here and nowhere else
-  # Written INLINE: the owner's mailbox is the projection's order, and
-  # terminate's retraction is always last. `Table.last/2` reads through it
-  # before falling back via RPC. No other module may put a `{Table, :last, …}` key.
+  # Sole writer of the read-only Cache projection (D008); inline so mailbox
+  # order guarantees terminate/2 retraction is last. Read by last_meta/2 only.
   defp record(%{last: last, reg_key: reg_key} = state, event, store) do
     project(reg_key, event, store)
     %{state | last: Map.put(last, event, store)}
@@ -190,12 +171,31 @@ defmodule Dojo.Table do
         _from,
         %{watchers: watchers} = state
       ) do
-    # Idempotent: if already watching this PID, don't monitor again
-    if MapSet.member?(watchers, lv_pid) do
+    if Map.has_key?(watchers, lv_pid) do
       {:reply, :ok, state}
     else
-      Process.monitor(lv_pid)
-      {:reply, :ok, %{state | watchers: MapSet.put(watchers, lv_pid)}}
+      mon_ref = Process.monitor(lv_pid)
+      {:reply, :ok, %{state | watchers: Map.put(watchers, lv_pid, mon_ref)}}
+    end
+  end
+
+  def handle_call(
+        {:remove_watcher, lv_pid},
+        _from,
+        %{watchers: watchers} = state
+      ) do
+    case Map.pop(watchers, lv_pid) do
+      {nil, _watchers} ->
+        {:reply, :ok, state}
+
+      {mon_ref, remaining} ->
+        Process.demonitor(mon_ref, [:flush])
+
+        if map_size(remaining) == 0 do
+          {:stop, :normal, :ok, %{state | watchers: remaining}}
+        else
+          {:reply, :ok, %{state | watchers: remaining}}
+        end
     end
   end
 
@@ -204,8 +204,6 @@ defmodule Dojo.Table do
         _from,
         %{topic: topic, reg_key: reg_key} = state
       ) do
-    # Route Gate.change through Table PID (which owns the presence entry).
-    # Tracker key is reg_key (id:ki-presence), never the display name.
     Dojo.Gate.change(self(), topic, reg_key, delta)
     {:reply, :ok, state}
   end
@@ -234,9 +232,9 @@ defmodule Dojo.Table do
         {:DOWN, _ref, :process, pid, _reason},
         %{watchers: watchers} = state
       ) do
-    watchers = MapSet.delete(watchers, pid)
+    watchers = Map.delete(watchers, pid)
 
-    if MapSet.size(watchers) == 0 do
+    if map_size(watchers) == 0 do
       {:stop, :normal, state}
     else
       {:noreply, %{state | watchers: watchers}}
@@ -244,16 +242,13 @@ defmodule Dojo.Table do
   end
 
   def terminate(_reason, %{reg_key: reg_key, last: last}) do
-    # Every projection this owner wrote dies with it — one incarnation's
-    # stores must never answer for the next.
+    # Retract this owner's projections so a dead incarnation never answers for the next.
     for event <- Map.keys(last), do: unproject(reg_key, event)
     unproject(reg_key, :hatch)
     :ok
   end
 
-  # Best-effort projection write and retract: a projection may lose; it never
-  # kills the owner. Written INLINE — the owner's mailbox is the projection's
-  # order, so a task per update can never reorder it behind the owner's back.
+  # Best-effort projection write/retract; runs inline so mailbox order is preserved.
   defp project(reg_key, event, store) do
     Cache.put({__MODULE__, :last, reg_key, event}, store, ttl: @ttl)
     :ok
@@ -274,28 +269,20 @@ defmodule Dojo.Table do
   end
 
   defp schedule_hatch_broadcast(state, store) do
-    # Timer already running — just update pending to latest state
     %{state | pending_broadcast: store}
   end
 
   defp broadcast_hatch(topic, reg_key, store) do
-    # `attend` rides the meta: a reader who moves and does not type must not
-    # cost a document — the watcher reads it here, with no fetch (D025 R3).
+    # `attend` rides meta so cursor moves never trigger a document fetch (D025 R3).
     meta = Map.take(store, [:path, :state, :time, :attend])
 
-    # The hatch dual layer is the ESSENTIAL divergence kept and named
-    # (rad-message Pole B / groundwork Phase 3): 2b is a DECLARED lightweight
-    # view of the envelope — never a parallel invention.
-    # Layer 2a: full payload to local subscribers (instant render, no Plumtree)
+    # Local subscribers get full meta inline; remote nodes get a compact version signal.
     Phoenix.PubSub.local_broadcast(
       Dojo.PubSub,
       topic,
       {Dojo.PubSub, :hatch, {reg_key, {Dojo.Turtle, meta}}}
     )
 
-    # Layer 2b: lightweight version signal to remote nodes via Plumtree
-    # Map payload — extensible across rolling deploys without breaking receivers.
-    # Older nodes sending 3-tuples are handled by the legacy clause in ShellLive.
     Dojo.PubSub.publish(
       %{reg_key: reg_key, time: meta[:time], state: meta[:state]},
       :hatch_version,

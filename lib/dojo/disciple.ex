@@ -4,21 +4,19 @@ defmodule Dojo.Disciple do
             node: "@localhost",
             meta: nil,
             phx_ref: nil,
-            author_id: nil,
+            root: nil,
             reg_key: nil
 
   @type t :: %__MODULE__{
           name: String.t(),
           action: String.t(),
-          # `node`, `meta`, `author_id` cross the presence / rolling-deploy seam:
-          # `node` is a display string, a partisan node atom, OR the legacy
-          # `{reg_key, node}` tuple older peers embedded (see table_address/1).
-          # Left wide on purpose — these are dynamic-boundary values the checker
-          # cannot see across the network, and contorting them would be noise.
+          # `node` and `meta` cross the presence / rolling-deploy seam: `node` is
+          # a display string, a partisan node atom, or a legacy `{reg_key, node}`
+          # tuple (see table_address/1). Occupancy identity is device `root`.
           node: term(),
           meta: term(),
           phx_ref: binary() | nil,
-          author_id: term(),
+          root: String.t() | nil,
           reg_key: String.t() | nil
         }
 
