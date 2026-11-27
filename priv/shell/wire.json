@@ -1,0 +1,185 @@
+{
+  "events": {
+    "seeOuterShell": {
+      "dir": "hybrid",
+      "offline": "local",
+      "required": ["addr"],
+      "keys": [
+        "state",
+        "path",
+        "commands",
+        "attend",
+        "diagnostics",
+        "source",
+        "time",
+        "buffer_id",
+        "work_id",
+        "base_id",
+        "choices",
+        "addr",
+        "origin_name",
+        "root",
+        "view",
+        "draft_live"
+      ]
+    },
+    "outerIntent": {
+      "dir": "hybrid",
+      "offline": "local",
+      "required": ["addr", "view", "draft_live", "follow_peer"],
+      "optional": ["name", "root"]
+    },
+    "outerClose": {
+      "dir": "hybrid",
+      "offline": "local",
+      "optional": ["local"]
+    },
+    "writeShell": {
+      "dir": "hybrid",
+      "offline": "local",
+      "optional": ["command", "expression", "law", "args"]
+    },
+    "syncShell": {
+      "dir": "s->c",
+      "offline": "reconcile"
+    },
+    "outerAttend": {
+      "dir": "s->c",
+      "offline": "best-effort",
+      "required": ["addr", "attend"]
+    },
+    "outerLive": {
+      "dir": "s->c",
+      "offline": "best-effort",
+      "required": ["live"]
+    },
+    "peerKeep": {
+      "dir": "s->c",
+      "offline": "best-effort",
+      "required": ["addr", "root", "work", "id"],
+      "optional": ["name"]
+    },
+    "nerveIncoming": {
+      "dir": "s->c",
+      "offline": "best-effort",
+      "required": ["kind"],
+      "optional": ["source", "msg", "payload", "target", "ts", "ref"]
+    },
+    "seatHand": {
+      "dir": "c->s",
+      "offline": "reconcile",
+      "required": ["root"]
+    },
+    "changeName": {
+      "dir": "c->s",
+      "offline": "best-effort",
+      "required": ["value"]
+    },
+    "hatchTurtle": {
+      "dir": "c->s",
+      "offline": "reconcile",
+      "required": ["state"],
+      "optional": [
+        "path",
+        "commands",
+        "attend",
+        "diagnostics",
+        "source",
+        "choices",
+        "buffer_id",
+        "work_id",
+        "base_id"
+      ]
+    },
+    "restoreShell": {
+      "dir": "c->s",
+      "reply": true,
+      "offline": "reconcile",
+      "required": ["addr"],
+      "optional": ["view", "draft_live", "follow_peer", "name", "root"]
+    },
+    "seeTurtle": {
+      "dir": "c->s",
+      "offline": "best-effort",
+      "optional": ["addr"]
+    },
+    "seeWeave": {
+      "dir": "c->s",
+      "reply": true,
+      "offline": "local",
+      "required": ["addr", "name", "source"],
+      "optional": ["commands", "diagnostics", "ts"]
+    },
+    "closeTurtle": {
+      "dir": "c->s",
+      "reply": true,
+      "offline": "reconcile"
+    },
+    "outerDraft": {
+      "dir": "c->s",
+      "offline": "reconcile",
+      "required": ["addr"]
+    },
+    "seeDisciples": {
+      "dir": "c->s",
+      "offline": "best-effort",
+      "required": ["visible_disciples"]
+    },
+    "nerveGlobal": {
+      "dir": "c->s",
+      "offline": "best-effort",
+      "required": ["target", "body"],
+      "optional": ["ts"]
+    },
+    "keep": {
+      "dir": "c->s",
+      "reply": true,
+      "offline": "reconcile",
+      "required": ["id", "message", "proof"],
+      "optional": ["current", "source", "image"]
+    },
+    "outerSelect": {
+      "dir": "dom",
+      "offline": "local",
+      "required": ["addr"],
+      "optional": ["view", "draft_live", "follow_peer", "name"]
+    },
+    "relayCamera": {
+      "dir": "dom",
+      "offline": "local",
+      "required": ["command"]
+    },
+    "selfkeepCanvas": {
+      "dir": "dom",
+      "offline": "local",
+      "optional": ["title"]
+    },
+    "outerkeepCanvas": {
+      "dir": "dom",
+      "offline": "local",
+      "optional": ["title"]
+    },
+    "opBuffer": {
+      "dir": "dom",
+      "offline": "local",
+      "required": ["op"],
+      "optional": ["target"]
+    },
+    "forkBuffer": {
+      "dir": "dom",
+      "offline": "local",
+      "optional": [
+        "source",
+        "name",
+        "root",
+        "addr",
+        "buffer_id",
+        "time",
+        "offset",
+        "land",
+        "base_id",
+        "choices"
+      ]
+    }
+  }
+}
