@@ -71,6 +71,8 @@ export class RegistrySealed extends Error {
 export function createTower() {
 
     const table = new Map()
+    const unary = new Map()
+    const binary = new Map()
     const names = new Set()
     const kinds = []
     let sealed = false
@@ -87,14 +89,34 @@ export function createTower() {
         },
 
         typeOf(value) {
-            const claimed = kinds.filter(([, is]) => is(value)).map(([name]) => name)
-            if (claimed.length > 1) throw new KindAmbiguity(claimed)
-            return claimed[0] ?? baseTypeOf(value)
+            let found = null
+            for (let i = 0; i < kinds.length; i++) {
+                if (kinds[i][1](value)) {
+                    if (found !== null) {
+                        const claimed = [found]
+                        for (let j = i; j < kinds.length; j++) if (kinds[j][1](value)) claimed.push(kinds[j][0])
+                        throw new KindAmbiguity(claimed)
+                    }
+                    found = kinds[i][0]
+                }
+            }
+            return found ?? baseTypeOf(value)
         },
 
         define(op, types, fn) {
             if (sealed) throw new RegistrySealed('define')
             table.set(`${op}:${types.join(':')}`, fn)
+            if (types.length === 1) {
+                let byT0 = unary.get(op)
+                if (!byT0) unary.set(op, byT0 = new Map())
+                byT0.set(types[0], fn)
+            } else if (types.length === 2) {
+                let byT0 = binary.get(op)
+                if (!byT0) binary.set(op, byT0 = new Map())
+                let byT1 = byT0.get(types[0])
+                if (!byT1) byT0.set(types[0], byT1 = new Map())
+                byT1.set(types[1], fn)
+            }
             names.add(op)
             return api
         },
@@ -104,8 +126,26 @@ export function createTower() {
         keys() { return [...table.keys()] },
         get(op, types) { return table.get(`${op}:${types.join(':')}`) },
 
-        apply(op, ...args) {
-            const types = args.map((arg) => api.typeOf(arg))
+        apply(op, a, b) {
+            if (arguments.length === 2) {
+                const t0 = api.typeOf(a)
+                const fn = unary.get(op)?.get(t0)
+                if (fn) return fn(a)
+                throw new TowerRefusal(op, [t0])
+            }
+            if (arguments.length === 3) {
+                const t0 = api.typeOf(a)
+                const t1 = api.typeOf(b)
+                const fn = binary.get(op)?.get(t0)?.get(t1)
+                if (fn) return fn(a, b)
+                throw new TowerRefusal(op, [t0, t1])
+            }
+            const args = []
+            const types = []
+            for (let i = 1; i < arguments.length; i++) {
+                args.push(arguments[i])
+                types.push(api.typeOf(arguments[i]))
+            }
             const handler = table.get(`${op}:${types.join(':')}`)
             if (handler) return handler(...args)
             throw new TowerRefusal(op, types)
@@ -207,7 +247,12 @@ export function installScalarFloor(tower) {
     for (const { name, arity, fn } of SCALAR_BUILTINS) {
         for (const n of (Array.isArray(arity) ? arity : [arity])) {
             for (const types of tuplesOf(SCALAR_KINDS, n)) {
-                tower.define(name, types, (...args) => fn(...args.map(asNum)))
+                const allNum = types.every((t) => t === 'number')
+                const handler = allNum ? fn
+                    : n === 1 ? (a) => fn(asNum(a))
+                    : n === 2 ? (a, b) => fn(asNum(a), asNum(b))
+                    : (...args) => fn(...args.map(asNum))
+                tower.define(name, types, handler)
             }
         }
     }

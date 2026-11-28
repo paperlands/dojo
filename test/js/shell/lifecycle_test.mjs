@@ -489,4 +489,60 @@ describe("installation as one revocable lifetime", () => {
         hook.fire("event", "successor")
         assert.deepEqual(seen, ["destroy", "successor"])
     })
+
+    test("reconnected() during boot replays after birth and queued event drain", async () => {
+        const seen = []
+        const boot = deferred()
+        const hook = makeHook(makeShellHook({
+            boot: () => boot.promise,
+            surfaces: { outershell: {
+                events: ["event"],
+                mount(ctx) {
+                    return {
+                        arena: ctx.arena.child(),
+                        birth() { seen.push("birth") },
+                        reconnected() { seen.push("reconnected") },
+                        events: { event(v) { seen.push(`event:${v}`) } },
+                    }
+                },
+            } },
+        }))
+
+        hook.mounted()
+        hook.fire("event", "queued")
+        hook.reconnected()
+        assert.deepEqual(seen, [])
+
+        boot.resolve({})
+        await tick()
+        assert.deepEqual(seen, ["birth", "event:queued", "reconnected"])
+
+        hook.reconnected()
+        assert.deepEqual(seen, ["birth", "event:queued", "reconnected", "reconnected"])
+    })
+
+    test("reconnected() during boot is dropped if destroyed before boot resolves", async () => {
+        let reconnected = 0
+        const boot = deferred()
+        const hook = makeHook(makeShellHook({
+            boot: () => boot.promise,
+            surfaces: { outershell: {
+                events: [],
+                mount(ctx) {
+                    return {
+                        arena: ctx.arena.child(),
+                        reconnected() { reconnected++ },
+                        events: {},
+                    }
+                },
+            } },
+        }))
+
+        hook.mounted()
+        hook.reconnected()
+        hook.destroyed()
+        boot.resolve({})
+        await tick()
+        assert.equal(reconnected, 0)
+    })
 })

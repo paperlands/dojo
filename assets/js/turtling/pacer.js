@@ -1,5 +1,6 @@
 const DEFAULTS = {
-    targetMs: 1000 / 60,
+    // 24ms / 0.8 gives calm <19.2ms and an inert 19.2–24ms band so 60Hz jitter never cuts
+    targetMs: 24,
     startMs: 4,
     minMs: 0.5,
     maxMs: 8,

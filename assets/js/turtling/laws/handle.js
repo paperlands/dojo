@@ -50,10 +50,20 @@ export const CLIENT_SPACE = 'client'
 
 export function viewMapping(reframe, stage) {
     const toWorld = reframe ? SE3.invert(reframe) : null
+    let cachedRect
+    const readRect = () => {
+        if (cachedRect === undefined && stage.contentRect) cachedRect = stage.contentRect()
+        return cachedRect
+    }
     return {
-        project: (world) => stage.project(reframe ? SE3.apply(reframe, world) : world),
+        project: (world) => {
+            const target = reframe ? SE3.apply(reframe, world) : world
+            const rect = readRect()
+            return rect !== undefined ? stage.project(target, rect) : stage.project(target)
+        },
         rayAt: (x, y) => {
-            const ray = stage.unproject(x, y)
+            const rect = readRect()
+            const ray = rect !== undefined ? stage.unproject(x, y, rect) : stage.unproject(x, y)
             if (!ray || !toWorld) return ray
             const d = toWorld.rotation.rotateVec(ray.direction[0], ray.direction[1], ray.direction[2])
             return { origin: SE3.apply(toWorld, ray.origin), direction: d }

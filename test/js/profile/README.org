@@ -271,7 +271,7 @@ is still unbounded by design (legitimate cache; spec A3 assumes few combos) —
 reclaimed on reset/navigate.
 
 *Cause #4 — draw-call explosion (the real scaling wall).* =wait= returns
-=stroke:"break"=, so an animated =loop do fw 1 wait end= emits one path event per
+=stroke:"break"=, so an animated =loop forever do fw 1 wait end= emits one path event per
 tick. The materializer made one persistent Line2 mesh per event → tens of
 thousands of meshes/draw-calls for long animations. Observed on a pursuit-curve
 program (8 mice × =loop 3600 ... wait=, + spinning parents):
@@ -337,7 +337,7 @@ Tools surface only after a Claude Code restart. Protocol per session:
 2. =evaluate_script= the probe (=__turtle= is exposed on the canvas):
    #+BEGIN_SRC js
    () => { const t = document.getElementById('core-canvas').__turtle; return {
-     raf: t.renderLoop.state.animationFrameId != null,
+     raf: t.frameScheduled,
      done: t.scheduler ? t.scheduler.done : null,
      ambients: t.scheduler ? t.scheduler.registry.size - 1 : 0,
      mem: t.stage.renderer.info.memory, calls: t.stage.renderer.info.render.calls,

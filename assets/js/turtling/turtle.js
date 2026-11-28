@@ -18,16 +18,19 @@ import { hatchVerdict } from "./hatch.js"
 import { createGesture, moveGesture } from "./laws/gesture.js"
 import { exposed, pointCandidates } from "./laws/batch.js"
 import { viewMapping } from "./laws/handle.js"
-import { verdictFade, OUTCOME } from "./laws/outcome.js"
+import { verdictFade, OUTCOME, gestureCue } from "./laws/outcome.js"
 import { VERDICT_DECAY_MS } from "./laws/feel.js"
 import { drawPin, drawTrace, drawRim, drawGhostMark, drawAxis, drawCurve, drawSpan, nameAnchor, drawName } from "./laws/pin.js"
-import { axesOf, marksOf, boundsOf } from "./laws/constraints.js"
+import { axesOf, marksOf, boundsOf, fixedDistanceSpans } from "./laws/constraints.js"
 import { unionBounds, viewDirection, viewTargets } from "./laws/fit.js"
 import { hintsVisible, normalizeReveal, movedEnough } from "./laws/reveal.js"
 import { createOverlay } from "./overlay.js"
 import { worldProgress } from "./vitals.js"
 
+import { createArena } from "../kernel/arena.js"
 import { SELF } from "../kernel/witness.js"
+
+const FRAME_MS = 1000 / 60
 
 const PROGRESS_FLOOR_MS = 100
 
@@ -35,9 +38,11 @@ const FACING_STEP = 20
 
 export class Turtle {
     constructor(canvas, options = {}) {
+        this._arena = createArena()
+        this._session = null
+        this._hand = null
         this._caps = options.caps ?? null
         this._handRequested = options.interactive === true
-        this._disposed = false
 
         this._law = options.law ?? null
         this.bridge = bridged("turtle")
@@ -49,32 +54,23 @@ export class Turtle {
 
         const stage = createStage(canvas, this.bridge, options.instruments, options.input)
         this.stage = stage
+        this._arena.add(() => this.stage.dispose())
 
         stage.fitTargets = () => this._fitTargets()
         this.renderstate = stage.renderstate
-
-        this.renderLoop = new Render.Loop(null, {
-            onRender: (t) => this.onFrame(t),
-            stopCondition: () => this._shouldStop()
-        })
-        stage.renderLoop = this.renderLoop
 
         stage.requestRender = () => this.requestRender()
         stage.reflectChanged = () => this.reflectChanged()
 
         this._renderRequested = false
         this._keepRendering = false
+        this._framePending = false
+        this._inFrame = false
+        this._frameBase = null
         this._controlsActiveUntil = 0
         this._lastRefusal = null
         this._ghost = null
-
-        this._onControlsActive = () => {
-            this._controlsActiveUntil = performance.now() + 700
-            this.requestRender()
-        }
-        for (const ev of ['start', 'change', 'end']) {
-            stage.controls.addEventListener(ev, this._onControlsActive)
-        }
+        this._handFlash = null
 
         this.color = INK
 
@@ -83,11 +79,33 @@ export class Turtle {
         this._viewFan = createViewFan(() => this.requestRender())
         this._frameSeq = 0
         this._lastView = null
+        this._arena.add(() => {
+            this._viewFan.clear()
+            this._lastView = null
+        })
 
         this.scheduler = null
         this.compositor = null
 
         this.focus = createFocus(null)
+        this._arena.add(() => {
+            this.focus.bind(null)
+            this.onBeat = null
+        })
+        this._overlayDirty = false
+        this._arena.add(() => {
+            this._overlay?.dispose()
+            this._overlay = null
+            this._overlayDirty = false
+        })
+
+        this._onControlsActive = () => {
+            this._controlsActiveUntil = performance.now() + 700
+            this.requestRender()
+        }
+        for (const ev of ['start', 'change', 'end']) {
+            this._arena.on(stage.controls, ev, this._onControlsActive)
+        }
 
         this._hatchMine = true
 
@@ -97,7 +115,8 @@ export class Turtle {
         this._walking = false
         this._snapOwed = false
 
-        this._heartbeatTimer = null
+        this._heartbeat = this._arena.child()
+        this._heartbeatArmed = false
         this._onVisibilityChange = () => {
             if (document.visibilityState === 'visible') {
 
@@ -108,27 +127,53 @@ export class Turtle {
             }
         }
 
-        document.addEventListener('visibilitychange', this._onVisibilityChange)
+        this._arena.on(document, 'visibilitychange', this._onVisibilityChange)
         this._scheduleHeartbeat()
-        this.renderLoop.requestRestart()
+    }
+
+    get _disposed() {
+        return !this._arena.alive
+    }
+
+    get frameScheduled() {
+        return this._framePending
+    }
+
+    _scheduleFrame() {
+        if (!this._arena.alive || this._framePending || this._inFrame) return
+        this._framePending = true
+        this._arena.raf((timestamp) => {
+            this._framePending = false
+            if (!this._arena.alive) return
+            if (this._frameBase === null) this._frameBase = timestamp
+            const t = timestamp - this._frameBase
+            this._inFrame = true
+            try {
+                this.onFrame(t)
+            } catch (e) {
+                console.error('Render loop error:', e)
+            } finally {
+                this._inFrame = false
+            }
+            if (this._arena.alive && (this._renderRequested || this._keepRendering)) {
+                this._scheduleFrame()
+            }
+        })
     }
 
     requestRender() {
-        if (this._disposed) return
+        if (!this._arena.alive) return
         this._renderRequested = true
-        this.renderLoop.ensureRunning()
-    }
-
-    _shouldStop() {
-        return !this._renderRequested && !this._keepRendering
+        this._scheduleFrame()
     }
 
     _scheduleHeartbeat() {
-        if (this._heartbeatTimer) return
+        if (!this._arena.alive || this._heartbeatArmed) return
+        this._heartbeatArmed = true
         const delay = 5 * 60_000 + Math.random() * 60_000
-        this._heartbeatTimer = setTimeout(() => {
-            this._heartbeatTimer = null
-            if (document.visibilityState === 'visible') {
+        this._heartbeat.timer(() => {
+            this._heartbeatArmed = false
+            if (this._arena.alive && document.visibilityState === 'visible') {
                 this.reflectChanged()
                 this._scheduleHeartbeat()
             }
@@ -136,41 +181,33 @@ export class Turtle {
     }
 
     _stopHeartbeat() {
-        clearTimeout(this._heartbeatTimer)
-        this._heartbeatTimer = null
+        if (this._heartbeat.alive) this._heartbeat.clear()
+        this._heartbeatArmed = false
+    }
+
+    _closeSession() {
+        this._session?.destroy()
+        this._session = null
+        this._hand = null
+        this._handle = null
+        this._pinCandidates = []
+        this._lastRefusal = null
+        this._ghost = null
+        this._handFlash = null
     }
 
     dispose() {
-        if (this._disposed) return
-        this._disposed = true
+        if (!this._arena.alive) return
         this._handRequested = false
-
-        const failures = []
-        const release = (fn) => { try { fn() } catch (err) { failures.push(err) } }
-        release(() => this._stopHeartbeat())
-        release(() => document.removeEventListener('visibilitychange', this._onVisibilityChange))
-        for (const ev of ['start', 'change', 'end']) {
-            release(() => this.stage.controls.removeEventListener(ev, this._onControlsActive))
-        }
-        release(() => this._handle?.dispose())
+        this._framePending = false
+        this._arena.destroy()
+        this._session = null
+        this._hand = null
         this._handle = null
-        release(() => this._overlay?.dispose())
-        this._overlay = null
-
-        release(() => this.compositor?.dispose())
-
-        for (const key of [...(this.scheduler?.root.children.keys() ?? [])]) {
-            release(() => this.scheduler.removeChild(key))
-        }
-        this.compositor = null
-        this.scheduler = null
-        release(() => this.focus.bind(null))
-        this.onBeat = null
-
-        this._viewFan?.clear()
-        this._lastView = null
-        release(() => this.stage.dispose())
-        if (failures.length) console.warn('turtle: a dispose step failed', failures)
+        this._pinCandidates = []
+        this._lastRefusal = null
+        this._ghost = null
+        this._handFlash = null
     }
 
     _view() {
@@ -265,135 +302,178 @@ export class Turtle {
             this._pinCandidates = []
             return
         }
-        overlay.begin()
-        const view = this._view()
         const scheduler = this.scheduler
         if (!scheduler) {
             this._pinCandidates = []
+            if (this._overlayDirty) {
+                overlay.begin()
+                this._overlayDirty = false
+            }
             return
-        }
-        const read = preparePointRead(scheduler)
-
-        let heldFrame = this._handle?.grabbed?.frame ?? null
-        if (heldFrame && (!read(heldFrame).interaction.offered
-            || scheduler.registry.get(heldFrame.id) !== heldFrame)) {
-            this._handle?.cancel()
-            heldFrame = null
         }
         const now = performance.now()
         if (this._ghost && now - this._ghost.at >= VERDICT_DECAY_MS) this._ghost = null
+        if (this._handFlash && now - this._handFlash.at >= VERDICT_DECAY_MS) this._handFlash = null
 
-        const offerable = []
-
-        const facing = view.facing()
-        const eye = view.eye()
-        const cp = { x: eye[0], y: eye[1], z: eye[2] }
-
-        const showHints = this._hintsVisible()
-
-        if (showHints) for (const [a, b] of scheduler.contradictionGuides ?? []) {
-            drawSpan(overlay.ctx, view.project(a), view.project(b), { alpha: 0.9, ink: '255,105,105' })
-        }
         const frames = []
         for (const frame of scheduler.registry.values()) {
             if (frame === scheduler.root || !exposed(frame)) continue
             frames.push(frame)
         }
-        for (const frame of frames) {
-            if (!showHints) continue
-            const state = read(frame)
-            if (state.tag !== 'free') continue
-            const at = state.at
+        const showHints = this._hintsVisible()
+        const guides = showHints ? (scheduler.contradictionGuides ?? []) : []
+        const vectors = this.compositor?.vectorNames?.() ?? []
 
-            const dist = Math.hypot(at[0] - cp.x, at[1] - cp.y, at[2] - cp.z)
-            const fov = ((this.stage.camera?.fov ?? 60) * Math.PI) / 180
-            const perPixel = (2 * dist * Math.tan(fov / 2)) / (overlay.height || 600)
-            const shade = (worlds) => {
-                const pts = worlds.map((p) => {
-                    const s = view.project(p)
-                    return s ? { x: s.x, y: s.y,
-                        depth: Math.hypot(p[0] - cp.x, p[1] - cp.y, p[2] - cp.z) } : null
-                })
-                const ds = pts.filter(Boolean).map((p) => p.depth)
-                const min = Math.min(...ds), max = Math.max(...ds)
-                for (const p of pts) if (p) p.t = max > min ? (p.depth - min) / (max - min) : 0
-                return pts
+        let drew = false
+        const drawCtx = () => {
+            if (!drew) {
+                overlay.begin()
+                drew = true
+                this._overlayDirty = true
             }
+            return overlay.ctx
+        }
+        let view = null
+        const getView = () => (view ??= this._view())
+        let read = null
+        const getRead = () => (read ??= preparePointRead(scheduler))
 
-            const marks = marksOf(state.locus, { at, size: perPixel * 90, viewDir: facing, eye })
-            for (const c of marks.curves) drawCurve(overlay.ctx, shade(c))
-            for (const tr of marks.traces) drawTrace(overlay.ctx, tr.map((p) => view.project(p)))
-            for (const [a, b] of marks.axes) drawAxis(overlay.ctx, view.project(a), view.project(b), { strong: false })
-            for (const p of marks.ghosts) {
-                if (Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]) <= 1e-6) continue
-                const s = view.project(p)
-                if (s) drawGhostMark(overlay.ctx, s.x, s.y)
-            }
-            for (const ring of marks.rings) drawRim(overlay.ctx, ring.map((p) => view.project(p)))
+        let heldFrame = this._handle?.grabbed?.frame ?? null
+        if (heldFrame && (!getRead()(heldFrame).interaction.offered
+            || scheduler.registry.get(heldFrame.id) !== heldFrame)) {
+            this._handle?.cancel()
+            heldFrame = null
+        }
 
-            for (const [a, b] of [...marks.spokes, ...(state.truth.lengthSpans ?? [])]) drawSpan(overlay.ctx, view.project(a), view.project(b), { alpha: 0.34 })
+        const offerable = []
 
-            const axes = axesOf(state)
+        for (const [a, b] of guides) {
+            const v = getView()
+            drawSpan(drawCtx(), v.project(a), v.project(b), { alpha: 0.9, ink: '255,105,105' })
+        }
+        if (showHints && frames.length > 0) {
+            const v = getView()
+            const r = getRead()
+            const facing = v.facing()
+            const eye = v.eye()
+            const cp = { x: eye[0], y: eye[1], z: eye[2] }
+            const fixedSpans = new Set()
+            for (const frame of frames) {
+                const state = r(frame)
+                for (const [a, b] of fixedDistanceSpans(state)) {
+                    const key = [a.join(','), b.join(',')].sort().join(';')
+                    if (fixedSpans.has(key)) continue
+                    fixedSpans.add(key)
+                    drawSpan(drawCtx(), v.project(a), v.project(b), { alpha: 0.3 })
+                }
+                if (state.tag !== 'free') continue
+                const at = state.at
 
-            if (axes && marks.spokes.length === 0) {
-                const scale = perPixel * 60
-                const along = (d) => [at[0] + d[0] * scale, at[1] + d[1] * scale, at[2] + d[2] * scale]
-                drawAxis(overlay.ctx, view.project(along(axes.normal.map((n) => -n))),
-                    view.project(along(axes.normal)), { strong: true })
+                const dist = Math.hypot(at[0] - cp.x, at[1] - cp.y, at[2] - cp.z)
+                const fov = ((this.stage.camera?.fov ?? 60) * Math.PI) / 180
+                const perPixel = (2 * dist * Math.tan(fov / 2)) / (overlay.height || 600)
+                const shade = (worlds) => {
+                    const pts = worlds.map((p) => {
+                        const s = v.project(p)
+                        return s ? { x: s.x, y: s.y,
+                            depth: Math.hypot(p[0] - cp.x, p[1] - cp.y, p[2] - cp.z) } : null
+                    })
+                    const ds = pts.filter(Boolean).map((p) => p.depth)
+                    const min = Math.min(...ds), max = Math.max(...ds)
+                    for (const p of pts) if (p) p.t = max > min ? (p.depth - min) / (max - min) : 0
+                    return pts
+                }
+
+                const marks = marksOf(state.locus, { at, size: perPixel * 90, viewDir: facing, eye })
+                for (const c of marks.curves) drawCurve(drawCtx(), shade(c))
+                for (const tr of marks.traces) drawTrace(drawCtx(), tr.map((p) => v.project(p)))
+                for (const [a, b] of marks.axes) drawAxis(drawCtx(), v.project(a), v.project(b), { strong: false })
+                for (const p of marks.ghosts) {
+                    if (Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]) <= 1e-6) continue
+                    const s = v.project(p)
+                    if (s) drawGhostMark(drawCtx(), s.x, s.y)
+                }
+                for (const ring of marks.rings) drawRim(drawCtx(), ring.map((p) => v.project(p)))
+
+                for (const [a, b] of [...marks.spokes, ...(state.truth.lengthSpans ?? [])]) drawSpan(drawCtx(), v.project(a), v.project(b), { alpha: 0.34 })
+
+                const axes = axesOf(state)
+
+                if (axes && marks.spokes.length === 0) {
+                    const scale = perPixel * 60
+                    const along = (d) => [at[0] + d[0] * scale, at[1] + d[1] * scale, at[2] + d[2] * scale]
+                    drawAxis(drawCtx(), v.project(along(axes.normal.map((n) => -n))),
+                        v.project(along(axes.normal)), { strong: true })
+                }
             }
         }
         for (const frame of frames) {
-            const state = read(frame)
+            const state = getRead()(frame)
             if (state.private) continue
 
+            const v = getView()
             const world = (frame.profile === 'derived' && frame.birthPose)
                 ? SE3.compose(worldTransform(frame), frame.birthPose)
                 : frameWorldTransform(frame)
-            const at = view.project(world.position)
+            const at = v.project(world.position)
             if (!at) continue
 
             const [fx, fy, fz] = world.rotation.rotateVec(FACING_STEP, 0, 0)
-            const facing = view.project([
+            const facing = v.project([
                 world.position[0] + fx, world.position[1] + fy, world.position[2] + fz,
             ])
             const touchable = state.interaction.offered
 
-            if (touchable) offerable.push({ name: frame.name, frame, at: view.project(state.at) })
+            if (touchable) offerable.push({ name: frame.name, frame, at: v.project(state.at) })
             const held = touchable && heldFrame === frame
-            const readout = held && this.lastReadout?.point === frame.name ? this.lastReadout : null
-            const ghost = this._ghost?.point === frame.name
-                ? { text: this._ghost.text, fade: verdictFade(now - this._ghost.at) } : null
+            const readout = held && this.lastReadout?.id === frame.id ? this.lastReadout : null
+            const ghost = this._ghost?.id === frame.id
+                ? { ...this._ghost, fade: verdictFade(now - this._ghost.at) } : null
 
             if (held) {
                 const partners = [...state.truth.distances.map((d) => d.other),
                     ...(state.truth.lengthSpans ?? []).map(([other]) => other), ...(state.locus?.foci ?? [])]
                 const targets = partners.length ? partners : [worldTransform(frame.parent).position]
-                for (const target of targets) drawSpan(overlay.ctx, view.project(target), at, { alpha: 0.45 })
+                for (const target of targets) drawSpan(drawCtx(), v.project(target), at, { alpha: 0.45 })
             }
-            drawPin(overlay.ctx, {
+            drawPin(drawCtx(), {
                 cx: at.x, cy: at.y, right: overlay.right, name: frame.name,
                 ink: this._inkOf(frame),
                 withHead: this.compositor?.renderOf(frame.id)?.visible ?? false,
                 touchable, held, accepted: frame.transform.deref().position,
                 facing: facing ? { x: facing.x - at.x, y: facing.y - at.y } : null,
-                outcome: readout?.outcome,
+                cue: gestureCue(readout ?? undefined),
                 ghost: held ? null : ghost,
             })
 
-            if (held && readout && readout.requested && readout.outcome === OUTCOME.accepted) {
-                const wish = view.project(SE3.apply(worldTransform(frame), readout.requested))
-                if (wish) drawSpan(overlay.ctx, at, wish, { alpha: 0.32, mark: true })
+            const flash = this._handFlash
+            if (flash?.id === frame.id && flash.landed && flash.requested) {
+                const landed = v.project(flash.landed), wish = v.project(flash.requested)
+                const alpha = held ? 0.65 : 0.65 * verdictFade(now - flash.at)
+                drawSpan(drawCtx(), landed, wish, { alpha, mark: true })
             }
         }
 
-        for (const mark of this.compositor?.vectorNames?.() ?? []) {
-            const tip = view.project(mark.to)
+        for (const mark of vectors) {
+            const v = getView()
+            const tip = v.project(mark.to)
             if (!tip) continue
-            const anchor = nameAnchor(view.project(mark.from), tip)
-            drawName(overlay.ctx, { cx: anchor.x, cy: anchor.y,
+            const anchor = nameAnchor(v.project(mark.from), tip)
+            drawName(drawCtx(), { cx: anchor.x, cy: anchor.y,
                 right: overlay.right, lines: [{ text: mark.name }], ink: mark.color ?? this.color })
         }
 
+        const flash = this._handFlash
+        if (flash) for (const { id, landed } of flash.followed) {
+            const follower = scheduler.registry.get(id)
+            if (!follower) continue
+            const at = getView().project(landed)
+            if (at) drawGhostMark(drawCtx(), at.x, at.y, 10, verdictFade(now - flash.at))
+        }
+        if (!drew && this._overlayDirty) {
+            overlay.begin()
+            this._overlayDirty = false
+        }
         this._pinCandidates = offerable
     }
 
@@ -448,11 +528,22 @@ export class Turtle {
             controlsEnabled: () => controls.enabled,
             onReadout: line => {
                 this.lastReadout = line
-                if (line.outcome === 'accepted') {
+                if (line.outcome === OUTCOME.accepted) {
                     this._lastRefusal = null
                     this._ghost = null
-                } else if (line.outcome && this._handle?.grabbed) {
-                    this._lastRefusal = { point: line.point, text: line.outcome }
+                    if (line.followed.length || movedEnough(line.requested, line.landed)) {
+                        this._handFlash = { ...line, at: performance.now() }
+                    } else if (this._handFlash?.id === line.id) {
+                        this._handFlash.requested = null
+                    }
+                } else {
+                    this._handFlash = null
+                    const cue = gestureCue(line)
+                    if (cue) {
+                        const mark = { id: line.id, ...cue }
+                        if (this._handle?.grabbed) this._lastRefusal = mark
+                        else this._ghost = { ...mark, at: performance.now() }
+                    }
                 }
                 this.requestRender()
             },
@@ -477,6 +568,7 @@ export class Turtle {
             event.preventDefault()
             this._lastRefusal = null
             this._ghost = null
+            this._handFlash = null
             this.requestRender()
         }
 
@@ -500,54 +592,60 @@ export class Turtle {
             shape('default')
             this.requestRender()
         }
-        window.addEventListener('pointerdown', down, { capture: true })
-        window.addEventListener('pointermove', move, { capture: true })
-        window.addEventListener('pointerup', end, { capture: true })
-        window.addEventListener('pointercancel', cancel, { capture: true })
-        canvas.addEventListener('pointermove', hover)
-        canvas.addEventListener('pointerleave', leave)
-        canvas.addEventListener('lostpointercapture', cancel)
-        this._handle = {
-
+        const handArena = this._hand = this._session.child()
+        const api = this._handle = {
             get grabbed() { return handle.grabbed },
             cancel: () => {
                 if (captured !== null) handle.pointerCancel({ pointerId: captured })
                 this._lastRefusal = null
                 this._ghost = null
+                this._handFlash = null
             },
             dispose: () => {
-                window.removeEventListener('pointerdown', down, { capture: true })
-                window.removeEventListener('pointermove', move, { capture: true })
-                window.removeEventListener('pointerup', end, { capture: true })
-                window.removeEventListener('pointercancel', cancel, { capture: true })
-                canvas.removeEventListener('pointermove', hover)
-                canvas.removeEventListener('pointerleave', leave)
-                canvas.removeEventListener('lostpointercapture', cancel)
-                shape('')
-                handle.dispose()
+                handArena.destroy()
             },
         }
+        handArena.add(() => {
+            if (this._hand === handArena) this._hand = null
+            if (this._handle === api) this._handle = null
+        })
+        handArena.add(() => handle.dispose())
+        handArena.add(() => shape(''))
+        handArena.on(window, 'pointerdown', down, { capture: true })
+        handArena.on(window, 'pointermove', move, { capture: true })
+        handArena.on(window, 'pointerup', end, { capture: true })
+        handArena.on(window, 'pointercancel', cancel, { capture: true })
+        handArena.on(canvas, 'pointermove', hover)
+        handArena.on(canvas, 'pointerleave', leave)
+        handArena.on(canvas, 'lostpointercapture', cancel)
     }
 
     attachHand({ locusOf = null } = {}) {
         this._handLocusOf = locusOf
         this._handRequested = true
         this._ensureHandle()
+        const bound = this._handle
         return () => {
             this._handRequested = false
             this._handLocusOf = null
-            this._handle?.dispose()
-            this._handle = null
+            if (!bound || this._handle === bound) {
+                this._handle?.dispose()
+                this._handle = null
+            } else {
+                bound.dispose()
+            }
             this._pinCandidates = []
             this._heldFrame = null
             this._lastRefusal = null
             this._ghost = null
+            this._handFlash = null
         }
     }
 
     _ensureScheduler() {
-        if (this.scheduler) return
-        this.scheduler = createScheduler(metaRoot(), {
+        if (this.scheduler || !this._arena.alive) return
+        const session = this._session = this._arena.child()
+        const scheduler = this.scheduler = createScheduler(metaRoot(), {
 
             rootHears: [],
             createDeps: () => ({
@@ -572,13 +670,21 @@ export class Turtle {
 
             ...labInputs(this._law),
         })
-        this.focus.bind(this.scheduler)
+        session.add(() => {
+            let err = null
+            for (const key of [...scheduler.root.children.keys()]) {
+                try { scheduler.removeChild(key) } catch (e) { err ??= e }
+            }
+            if (this.scheduler === scheduler) this.scheduler = null
+            this.focus.bind(null)
+            if (err) throw err
+        })
+        this.focus.bind(scheduler)
 
         this._overlay ||= createOverlay({ onResize: () => this.requestRender(), space: this.stage.space, canvas: this.stage.canvas })
 
         this.stage.attachOverlay(() => this._overlay?.canvas ?? null)
-        if (this._handRequested) this._ensureHandle()
-        this.compositor = createCompositor(this.scheduler,
+        const compositor = this.compositor = createCompositor(scheduler,
             this.stage,
             {
                 focus: this.focus,
@@ -589,12 +695,17 @@ export class Turtle {
                     polygonOffset: { factor: -0.1, units: -1 }
                 }),
                 createText: () => new Render.Text(),
-                frameMs: this.renderLoop.frameInterval,
+                frameMs: FRAME_MS,
                 controls: this.stage.controls,
             }
         )
+        session.add(() => {
+            if (this.compositor === compositor) this.compositor = null
+            compositor.dispose()
+        })
+        if (this._handRequested) this._ensureHandle()
 
-        this.scheduler.root._onSeatChange = () => this.compositor?.verifyHold()
+        scheduler.root._onSeatChange = () => this.compositor?.verifyHold()
 
         this.stage.head.hide()
 
@@ -664,7 +775,7 @@ export class Turtle {
         const controlsSettling = now < this._controlsActiveUntil
 
         this._keepRendering = (walking && !this.compositor?.held) || recording || controlsChanged || controlsSettling
-            || verdict.owed || this._snapOwed || this.stage.hatching || !!this._ghost
+            || verdict.owed || this._snapOwed || this.stage.hatching || !!this._ghost || !!this._handFlash
 
         this._sayProgress(now)
 
@@ -839,14 +950,7 @@ export class Turtle {
         this.scheduler.removeChild(key)
 
         if (this.scheduler.root.children.size === 0) {
-            this._handle?.dispose()
-            this._handle = null
-            this._lastRefusal = null
-            this._ghost = null
-            this.compositor.dispose()
-            this.compositor = null
-            this.scheduler = null
-            this.focus.bind(null)
+            this._closeSession()
             this.stage.head.show()
             this.stage.head.reset()
         }
@@ -919,21 +1023,8 @@ export class Turtle {
     }
 
     reset() {
-        if (this.scheduler) {
-            this._handle?.dispose()
-            this._handle = null
-            this._lastRefusal = null
-            this._hintsRevealed = false
-            this._ghost = null
-
-            for (const name of [...this.scheduler.root.children.keys()]) {
-                this.scheduler.removeChild(name)
-            }
-            this.compositor.dispose()
-            this.compositor = null
-            this.scheduler = null
-            this.focus.bind(null)
-        }
+        this._hintsRevealed = false
+        this._closeSession()
 
         this.focus.light = {}
         this._hatchMine = true
@@ -941,11 +1032,12 @@ export class Turtle {
         this._lastReflectChange = performance.now()
         this._lastHatchAt = 0
         this._firstDrawAt = 0
+        this._frameBase = null
 
         this.stage.head.show()
         this.stage.head.reset()
         this.renderstate.snapshot = { save: false }
         this.renderstate.meta = { state: null, message: null, commands: [], diagnostics: [] }
-        this.renderLoop.requestRestart()
+        this.requestRender()
     }
 }

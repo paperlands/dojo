@@ -1,3 +1,5 @@
+import { makeHook } from "../../kernel/hook.js"
+
 const LABEL = { online: "connected", connecting: "reaching the shell", offline: "offline" }
 
 const TICK_MS = 5000
@@ -18,13 +20,15 @@ function socketUp() {
     }
 }
 
-export const ConnectionDot = {
-    mounted() {
+export const ConnectionDot = makeHook({
+    mounted(arena) {
+        this.channelDown = false
         this.paint = () => {
+            if (!arena.alive) return
             const state =
                 typeof navigator !== "undefined" && navigator.onLine === false
                     ? "offline"
-                    : socketUp()
+                    : !this.channelDown && socketUp()
                       ? "online"
                       : "connecting"
             if (this.el.dataset.conn === state) return
@@ -34,40 +38,36 @@ export const ConnectionDot = {
             document.documentElement.dataset.conn = state
         }
 
+        this.onPageStop = () => {
+            const main = this.el.closest?.("[data-phx-main]")
+            if (!main || main.classList.contains("phx-connected")) {
+                this.channelDown = false
+            }
+            this.paint()
+        }
+
         this.paint()
 
-        window.addEventListener("online", this.paint)
-        window.addEventListener("offline", this.paint)
-        window.addEventListener("phx:page-loading-stop", this.paint)
-
-        this.timer = setInterval(this.paint, TICK_MS)
+        arena.on(window, "online", this.paint)
+        arena.on(window, "offline", this.paint)
+        arena.on(window, "phx:page-loading-stop", this.onPageStop)
+        arena.interval(this.paint, TICK_MS)
 
         const live = socket()
-        if (live) {
-            this.live = live
-            this.prevOpen = live.onOpen
-            this.prevClose = live.onClose
-            live.onOpen = (event) => {
-                if (this.prevOpen) this.prevOpen(event)
-                this.paint()
-            }
-            live.onClose = (event) => {
-                if (this.prevClose) this.prevClose(event)
-
-                setTimeout(this.paint, 0)
-            }
+        if (live && typeof live.onOpen === "function" && typeof live.onClose === "function") {
+            const open = live.onOpen(() => this.paint())
+            const close = live.onClose(() => setTimeout(this.paint, 0))
+            arena.add(() => live.off?.([open, close]))
         }
     },
 
-    destroyed() {
-        window.removeEventListener("online", this.paint)
-        window.removeEventListener("offline", this.paint)
-        window.removeEventListener("phx:page-loading-stop", this.paint)
-        clearInterval(this.timer)
-
-        if (this.live) {
-            this.live.onOpen = this.prevOpen
-            this.live.onClose = this.prevClose
-        }
+    disconnected() {
+        this.channelDown = true
+        this.paint?.()
     },
-}
+
+    reconnected() {
+        this.channelDown = false
+        this.paint?.()
+    },
+})

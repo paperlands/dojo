@@ -1,19 +1,14 @@
-const Draggables = {
-  mounted() {
+import { makeHook } from "../kernel/hook.js"
+
+const Draggables = makeHook({
+  mounted(arena) {
     this.onDown = this.startDrag.bind(this);
     this.onMove = this.drag.bind(this);
     this.onUp = this.stopDrag.bind(this);
 
-    this.el.addEventListener('mousedown', this.onDown);
-    document.addEventListener('mousemove', this.onMove);
-    document.addEventListener('mouseup', this.onUp);
-  },
-
-  destroyed() {
-    this.el.removeEventListener('mousedown', this.onDown);
-    document.removeEventListener('mousemove', this.onMove);
-    document.removeEventListener('mouseup', this.onUp);
-    this.isDragging = false;
+    arena.on(this.el, 'mousedown', this.onDown);
+    arena.on(document, 'mousemove', this.onMove);
+    arena.on(document, 'mouseup', this.onUp);
   },
 
   startDrag(e) {
@@ -44,6 +39,6 @@ const Draggables = {
 
     this.el.setAttribute("slideval", percentage);
   }
-};
+});
 
 export default Draggables;

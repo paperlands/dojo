@@ -169,7 +169,7 @@ export function drawSpan(ctx, from, to, { alpha, mark = false, ink = PAPER } = {
         ctx.setLineDash([])
         ctx.beginPath()
         ctx.arc(to.x, to.y, 3, 0, TAU)
-        ctx.strokeStyle = `rgba(${ink},${alpha})`
+        ctx.strokeStyle = `rgba(${ink},0.5)`
         ctx.stroke()
     }
     ctx.restore()

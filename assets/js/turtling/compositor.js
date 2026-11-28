@@ -414,7 +414,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
                     continue
                 }
                 if (outOfTime()) break
-                if (!progress && !drainAndMaterialize(beats)) break
+                if (!progress && (!scheduler.building || !drainAndMaterialize(beats))) break
             }
         } finally { pumping = wasPumping }
     }

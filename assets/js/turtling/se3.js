@@ -68,7 +68,7 @@ export const SE3 = {
 
     isValid(t) {
         const r = t?.rotation
-        if (!r || ![r.w, r.x, r.y, r.z].every(Number.isFinite)) return false
+        if (!r || !Number.isFinite(r.w) || !Number.isFinite(r.x) || !Number.isFinite(r.y) || !Number.isFinite(r.z)) return false
         const lenSq = r.w * r.w + r.x * r.x + r.y * r.y + r.z * r.z
         if (Math.abs(lenSq - 1) > 1e-6) return false
         const p = t.position

@@ -113,6 +113,14 @@ test("a free point can show a refusal without turning an anchored point into a h
     assert.deepEqual(texts(anchored.calls), ['A'])
 })
 
+test('a wait is yellow and names the reason even on the last accepted point', () => {
+    const { ctx, calls } = stub()
+    drawPin(ctx, { cx: 100, cy: 50, name: 'A', right: 300,
+        ghost: { text: 'Waiting for the figure', uncertain: true, fade: 0.75 } })
+    assert.deepEqual(texts(calls), ['A', 'Waiting for the figure'])
+    assert.equal(calls.filter(c => c[0] === 'text').at(-1)[5], 'rgb(250,204,99)')
+})
+
 test("A with a head has a ring at its pose, leaving the arrow visible", () => {
     const { ctx, calls } = stub()
     drawPin(ctx, { cx: 100, cy: 50, name: 'A', right: 200, withHead: true })

@@ -19,8 +19,10 @@ import { SE3, AXIS_Z } from "./se3.js"
 import { CLIENT_SPACE } from "./laws/handle.js"
 import { fitPose } from "./laws/fit.js"
 
+import { createArena } from "../kernel/arena.js"
 import { createCapture, copyBody, copyLayers, copyValue, makeSurface } from "./capture.js"
 export function createStage(canvas, bridge, instruments = {}, input = null) {
+    const arena = createArena()
 
     const policy = normalizeInput(input)
     const ctx = canvas.getContext("webgl2") ?? canvas.getContext("webgl")
@@ -59,7 +61,6 @@ export function createStage(canvas, bridge, instruments = {}, input = null) {
         viewOffset = SE3.rotateLocal(viewOffset, AXIS_Z, angle * 180 / Math.PI)
         stage.requestRender?.()
     }
-    controls.addEventListener('twist', onTwist)
 
     const renderer = new WebGLRenderer({
         canvas,
@@ -124,6 +125,17 @@ export function createStage(canvas, bridge, instruments = {}, input = null) {
     const caps = createCapture()
     let disposed = false
 
+    arena.add(() => renderer.dispose())
+    arena.add(() => head.dispose())
+    arena.add(() => materials.dispose())
+    arena.add(() => controls.dispose())
+    arena.on(controls, 'twist', onTwist)
+    arena.add(stopSurface)
+    arena.add(() => {
+        if (recorderResolved) recorder?.destroy?.()
+    })
+    arena.add(() => caps.close())
+
     let overlayOf = () => null
 
     const _project = new Vector3()
@@ -141,8 +153,11 @@ export function createStage(canvas, bridge, instruments = {}, input = null) {
         renderer,
         controls,
 
-        project(world) {
-            const rect = contentRectOf(canvas)
+        contentRect() {
+            return contentRectOf(canvas)
+        },
+
+        project(world, rect = contentRectOf(canvas)) {
             _project.set(world[0], world[1], world[2]).project(camera)
             if (_project.z > 1) return null
 
@@ -202,8 +217,7 @@ export function createStage(canvas, bridge, instruments = {}, input = null) {
             return [_facing.x, _facing.y, _facing.z]
         },
 
-        unproject(clientX, clientY) {
-            const rect = contentRectOf(canvas)
+        unproject(clientX, clientY, rect = contentRectOf(canvas)) {
             if (!rect.width || !rect.height) return null
             const nx = ((clientX - rect.left) / rect.width) * 2 - 1
             const ny = -((clientY - rect.top) / rect.height) * 2 + 1
@@ -244,8 +258,6 @@ export function createStage(canvas, bridge, instruments = {}, input = null) {
 
             meta: { state: null, message: null, commands: [], diagnostics: [] }
         },
-
-        renderLoop: null,
 
         viewOffset: () => viewOffset,
 
@@ -388,20 +400,7 @@ export function createStage(canvas, bridge, instruments = {}, input = null) {
 
         dispose() {
             disposed = true
-            caps.close()
-            try {
-                if (recorderResolved) recorder?.destroy?.()
-            } catch (err) {
-                console.error('recorder destroy failed:', err)
-            }
-            stopSurface()
-            controls.removeEventListener('twist', onTwist)
-            controls.dispose()
-            if (stage.renderLoop) stage.renderLoop.stop()
-
-            materials.dispose()
-            head.dispose()
-            renderer.dispose()
+            arena.destroy()
         }
     }
 

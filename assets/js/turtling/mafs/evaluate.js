@@ -7,9 +7,6 @@ import { isPath } from "../geometry.js"
 
 const DEFAULT_TOWER = Object.freeze(installVectorFloor(installScalarFloor(createTower())).seal())
 
-function hasNothing(...values) {
-    return values.some((value) => value === null || value === undefined)
-}
 
 export class Evaluator {
     constructor() {
@@ -138,15 +135,19 @@ export class Evaluator {
     }
 
     applyFunction(func, args, context) {
-        if (hasNothing(...args)) return null
+        for (let i = 0; i < args.length; i++) {
+            if (args[i] === null || args[i] === undefined) return null
+        }
 
         if (context && typeof func === 'string') {
-            const facet = this.boundFacet(func, context, args);
-            if (facet.handled) return facet.value;
-
             const dot = func.indexOf('.');
-            const bound = dot > 0 ? context[func.slice(0, dot)] : null;
-            if (typeof bound === 'string') func = this.readContext(func.slice(0, dot), context) + func.slice(dot);
+            if (dot > 0) {
+                const facet = this.boundFacet(func, context, args);
+                if (facet.handled) return facet.value;
+
+                const bound = context[func.slice(0, dot)];
+                if (typeof bound === 'string') func = this.readContext(func.slice(0, dot), context) + func.slice(dot);
+            }
         }
 
         if (this.userFunctions) {
@@ -166,7 +167,11 @@ export class Evaluator {
             }
         }
 
-        if (this.tower.known(func)) return this.tower.apply(func, ...args)
+        if (this.tower.known(func)) {
+            if (args.length === 1) return this.tower.apply(func, args[0])
+            if (args.length === 2) return this.tower.apply(func, args[0], args[1])
+            return this.tower.apply(func, ...args)
+        }
         if (this.resolveExternal) {
             const result = this.readExternal(func, args);
             if (result !== undefined) return result;
@@ -220,14 +225,14 @@ export class Evaluator {
     }
 
     applyUnaryOperator(operator, operand) {
-        if (hasNothing(operand)) return null
+        if (operand === null || operand === undefined) return null
         const row = getOperator(operator, 'prefix');
         if (!row) throw new Error('Unsupported operator');
         return this.tower.apply(row.lexeme, operand)
     }
 
     applyOperator(operator, left, right) {
-        if (hasNothing(left, right)) return null
+        if (left === null || left === undefined || right === null || right === undefined) return null
         const row = getOperator(operator, 'infix');
         if (!row) throw new Error(`Unknown operator: ${operator}`);
         return this.tower.apply(row.lexeme, left, right)

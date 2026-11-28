@@ -35,8 +35,6 @@ function fixture(live = async () => `keep:${id}`, search = "") {
     const asked = []
     const link = createLink(search, () => {}, { words: WORDS, base: "http://fixture/shell" })
     const scope = {
-        epoch: 1,
-        copyAttempt: 0,
         arena: { alive: true },
         at: { key: "kept", id },
         view: { newestId: id },
@@ -54,6 +52,8 @@ function fixture(live = async () => `keep:${id}`, search = "") {
         copy: { classList: { add: value => painted.push(value) }, title: "copy link" },
         uncopy: () => rearmed.push(true),
     }
+    scope.foldPass = passLane(scope)
+    scope.copyPass = passLane(scope)
     const click = runInNewContext(callback, scope)
     return { scope, writes, painted, rearmed, asked, click: () => click({ preventDefault() {}, stopPropagation() {} }) }
 }
@@ -125,14 +125,34 @@ test("a late head change cannot publish a stale live link", async () => {
     assert.deepEqual(f.writes, [])
 })
 
-test("a new epoch retires the pending copy effect", async () => {
+function passLane(scope) {
+    let seq = 0
+    const live = (n) => scope.arena.alive && n === seq
+    return {
+        take() { const n = ++seq; return () => live(n) },
+        current() { const n = seq; return () => live(n) },
+        bump() { seq++ },
+    }
+}
+
+test("a newer fold retires the pending copy effect", async () => {
     const held = deferred()
     const f = fixture(() => held.promise)
     const pending = f.click()
-    f.scope.epoch++
+    f.scope.foldPass.bump()
     held.resolve(`keep:${id}`)
     await pending
     assert.deepEqual(f.writes, [])
+})
+
+test("a second copy retires the first attempt", async () => {
+    const held = deferred()
+    const f = fixture(() => held.promise)
+    const first = f.click()
+    const second = f.click()
+    held.resolve(`keep:${id}`)
+    await Promise.all([first, second])
+    assert.equal(f.writes.length, 1, "only the newest attempt may copy")
 })
 
 test("changing the selected keep cannot copy or paint the obsolete selection", async () => {

@@ -1,7 +1,11 @@
 export function createArena() {
+    return makeArena(null)
+}
+
+function makeArena(onDestroy) {
     let alive = true
-    const cleanups = []
-    const children = []
+    const cleanups = new Set()
+    const children = new Set()
 
     function guard() {
         if (!alive) throw new Error("arena: use after destroy")
@@ -12,7 +16,7 @@ export function createArena() {
         if (typeof cleanup !== "function") {
             throw new Error("arena.add: cleanup must be a function")
         }
-        cleanups.push(cleanup)
+        cleanups.add({ fn: cleanup })
     }
 
     function on(el, type, fn, opts) {
@@ -23,8 +27,22 @@ export function createArena() {
 
     function timer(fn, ms) {
         guard()
-        const id = setTimeout(fn, ms)
-        add(() => clearTimeout(id))
+        let armed = true
+        let id
+        const entry = {
+            fn: () => {
+                if (!armed) return
+                armed = false
+                clearTimeout(id)
+            },
+        }
+        id = setTimeout(() => {
+            if (!armed) return
+            armed = false
+            cleanups.delete(entry)
+            fn()
+        }, ms)
+        if (armed) cleanups.add(entry)
         return id
     }
 
@@ -37,8 +55,22 @@ export function createArena() {
 
     function raf(fn) {
         guard()
-        const id = requestAnimationFrame(fn)
-        add(() => cancelAnimationFrame(id))
+        let armed = true
+        let id
+        const entry = {
+            fn: () => {
+                if (!armed) return
+                armed = false
+                cancelAnimationFrame(id)
+            },
+        }
+        id = requestAnimationFrame((t) => {
+            if (!armed) return
+            armed = false
+            cleanups.delete(entry)
+            fn(t)
+        })
+        if (armed) cleanups.add(entry)
         return id
     }
 
@@ -48,24 +80,40 @@ export function createArena() {
         return observer
     }
 
+    function pass() {
+        guard()
+        let seq = 0
+        const live = (n) => alive && n === seq
+        const take = () => {
+            const n = ++seq
+            return () => live(n)
+        }
+        const current = () => {
+            const n = seq
+            return () => live(n)
+        }
+        return { take, current }
+    }
+
     function child() {
         guard()
-        const c = createArena()
-        children.push(c)
+        let c
+        c = makeArena(() => children.delete(c))
+        children.add(c)
         return c
     }
 
     function drain() {
-        const kids = children.slice().reverse()
-        const own = cleanups.slice().reverse()
-        children.length = 0
-        cleanups.length = 0
+        const kids = [...children].reverse()
+        const own = [...cleanups].reverse()
+        children.clear()
+        cleanups.clear()
         let failure = null
-        for (const child of kids) {
-            try { child.destroy() } catch (err) { failure ??= err }
+        for (const kid of kids) {
+            try { kid.destroy() } catch (err) { failure ??= err }
         }
-        for (const cleanup of own) {
-            try { cleanup() } catch (err) { failure ??= err }
+        for (const entry of own) {
+            try { entry.fn() } catch (err) { failure ??= err }
         }
         if (failure) console.warn("arena: a cleanup failed", failure)
     }
@@ -79,11 +127,12 @@ export function createArena() {
         if (!alive) return
 
         alive = false
+        onDestroy?.()
         drain()
     }
 
     return {
-        on, timer, interval, raf, observe, add, child, clear, destroy,
+        on, timer, interval, raf, observe, add, pass, child, clear, destroy,
         get alive() { return alive },
     }
 }

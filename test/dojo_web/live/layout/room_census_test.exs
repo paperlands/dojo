@@ -45,6 +45,31 @@ defmodule DojoWeb.ShellLive.RoomCensusTest do
       assert :unchanged == RoomCensus.attach_keep(updated, @k1, "root-a", "work-1")
       assert :unchanged == RoomCensus.attach_keep(hands, @k2, "root-a", "work-1")
     end
+
+    test "merge_snapshot preserves live joins/meta and drops pre-snapshot leaves without resurrecting ghosts" do
+      live = %{
+        @k1 => %{
+          name: "Alicia",
+          phx_ref: "ref-2",
+          root: "root-a",
+          meta: %{time: 100, state: :success, path: "/frames/a.png?t=100"}
+        }
+      }
+
+      snapshot = %{
+        @k1 => %{name: "Alice", phx_ref: "ref-1", root: "root-a"},
+        @k2 => %{name: "Bob", phx_ref: "ref-bob-gone", root: "root-b"},
+        "class:shell:PaperLand:carol" => %{name: "Carol", phx_ref: "ref-carol", root: "root-c"}
+      }
+
+      left_refs = MapSet.new(["ref-1", "ref-bob-gone"])
+      merged = RoomCensus.merge_snapshot(live, snapshot, left_refs)
+
+      assert merged[@k1] == live[@k1]
+      refute Map.has_key?(merged, @k2)
+      assert merged["class:shell:PaperLand:carol"].phx_ref == "ref-carol"
+      assert RoomCensus.merge_snapshot(%{}, snapshot, nil) == snapshot
+    end
   end
 
   describe "put_weather/4 and put_weather_batch/2 — monotone weather semilattice" do
@@ -159,6 +184,92 @@ defmodule DojoWeb.ShellLive.RoomCensusTest do
       assert RoomCensus.find_reg_key(hands, "root-1") == @k1
       assert RoomCensus.find_reg_key(hands, "root-2") == "class:shell:PaperLand:root-2"
       assert RoomCensus.find_reg_key(hands, "root-3") == nil
+    end
+  end
+
+  describe "weather ledger — settle_weather/3, weather_tokens/2, pulled_weather/3" do
+    defp hand(ref, time, path \\ nil) do
+      %{
+        name: "peer",
+        node: :partisan.node(),
+        phx_ref: ref,
+        meta: %{time: time, state: :success, path: path}
+      }
+    end
+
+    test "a visible hand without a token is owed even when it caches a path" do
+      disciples = %{@k1 => hand("ref-1", 0), @k2 => hand("ref-2", 100, "/f/b.png?t=100")}
+      assert {ledger, owed} = RoomCensus.settle_weather(%{}, disciples, MapSet.new([@k1, @k2]))
+
+      assert ledger == %{}
+      assert Enum.sort(owed) == [@k1, @k2]
+    end
+
+    test "a settled token is not owed again until the hand changes" do
+      disciples = %{@k1 => hand("ref-1", 0)}
+      settled = %{@k1 => {"ref-1", 0}}
+
+      assert {%{@k1 => {"ref-1", 0}}, []} =
+               RoomCensus.settle_weather(settled, disciples, MapSet.new([@k1]))
+    end
+
+    test "leaving the viewport drops the token, so re-entry owes even with a stale cached path" do
+      disciples = %{@k1 => hand("ref-1", 10, "/f/a.png?t=10")}
+      settled = %{@k1 => {"ref-1", 10}}
+
+      assert {%{}, []} = RoomCensus.settle_weather(settled, disciples, MapSet.new())
+      assert {%{}, [@k1]} = RoomCensus.settle_weather(%{}, disciples, MapSet.new([@k1]))
+    end
+
+    test "a hand with no node is never owed" do
+      disciples = %{@k1 => %{name: "legacy", phx_ref: "ref-1"}}
+      assert {%{}, []} = RoomCensus.settle_weather(%{}, disciples, MapSet.new([@k1]))
+    end
+
+    test "tokens snapshot the level the pull is asked under" do
+      disciples = %{@k1 => hand("ref-1", 40), @k2 => hand("ref-2", 0)}
+      assert RoomCensus.weather_tokens(disciples, [@k1]) == %{@k1 => {"ref-1", 40}}
+
+      assert RoomCensus.weather_tokens(disciples, [@k1, @k2]) == %{
+               @k1 => {"ref-1", 40},
+               @k2 => {"ref-2", 0}
+             }
+    end
+
+    test "an answered pull settles at the applied level, never behind the version it raced" do
+      # The pull was asked under time 0; a version at 250 landed mid-flight and
+      # put_weather refused the older payload, so the applied level is 250.
+      disciples = %{
+        @k1 => %{hand("ref-1", 250) | meta: %{time: 250, state: :info, path: "/f/a.png?t=250"}}
+      }
+
+      tokens = %{@k1 => {"ref-1", 0}}
+
+      assert %{@k1 => {"ref-1", 250}} = RoomCensus.pulled_weather(%{}, disciples, tokens)
+    end
+
+    test "an answered no-hatch pull settles at the asked token and re-owes after a newer version" do
+      tokens = %{@k1 => {"ref-1", 0}}
+      absent = %{@k1 => %{name: "peer", node: :partisan.node(), phx_ref: "ref-1", meta: nil}}
+
+      assert %{@k1 => {"ref-1", 0}} = RoomCensus.pulled_weather(%{}, absent, tokens)
+
+      newer = %{@k1 => %{absent[@k1] | meta: %{time: 250, state: :info, path: nil}}}
+
+      assert {%{}, [@k1]} =
+               RoomCensus.settle_weather(%{@k1 => {"ref-1", 0}}, newer, MapSet.new([@k1]))
+    end
+
+    test "a hand that left while the pull was inflight is not recorded" do
+      assert %{} = RoomCensus.pulled_weather(%{}, %{}, %{@k1 => {"ref-1", 0}})
+    end
+
+    test "mark_settled records a pushed path, and only a path" do
+      disciples = %{@k1 => hand("ref-1", 10, "/f/a.png?t=10"), @k2 => hand("ref-2", 20)}
+
+      assert %{@k1 => {"ref-1", 10}} = RoomCensus.mark_settled(%{}, disciples, @k1)
+      assert %{} = RoomCensus.mark_settled(%{}, disciples, @k2)
+      assert %{} = RoomCensus.mark_settled(%{}, disciples, "class:shell:PaperLand:gone")
     end
   end
 end

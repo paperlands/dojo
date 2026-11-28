@@ -1,12 +1,25 @@
-import { createArena } from "../../kernel/arena.js";
+import { makeHook } from "../../kernel/hook.js";
 
 export function makeShellHook({ boot, surfaces }) {
-    return {
-        mounted() {
-            const arena = this.arena = createArena();
+    return makeHook({
+        mounted(arena) {
             this.surface = null;
             let pending = [];
-            arena.add(() => { pending = null; this.surface = null; });
+            let reconnectedDuringBoot = false;
+            this._reconnected = () => {
+                if (!arena.alive) return;
+                if (pending) {
+                    reconnectedDuringBoot = true;
+                    return;
+                }
+                this.surface?.reconnected?.();
+            };
+            arena.add(() => {
+                pending = null;
+                reconnectedDuringBoot = false;
+                this.surface = null;
+                this._reconnected = null;
+            });
 
             const target = this.el.dataset.target;
             const program = Object.hasOwn(surfaces, target) ? surfaces[target] : null;
@@ -56,6 +69,10 @@ export function makeShellHook({ boot, surfaces }) {
                 if (!arena.alive) return;
                 pending = null;
                 this.surface = surface;
+                if (reconnectedDuringBoot) {
+                    reconnectedDuringBoot = false;
+                    surface.reconnected?.();
+                }
             };
 
             const install = async () => {
@@ -63,10 +80,7 @@ export function makeShellHook({ boot, surfaces }) {
                     program.acquire?.(this);
                     for (const name of program.events) {
                         if (!arena.alive) return;
-                        const ref = this.handleEvent(name, (payload) => receive(name, payload));
-                        const off = () => this.removeHandleEvent?.(ref);
-                        if (!arena.alive) { off(); return; }
-                        arena.add(off);
+                        this.on(name, (payload) => receive(name, payload));
                     }
                     if (arena.alive) activate(await boot(this));
                 } catch (error) {
@@ -77,11 +91,7 @@ export function makeShellHook({ boot, surfaces }) {
         },
 
         reconnected() {
-            if (this.arena?.alive) this.surface?.reconnected?.();
+            this._reconnected?.();
         },
-
-        destroyed() {
-            this.arena?.destroy();
-        },
-    };
+    });
 }

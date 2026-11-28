@@ -41,7 +41,13 @@
     },
     "syncShell": {
       "dir": "s->c",
-      "offline": "reconcile"
+      "offline": "reconcile",
+      "reconcile": {
+        "by": "assets/js/hooks/shell/inner.js",
+        "via": "announceCurrent.sync",
+        "edge": "syncShell",
+        "note": "Table lease acquired after remount or crash; client re-hatches its current claim."
+      }
     },
     "outerAttend": {
       "dir": "s->c",
@@ -68,7 +74,12 @@
     "seatHand": {
       "dir": "c->s",
       "offline": "reconcile",
-      "required": ["root"]
+      "required": ["root"],
+      "reconcile": {
+        "by": "assets/js/hooks/shell/inner.js",
+        "via": "seatHand",
+        "edge": "reconnected"
+      }
     },
     "changeName": {
       "dir": "c->s",
@@ -89,14 +100,24 @@
         "buffer_id",
         "work_id",
         "base_id"
-      ]
+      ],
+      "reconcile": {
+        "by": "assets/js/hooks/shell/inner.js",
+        "via": "announceCurrent.sync",
+        "edge": "syncShell"
+      }
     },
     "restoreShell": {
       "dir": "c->s",
       "reply": true,
       "offline": "reconcile",
       "required": ["addr"],
-      "optional": ["view", "draft_live", "follow_peer", "name", "root"]
+      "optional": ["view", "draft_live", "follow_peer", "name", "root"],
+      "reconcile": {
+        "by": "assets/js/hooks/shell/outer.js",
+        "via": "restoreShell",
+        "edge": "reconnected"
+      }
     },
     "seeTurtle": {
       "dir": "c->s",
@@ -113,17 +134,34 @@
     "closeTurtle": {
       "dir": "c->s",
       "reply": true,
-      "offline": "reconcile"
+      "offline": "reconcile",
+      "reconcile": {
+        "by": "assets/js/hooks/shell/outer.js",
+        "via": "recovery.restore",
+        "edge": "reconnected",
+        "note": "Closed outer state is the fresh LiveView default; reconnected omits restoreShell when closed."
+      }
     },
     "outerDraft": {
       "dir": "c->s",
       "offline": "reconcile",
-      "required": ["addr"]
+      "required": ["addr"],
+      "reconcile": {
+        "by": "assets/js/hooks/shell/outer.js",
+        "via": "recovery.restore",
+        "edge": "reconnected",
+        "note": "Draft view is restored inside the restoreShell payload on reconnect."
+      }
     },
     "seeDisciples": {
       "dir": "c->s",
-      "offline": "best-effort",
-      "required": ["visible_disciples"]
+      "offline": "reconcile",
+      "required": ["visible_disciples"],
+      "reconcile": {
+        "by": "assets/js/hooks/disciplewindow.js",
+        "via": "seeDisciples",
+        "edge": "reconnected"
+      }
     },
     "nerveGlobal": {
       "dir": "c->s",
@@ -136,7 +174,12 @@
       "reply": true,
       "offline": "reconcile",
       "required": ["id", "message", "proof"],
-      "optional": ["current", "source", "image"]
+      "optional": ["current", "source", "image"],
+      "reconcile": {
+        "by": "assets/js/hooks/shell/inner.js",
+        "via": "wire.reconnected",
+        "edge": "reconnected"
+      }
     },
     "outerSelect": {
       "dir": "dom",

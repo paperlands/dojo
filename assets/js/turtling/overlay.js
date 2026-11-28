@@ -1,3 +1,4 @@
+import { createArena } from "../kernel/arena.js"
 import { CLIENT_SPACE } from "./laws/handle.js"
 import { surfaceOf, surfaceOfCanvas, observeSurface, contentRectOf } from "./viewport.js"
 
@@ -11,6 +12,7 @@ export function overlayMountFor(surface, doc = globalThis.document) {
 export function createOverlay({ onResize, space = CLIENT_SPACE, canvas: surface = null } = {}) {
     if (space !== CLIENT_SPACE) throw new Error(`overlay: no placement for space "${space}"`)
     const host = globalThis
+    const arena = createArena()
     const layer = document.createElement('canvas')
     Object.assign(layer.style, {
         position: 'absolute',
@@ -23,8 +25,15 @@ export function createOverlay({ onResize, space = CLIENT_SPACE, canvas: surface 
 
     const mount = overlayMountFor(surface)
     mount.appendChild(layer)
+    arena.add(() => layer.remove())
 
-    const ensureMounted = () => { if (!layer.isConnected) overlayMountFor(surface).appendChild(layer) }
+    let anchored = false
+    const ensureMounted = () => {
+        if (!layer.isConnected) {
+            overlayMountFor(surface).appendChild(layer)
+            anchored = false
+        }
+    }
 
     const ctx = layer.getContext('2d')
     let dpr = 1
@@ -32,6 +41,10 @@ export function createOverlay({ onResize, space = CLIENT_SPACE, canvas: surface 
     let height = 0
 
     let bounds = { left: 0, top: 0, right: 0, bottom: 0 }
+
+    function applyTransform() {
+        ctx.setTransform(dpr, 0, 0, dpr, -(bounds.left || 0) * dpr, -(bounds.top || 0) * dpr)
+    }
 
     function readSurface() {
         return surface
@@ -60,6 +73,7 @@ export function createOverlay({ onResize, space = CLIENT_SPACE, canvas: surface 
     }
 
     function resize() {
+        if (!arena.alive) return
         const next = readSurface()
         if (!next) return
 
@@ -71,6 +85,7 @@ export function createOverlay({ onResize, space = CLIENT_SPACE, canvas: surface 
             layer.style.height = "0px"
             if (next.client) place(next.client)
             bounds = { left: next.left, top: next.top, right: next.left, bottom: next.top }
+            anchored = true
             return
         }
 
@@ -110,14 +125,16 @@ export function createOverlay({ onResize, space = CLIENT_SPACE, canvas: surface 
         }
         const box = layer.getBoundingClientRect()
         bounds = { left: box.left, top: box.top, right: box.right, bottom: box.bottom }
-        ctx.setTransform(dpr, 0, 0, dpr, -(box.left || 0) * dpr, -(box.top || 0) * dpr)
+        anchored = true
+        applyTransform()
     }
 
-    const stopLayer = observeSurface(layer, resize)
-    const stopSurface = surface ? observeSurface(surface, resize) : () => {}
+    arena.add(observeSurface(layer, resize))
+    if (surface) arena.add(observeSurface(surface, resize))
 
     const onScroll = () => resize()
-    host.document?.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    if (host.document) arena.on(host.document, 'scroll', onScroll, { capture: true, passive: true })
+    if (typeof host.addEventListener === 'function') arena.on(host, 'resize', onScroll, { passive: true })
     resize()
 
     return {
@@ -132,18 +149,14 @@ export function createOverlay({ onResize, space = CLIENT_SPACE, canvas: surface 
         get right() { return bounds.right },
         get bottom() { return bounds.bottom },
         begin() {
-
             ensureMounted()
             ctx.setTransform(1, 0, 0, 1, 0, 0)
             ctx.clearRect(0, 0, layer.width, layer.height)
-            anchor()
+            if (!anchored) anchor()
+            else applyTransform()
         },
         dispose() {
-            stopLayer()
-            stopSurface()
-            host.document?.removeEventListener('scroll', onScroll, { capture: true })
-
-            layer.remove()
+            arena.destroy()
         },
     }
 }

@@ -5,8 +5,7 @@ import { dyadicParts } from '../mafs/dyadic.js'
 
 const termOf = law => law?.feature === 'affine' ? boundTerm(law) : null
 
-// Check a supplied integer combination of bound affine equations. No world or
-// placement reader can turn matching samples into a proof. (D058)
+// Integer combination only: matching samples never constitute a proof. (D058)
 export function checkAffineCombination(goal, premises, { scale = 1, weights } = {}) {
     const conclusion = termOf(goal)
     if (!conclusion || !Number.isSafeInteger(scale) || scale < 1 || !Array.isArray(premises) ||
@@ -30,8 +29,7 @@ export function checkAffineCombination(goal, premises, { scale = 1, weights } = 
     return uncancelled.length ? { status: 'not-derived', uncancelled } : { status: 'derived' }
 }
 
-// Reject the premises before the conclusion. Evaluate the submitted binary64
-// coordinates exactly; this does not recover exact real values from a drawing.
+// Check premises before conclusion in exact binary64; never recovers exact reals.
 export function checkAffineCounterexample(goal, premises, read) {
     const conclusion = termOf(goal)
     if (!conclusion || !Array.isArray(premises) || premises.length > 64) return { status: 'unknown' }

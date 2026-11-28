@@ -1,6 +1,7 @@
 import { createCell } from '../kernel/cell.js'
 import { createNerve } from '../nerve.js'
 import { safePush } from '../adapter.js'
+import { makeHook } from '../kernel/hook.js'
 
 const cell = createCell()
 
@@ -10,26 +11,21 @@ export const watchNerve = (fn) => cell.watch(fn)
 
 export const nerveSeat = { get: nerve, watch: watchNerve }
 
-const NerveHook = {
-    mounted() {
+const NerveHook = makeHook({
+    mounted(arena) {
         const pushEvent = (event, payload) => safePush(this, event, payload)
 
         const body = this.nerve = createNerve(this.el, pushEvent)
-        cell.register(body, (release) => { this.release = release })
+        let release = null
+        arena.add(() => { release?.(); body.destroy() })
+        cell.register(body, (off) => { release = off })
+        if (!arena.alive) return
         if (cell.get() !== body) return
 
-        this.handleEvent("nerveIncoming", ({ kind, ...rest }) => {
+        this.on("nerveIncoming", ({ kind, ...rest }) => {
             if (cell.get() === body) body.push({ ...rest, kind: kind || "chat" })
         })
     },
-
-    destroyed() {
-        const { release, nerve: body } = this
-        this.release = null
-        this.nerve = null
-        release?.()
-        body?.destroy()
-    }
-}
+})
 
 export default NerveHook

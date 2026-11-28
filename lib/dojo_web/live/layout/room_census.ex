@@ -37,6 +37,28 @@ defmodule DojoWeb.ShellLive.RoomCensus do
     end
   end
 
+  @doc """
+  Merge a `list_disciples` snapshot with live PubSub hands already observed
+  after subscribing, dropping any `phx_ref` that already left before the
+  snapshot returned.
+  """
+  @spec merge_snapshot(map(), map(), MapSet.t() | nil) :: map()
+  def merge_snapshot(live_hands, snapshot, left_refs \\ nil)
+      when is_map(live_hands) and is_map(snapshot) do
+    Enum.reduce(snapshot, live_hands, fn {reg_key, hand}, acc ->
+      cond do
+        is_struct(left_refs, MapSet) and MapSet.member?(left_refs, hand[:phx_ref]) ->
+          acc
+
+        Map.has_key?(acc, reg_key) ->
+          acc
+
+        true ->
+          Map.put(acc, reg_key, hand)
+      end
+    end)
+  end
+
   @doc "Attach a verified `{root, work}` keep binding to a live hand if present."
   @spec attach_keep(map(), String.t(), String.t(), String.t()) :: {:changed, map()} | :unchanged
   def attach_keep(hands, reg_key, root, work)
@@ -198,6 +220,85 @@ defmodule DojoWeb.ShellLive.RoomCensus do
       {:changed, new_visible, MapSet.difference(new_visible, old_visible)}
     end
   end
+
+  @doc """
+  Reconcile the weather ledger with the visible strip.
+
+  Returns the ledger pruned to visible hands plus the keys the strip is still
+  owed. Only a token settles a hand: holding a `path` is not evidence the room
+  answered, because an off-screen thumbnail may have gone stale. Dropping out
+  of the viewport drops the token, so re-entry is owed again.
+  """
+  @spec settle_weather(map(), map(), Enumerable.t()) :: {map(), [String.t()]}
+  def settle_weather(settled, disciples, visible)
+      when is_map(settled) and is_map(disciples) do
+    {ledger, owed} =
+      Enum.reduce(visible, {%{}, []}, fn reg_key, acc ->
+        settle_hand(acc, reg_key, disciples[reg_key], Map.get(settled, reg_key))
+      end)
+
+    {ledger, Enum.reverse(owed)}
+  end
+
+  defp settle_hand({ledger, owed}, reg_key, %{node: _} = hand, settled_token) do
+    token = weather_token(hand)
+
+    if settled_token == token,
+      do: {Map.put(ledger, reg_key, token), owed},
+      else: {ledger, [reg_key | owed]}
+  end
+
+  defp settle_hand(acc, _reg_key, _hand, _settled_token), do: acc
+
+  @doc """
+  Record a hand whose level the room just pushed.
+
+  Only a hand holding a `path` settles: a version that carried no thumbnail
+  leaves the debt standing so the strip still asks for one.
+  """
+  @spec mark_settled(map(), map(), String.t()) :: map()
+  def mark_settled(ledger, disciples, reg_key) when is_map(ledger) and is_map(disciples) do
+    case disciples[reg_key] do
+      %{node: _} = hand ->
+        if weather_known?(hand), do: Map.put(ledger, reg_key, weather_token(hand)), else: ledger
+
+      _ ->
+        ledger
+    end
+  end
+
+  @doc "Snapshot the tokens a pull is asked under, so its answer can be settled."
+  @spec weather_tokens(map(), [String.t()]) :: %{String.t() => {term(), integer()}}
+  def weather_tokens(disciples, reg_keys) when is_map(disciples) and is_list(reg_keys) do
+    Map.new(reg_keys, fn reg_key -> {reg_key, weather_token(disciples[reg_key])} end)
+  end
+
+  @doc """
+  Record what a returned batch answered.
+
+  A hand that now holds a `path` settles at its current token; a hand without
+  one settles at the token it was asked under, so a pull that raced a newer
+  version is owed again rather than looping.
+  """
+  @spec pulled_weather(map(), map(), map()) :: map()
+  def pulled_weather(settled, disciples, tokens)
+      when is_map(settled) and is_map(disciples) and is_map(tokens) do
+    Enum.reduce(tokens, settled, fn {reg_key, asked}, ledger ->
+      case disciples[reg_key] do
+        %{node: _} = hand -> Map.put(ledger, reg_key, pulled_token(hand, asked))
+        _ -> ledger
+      end
+    end)
+  end
+
+  defp pulled_token(%{node: _} = hand, asked) do
+    if weather_known?(hand), do: weather_token(hand), else: asked
+  end
+
+  defp weather_token(%{phx_ref: ref} = hand), do: {ref, hand[:meta][:time] || 0}
+  defp weather_token(_hand), do: {nil, 0}
+
+  defp weather_known?(hand), do: is_binary(hand[:meta][:path])
 
   defp retain_meta(hand, %{meta: meta}) when not is_nil(meta), do: Map.put(hand, :meta, meta)
   defp retain_meta(hand, _prev), do: hand

@@ -52,7 +52,34 @@ function visitPostOrder(ctx, fn) {
     fn(ctx)
 }
 
+function hasMotionOrder(ctx) {
+    if (ctx.midInstant || ctx.installations?.size) return true
+    for (const child of ctx.children.values()) {
+        if (hasMotionOrder(child)) return true
+    }
+    return false
+}
+
+function findFrontier(ctx, limit, execution, best) {
+    for (const child of ctx.children.values()) {
+        best = findFrontier(child, limit, execution, best)
+    }
+    if (ctx.installations?.size) {
+        for (const record of ctx.installations.values()) {
+            best = findFrontier(record.frame, limit, execution, best)
+        }
+    }
+    if (!ctx.done && ctx.resumeAt <= limit && ctx.resumeAt < best && execution.permits(ctx)) {
+        best = ctx.resumeAt
+    }
+    return best
+}
+
 function visitPostOrderMotionFirst(ctx, fn) {
+    if (!hasMotionOrder(ctx)) {
+        visitPostOrder(ctx, fn)
+        return
+    }
     const order = (frame) => {
         const children = [...frame.children.values()]
         for (const record of frame.installations?.values() ?? []) children.push(record.frame)
@@ -1001,8 +1028,9 @@ function ownsName(frame, name) {
 }
 
 function installStorage(deps, frame) {
+    const registry = metaRootFrame(frame)._registry
     deps.space = storageSpace(() => {
-        const receiver = motionDestination(frame, metaRootFrame(frame)._registry)
+        const receiver = motionDestination(frame, registry)
         if (!receiver) throw new Error('the retained receiver has left the world')
         return worldTransform(receiver)
     })
@@ -1220,23 +1248,20 @@ function sameSeed(seed, spec) {
 }
 
 function wireWorldCacheInvalidation(child) {
-
-    child.transform.watch('worldCache', () => { child._worldDirty = true })
+    const root = metaRootFrame(child)
     child.transform.watch('configurationRevision', () => {
-        const root = metaRootFrame(child)
         root._configurationRevision = (root._configurationRevision || 0) + 1
     })
 
     if (child.parent) {
         child.parent.transform.watch(`child:${child.id}`, () => {
-            child._worldDirty = true
+            visitPostOrder(child, (c) => { c._worldDirty = true })
         })
     }
     child._worldWatched = true
 }
 
 function unwireWorldCache(child) {
-    child.transform.unwatch('worldCache')
     child.transform.unwatch('configurationRevision')
     if (child.parent) {
         child.parent.transform.unwatch(`child:${child.id}`)
@@ -3148,13 +3173,14 @@ export function createScheduler(generator, opts = {}) {
             const check = brokenLaw(proposedOverrides(attempt.destination, verdict), registry, laws, lawWorld)
             recordAttempt(root, {
                 path: 'hand-settled', owner: frame.id,
-                from: frame.transform.deref().position, requested: verdict.pose?.position ?? null,
+                from: frame.transform.deref().position, requested: requested?.position ?? null, ref: ref ?? 'own',
                 candidate: verdict.pose?.position ?? null,
                 gate: { status: check.status, law: check.law?.address ?? null, residual: check.residual ?? null, reason: check.reason ?? null },
                 baseRevision: revision,
             })
             if (check.status === 'cannot-measure') return { kind: 'unresolved', message: check.reason }
-            if (check.status === 'violation') return { kind: 'refuse', ink: execOpts.refusalStroke === 'continue' ? 'continue' : 'break' }
+            if (check.status === 'violation') return { kind: 'refuse', message: `The move would break the ${check.law.feature} law`,
+                ink: execOpts.refusalStroke === 'continue' ? 'continue' : 'break' }
             const members = [{ frame, pose: verdict.pose }, ...verdict.component]
             const targets = new Map()
             for (const { frame: member } of members) {
@@ -3167,6 +3193,9 @@ export function createScheduler(generator, opts = {}) {
                 targets.set(member, target)
             }
             const handPlan = ref == null ? hands.acceptance(attempt.request, verdict, laws.active()) : null
+            const offeredWorld = SE3.isValid(requested) ? expressPose(frame, ref, requested) : null
+            const wish = offeredWorld ? [...offeredWorld.position] : null
+            const before = members.map(({ frame }) => [...frameWorldTransform(frame).position])
             const conflict = commitTransaction(verdict, attempt, pump, () => {
 
                 for (const { frame: member, pose } of members) {
@@ -3181,6 +3210,11 @@ export function createScheduler(generator, opts = {}) {
                 message: conflict.message,
             }
 
+            const [landed, ...followed] = members.map(({ frame: member }, i) => ({
+                id: member.id, before: before[i], landed: [...frameWorldTransform(member).position],
+            }))
+            verdict.motion = { ...landed, requested: wish,
+                followed: followed.filter(move => move.landed.some((x, i) => x !== move.before[i])) }
             if (handPlan?.retention) verdict.retention = handPlan.retention
 
             if (handPlan?.install) pump.onHandInput?.(JSON.parse(handPlan.slot)[0])
@@ -3417,12 +3451,7 @@ export function createScheduler(generator, opts = {}) {
 
             let produced = false
 
-            let frontier = Infinity
-            visitPostOrderMotionFirst(root, (ctx) => {
-                if (!ctx.done && pump.execution.permits(ctx) && ctx.resumeAt <= limit && ctx.resumeAt < frontier) {
-                    frontier = ctx.resumeAt
-                }
-            })
+            const frontier = findFrontier(root, limit, pump.execution, Infinity)
             if (frontier === Infinity) {
 
                 if (owesComparison(root) && root._readouts?.size > 0) root._readouts.recompute(committedSnapshot())

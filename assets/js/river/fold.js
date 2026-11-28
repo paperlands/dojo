@@ -68,6 +68,7 @@ export function fold(versions, held, {
     }
 }
 
+
 export function restKey(rest, { columns, headKey }) {
     const key = rest === HEAD ? headKey : rest
     return key && columns.some((c) => c.key === key) ? key : null

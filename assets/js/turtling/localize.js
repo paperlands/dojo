@@ -1,16 +1,38 @@
 import { SE3 } from './se3.js'
 
+const isIdentityBasis = (b) => {
+    const r = b.rotation, p = b.position
+    return r.w === 1 && r.x === 0 && r.y === 0 && r.z === 0
+        && p[0] === 0 && p[1] === 0 && p[2] === 0
+}
+
+const IDENTITY_SAMPLE = Object.freeze({
+    toWorld: (local) => ({ rotation: local.rotation, position: [local.position[0], local.position[1], local.position[2]] }),
+    toWorldPoint: (point) => [point[0], point[1], point[2]],
+    toLocal: (world) => ({ rotation: world.rotation, position: [world.position[0], world.position[1], world.position[2]] }),
+    toLocalRotation: (rotation) => rotation,
+    toLocalPoint: (point) => [point[0], point[1], point[2]],
+})
+
 export function storageSpace(basisOf) {
+    let lastBasis = null
+    let lastSample = null
     return {
         sample: () => {
             const basis = basisOf()
-            return {
-                toWorld: (local) => toWorldPose(basis, local),
+            if (basis === lastBasis) return lastSample
+            lastBasis = basis
+            if (isIdentityBasis(basis)) return (lastSample = IDENTITY_SAMPLE)
+            let inv = null
+            const inverse = () => (inv ??= SE3.invert(basis))
+            lastSample = {
+                toWorld: (local) => SE3.compose(basis, local),
                 toWorldPoint: (point) => toWorldPoint(basis, point),
-                toLocal: (world) => toLocalPose(basis, world),
-                toLocalRotation: (rotation) => toLocalRotation(basis, rotation),
+                toLocal: (world) => SE3.compose(inverse(), world),
+                toLocalRotation: (rotation) => inverse().rotation.multiply(rotation),
                 toLocalPoint: (point) => toLocalPoint(basis, point),
             }
+            return lastSample
         },
     }
 }

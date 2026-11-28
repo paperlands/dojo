@@ -218,10 +218,73 @@ export function parseProgram(program) {
     return arm(ast, program);
 }
 
-const OVERLAY = new Set(['span', 'comment', 'endComment', 'lit']);
+const keyCache = new WeakMap();
+const isOverlay = (k) => k === 'span' || k === 'comment' || k === 'endComment' || k === 'lit';
 
-const stripOverlay = (k, v) => (OVERLAY.has(k) ? undefined : v);
-const contentKey = (node) => JSON.stringify(node, stripOverlay);
+function writeKey(v) {
+    if (v === null) return 'null';
+    const t = typeof v;
+    if (t === 'string') return JSON.stringify(v);
+    if (t === 'number') return Number.isFinite(v) ? String(v) : 'null';
+    if (t === 'boolean') return v ? 'true' : 'false';
+    if (Array.isArray(v)) {
+        let out = '[';
+        for (let i = 0; i < v.length; i++) {
+            if (i > 0) out += ',';
+            const el = v[i];
+            out += (el === undefined || typeof el === 'function' || typeof el === 'symbol') ? 'null' : writeKey(el);
+        }
+        return out + ']';
+    }
+    if (t === 'object') {
+        const cached = keyCache.get(v);
+        if (cached !== undefined) return cached;
+        let out = '{';
+        let first = true;
+        for (const k in v) {
+            if (!Object.hasOwn(v, k) || isOverlay(k)) continue;
+            const val = v[k];
+            if (val === undefined || typeof val === 'function' || typeof val === 'symbol') continue;
+            if (!first) out += ',';
+            first = false;
+            out += JSON.stringify(k) + ':' + writeKey(val);
+        }
+        out += '}';
+        keyCache.set(v, out);
+        return out;
+    }
+    return 'undefined';
+}
+
+const contentKey = (node) => writeKey(node);
+
+function sameContent(a, b) {
+    if (a === b) return true;
+    if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+        return typeof a === 'number' && typeof b === 'number' && !Number.isFinite(a) && !Number.isFinite(b);
+    }
+    const aArr = Array.isArray(a);
+    if (aArr !== Array.isArray(b)) return false;
+    if (aArr) {
+        if (a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) if (!sameContent(a[i], b[i])) return false;
+        return true;
+    }
+    let countA = 0;
+    for (const k in a) {
+        if (!Object.hasOwn(a, k) || isOverlay(k)) continue;
+        const va = a[k];
+        if (va === undefined) continue;
+        countA++;
+        if (!Object.hasOwn(b, k) || b[k] === undefined || !sameContent(va, b[k])) return false;
+    }
+    let countB = 0;
+    for (const k in b) {
+        if (!Object.hasOwn(b, k) || isOverlay(k)) continue;
+        if (b[k] !== undefined) countB++;
+    }
+    return countA === countB;
+}
 
 function adoptOverlay(prev, next) {
     if (next.span) {
@@ -373,23 +436,26 @@ function reparseConverged(text, prevText, prevAst) {
 
     const stopLine = q < prevAst.length ? prevAst[q].span.line + delta : nextLines + 1;
 
+    const kept = prevAst.slice(q);
     const rawLines = text.split(/\r\n|\r|\n/);
     const restartLine = prevAst[k].span.line;
-    const lines = tokenizeRange(rawLines, restartLine - 1, Infinity,
+    const tokenizeEnd = kept.length > 1
+        ? Math.min(rawLines.length, Math.max(kept[0].span.endLine, kept[1].span.line) + delta + 1)
+        : rawLines.length;
+    const lines = tokenizeRange(rawLines, restartLine - 1, tokenizeEnd,
                                 stateAt(rawLines, restartLine)).lines;
     const state = new ParserState(lines);
 
     const middle = [];
     while (state.hasMore() && lines[state.pos].line < stopLine) middle.push(parseUnit(state));
 
-    const kept = prevAst.slice(q);
     if (kept.length) {
         const at = lines[state.pos];
         if (!at || at.line !== stopLine) return decline('landing');
         const peek = new ParserState(lines);
         peek.pos = state.pos;
         peek.last = null;
-        if (contentKey(parseUnit(peek)) !== contentKey(kept[0])) return decline('peek');
+        if (!sameContent(parseUnit(peek), kept[0])) return decline('peek');
     }
     if (delta) for (const unit of kept) shiftSpan(unit, delta);
     const head = reconcile(prevAst.slice(k, q), middle);
@@ -676,6 +742,15 @@ const parses = (expr) => {
 
 const listed = (expr) => expr[0] === '[' || expr[0] === '('
 
+// A touch head names one screen, read in either direction (`until` meets it, `when` stays on it).
+const touchHead = (rest) => {
+    const [first, group, ...tail] = rest
+    if (!(first?.startsWith('touch(') || (first === 'touch' && group?.startsWith('(')))) return null
+    const call = first === 'touch' && !tail.length ? `touch${group}` : rest.join(' ')
+    const inner = /^touch\((.*)\)$/.exec(call)?.[1].trim()
+    return !inner || !parses(inner) || tokenizeLine(call).length !== 1 ? { refused: true } : { inner }
+}
+
 function declarationEquals(source) {
     const stack = []
     for (let i = 0; i < source.length; i++) {
@@ -812,25 +887,35 @@ function parseStatement(tokens, state, rec) {
 
     if (kw === 'for' || kw === 'loop') {
         const head = tokens.slice(1, len - 1)
-        if (head[0] === 'until') {
+        if (kw === 'loop' && head[0] === 'until') {
             const expr = head.slice(1).join(' ')
-            const [first, group, ...tail] = head.slice(1)
-            if (first?.startsWith('touch(') || (first === 'touch' && group?.startsWith('('))) {
-                const call = first === 'touch' && !tail.length ? `touch${group}` : expr
-                const inner = /^touch\((.*)\)$/.exec(call)?.[1].trim()
-                if (!inner || !parses(inner) || tokenizeLine(call).length !== 1) {
-                    return errorNode(rec, "one balanced touch(<a path>) after 'until'", expr || DO)
-                }
-                return blockNode((block) => new ASTNode('Loop', '', block, { touch: inner }))
-            }
+            const touch = touchHead(head.slice(1))
+            if (touch?.refused) return errorNode(rec, "one balanced touch(<a path>) after 'until'", expr || DO)
+            if (touch) return blockNode((block) => new ASTNode('Loop', '', block, { touch: touch.inner, touchMode: 'until' }))
             if (!parses(expr)) return errorNode(rec, "a condition after 'until'", expr || DO)
             return blockNode((block) => new ASTNode('Loop', '', block, { until: expr }))
         }
 
-        if (kw === 'loop' && head.length === 0) {
+        if (kw === 'loop' && head[0] === 'when') {
+            const expr = head.slice(1).join(' ')
+            if (/^['"]/.test(head[1] ?? '')) return errorNode(rec, "a fact after 'when' — an event belongs in the body", head[1])
+            const touch = touchHead(head.slice(1))
+            if (touch?.refused) return errorNode(rec, "one balanced touch(<a path>) after 'when'", expr || DO)
+            if (touch) return blockNode((block) => new ASTNode('Loop', '', block, { touch: touch.inner, touchMode: 'while' }))
+            if (!parses(expr)) return errorNode(rec, "a condition after 'when'", expr || DO)
+            return blockNode((block) => new ASTNode('Loop', '', block, { while: expr }))
+        }
+
+        if (kw === 'loop' && head.length === 1 && head[0] === 'forever') {
             return blockNode((block) => new ASTNode('Loop', '', block))
         }
-        if (head.length !== 1) return errorNode(rec, `one count after '${kw}'`, head.join(' ') || DO)
+
+        if (head.length !== 1) {
+            const wanted = kw === 'loop'
+                ? `one count, 'forever', or 'until'/'when <fact>' after '${kw}'`
+                : `one count after '${kw}'`
+            return errorNode(rec, wanted, head.join(' ') || DO)
+        }
         return blockNode((block) => new ASTNode('Loop', head[0], block));
     }
 
@@ -927,9 +1012,11 @@ export function printAST(ast) {
 
             case 'Loop': {
 
-                const head = node.meta?.touch != null ? ` until touch(${node.meta.touch})`
+                const head = node.meta?.touch != null
+                    ? ` ${node.meta.touchMode === 'while' ? 'when' : 'until'} touch(${node.meta.touch})`
                     : node.meta?.until != null ? ` until ${node.meta.until}`
-                    : node.value ? ` ${node.value}` : ''
+                    : node.meta?.while != null ? ` when ${node.meta.while}`
+                    : node.value ? ` ${node.value}` : ' forever'
                 out.push(`${indent}loop${head} do${margin}`);
                 node.children.forEach(c => visit(c, depth + 1));
                 out.push(indent + END + endMargin);

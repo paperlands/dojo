@@ -15,17 +15,29 @@ function admit(value, expr, domain, state) {
     return conditionOf(scalar) === FINITE ? scalar : measure(scalar, { as: consumerOf(state), expr })
 }
 
-export function* acquireArgument(child, scope, state, domain, target) {
+const IDENT_RE = /^[A-Za-z_][\w-]*$/
+
+export function acquireArgumentSync(child, scope, state, domain, target) {
     if (child?.type === 'Value') {
         return target ? child.value : admit(child.value, spellingOf(child.value), domain, state)
     }
     const source = typeof child === 'string' ? child : child?.value
-    if (typeof source === 'string' && /^[A-Za-z_][\w-]*$/.test(source) && !Object.hasOwn(scope ?? {}, source)) {
+    if (typeof source === 'string' && IDENT_RE.test(source) && !Object.hasOwn(scope ?? {}, source)) {
         const being = state.deps.mathEvaluator.resolveSubject?.(source)
         if (being) return being
     }
-    const value = yield* evalOrBlock(source, scope, state.deps, domain)
-    return admit(value, source, domain, state)
+    return admit(evaluateExpr(source, scope, state.deps, domain), source, domain, state)
+}
+
+export function* acquireArgument(child, scope, state, domain, target) {
+    while (true) {
+        try {
+            return acquireArgumentSync(child, scope, state, domain, target)
+        } catch (error) {
+            if (!error.blocked) throw error
+            yield { type: 'blocked', target: error.blockedFrame ?? null }
+        }
+    }
 }
 
 function projectPosition(subject, deps) {

@@ -65,7 +65,7 @@ const sample = () => {
     const idleFps = idleSinceSample / elapsed
     const avgDt = framesSinceSample ? frameDtSum / framesSinceSample : 0
     const maxDt = frameDtMax
-    const loopRunning = turtle.renderLoop?.state?.animationFrameId != null
+    const loopRunning = turtle.frameScheduled === true
     const schedDone = turtle.scheduler ? turtle.scheduler.done : "—"
     const ambients = turtle.scheduler ? (turtle.scheduler.registry.size - 1) : 0
     const recording = !!turtle.stage?.recorder?.isRecording

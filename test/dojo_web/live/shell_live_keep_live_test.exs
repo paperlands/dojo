@@ -78,6 +78,7 @@ defmodule DojoWeb.ShellLiveKeepLiveTest do
         clan: clan,
         root: root,
         disciples: Keyword.get(opts, :disciples, %{}),
+        visible_disciples: Keyword.get(opts, :visible_disciples, MapSet.new()),
         lanterns: Keyword.get(opts, :lanterns, []),
         outershell: Keyword.get(opts, :outershell, %OuterShell{}),
         session: %Session{name: name}

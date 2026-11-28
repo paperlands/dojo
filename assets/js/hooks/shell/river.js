@@ -2,6 +2,7 @@ import { createArena } from "../../kernel/arena.js"
 import { attach } from "../../kernel/attach.js"
 import { link, liveForkRef, pullHistory, pullKeep } from "../../link.js"
 import { name, read } from "../../keep/entry.js"
+import { originRoot } from "../../keep/mint-verdict.js"
 import { REACH } from "../../keep/page.js"
 import { adoptWork, ofWork } from "../../keep/work.js"
 import { askKeep, doorSeat, getDoor, peerOf, watchTouched } from "../../keep/cell.js"
@@ -19,6 +20,7 @@ import { readDraft, writeDraft } from "../../river/memory.js"
 import { paint } from "../../river/paint.js"
 import { mountWheel } from "../../river/wheel.js"
 import { HEAD, fold, landed, restKey } from "../../river/fold.js"
+import { compare } from "../../river/compare.js"
 import { BEAT, paintChrome, titleOf } from "../../river/chrome.js"
 import { DRAFT, modeOf, PRESENT } from "../../river/mode.js"
 import { clear as clearKeeps, faceOf, ingest, prune } from "../../river/keeps.js"
@@ -36,15 +38,7 @@ export const river = {
 const NO_PAGE = Object.freeze({ versions: [], held: [] })
 
 export function pageRootOf({ origin, work, fallback }) {
-    if (typeof origin !== "string" || name(origin) !== work) return fallback
-    try {
-        const value = read(origin)
-        return value.target == null && typeof value.root === "string" && value.root
-            ? value.root
-            : fallback
-    } catch {
-        return fallback
-    }
+    return originRoot(origin, work) ?? fallback
 }
 
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now())
@@ -93,8 +87,6 @@ function mountRiver(hook) {
 
     let focus = "core"
 
-    let forkBase = null
-
     let lanes = { core: new Set(), peer: new Set() }
 
     let lineHead = null
@@ -106,7 +98,8 @@ function mountRiver(hook) {
     let view = emptyView()
 
     let seal = null
-    let epoch = 0
+    const foldPass = arena.pass()
+    const copyPass = arena.pass()
 
     const sealGuard = temporal.quiet(() => {
         if (seal) nerve()?.push(S.system("keep not confirmed yet — still waiting"))
@@ -115,8 +108,8 @@ function mountRiver(hook) {
 
     let landHoldT = null
 
-    const baseTitle = () => {
-        const row = forkBase ? keeps.get(forkBase) : null
+    const baseTitle = (id) => {
+        const row = id ? keeps.get(id) : null
         return row ? (titleOf(row.bytes) || "an untitled moment") : "a shared moment"
     }
     const paintFocus = () => {
@@ -134,8 +127,8 @@ function mountRiver(hook) {
         const hadWork = Boolean(peer?.work)
         peer = next
         if (!sameSubject) {
-            forkBase = null
             lineHead = null
+            lanes = { core: new Set(), peer: new Set() }
             at = { key: PRESENT, id: null }
             focus = peer.work ? "peer" : "core"
             paintFocus()
@@ -171,7 +164,6 @@ function mountRiver(hook) {
         if (!peer) return
         peer = null
         focus = "core"
-        forkBase = null
         lanes = { core: new Set(), peer: new Set() }
         paintFocus()
         void refold({ rest: PRESENT })
@@ -206,15 +198,16 @@ function mountRiver(hook) {
     }
 
     async function refold({ ignite = false, rest = null } = {}) {
-        const my = ++epoch
-        const alive = () => arena.alive && my === epoch
+        const alive = foldPass.take()
 
         if (reseat()) rest = PRESENT
         const page = await readPage(alive)
         const ghostPage = peer ? await readGhostPage(alive) : null
         if (!alive()) return
 
+        ingest(keeps, peer ? [...page.versions, ...(ghostPage?.versions ?? [])] : page.versions)
         const folded = peer ? compareFold(page, ghostPage, peer) : reindex(page)
+        retain(folded)
 
         if (!ignite && seal && landed(seal.head, folded.newestId)) {
             const wait = Math.max(0, BEAT.HOLD_MIN_MS - (now() - seal.at))
@@ -310,160 +303,65 @@ function mountRiver(hook) {
         }
     }
 
-    function reindex({ versions, held }) {
-        ingest(keeps, versions)
-        const want = new Set(versions.map(name))
-        if (draft?.from) want.add(draft.from)
-        if (at?.id) want.add(at.id)
-        prune(keeps, want)
-
-        const folded = fold(versions, held, {
-            head: lineHead,
-            draft,
-            faceOf: (id) => faceOf(keeps, id),
-            keptLocal: view.keptLocal,
-        })
+    function apply(folded) {
         view = {
             sharedIds: folded.sharedIds,
             siblingHead: folded.siblingHead,
             keptLocal: folded.keptLocal,
             newestId: folded.newestId,
         }
+        lanes = folded.lanes ?? { core: new Set(), peer: new Set() }
         return folded
+    }
+
+    function retain({ columns }) {
+        const want = new Set()
+        for (const col of columns) {
+            if (col.sky) want.add(name(col.sky))
+            if (col.water) want.add(name(col.water))
+        }
+        if (draft?.from) want.add(draft.from)
+        if (at?.id) want.add(at.id)
+        prune(keeps, want)
+    }
+
+    function reindex({ versions, held }) {
+        return apply(fold(versions, held, {
+            head: lineHead,
+            draft,
+            faceOf: (id) => faceOf(keeps, id),
+            keptLocal: view.keptLocal,
+        }))
     }
 
     function compareFold(core, ghost, context) {
         const coreVersions = core?.versions ?? []
-        const peerVersions = ghost?.versions ?? []
-        const all = [...coreVersions, ...peerVersions]
-        ingest(keeps, all)
-        const contextBase = typeof context?.base === "string" ? context.base : null
-        const peerIds = new Set(peerVersions.map(name))
         let coreHeadBase = null
         try {
             coreHeadBase = coreVersions[0] ? read(coreVersions[0]).prev ?? null : null
         } catch {
             coreHeadBase = null
         }
-        const currentBase = term.get()?.currentBaseId?.() ?? null
-        const coreBase = coreHeadBase ?? currentBase
 
-        const base = coreBase && peerIds.has(coreBase)
-            ? coreBase
-            : (contextBase && coreBase === contextBase ? contextBase : null)
-        forkBase = base
-        lanes = {
-            core: new Set(coreVersions.map(name)),
-            peer: new Set(peerVersions.map(name)),
-        }
-        const baseBytes = base ? all.find((bytes) => name(bytes) === base) ?? null : null
-        const branch = (versions) => {
-            let arr = versions.slice()
-            if (base) {
-                const at = arr.findIndex((bytes) => name(bytes) === base)
-                if (at >= 0) arr = arr.slice(0, at + 1)
-            }
-            return arr.reverse().filter((bytes) => name(bytes) !== base)
-        }
-        const coreBranch = branch(coreVersions)
-        const peerBranch = branch(peerVersions)
-        const columns = []
-        if (baseBytes) {
-            columns.push({
-                key: `base:${base}`,
-                sky: baseBytes,
-                water: null,
-                trunk: true,
-                meet: true,
-            })
-        }
-        for (let i = 0; i < Math.max(coreBranch.length, peerBranch.length); i++) {
-            const sky = coreBranch[i] ?? null
-            const water = peerBranch[i] ?? null
-            const id = sky ? name(sky) : water ? name(water) : `slot:${i}`
-            columns.push({
-                key: `cmp:${i}:${id}`,
-                sky,
-                water,
-                trunk: false,
-                meet: false,
-            })
-        }
-        const local = new Set((core?.held ?? []).map(name))
-        const ids = new Set(all.map(name))
-        const keptLocal = new Set([...local].filter((id) => ids.has(id)))
-        const sharedIds = new Set([...ids].filter((id) => !local.has(id)))
-        view = {
-            sharedIds,
-            siblingHead: null,
-            keptLocal,
-            newestId: coreVersions[0] ? name(coreVersions[0]) : peerVersions[0] ? name(peerVersions[0]) : null,
-        }
-        return {
-            sharedIds,
-            kept: (id) => local.has(id),
-            keptLocal,
-            settling: false,
-            columns,
-            siblingHead: null,
-            heads: {
-                core: coreVersions[0] ? name(coreVersions[0]) : null,
-                peer: peerVersions[0] ? name(peerVersions[0]) : null,
-            },
-            hasMirror: columns.some((column) => column.water != null),
-            headKey: baseBytes ? `base:${base}` : columns[0]?.key ?? PRESENT,
-            newestId: view.newestId,
-        }
+        return apply(compare(core, ghost, {
+            coreHeadBase,
+            currentBase: term.get()?.currentBaseId?.() ?? null,
+            contextBase: context?.base,
+        }))
     }
 
-    function markFork() {
-        for (const el of rail.querySelectorAll("[data-fork]")) {
-            delete el.dataset.fork
-            delete el.dataset.forkLabel
-        }
-        const base = forkBase
-        if (!base) return
-        const esc = typeof CSS?.escape === "function" ? CSS.escape(base) : base
-        const seat = rail.querySelector(`[data-place="sky"][data-id="${esc}"]`)
-        if (!seat) return
-        seat.setAttribute("data-fork", "true")
-        seat.dataset.forkLabel = baseTitle()
-    }
-
-    function markHeads(folded) {
-        for (const col of rail.querySelectorAll("[data-head], [data-peer-head]")) {
-            delete col.dataset.head
-            delete col.dataset.label
-            delete col.dataset.peerHead
-            delete col.dataset.peerLabel
-        }
-        for (const lane of ["core", "peer"]) {
-            const id = folded.heads?.[lane]
-            if (!id) continue
-            const esc = typeof CSS?.escape === "function" ? CSS.escape(id) : id
-            const place = lane === "core" ? "sky" : "water"
-            const col = [...rail.children].find((el) =>
-                el.querySelector?.(`[data-place="${place}"][data-id="${esc}"]`))
-            if (!col) continue
-            const label = lane === "core" ? "you" : (peer?.name ? `@${peer.name}` : "peer")
-            if (lane === "core") {
-                col.dataset.head = "core"
-                col.dataset.label = label
-            } else {
-                col.dataset.peerHead = "peer"
-                col.dataset.peerLabel = label
-            }
-        }
-    }
 
     function show(folded, ignite) {
         root.classList.toggle("has-mirror", folded.hasMirror)
         const { seats, arrived } = paint(rail, folded.columns, {
             kept: folded.kept,
             faceOf: (id) => faceOf(keeps, id),
+            fork: folded.fork ? { id: folded.fork, label: baseTitle(folded.fork) } : null,
+            head: folded.heads?.core ? { id: folded.heads.core, label: "you" } : null,
+            peerHead: folded.heads?.peer
+                ? { id: folded.heads.peer, label: peer?.name ? `@${peer.name}` : "peer" }
+                : null,
         })
-        markFork()
-        markHeads(folded)
         paintSky(root, moodOf({
             keptLocal: folded.keptLocal.size,
             landing: ignite,
@@ -527,7 +425,7 @@ function mountRiver(hook) {
         const row = keeps.get(id)
         if (!row || row.face) return
 
-        const my = epoch
+        const alive = foldPass.current()
         let blob
         try {
             blob = await door.image(id)
@@ -536,7 +434,7 @@ function mountRiver(hook) {
         }
 
         if (blob == null) blob = await roomFace(id)
-        if (!arena.alive || my !== epoch) return
+        if (!alive()) return
         if (keeps.get(id) !== row || row.face) {
             return
         }
@@ -544,7 +442,7 @@ function mountRiver(hook) {
         if (blob == null) return
 
         const url = URL.createObjectURL(blob)
-        if (!arena.alive || my !== epoch || keeps.get(id) !== row) {
+        if (!alive() || keeps.get(id) !== row) {
             URL.revokeObjectURL(url)
             return
         }
@@ -796,7 +694,6 @@ function mountRiver(hook) {
     }
 
     if (copy) {
-        let copyAttempt = 0
         const uncopy = temporal.quiet(() => {
             copy.classList.remove("is-copied")
             copy.title = "copy link"
@@ -805,11 +702,11 @@ function mountRiver(hook) {
         arena.on(copy, "click", async (e) => {
             e.preventDefault()
             e.stopPropagation()
-            const copyEpoch = epoch
-            const attempt = ++copyAttempt
+            const stillFold = foldPass.current()
+            const stillCopy = copyPass.take()
             const id = at.id
             const newestId = view.newestId
-            const current = () => arena.alive && copyEpoch === epoch && attempt === copyAttempt &&
+            const current = () => stillFold() && stillCopy() &&
                 at.id === id && view.newestId === newestId
 
             const url = (async () => {
@@ -854,6 +751,9 @@ function mountRiver(hook) {
     }
 
     return {
+        reconnected: () => {
+            if (peer) void refold()
+        },
         events: {
             seeOuterShell: onSeeOuterShell,
             outerSelect: onOuterSelect,

@@ -88,6 +88,17 @@ defmodule DojoWeb.Session do
     Gettext.gettext(DojoWeb.Gettext, msgid, bindings)
   end
 
+  @doc "Trim a display name; return `nil` when empty or non-binary."
+  @spec normalize_name(term()) :: String.t() | nil
+  def normalize_name(name) when is_binary(name) do
+    case String.trim(name) do
+      "" -> nil
+      trimmed -> trimmed
+    end
+  end
+
+  def normalize_name(_), do: nil
+
   def apply_setting(socket, :locale, locale) when locale in @supported_locales do
     Gettext.put_locale(DojoWeb.Gettext, locale)
     session = socket.assigns.session
@@ -98,13 +109,19 @@ defmodule DojoWeb.Session do
     |> push_event("mutateSession", %{settings: %{locale: locale}})
   end
 
-  def apply_setting(socket, :name, name) when is_binary(name) do
-    session = socket.assigns.session
-    updated = %{session | name: name}
+  def apply_setting(socket, :name, name) do
+    case normalize_name(name) do
+      nil ->
+        socket
 
-    socket
-    |> assign(session: updated)
-    |> push_event("mutateSession", %{name: name})
+      clean ->
+        session = socket.assigns.session
+        updated = %{session | name: clean}
+
+        socket
+        |> assign(session: updated)
+        |> push_event("mutateSession", %{name: clean})
+    end
   end
 
   def apply_setting(socket, _, _) do
@@ -122,7 +139,9 @@ defmodule DojoWeb.Session do
 
   defp mutate_session(_, _), do: {%__MODULE__{}, :kept}
 
-  defp hydrate_session(acc, key, val) when key in ["name", "id", "active", "last_opened"] do
+  defp hydrate_session(acc, "name", val), do: Map.put(acc, :name, normalize_name(val))
+
+  defp hydrate_session(acc, key, val) when key in ["id", "active", "last_opened"] do
     put_in(acc, [String.to_existing_atom(key)], val)
   end
 

@@ -14,7 +14,13 @@ let liveSocket = new LiveSocket("/live", Socket, {
 
   heartbeatIntervalMs: 5000,
   params: () => {
-    let session = {...(JSON.parse(localStorage.getItem("session")) || {}), active: true};
+    let stored = {};
+    try {
+      stored = JSON.parse(localStorage.getItem("session") || "{}") || {};
+    } catch (_) {
+      stored = {};
+    }
+    let session = {...stored, active: true};
     return {
       _csrf_token: csrfToken,
       locale: (session.settings && session.settings.locale) ||

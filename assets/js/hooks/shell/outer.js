@@ -24,7 +24,7 @@ import { link } from "../../link.js"
 import { dispatchPhx } from "./outer-shell-payload.js"
 
 export const outer = {
-    events: ["seeOuterShell", "outerAttend", "outerLive", "outerClose", "outerIntent", "outerSelect", "syncShell"],
+    events: ["seeOuterShell", "outerAttend", "outerLive", "outerClose", "outerIntent", "outerSelect"],
 
     acquire(hook) {
         const intent = createSelectionIntent()
@@ -518,6 +518,18 @@ function mountOuter(hook, { term, cm6 }) {
             sill.paint();
         },
 
+        reconnected() {
+            const pending = intent.pending()
+            if (pending && pending.addr === null) return hook.requestClose()
+            recovery.restore({
+                visibleAddr: shownAddr,
+                drafting: term.drafting(),
+                draftLive,
+                name: outerName,
+                root: outerRoot,
+            })
+        },
+
         events: {
             seeOuterShell: onSeeOuterShell,
             outerAttend: onOuterAttend,
@@ -527,17 +539,6 @@ function mountOuter(hook, { term, cm6 }) {
             outerIntent: applySelector,
             outerSelect: (payload) => {
                 if (intent.isLocal(payload)) applySelector(payload)
-            },
-            syncShell: () => {
-                const pending = intent.pending()
-                if (pending && pending.addr === null) return hook.requestClose()
-                recovery.restore({
-                    visibleAddr: shownAddr,
-                    drafting: term.drafting(),
-                    draftLive,
-                    name: outerName,
-                    root: outerRoot,
-                })
             },
         },
         arena,

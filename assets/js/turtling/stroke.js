@@ -5,6 +5,7 @@ export function createStroke() {
 export function extend(stroke, point, style) {
     if (!stroke.path) {
         stroke.path = {
+            type: "path",
             color: style.color,
             thickness: style.thickness,
             points: [stroke.lastPos],
@@ -15,8 +16,8 @@ export function extend(stroke, point, style) {
 }
 
 export function flush(stroke) {
-    if (!stroke.path) return null
-    const event = { type: "path", ...stroke.path }
+    const event = stroke.path
+    if (!event) return null
     stroke.path = null
     return event
 }

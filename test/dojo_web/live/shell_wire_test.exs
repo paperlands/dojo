@@ -108,5 +108,37 @@ defmodule DojoWeb.ShellWireTest do
       wire_keys = @events["seeOuterShell"]["keys"] |> Enum.map(&String.to_atom/1) |> Enum.sort()
       assert Enum.sort(OuterShell.payload_keys()) == wire_keys
     end
+
+    test "every offline:reconcile event names a real client restater and trigger edge" do
+      root = Path.expand("../../..", __DIR__)
+
+      reconcile_events =
+        Enum.filter(@events, fn {_name, spec} -> spec["offline"] == "reconcile" end)
+
+      assert reconcile_events != []
+
+      for {name, spec} <- reconcile_events do
+        rec = spec["reconcile"]
+
+        assert is_map(rec),
+               "#{name} has offline: \"reconcile\" without a reconcile restater declaration"
+
+        assert rec["edge"] in ["reconnected", "syncShell"],
+               "#{name}: invalid reconcile.edge #{inspect(rec["edge"])}"
+
+        assert is_binary(rec["by"]) and is_binary(rec["via"]),
+               "#{name}: reconcile must specify string \"by\" and \"via\""
+
+        path = Path.join(root, rec["by"])
+        assert File.exists?(path), "#{name}: reconcile.by file missing: #{rec["by"]}"
+        src = File.read!(path)
+
+        assert String.contains?(src, rec["via"]),
+               "#{name}: #{rec["by"]} does not contain restater #{inspect(rec["via"])}"
+
+        assert String.contains?(src, rec["edge"]),
+               "#{name}: #{rec["by"]} does not handle trigger edge #{inspect(rec["edge"])}"
+      end
+    end
   end
 end

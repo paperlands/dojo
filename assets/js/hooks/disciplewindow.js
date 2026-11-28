@@ -1,9 +1,10 @@
 import { safePush } from "../adapter.js"
 import { temporal } from "../utils/temporal.js"
 import { DRAG_PX } from "../utils/pan.js"
+import { makeHook } from "../kernel/hook.js"
 
-const DiscipleWindow = {
-  mounted() {
+const DiscipleWindow = makeHook({
+  mounted(arena) {
 
     this.visibleDisciples = new Set();
 
@@ -19,6 +20,8 @@ const DiscipleWindow = {
       this.checkForNewElements()
       this.cullInvisibleDisciples()
     }, 250)
+    arena.add(this.sendVisible.cancel)
+    arena.add(this.onScroll.cancel)
 
     this.observer = new IntersectionObserver(
       (entries) => this.handleIntersection(entries),
@@ -28,6 +31,7 @@ const DiscipleWindow = {
         threshold: 0.1
       }
     );
+    arena.observe(this.observer)
 
     this.mutationObserver = new MutationObserver((mutations) => {
       const attrChanged = mutations.some(m => m.type === 'attributes');
@@ -35,6 +39,7 @@ const DiscipleWindow = {
         this.resetObservations();
       }
     });
+    arena.observe(this.mutationObserver)
 
     this.mutationObserver.observe(this.el, {
       childList: false,
@@ -46,7 +51,7 @@ const DiscipleWindow = {
 
     this.initializeObservation();
 
-    this.el.addEventListener('scroll', this.onScroll, { passive: true });
+    arena.on(this.el, 'scroll', this.onScroll, { passive: true })
 
     this.panelsEl = document.getElementById('disciple_panels');
     this.handleWheel = (e) => {
@@ -55,7 +60,7 @@ const DiscipleWindow = {
         this.panelsEl.scrollLeft += e.deltaY;
       }
     };
-    this.panelsEl?.addEventListener('wheel', this.handleWheel, { passive: false });
+    if (this.panelsEl) arena.on(this.panelsEl, 'wheel', this.handleWheel, { passive: false })
 
     this.pan = null;
     this.panSwallowsClick = false;
@@ -102,11 +107,18 @@ const DiscipleWindow = {
       e.preventDefault();
     };
 
-    this.el.addEventListener('pointerdown', this.onPanStart);
-    window.addEventListener('pointermove', this.onPanMove);
-    window.addEventListener('pointerup', this.onPanEnd);
-    window.addEventListener('pointercancel', this.onPanEnd);
-    window.addEventListener('click', this.onPanClick, true);
+    arena.on(this.el, 'pointerdown', this.onPanStart)
+    arena.on(window, 'pointermove', this.onPanMove)
+    arena.on(window, 'pointerup', this.onPanEnd)
+    arena.on(window, 'pointercancel', this.onPanEnd)
+    arena.on(window, 'click', this.onPanClick, true)
+
+    arena.add(() => {
+      this.pan = null;
+      this.panelsEl?.classList.remove('is-dragging');
+      this.releasePress();
+      this.panelsEl = null;
+    })
   },
 
   updated() {
@@ -131,8 +143,8 @@ const DiscipleWindow = {
     }
   },
 
-  destroyed() {
-    this.cleanup();
+  reconnected() {
+    if (this.visibleDisciples.size > 0) this.sendVisible()
   },
 
   resetObservations() {
@@ -250,29 +262,6 @@ const DiscipleWindow = {
 
     return null;
   },
-
-  cleanup() {
-    this.sendVisible?.cancel()
-    this.onScroll?.cancel()
-
-    this.observer.disconnect();
-    this.mutationObserver.disconnect();
-
-    this.el.removeEventListener('scroll', this.onScroll);
-    this.panelsEl?.removeEventListener('wheel', this.handleWheel);
-    this.el.removeEventListener('pointerdown', this.onPanStart);
-    window.removeEventListener('pointermove', this.onPanMove);
-    window.removeEventListener('pointerup', this.onPanEnd);
-    window.removeEventListener('pointercancel', this.onPanEnd);
-    window.removeEventListener('click', this.onPanClick, true);
-    this.pan = null;
-    this.panelsEl?.classList.remove('is-dragging');
-    this.releasePress();
-    this.panelsEl = null;
-
-    this.visibleDisciples.clear();
-    this.observedElements.clear();
-  }
-};
+});
 
 export default DiscipleWindow;

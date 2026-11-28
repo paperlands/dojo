@@ -33,14 +33,14 @@ function mountWeave(hook, boot = {}) {
 
     let hereAddr = null
 
-    let routeEpoch = 0
+    const routePass = arena.pass()
     const beginRoute = () => {
-        routeEpoch++
+        const still = routePass.take()
         const controller = selection()
-        return { epoch: routeEpoch, controller, owner: controller?.current?.() ?? null }
+        return { still, controller, owner: controller?.current?.() ?? null }
     }
     const routeAlive = (route) => {
-        if (route.epoch !== routeEpoch) return false
+        if (!route.still()) return false
         if (route.controller == null) return selection() == null
         if (selection() !== route.controller) return false
         return route.owner == null
@@ -49,7 +49,7 @@ function mountWeave(hook, boot = {}) {
     }
     const stillOwns = (route, controller, owner) => {
         if (!arena.alive) return false
-        if (controller == null) return selection() == null && route.epoch === routeEpoch
+        if (controller == null) return selection() == null && route.still()
         return selection() === controller && controller.owns(owner)
     }
 
@@ -118,7 +118,7 @@ function mountWeave(hook, boot = {}) {
                 if (step.ref?.id) {
                     const route = beginRoute()
                     fragmentIndex().then((idx) => {
-                        if (!arena.alive || !routeAlive(route)) return
+                        if (!routeAlive(route)) return
                         const hit = idx?.[step.ref.id]
                         if (hit) openPage(hit.name, { id: step.ref.id, title: hit.title }, route)
                     })
@@ -132,7 +132,7 @@ function mountWeave(hook, boot = {}) {
         if (!arena.alive) return
         const route = beginRoute()
         const index = await fragmentIndex()
-        if (!arena.alive || !routeAlive(route)) return
+        if (!routeAlive(route)) return
 
         const r = resolve(word, { ambients: ambientNames(), index })
         const to = r.kind === "fragment" ? `~/${r.name}`
@@ -149,7 +149,7 @@ function mountWeave(hook, boot = {}) {
     async function openPage(name, meta = {}, route = null) {
         if (!name) return
         const myRoute = route ?? beginRoute()
-        if (!arena.alive || !routeAlive(myRoute)) return
+        if (!routeAlive(myRoute)) return
 
         const addr = `~/${name}`
         const intentCell = selection()

@@ -30,10 +30,16 @@ import { createArena } from "../../kernel/arena.js"
 import { attach } from "../../kernel/attach.js"
 
 import { safePush } from "../../adapter.js"
-import { name, read } from "../../keep/entry.js"
 import { createJournal } from "../../keep/journal.js"
 import { createWire } from "../../keep/wire.js"
 import { mintSnap } from "../../keep/kinds/snap.js"
+import {
+    decideHand,
+    decideNewHand,
+    decideOrigin,
+    decideSnapshot,
+    mintErrorMessage,
+} from "../../keep/mint-verdict.js"
 import { adoptWork } from "../../keep/work.js"
 import { REACH } from "../../keep/page.js"
 import { askKeep, peerOf, registerDoor, registerKeeper, touched } from "../../keep/cell.js"
@@ -329,12 +335,12 @@ function mountInner(hook, { term, cm6 }) {
     const quietRender = temporal.quiet(renderCore, 100)
     arena.add(quietRender.cancel)
 
-    let sourceSeq = 0
+    const sourcePass = arena.pass()
     arena.add(term.sourceBridge.sub((claim) => {
-        const seq = ++sourceSeq
+        const stillMine = sourcePass.take()
         setOwner(claim)
         const release = putSource(claim)
-        if (seq === sourceSeq) coreSourceRelease = release
+        if (stillMine()) coreSourceRelease = release
     }))
     arena.add(() => coreSourceRelease?.())
     arena.add(term.bridge.sub((payload) => {
@@ -459,50 +465,39 @@ function mountInner(hook, { term, cm6 }) {
         }
         if (!held()) return { cancelled: true }
 
-        if (hand?.signing === "unavailable") {
-
-            say("keep needs a secure context — no new hand was created")
+        const handVerdict = decideHand(hand)
+        if (handVerdict.kind === "refuse") {
+            say(handVerdict.message)
             return null
         }
-
-        const handRoot = typeof hand?.root === "string" && hand.root ? hand.root : null
-
-        if (hand?.signing === "none" || hand?.signing === "keyless") {
-            const wanted = confirmOnce(hand.signing === "keyless"
-                ? "This journal's hand can't sign (its key is missing). Create a new hand for a new work? Old keeps stay readable."
-                : "This journal has no signing hand. Create a new hand for a new work?")
-            if (!wanted) {
-                say("keep cancelled — nothing changed")
+        if (handVerdict.kind === "confirm-new-hand") {
+            if (!confirmOnce(handVerdict.prompt)) {
+                say(handVerdict.cancelMessage)
                 return { cancelled: true }
             }
             if (!held()) return { cancelled: true }
             let seated = null
+            let error = null
             try {
-                seated = await journal.newHand({ expectedRoot: handRoot })
+                seated = await journal.newHand({ expectedRoot: handVerdict.expectedRoot })
             } catch (e) {
-                if (!held()) return { cancelled: true }
-                say(e?.code === "stale-hand"
-                    ? "the hand changed — keep again"
-                    : "could not create a new hand — keep again")
+                error = e
+            }
+            if (!held()) return { cancelled: true }
+            const recovery = decideNewHand({ seated, error })
+            if (recovery.kind === "refuse") {
+                say(recovery.message)
                 return null
             }
-
-            const fresh = seated?.changed === true
-            if (!held()) return { cancelled: true }
-            void seatHand(seated?.root)
-            if (!fresh) {
-                say("hand available again — keep again")
+            void seatHand(recovery.root)
+            if (recovery.kind === "restored") {
+                say(recovery.message)
                 return { prepared: { bufferId: captured.bufferId } }
             }
-            return prepare("new hand ready — keep again for the new work")
+            return prepare(recovery.message)
         }
 
-        if (hand?.signing !== "ready" || !handRoot) {
-            say("keep needs a hand — keep again")
-            return null
-        }
-
-        let eligible = true
+        const handRoot = handVerdict.root
         if (captured.workId) {
             let origin = null
             try {
@@ -521,55 +516,42 @@ function mountInner(hook, { term, cm6 }) {
                 }
                 if (!held()) return { cancelled: true }
             }
-            let targetless = false
-            let sameRoot = false
-            try {
-                targetless = read(origin).target == null
-                sameRoot = read(origin).root === handRoot
-            } catch {  }
-            eligible = typeof origin === "string" && name(origin) === captured.workId &&
-                targetless && sameRoot && proof != null
-            if (!eligible) {
-
-                const fork = confirmOnce(
-                    "This hand can’t continue the old work. Start a new work from this draft? The old work stays unchanged.")
-                if (!fork) {
-                    say("keep cancelled — nothing changed")
+            const originVerdict = decideOrigin({
+                workId: captured.workId,
+                handRoot,
+                origin,
+                proof,
+            })
+            if (originVerdict.kind === "confirm-fork") {
+                if (!confirmOnce(originVerdict.prompt)) {
+                    say(originVerdict.cancelMessage)
                     return { cancelled: true }
                 }
                 if (!held()) return { cancelled: true }
-                return prepare("new work ready — keep again")
+                return prepare(originVerdict.preparedMessage)
             }
         }
 
         ask = { ...ask, prev: requestedBase }
         const shot = await turtle.snap?.() ?? null
         if (!held()) return { cancelled: true }
-        const path = shot && typeof shot === "object" ? shot.path ?? null : null
-        const document = shot && typeof shot === "object" ? shot.body : null
-        if (!document || typeof document.source !== "string") {
-            say("no picture — not kept")
+        const shotVerdict = decideSnapshot({ shot, claim, source: seen.source })
+        if (shotVerdict.kind === "refuse") {
+            say(shotVerdict.message)
             return null
         }
-        if (shot.claim !== claim || document.source !== seen.source) {
-            say("no picture — not kept")
-            return null
-        }
+        const { document, path } = shotVerdict
         const ids = {
-            work_id: eligible ? captured.workId : null,
+            work_id: captured.workId,
             buffer_id: captured.bufferId,
-
             root: handRoot,
         }
         let id
         try {
             id = await mintSnap(ask, document, ids, journal, path)
         } catch (e) {
-
             if (!arena.alive || !held()) return null
-            say(e?.code === "needs-hand" ? "keep needs a hand — keep again"
-                : e?.code === "stale-hand" ? "the hand changed — keep again"
-                    : "keep not confirmed — try again")
+            say(mintErrorMessage(e))
             return null
         }
         if (!id) {

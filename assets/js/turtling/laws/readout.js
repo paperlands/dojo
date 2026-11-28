@@ -443,6 +443,7 @@ export function createReadouts({ permits = () => true } = {}) {
 
         drain() {
             drains++
+            if (nodes.size === 0) return []
             const changed = []
             for (const node of [...nodes.values()]) {
                 if (nodes.get(node.id) !== node || !work(node)) continue

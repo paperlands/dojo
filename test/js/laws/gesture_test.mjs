@@ -140,7 +140,7 @@ test("a point the law refuses does not ask for the hand either", () => {
 test("positive: an off-centre grab moves by the pointer's delta, never by a jump", () => {
     const { scheduler, a } = seated()
     assert.deepEqual(a.transform.deref().position.slice(0, 2), [3, 0], "settled at (3,0)")
-    const before = [...a.transform.deref().position]
+    const before = [...frameWorldTransform(a).position]
     const heading = a.transform.deref().rotation
     // The request is expressed in the place's BIRTH frame, so that is the frame it
     // is read back through. (id:laws-decl-anchor)
@@ -172,7 +172,7 @@ test("positive: an off-centre grab moves by the pointer's delta, never by a jump
     assert.equal(requested.rotation, heading, "heading preserved through the drag")
     assert.equal(h.state.woke, 1, "an accepted move wakes the canvas")
     assert.deepEqual(h.last().outcome, "accepted")
-    assert.deepEqual(h.last().accepted, before)
+    assert.deepEqual(h.last().before, before)
 
     h.up()
     assert.equal(h.state.captured, null, "capture released")
@@ -299,6 +299,35 @@ const onSphere = (at = [3, 0, 4]) => {
 
 const same = (a, b, eps = 1e-9) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) <= eps
 const realMotion = (scheduler) => (frame, pose, revision, ref, intent) => scheduler.requestMotion(frame, pose, revision, ref, intent)
+
+
+test('the gesture reports a committed carry in world coordinates, not the proposed component', () => {
+    const scheduler = buildWorld()
+    const origin = { ...SE3.identity(), position: [10, 0, 0] }
+    const host = scheduler.hotSwapChild('host', fork('host', 'let A\njmp 5\nlet B\nlet distance(A,B)=5', origin))
+    drive(scheduler)
+    const [A, B] = ['A', 'B'].map(name => host.children.get(name))
+    const h = harness(scheduler, [B], { requestMotion: realMotion(scheduler) })
+    assert.equal(h.down({ x: 1500, y: 0 }).claimed, true)
+    h.move({ x: 1800, y: 0 })
+    assert.deepEqual(h.last(), { id: B.id, point: 'B', before: [15, 0, 0], requested: [18, 0, 0],
+        landed: [18, 0, 0], followed: [{ id: A.id, before: [10, 0, 0], landed: [13, 0, 0] }],
+        outcome: 'accepted', reason: null })
+    h.move({ x: 1800, y: 0 })
+    assert.deepEqual(h.last().followed, [], 'an unchanged joint does not earn a flash')
+})
+
+test('the gesture distinguishes a projected landing from the wish', () => {
+    const scheduler = buildWorld()
+    const host = scheduler.hotSwapChild('host', fork('host', 'let A=(0,0)\njmp 5\nlet B\nlet distance(A,B)=5'))
+    drive(scheduler)
+    const h = harness(scheduler, [host.children.get('B')], { requestMotion: realMotion(scheduler) })
+    assert.equal(h.down({ x: 500, y: 0 }).claimed, true)
+    h.move({ x: 800, y: 0 })
+    assert.deepEqual(h.last().requested, [8, 0, 0])
+    assert.deepEqual(h.last().landed, [5, 0, 0])
+    assert.deepEqual(h.last().followed, [])
+})
 const pixel = (world) => ({ x: world[0] * 100, y: world[1] * 100 })
 
 // A real perspective camera, so a witness names a direction in pixels and the
@@ -794,9 +823,11 @@ let A.z = 0`))
     assert.equal(h.down(px).claimed, true, "the point is grabbed where it is drawn")
     h.move({ x: px.x + 4, y: px.y })
     const line = h.last()
-    assert.ok(same(line.accepted, [5, 0, 0]), "the readout keeps the accepted LOCAL pose")
-    assert.ok(same(line.requested, [5, 0, 0]), `a held grazing move requests the accepted point, got ${line.requested}`)
+    assert.ok(same(line.before, world), "the readout keeps the pre-move world position")
+    assert.ok(same(line.requested, world), `a held grazing move requests the accepted point, got ${line.requested}`)
     assert.equal(line.outcome, "accepted", "holding is an accepted no-op")
+    assert.ok(same(line.landed, world), 'the no-op landed at the original position')
+    assert.deepEqual(line.followed, [])
     assert.ok(same(frameWorldTransform(A).position, world, 1e-9), `the point stays where it is, got ${frameWorldTransform(A).position}`)
 })
 

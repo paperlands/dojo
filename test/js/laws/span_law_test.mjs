@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { at, buildWorld, drive, fork, worldOf } from './harness.mjs'
 import { collectErrors, parseProgram, printAST } from '../../../assets/js/turtling/parse.js'
 import { AUTHORED, bindWorld } from '../../../assets/js/turtling/laws/authored.js'
+import { pointStateOf } from '../../../assets/js/turtling/laws/point_state.js'
+import { fixedDistanceSpans } from '../../../assets/js/turtling/laws/constraints.js'
 
 const words = ['distance', 'length']
 const dist = (a, b) => Math.hypot(...a.map((x, i) => x - b[i]))
@@ -66,10 +68,14 @@ for (const word of words) {
         assert.deepEqual(scheduler.laws.active().map(law => law.feature), ['position', 'position'])
         assert.deepEqual(['A', 'B', 'M'].map(where), [[100, 0, 0], [0, 100, 0], [0, 0, 0]])
         assert.deepEqual(scheduler.contradictionGuides, [[[100, 0, 0], [0, 100, 0]]])
-        scheduler.hotSwapChild('host', fork('host', source + measured))
+        const repaired = scheduler.hotSwapChild('host', fork('host', source + 'sqrt[100^2+100^2]'))
         drive(scheduler)
         assert.deepEqual(scheduler.errors, [])
         assert.deepEqual(scheduler.contradictionGuides, [])
+        const spans = name => fixedDistanceSpans(pointStateOf(repaired.children.get(name), scheduler))
+        assert.deepEqual(spans('A'), [[[100, 0, 0], [0, 100, 0]]])
+        assert.deepEqual(spans('B'), [[[0, 100, 0], [100, 0, 0]]])
+        assert.deepEqual(spans('M'), [])
     })
 
     test(`${word}: translating the room does not translate a world pin twice`, () => {

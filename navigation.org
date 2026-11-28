@@ -624,7 +624,7 @@ process laws (head vs fork); chrome projects *one* open seat: class
 =at-open=, attribute =data-seat= for draft-only surfaces (drop, parent
 word). One open atom (=open(which)=); =is-ready= / =is-keeping= light
 =.river-open= without dual data-key selectors. Organs: =river/keeps.js=,
-=river/fold.js=, =river/mode.js=, =river/chrome.js=, =river/memory.js=
+=river/fold.js=, =river/compare.js=, =river/mode.js=, =river/chrome.js=, =river/memory.js=
 (work heads+drafts), =river/light.js=, =river/atoms.js=, =river/paint.js=,
 =river/wheel.js=, =utils/clipboard.js=, =kernel/motion.js=
 ([[id:nav-kernel-motion]] — landing + flare). A refused keep restores the
@@ -768,8 +768,23 @@ against its own absence: the rescue at =partisan_adapter.ex::lookup= and
 :END:
 From a JS =pushEvent= name, jump with =C-c d e= or grep =handle_event("name"=.
 State transitions live in the pure core modules under =lib/dojo_web/live/layout/=:
-=OuterShell= (selector & snapshots), [[id:nav-follow-lane][FollowLane]] (single owned read lane),
-and [[id:nav-room-census][RoomCensus]] (hands, weather, lamps, viewport).
+=OuterShell= (selector & snapshots), [[id:nav-seat][Seat]] (room occupancy lease),
+[[id:nav-follow-lane][FollowLane]] (single owned read lane), and
+[[id:nav-room-census][RoomCensus]] (hands, weather ledger, lamps, viewport).
+
+** seat — room occupancy and Table lease state machine
+:PROPERTIES:
+:ID: nav-seat
+:KEYWORDS: seat seatHand join_disciples syncShell pending_keep class clan lurker normalize_name enter_clan declare_root set_name table_up table_down park_keep
+:PATH: lib/dojo_web/live/layout/seat.ex::def declare_root
+:MODULE: lib/dojo_web/live/layout/seat.ex test/dojo_web/live/layout/seat_test.exs
+:END:
+Pure zero-I/O state machine for a =ShellLive= process's room =Table= lease.
+LiveView processes die with their WebSocket transport; reconnect restores the
+lease via one causal chain: =reconnected()= -> =seatHand= -> =Seat= join ->
+=syncShell= -> client =hatchTurtle=. Blank names normalize to =nil= in
+=DojoWeb.Session= so lurkers never join a =Table=. Transitions return
+={seat, effects}= interpreted by =ShellLive.step_seat/2=.
 
 ** follow lane — one owned peer-read state machine
 :PROPERTIES:
@@ -786,16 +801,18 @@ extra hatch demands coalesce into one =again= bit. Transitions return
 ** room census — hands, weather semilattice, lamps, viewport
 :PROPERTIES:
 :ID: nav-room-census
-:KEYWORDS: room_census disciples lanterns lamps visible_disciples weather put_hand drop_hand put_weather merge_lamps viewport hydrate_path
-:PATH: lib/dojo_web/live/layout/room_census.ex::def put_weather
+:KEYWORDS: room_census disciples lanterns lamps visible_disciples weather put_hand drop_hand put_weather merge_lamps viewport settle_weather pulled_weather mark_settled
+:PATH: lib/dojo_web/live/layout/room_census.ex::def settle_weather
 :MODULE: lib/dojo_web/live/layout/room_census.ex test/dojo_web/live/layout/room_census_test.exs
 :END:
 Pure join-semilattice projections for the room strip: =put_hand/3= retains
 non-Tracker =:meta= across =Gate.change= (presence owns =:root= natively);
 =drop_hand/3= fences leaves by =phx_ref=; =put_weather/4= joins hatch weather
-monotonically and hydrates missing thumbnail =path= asynchronously without
-regressing newer state; =merge_lamps/2= and =without_root/2= deduplicate and
-self-filter durable lamps by =root= ordered desc by ={at, id}=.
+monotonically; =settle_weather/3=, =mark_settled/3=, and =pulled_weather/3=
+track visible thumbnail debt as a level ledger keyed by ={phx_ref, time}= so
+one =:pull_weather= lane settles every owed hand without overwriting bursts;
+=merge_lamps/2= and =without_root/2= deduplicate and self-filter durable lamps
+by =root= ordered desc by ={at, id}=.
 
 ** outer shell layout — zones around the editor
 :PROPERTIES:
@@ -1045,6 +1062,9 @@ under the pointer · lawful to hold (=hitAt/3=) — so the cursor never promises
 the press would refuse. The DOM layer asks once per move: =grabbing= while a hand is
 held (capture keeps it true off-canvas), =grab= where a press would take one,
 =default= everywhere else — never a blanket cursor on the whole glass.
+=requestMotion= returns committed world positions (before · requested · landed)
+and only followers whose positions changed. =gestureCue= names unanswered hands
+without implying a contradiction. Fence: =test/js/laws/{gesture,handle,pin}_test.mjs=.
 Cheap by construction: the draw's own read pass publishes =_pinCandidates= (frame +
 the drawn CLIENT point), so the cursor skips the point-state projection and the
 =candidates()= rebuild entirely; a press still reads the exact list. The style write
@@ -1099,11 +1119,14 @@ First executable slice (candidate): =assets/js/turtling/geometry.js::spanCrossin
 =tests= in =test/js/laws/path_crossing_test.mjs=, specimen in =scripts/play/rungs/path-crossing.plang=.
 [[id:path-usecase-crossing-review][Review]] — bounded trace retention, keyed guide marks, and guarded straight steps.
 =loop until touch(guide.path)= is exercised by =test/js/laws/touch_step_test.mjs= and
-=scripts/play/rungs/touch-stop.plang=. A loop's head is a count, a fact, or nothing at
-all — =loop 10=, =loop until touch(<path>)=, =loop= — so there is ONE repetition; the
+=scripts/play/rungs/touch-stop.plang=. A loop's head is always named — =loop 10=,
+=loop forever=, =loop until <fact>=, =loop when <fact>= — so there is ONE repetition; the
 body's own =stop= closes it too. Entry reads a retained screen; accepted contact ends
 the loop. An unbounded loop requires a finite slice and a usable breath cadence.
-=loop until x == 10= shares the =when= condition reader and checks before each body.
+=loop until x == 10= and =loop when x != 10= share the =when= condition reader and ask
+before the first body and before each next one: =until= stops on a true fact, =when=
+runs while it holds. Bare =loop do= is a parse error — infinitude is never implied;
+=loop forever= says it, and an event has no place in a head (it belongs in the body).
 [[id:touch-route-consolidation][Route consolidation]] — command travel provenance, one proposal chart, overlap entry, and one admission/close.
 [[id:touch-pose-prefix][Pose-prefix witness]] — arc versus chord, independent radius certification, and accepted-route output.
 [[id:path-sufficiency][Sufficiency test]]: feed the intersection and accepted trace into another construction or walk.
@@ -1447,7 +1470,8 @@ laws. Holding two foci gives an ellipsoid; the plane cuts it into an ellipse.
 :PATH: test/js/laws/shared_length_test.mjs
 :END:
 =length(A,B)= lowers to the same single-span law as =distance(A,B)=; the printer
-keeps the spelling. Fixed-span refusal and the read-only perimeter challenge are
+keeps the spelling. A satisfied fixed span gets a neutral guide; refusal gets red. Both and the
+read-only perimeter challenge are
 witnessed in =test/js/laws/span_law_test.mjs=.
 =length(F,P,G)= and =distance(F,P) + distance(P,G)= bind the same two spans.
 The independent-tip reach splits any correction by least squared displacement;
@@ -1466,6 +1490,10 @@ budget with fixed foci draws the attempted spans in red until repair.
 keyed ink, not a theorem gate. Fence: cross corners, then freeze one midpoint
 at the same initial pose and repeat the drag. [[id:laws-midpoint-proof-play]].
 Mendel's controls: [[file:probe/proof-substitution-mendel/RESULTS.org::proof-substitution-mendel-results][premise retirement, coincident substitutes and unsettled cuts]].
+The [[file:scripts/play/challenges/README.org][Varignon challenge]] puts genuine,
+frozen, and translated constructions through the same moves. =captureCut= /
+=measureAtCut= measure without repairing; =laws/affine_proof.js= checks exact
+cancellation without a world reader and refutes only on exact submitted coordinates. Fence: =test/js/laws/varignon_challenge_test.mjs=.
 
 ** affine recipes — an equality has no output slot
 :PROPERTIES:
@@ -3627,11 +3655,27 @@ The breath every half-adopted list reimplemented. Atom is a value over it.
 ** kernel arena — one lifetime, no individual free
 :PROPERTIES:
 :ID: nav-kernel-arena
-:KEYWORDS: kernel arena createArena LIFO child destroy clear on timer zombie mount
+:KEYWORDS: kernel arena createArena LIFO child destroy clear on timer raf self-retire zombie mount pass take current epoch fence
 :PATH: assets/js/kernel/arena.js::export function createArena
 :END:
 APR/region law: LIFO cleanups, nested children die first, register-after-destroy
-throws. =test/js/kernel/kernel_test.mjs=.
+throws. =timer()= and =raf()= self-retire in O(1) on fire; early =child.destroy()=
+detaches from parent. =arena.pass()= allocates a lifetime-bound commit fence
+(={ take, current }= returning =alive && n === seq= predicates): lifetime owns
+effects; pass owns commits. =test/js/kernel/kernel_test.mjs=.
+
+** kernel hook — arena-owned LiveView hook wrapper
+:PROPERTIES:
+:ID: nav-kernel-hook
+:KEYWORDS: kernel hook makeHook arena mounted updated disconnected reconnected destroyed on handleEvent removeHandleEvent
+:PATH: assets/js/kernel/hook.js::export function makeHook
+:END:
+Wraps a Phoenix LiveView hook with one =createArena()= lifetime: =mounted(arena)=
+registers every DOM listener, observer, timer, and =this.on(event, fn)=
+(=handleEvent= + =removeHandleEvent=) onto =arena=; =updated=, =disconnected=,
+and =reconnected= guard on =arena.alive=; =destroyed= calls =arena.destroy()=
+with no hand-written teardown inverse. Used by =Box=, =DiscipleWindow=,
+=ConnectionDot=, =Draggables=, =NerveHook=, and =makeShellHook=.
 
 ** kernel attach — a claim that outlives no occupant
 :PROPERTIES:
@@ -4761,4 +4805,16 @@ One-screen table of every Shell LiveView / DOM =phx:= event: direction
 =OuterShell.payload_keys/0= and JS =OUTER_SHELL_KEYS=). Cross-language drift
 checked by =test/dojo_web/live/shell_wire_test.exs= and
 =test/js/shell/wire_contract_test.mjs=.
+
+** keep mint verdict — pure branch table for hand minting
+:PROPERTIES:
+:ID: nav-keep-mint-verdict
+:KEYWORDS: keep mint verdict registerKeeper decideHand decideNewHand decideOrigin decideSnapshot originRoot mintErrorMessage inner river
+:PATH: assets/js/keep/mint-verdict.js::export function decideHand
+:END:
+Pure value-returning verdict table extracted from =registerKeeper= (=hooks/shell/inner.js=)
+and shared with =pageRootOf= (=hooks/shell/river.js=): =originRoot=, =decideHand=,
+=decideNewHand=, =decideOrigin=, =decideSnapshot=, =mintErrorMessage=.
+=test/js/keep/mint_verdict_test.mjs=.
+
 
