@@ -3,6 +3,7 @@ import {
     birthLocal, requestedPose, hitTest, eligibility,
 } from "./handle.js"
 import { outcomeOf, readout, OUTCOME } from "./outcome.js"
+import { SE3 } from '../se3.js'
 import { HIT_RADIUS, DRAG_SLOP, DOUBLE_TAP_MS } from "./feel.js"
 import { handFor } from "./hand.js"
 
@@ -54,29 +55,29 @@ export function createGesture(deps) {
     let lastTap = null
 
     const submit = (frame, name, accepted, requested, intent = null) => {
+        const before = anchorOf(frame).position
+        const wish = SE3.apply(birthOf(frame), requested.position)
         const verdict = requestMotion(frame, requested, revision(), null, intent)
-        const outcome = verdict.kind === 'accept' ? OUTCOME.accepted : outcomeOf(verdict)
-
-        if (verdict.kind === 'accept' && onAccepted) {
-            onAccepted({ frame, from: accepted.position, to: verdict.pose.position })
-        }
-        onReadout(readout({
-            point: name, accepted: accepted.position,
-            requested: requested.position, outcome,
-        }))
-        if (verdict.kind === 'accept') wake()
+        const outcome = outcomeOf(verdict)
+        const motion = verdict.motion
+        const landed = outcome === OUTCOME.accepted ? (motion?.landed ?? anchorOf(frame).position) : null
+        if (landed && onAccepted) onAccepted({ frame, from: accepted.position, to: poseOf(frame).position })
+        onReadout(readout({ id: frame.id, point: name, before: motion?.before ?? before,
+            requested: motion?.requested ?? wish, landed, followed: motion?.followed,
+            outcome, reason: verdict.message ?? null }))
+        if (landed) wake()
         return outcome
     }
 
     const endCapture = (reason, acceptedPosition) => {
         if (!grab) return false
-        const { pointerId, name, controlsWasEnabled, close } = grab
+        const { pointerId, name, frame, controlsWasEnabled, close } = grab
         grab = null
         release({ pointerId })
         setControls(controlsWasEnabled)
         close?.()
         if (reason) {
-            onReadout(readout({ point: name, accepted: acceptedPosition ?? null, requested: null, outcome: reason }))
+            onReadout(readout({ id: frame.id, point: name, before: acceptedPosition, outcome: reason }))
         }
         return true
     }
@@ -110,8 +111,7 @@ export function createGesture(deps) {
                 const { anchor, accepted, gate } = found
                 if (!gate.ok) {
                     onReadout(readout({
-                        point: candidate.name, accepted: accepted.position ?? null,
-                        requested: null, outcome: gate.reason,
+                        id: candidate.frame.id, point: candidate.name, before: anchor, outcome: gate.reason,
                     }))
                     return { claimed: false }
                 }
@@ -166,7 +166,7 @@ export function createGesture(deps) {
             })
 
             if (!gate.ok || !canTouch(grab.frame)) {
-                endCapture(gate.ok ? OUTCOME.cancelled : gate.reason, accepted.position ?? null)
+                endCapture(gate.ok ? OUTCOME.cancelled : gate.reason, registered(grab.frame) && gate.ok ? anchorOf(grab.frame).position : null)
                 return { moved: false, cancelled: true }
             }
 
@@ -214,7 +214,7 @@ export function createGesture(deps) {
 
         pointerCancel({ pointerId }) {
             if (!grab || grab.pointerId !== pointerId) return { ended: false }
-            endCapture(OUTCOME.cancelled, poseOf(grab.frame).position ?? null)
+            endCapture(OUTCOME.cancelled, anchorOf(grab.frame).position)
             return { ended: true }
         },
 
@@ -228,7 +228,7 @@ export function createGesture(deps) {
 
         dispose() {
             lastTap = null
-            const ended = endCapture(OUTCOME.cancelled, grab ? poseOf(grab.frame).position ?? null : null)
+            const ended = endCapture(OUTCOME.cancelled, grab ? anchorOf(grab.frame).position : null)
             return { ended }
         },
 

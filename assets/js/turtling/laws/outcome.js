@@ -25,13 +25,28 @@ export function outcomeOf(verdict) {
     return OUTCOME_OF[verdict?.kind] ?? 'unknown'
 }
 
-export function readout({ point, accepted, requested, outcome }) {
-    return {
-        point,
-        accepted: accepted ? [...accepted] : null,
-        requested: requested ? [...requested] : null,
-        outcome,
-    }
+const position = point => point ? [...point] : null
+
+// A readout is evidence in world coordinates; no live handles reach the overlay.
+export function readout({ id, point, before, requested, landed, followed = [], outcome, reason = null }) {
+    return { id, point, before: position(before), requested: position(requested), landed: position(landed),
+        followed: followed.map(move => ({ id: move.id, before: position(move.before), landed: position(move.landed) })),
+        outcome, reason }
+}
+
+const CUES = {
+    [OUTCOME.rejected]: { text: 'Move refused' },
+    [OUTCOME.busy]: { text: 'Waiting for the figure', uncertain: true },
+    [OUTCOME.unresolved]: { text: 'Couldn’t place this', uncertain: true },
+    [OUTCOME.unsupported]: { text: 'Can’t move this point yet', uncertain: true },
+    [OUTCOME.obsolete]: { text: 'This grab expired', uncertain: true },
+    [OUTCOME.fault]: { text: 'Couldn’t complete the move' },
+    unknown: { text: 'No answer yet', uncertain: true },
+}
+
+export function gestureCue({ outcome, reason } = {}) {
+    const cue = CUES[outcome]
+    return cue ? { ...cue, text: reason && [OUTCOME.rejected, OUTCOME.unresolved].includes(outcome) ? reason : cue.text } : null
 }
 
 export function verdictFade(age, span = VERDICT_DECAY_MS) {

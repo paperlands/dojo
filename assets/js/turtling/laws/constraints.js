@@ -95,6 +95,11 @@ export function stateOf({ at = null, headed = false, exposed = true, isPlace = t
         at: known ? [...at] : null, headed, pinned, normals, dof, locus }
 }
 
+// A fixed bond has no locus to draw, but its accepted span is still visible.
+export function fixedDistanceSpans(state) {
+    return state.tag === 'pinned' ? state.truth.distances.filter(d => d.held).map(d => [state.at, d.other]) : []
+}
+
 const lawList = (laws, id) => laws instanceof Map ? (laws.get(id) ?? [])
     : Array.isArray(laws) ? laws : laws.active()
 

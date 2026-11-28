@@ -501,7 +501,7 @@ export function applyLaw(spec, pump, world) {
     const pinWorld = (id) => pump.registry.get(id) ? pinPosition(pinnedLaw(surviving, id)) : null
     const fact = row.staticVerdict?.(candidate) ?? row.fixedVerdict?.(candidate, pinWorld)
     if (fact?.status === 'contradiction') {
-        return { kind: 'contradiction', message: fact.reason, residual: fact.residual ?? null, span: spec.owner,
+        return { kind: 'contradiction', message: fact.reason, guides: fact.guides, residual: fact.residual ?? null, span: spec.owner,
             members: affectedMembers(pump.registry, scope, references) }
     }
     if (policy === 'balanced') {

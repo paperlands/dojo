@@ -1,3 +1,5 @@
+import { dyadicParts } from './dyadic.js'
+
 export const toRadians = (degrees) => degrees * (Math.PI / 180)
 export const toDegrees = (radians) => radians * (180 / Math.PI)
 
@@ -213,15 +215,9 @@ export function installScalarFloor(tower) {
     return tower
 }
 
-const SQUARE_VIEW = new DataView(new ArrayBuffer(8))
-const SQUARE_FRACTION = (1n << 52n) - 1n
-const SQUARE_HIDDEN = 1n << 52n
 const squareUnits = (x) => {
-    SQUARE_VIEW.setFloat64(0, x)
-    const bits = SQUARE_VIEW.getBigUint64(0)
-    const exponent = Number((bits >> 52n) & 0x7ffn)
-    const magnitude = (bits & SQUARE_FRACTION) | (exponent ? SQUARE_HIDDEN : 0n)
-    return (magnitude * magnitude) << BigInt(2 * Math.max(0, exponent - 1))
+    const { significand, shift } = dyadicParts(x)
+    return (significand * significand) << (2n * shift)
 }
 
 export function installVectorFloor(tower) {

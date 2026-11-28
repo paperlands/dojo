@@ -343,9 +343,12 @@ function fixedSpanVerdict(law, pinOf) {
     const term = boundTerm(law)
     if (!term) return null
     const want = payloadOf(law.feature, term)
-    const fixed = spanLength(term.references, ref => isPointInput(ref) ? ref.value : pinOf(ref))
+    const fixedPoints = new Map(term.references.map(ref => [ref, isPointInput(ref) ? ref.value : pinOf(ref)]))
+    const read = ref => fixedPoints.get(ref)
+    const fixed = spanLength(term.references, read)
     const check = verdict(law, fixed - want)
     return check.status === 'violation' ? { status: 'contradiction', residual: check.residual,
+        guides: [...pairs(term.references)].map(([a, b]) => [read(a), read(b)]),
         reason: `the fixed length is ${fixed}; this law asks for ${want}` } : null
 }
 

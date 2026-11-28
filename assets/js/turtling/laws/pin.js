@@ -1,5 +1,6 @@
 const TAU = Math.PI * 2
 const PAPER = '243,237,223'
+const WAIT = 'rgb(250,204,99)'
 
 const DOT_REST = 2.5
 const DOT_HELD = 3.5
@@ -18,7 +19,7 @@ export function coordinate(position) {
 }
 
 export function drawPin(ctx, { cx, cy, name = '', right = 0, withHead = false,
-    touchable = false, held = false, accepted = null, outcome = null, ghost = null, facing = null, ink = null }) {
+    touchable = false, held = false, accepted = null, cue = null, ghost = null, facing = null, ink = null }) {
     ctx.save()
     const radius = touchable || withHead ? 18 : 9
     const dot = held ? DOT_HELD : DOT_REST
@@ -62,12 +63,13 @@ export function drawPin(ctx, { cx, cy, name = '', right = 0, withHead = false,
     const lines = [name]
 
     if (held && accepted) lines.push(coordinate(accepted))
-    if (held && outcome && outcome !== 'accepted') lines.push(outcome)
-    else if (!held && touchable && ghost?.fade > 0) lines.push(ghost.text)
+    if (held && cue) lines.push(cue.text)
+    else if (!held && (touchable || ghost?.uncertain) && ghost?.fade > 0) lines.push(ghost.text)
     drawName(ctx, {
         cx, cy: cy - radius + 2, right, ink, gap: radius + 12,
         lines: lines.map((text, index) => ({
-            text, alpha: (index === 0 ? 0.52 : 0.34) * (!held && index > 0 ? ghost?.fade ?? 1 : 1),
+            text, ink: (held ? cue : ghost)?.uncertain && index === lines.length - 1 && index > 0 ? WAIT : null,
+            alpha: (index === 0 ? 0.52 : 0.34) * (!held && index > 0 ? ghost?.fade ?? 1 : 1),
         })),
     })
     ctx.restore()
@@ -89,9 +91,9 @@ export function drawName(ctx, { cx, cy, right = 0, lines = [], ink = null, gap =
     const flip = cx + gap + Math.max(...lines.map((line) => ctx.measureText(line?.text ?? '').width)) > right
     ctx.textAlign = flip ? 'right' : 'left'
     ctx.textBaseline = 'alphabetic'
-    lines.forEach(({ text, alpha = 0.52 }, index) => {
+    lines.forEach(({ text, alpha = 0.52, ink: lineInk }, index) => {
         if (!text) return
-        ctx.fillStyle = inkAt(ctx, ink, alpha)
+        ctx.fillStyle = inkAt(ctx, lineInk ?? ink, alpha)
         ctx.fillText(text, cx + (flip ? -gap : gap), cy + index * 13)
     })
     ctx.restore()
@@ -138,12 +140,12 @@ export function drawRim(ctx, screenPoints) {
     ctx.restore()
 }
 
-export function drawGhostMark(ctx, x, y, r = 3.5) {
+export function drawGhostMark(ctx, x, y, r = 3.5, alpha = 0.4) {
     ctx.save()
     ctx.beginPath()
     ctx.arc(x, y, r, 0, Math.PI * 2)
     ctx.setLineDash(GHOST_DASH)
-    ctx.strokeStyle = `rgba(${PAPER},0.4)`
+    ctx.strokeStyle = `rgba(${PAPER},${alpha})`
     ctx.lineWidth = 1
     ctx.stroke()
     ctx.restore()
@@ -167,7 +169,7 @@ export function drawSpan(ctx, from, to, { alpha, mark = false, ink = PAPER } = {
         ctx.setLineDash([])
         ctx.beginPath()
         ctx.arc(to.x, to.y, 3, 0, TAU)
-        ctx.strokeStyle = `rgba(${PAPER},0.5)`
+        ctx.strokeStyle = `rgba(${ink},${alpha})`
         ctx.stroke()
     }
     ctx.restore()
