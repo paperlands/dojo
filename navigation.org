@@ -2341,6 +2341,11 @@ The walker owns command order, preemption and stroke state. Its reusable centers
   Value-effect rows do not mutate scope; point and position share =lawEffect=.
   =declareValue= marks local values after delivery; =spawnEvent= supplies one
   inheritance snapshot for ambient and figure bodies.
+- =assets/js/turtling/flow.js=: =createLinearFlow=, =flowPositionAt=, =flowPoseAt=,
+  =flowVelocity= and =splitFlow=; superdense =Jump(t, n)= + =LinearFlow([t0, t1], t1 > t0)=
+  motion algebra wired through =commands.js= (=speed=), =executor.js=, =scheduler.js=
+  (=EFFECTS.flow=, pre-visit close phase, =splitFlow=), and =compositor.js= (ephemeral
+  =inFlight= live tip over append-only =GrowLine=). Fences: =test/js/turtling/flow_worlds_test.mjs=.
 Birth/scope semantics are unchanged. Fences: =test/js/runtime/declaration_reading_test.mjs=,
 =test/js/runtime/expression_centers_test.mjs= and =test/js/laws/reactive_randomness_test.mjs=.
 

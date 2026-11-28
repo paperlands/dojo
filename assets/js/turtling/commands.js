@@ -173,6 +173,13 @@ function bold(ctx, x = 1) {
     return { style: { thickness: resultMeasure(ctx, x * 2, "bold thickness") } }
 }
 
+function speed(ctx, rate = Infinity) {
+    if (rate === Infinity) return { style: { speed: Infinity } }
+    const value = resultMeasure(ctx, rate, "speed")
+    if (!(value > 0)) throw new Error(`speed: rate must be positive (got ${value})`)
+    return { style: { speed: value } }
+}
+
 function beColour(ctx, color = "silver") {
     let resolved = color
     if (color === "invisible") resolved = "#00000000"
@@ -241,6 +248,7 @@ const SPECS = [
     def(home, ["home"]),
     def(fill, ["fill"]),
     def(wait, ["wait"], "finite"),
+    def(speed, ["speed"], "measure"),
     def(yieldCmd, ["yield"]),
     def(limitRecurse, ["limitRecurse"], "measure"),
     def(limitCommand, ["limitCommand"], "measure"),
@@ -266,5 +274,6 @@ export const DEFAULT_STYLE = Object.freeze({
 
     label: 5,
     thickness: 2,
-    showTurtle: 10
+    showTurtle: 10,
+    speed: Infinity
 })

@@ -113,6 +113,42 @@ export function flushTrail(layer) {
     for (const run of layer.trails.values()) run.line.sync()
 }
 
+export function hideLiveTip(layer) {
+    if (layer?.tip) {
+        layer.tip.mesh.visible = false
+        layer.tip.active = null
+    }
+}
+
+export function syncLiveTip(layer, from, to, color, thickness, materials) {
+    if (from[0] === to[0] && from[1] === to[1] && from[2] === to[2]) {
+        hideLiveTip(layer)
+        return
+    }
+    const mat = materials.get(color, thickness)
+    if (!layer.tip) {
+        const coords = new Float32Array(6)
+        const geometry = new LineGeometry()
+        const mesh = new Line2(geometry, mat)
+        mesh._ephemeralTip = true
+        layer.group.add(mesh)
+        layer.tip = { coords, geometry, mesh, active: null }
+    }
+    const c = layer.tip.coords
+    c[0] = from[0]; c[1] = from[1]; c[2] = from[2]
+    c[3] = to[0];   c[4] = to[1];   c[5] = to[2]
+    layer.tip.geometry.setPositions(c)
+    if (layer.tip.mesh.material !== mat) layer.tip.mesh.material = mat
+    layer.tip.mesh.computeLineDistances()
+    layer.tip.mesh.visible = true
+    layer.tip.active = {
+        from: [from[0], from[1], from[2]],
+        to: [to[0], to[1], to[2]],
+        color,
+        thickness,
+    }
+}
+
 function materializeHead(event, ctx) {
     const pos = event.position
 

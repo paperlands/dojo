@@ -25,7 +25,8 @@ import { keyedSeed, keyedStream } from "./mafs/keyed_stream.js"
 import { parseMemo } from "./mafs/parse_memo.js"
 import { chargeInk, woundInk, enforceResidency, resetInk, createStock } from "./ledger.js"
 import { toSpace } from "./space.js"
-import { geometryCall, isPath, snapshotPath } from "./geometry.js"
+import { geometryCall, isPath, snapshotPath, recordPlace } from "./geometry.js"
+import { createLinearFlow, flowPositionAt, flowPoseAt, splitFlow } from "./flow.js"
 
 const LENS_NAMES = new Set(["eye"])
 export function isLensName(name) {
@@ -100,10 +101,49 @@ function terminateAmbient(ctx) {
         if (!child.done) terminateAmbient(child)
     }
     unwireWorldCache(ctx)
+    if (ctx.awaitingFlow) {
+        const flow = ctx.awaitingFlow
+        ctx.awaitingFlow = null
+        if (flow.target?.inFlight === flow) flow.target.inFlight = null
+    }
+    if (ctx.inFlight) {
+        const flow = ctx.inFlight
+        ctx.inFlight = null
+        if (flow.owner?.awaitingFlow === flow) flow.owner.awaitingFlow = null
+    }
+    ctx._flowOutcome = null
+    ctx._flowResolvedAt = 0
     ctx.observation = null
     ctx.done = true
     clearSuspension(ctx)
     ctx.channel.close()
+}
+
+function hasAnyInFlight(registry) {
+    for (const frame of registry.values()) {
+        if (frame.inFlight) return true
+    }
+    return false
+}
+
+function obsTimeOf(frame) {
+    const root = metaRootFrame(frame)
+    return root._obsTime ?? root._frontier ?? 0
+}
+
+export function localPoseAt(frame, t) {
+    const flow = frame.inFlight
+    if (!flow) return frame.transform.deref()
+    return flowPoseAt(flow, t === undefined ? obsTimeOf(frame) : t)
+}
+
+function hasFlyingAncestor(ctx) {
+    let current = ctx
+    while (current.parent) {
+        if (!current.origin && current.parent.inFlight) return true
+        current = current.parent
+    }
+    return false
 }
 
 function allDone(ctx) {
@@ -157,27 +197,29 @@ export function frameAddress(root, frame) {
     return names.join('/')
 }
 
-function worldTransform(ctx) {
-    if (ctx._worldWatched && !ctx._worldDirty && ctx._worldCache) return ctx._worldCache
+function worldTransform(ctx, t) {
+    const flying = hasFlyingAncestor(ctx)
+    if (!flying && t === undefined && ctx._worldWatched && !ctx._worldDirty && ctx._worldCache) {
+        return ctx._worldCache
+    }
     const chain = []
     let current = ctx
     while (current.parent) {
 
-        chain.push(current.origin || current.parent.transform.deref())
+        chain.push(current.origin || localPoseAt(current.parent, t))
         current = current.parent
     }
-    if (chain.length === 0) {
-        ctx._worldCache = SE3.identity()
-    } else {
-        chain.reverse()
-        ctx._worldCache = chain.reduce((a, b) => SE3.compose(a, b))
-    }
+    const result = chain.length === 0
+        ? SE3.identity()
+        : (chain.reverse(), chain.reduce((a, b) => SE3.compose(a, b)))
+    if (flying || t !== undefined) return result
+    ctx._worldCache = result
     ctx._worldDirty = false
     return ctx._worldCache
 }
 
-function relativeTransform(ctx, target) {
-    return SE3.compose(SE3.invert(worldTransform(target)), worldTransform(ctx))
+function relativeTransform(ctx, target, t) {
+    return SE3.compose(SE3.invert(worldTransform(target, t)), worldTransform(ctx, t))
 }
 
 function transformEvent(event, t, sourceId) {
@@ -579,19 +621,21 @@ function resolveBeingFacet(frame, being, property, args) {
 
 const headingFromQuaternion = headingOf
 
-function frameWorldTransform(frame) {
-    const world = worldTransform(frame)
-    const local = frame.transform.deref()
+function frameWorldTransform(frame, t) {
+    const world = worldTransform(frame, t)
+    const local = localPoseAt(frame, t)
     return SE3.compose(world, local)
 }
 
-function readLocal(frame) {
-    const cyc = frame._cycleLocal
-    if (cyc !== undefined && frame._cycleEpoch === metaRootFrame(frame)._obsEpoch) return cyc
-    return frame.transform.deref()
+function readLocal(frame, t) {
+    if (t === undefined) {
+        const cyc = frame._cycleLocal
+        if (cyc !== undefined && frame._cycleEpoch === metaRootFrame(frame)._obsEpoch) return cyc
+    }
+    return localPoseAt(frame, t)
 }
 
-function readWorldTransform(frame, observer, frozen = true) {
+function readWorldTransform(frame, observer, frozen = true, t) {
 
     const view = frozen ? questionViewOf(observer) : null
     if (view && view.readings.has(frame) && !isLiveReceiver(view, frame)) return view.readings.get(frame).world
@@ -606,7 +650,7 @@ function readWorldTransform(frame, observer, frozen = true) {
         }
         return entry.world
     }
-    return SE3.compose(worldTransform(frame), readLocal(frame))
+    return SE3.compose(worldTransform(frame, t), readLocal(frame, t))
 }
 
 function questionViewOf(observer) {
@@ -641,7 +685,7 @@ function markCycle(reader, target) {
     const epoch = metaRootFrame(reader)._obsEpoch
     const mark = (frame) => {
         if (frame._cycleEpoch !== epoch) {
-            frame._cycleLocal = frame.transform.deref()
+            frame._cycleLocal = localPoseAt(frame)
             frame._cycleEpoch = epoch
         }
     }
@@ -684,7 +728,13 @@ const ORIENTATION = {
 }
 
 const TEMPORAL = {
-    time:     (frame) => frame.elapsedTime || 0,
+    time: (frame, t) => {
+        const base = frame.elapsedTime || 0
+        const flow = frame.awaitingFlow
+        if (!flow) return base
+        const now = t === undefined ? obsTimeOf(frame) : t
+        return base + Math.max(0, Math.min(now, flow.t1) - flow.t0) / 1000
+    },
     birthtime: (frame) => frame.birthtime || 0,
     done:     (frame) => frame.done ? 1 : 0,
     commands: (frame) => frame.commandCount,
@@ -744,6 +794,20 @@ function resolveProperty(target, property, args, observer, ground = false, froze
         }
         if (state.traceOverflow) {
             throw new Error(`No path: ${target.name} walked past its trace bound of ${state.traceMax} places`)
+        }
+        const flow = target.awaitingFlow
+        if (flow && flow.trace) {
+            const now = obsTimeOf(target)
+            if (now > flow.t0) {
+                const pos = flowPositionAt(flow, now)
+                const wt = worldTransform(flow.target ?? target, now)
+                const runs = state.trace.map((run) => [...run])
+                if (flow.trace.continuous && (state.rebased === true || !runs.length)) {
+                    recordPlace(runs, flow.trace.fromWorld ?? SE3.apply(wt, flow.q0), false)
+                }
+                recordPlace(runs, SE3.apply(wt, pos), flow.trace.continuous)
+                return readable(property, snapshotPath(runs), target)
+            }
         }
         return readable(property, snapshotPath(state.trace), target)
     }
@@ -1357,6 +1421,18 @@ function rewireChild(child, value, pump) {
     child.closed = value.closed === true
     child.generator = re.generator
     child.done = false
+    if (child.awaitingFlow) {
+        const flow = child.awaitingFlow
+        child.awaitingFlow = null
+        if (flow.target?.inFlight === flow) flow.target.inFlight = null
+    }
+    if (child.inFlight) {
+        const flow = child.inFlight
+        child.inFlight = null
+        if (flow.owner?.awaitingFlow === flow) flow.owner.awaitingFlow = null
+    }
+    child._flowOutcome = null
+    child._flowResolvedAt = 0
     wireRun(child, re.deps, re.mailbox, re.batch, value.code, re.relationshipBatch, pump)
     child.seed = seedOf(value)
     resetRunState(child, pump.stock)
@@ -1424,6 +1500,145 @@ function wait(ctx, value, route, pump) {
         }, frameTarget, frameTransform)))
     }
 
+    if (ctx.installation) ctx.refreshOnResume = true
+    return { verdict: 'paused', produced: true }
+}
+
+function syncFlowReceiverBaseline(owner, target) {
+    if (owner.installation === true && owner.receiver === target) {
+        for (let node = owner; node; node = node.parent) {
+            const entry = node.consumed?.get(receiverKey(target))
+            if (entry) entry.baseline = captureReceiver(target)
+        }
+    }
+    if (!target.done && target.batch && owner !== target) {
+        target.batch.rebase = SE3.clone(target.transform.deref())
+    }
+}
+
+function recordFlowTrace(owner, target, flow, knot, tEnd) {
+    const state = owner.batch ?? owner.actorState
+    if (!state?.trace || !flow.trace) return false
+    if (state.tracePlaces >= state.traceMax) {
+        state.traceOverflow = true
+        state.rebased = false
+        return true
+    }
+    const wt = worldTransform(target, tEnd)
+    const fromWorld = flow.trace.fromWorld ?? SE3.apply(wt, flow.q0)
+    const toWorld = SE3.apply(wt, knot)
+    if (flow.trace.continuous && (state.rebased === true || !state.trace.length)) {
+        recordPlace(state.trace, fromWorld, false)
+        state.tracePlaces += 1
+    }
+    if (state.tracePlaces < state.traceMax) {
+        recordPlace(state.trace, toWorld, flow.trace.continuous)
+        state.tracePlaces += 1
+    } else {
+        state.traceOverflow = true
+    }
+    state.rebased = false
+    return true
+}
+
+function commitFlowKnot(frame, knot, tEnd, split, pump) {
+    const flow = frame.inFlight
+    if (!flow) return null
+    const target = flow.target ?? frame
+    const owner = flow.owner ?? target
+    target.inFlight = null
+    if (owner.awaitingFlow === flow) owner.awaitingFlow = null
+    target.transform.swap(() => ({ rotation: flow.rotation, position: knot }))
+    syncFlowReceiverBaseline(owner, target)
+    const root = metaRootFrame(target)
+    root._motionRevision = (root._motionRevision || 0) + 1
+    owner.elapsedTime = (owner.elapsedTime || 0) + (tEnd - flow.t0) / 1000
+    const traceRecorded = recordFlowTrace(owner, target, flow, knot, tEnd)
+    if (flow.draw && tEnd > flow.t0) {
+        const pathEvent = {
+            type: 'path',
+            color: flow.color,
+            thickness: flow.thickness,
+            points: [flow.q0, knot],
+            filled: false,
+        }
+        const refusal = offerDeposit(owner, pathEvent, flow.frameTarget, flow.frameTransform, pump.stock, target)
+        if (refusal && refusal !== 'ceiling') parkOwing(owner, refusal, pathEvent)
+    }
+    putSync(target, lensOutput(target, projectHead({
+        type: 'head',
+        position: knot,
+        rotation: flow.rotation,
+        color: flow.color,
+        headSize: flow.headSize,
+    }, flow.frameTarget, flow.frameTransform)))
+    owner._flowOutcome = { position: knot, durationMs: tEnd - flow.t0, split, traceRecorded }
+    if (split) owner.resumeAt = tEnd
+    return knot
+}
+
+function closeFlow(frame, pump) {
+    const flow = frame.inFlight
+    if (!flow) return false
+    commitFlowKnot(frame, flow.q1, flow.t1, false, pump)
+    return true
+}
+
+function splitFlowOnFrame(frame, tSplit, pump) {
+    const flow = frame.inFlight
+    if (!flow) return null
+    if (tSplit <= flow.t0) {
+        commitFlowKnot(frame, flow.q0, flow.t0, true, pump)
+        return { knot: flow.q0, closed: null, remainder: flow }
+    }
+    if (tSplit >= flow.t1) {
+        closeFlow(frame, pump)
+        return { knot: flow.q1, closed: flow, remainder: null }
+    }
+    const split = splitFlow(flow, tSplit)
+    commitFlowKnot(frame, split.knot, tSplit, true, pump)
+    return split
+}
+
+function flowEffect(ctx, value, route) {
+    closeInstant(ctx)
+    const { frameTarget, frameTransform, destination } = route
+    if (destination === null) return endUnresolved(ctx, 'the retained receiver has left the world')
+    const frontier = metaRootFrame(ctx)._frontier ?? 0
+    const resolvedAt = ctx._flowResolvedAt ?? 0
+    ctx._flowResolvedAt = 0
+    const t0 = Math.max(ctx.resumeAt || 0, ctx.logicalBirth ?? 0, frontier, resolvedAt)
+    const t1 = t0 + value.duration
+    const flow = createLinearFlow({
+        q0: value.from,
+        q1: value.to,
+        rotation: value.rotation,
+        t0,
+        t1,
+        draw: value.draw,
+        color: value.color,
+        thickness: value.thickness,
+        headSize: value.headSize,
+        frameTarget,
+        frameTransform,
+        owner: ctx,
+        target: destination,
+        trace: value.trace ?? null,
+    })
+    if (!identicalPose(destination.transform.deref(), { rotation: flow.rotation, position: flow.q0 })) {
+        destination.transform.swap(() => ({ rotation: flow.rotation, position: flow.q0 }))
+        syncFlowReceiverBaseline(ctx, destination)
+    }
+    destination.inFlight = flow
+    ctx.awaitingFlow = flow
+    ctx.resumeAt = t1
+    putSync(destination, lensOutput(destination, projectHead({
+        type: 'head',
+        position: flow.q0,
+        rotation: flow.rotation,
+        color: flow.color,
+        headSize: flow.headSize,
+    }, frameTarget, frameTransform)))
     if (ctx.installation) ctx.refreshOnResume = true
     return { verdict: 'paused', produced: true }
 }
@@ -1739,13 +1954,13 @@ function questionMoved(frame) {
     return false
 }
 
-function worldReading(frame, observer, overrides) {
-    const time = (frame.birthtime || 0) + (frame.elapsedTime || 0)
+function worldReading(frame, observer, overrides, t) {
+    const time = (frame.birthtime || 0) + TEMPORAL.time(frame, t)
     if (overrides?.has(frame)) {
-        const world = SE3.compose(worldTransform(frame), overrides.get(frame))
+        const world = SE3.compose(worldTransform(frame, t), overrides.get(frame))
         return { position: world.position, rotation: world.rotation, time }
     }
-    const world = readWorldTransform(frame, observer)
+    const world = readWorldTransform(frame, observer, true, t)
     return { position: world.position, rotation: world.rotation, time }
 }
 
@@ -1754,8 +1969,8 @@ export const lawWorld = {
     transform: (frame) => worldTransform(frame),
 }
 
-function committedSnapshot() {
-    const read = (frame) => worldReading(frame, null, null)
+function committedSnapshot(t) {
+    const read = (frame) => worldReading(frame, null, null, t)
     return {
         read,
         world: (frame) => read(frame).position,
@@ -1976,22 +2191,25 @@ function acceptVerdict(ctx, verdict, pump, attempt) {
         baseRevision: request?.baseRevision ?? null,
     })
     if (verdict.kind === 'fault') return woundMotion(ctx, verdict.message)
-    if (verdict.kind === 'accept' && (writer.installation === true || verdict.component.length > 0)) {
+    let componentMoved = false
+    if (verdict.kind === 'accept' && ((writer.installation === true && !request.paced) || verdict.component.length > 0)) {
         const conflict = commitTransaction(verdict, attempt, pump)
         if (conflict) return woundMotion(ctx, conflict.message)
+        if (verdict.component.length > 0) componentMoved = true
     }
     openInstant(ctx)
-    suspend(ctx, 'admission', { seq: ++ctx.motionSeq, verdict })
+    suspend(ctx, 'admission', { seq: ++ctx.motionSeq, verdict: componentMoved ? { ...verdict, componentMoved: true } : verdict })
 
     if (ctx.closed) return { verdict: 'continue', produced: true }
     return { verdict: 'parked', produced: true }
 }
 
 function motion(ctx, value, _route, pump) {
+    ctx._flowResolvedAt = 0
     const destination = motionDestination(ctx, pump.registry)
     if (destination === null) return woundMotion(ctx, 'the retained receiver has left the world')
     const attempt = motionAttempt(ctx, destination, {
-        command: value.command, from: value.from, requested: value.requested, baseRevision: value.baseRevision })
+        command: value.command, from: value.from, requested: value.requested, baseRevision: value.baseRevision, paced: value.paced === true })
     attempt.guarded = value.guarded === true
 
     if (attempt.guarded && !usesDefaultMotion(pump)) {
@@ -2040,6 +2258,7 @@ function delayedMotion(ctx, attempt, pump) {
     const stale = () => ctx.done || ctx.run !== run || ctx.suspension?.kind !== 'admission' || ctx.suspension.seq !== seq
     ctx.suspension.cancel = subscribeReply(raw, (fulfilled, value) => {
         if (stale()) return
+        if (attempt.request.paced) ctx._flowResolvedAt = pump.now ?? 0
         const verdict = !fulfilled
             ? { kind: 'fault', message: `motion responder failed: ${value?.message ?? value}` }
             : isThenable(value)
@@ -2398,6 +2617,15 @@ function captureQuestionView(ctx, value, child) {
     return view
 }
 
+function ownsActiveFlow(scope, target) {
+    const owner = target?.inFlight?.owner
+    if (!owner) return false
+    for (let node = owner; node; node = node.parent) {
+        if (node === scope) return true
+    }
+    return false
+}
+
 function figureQuestion(ctx, value) {
     readingQuestion = true
     let bindings
@@ -2415,7 +2643,13 @@ function figureQuestion(ctx, value) {
     for (const [key, entry] of child.consumed) {
 
         let now = entry.baseline
-        if (entry.receiver === true || !isLiveReceiver(child.questionView, entry.target)) {
+        if (entry.receiver === true) {
+            try {
+                now = ownsActiveFlow(child, entry.target)
+                    ? poseVector(SE3.compose(worldTransform(entry.target), entry.target.transform.deref()))
+                    : entry.live()
+            } catch {  }
+        } else if (!isLiveReceiver(child.questionView, entry.target)) {
             try { now = entry.live() } catch {  }
         }
         baselines.push([key, entry.baseline])
@@ -2783,7 +3017,7 @@ function noticeEffect(ctx, value) {
 }
 
 export const EFFECTS = {
-    breath, blocked, wait, yield: yieldEffect, shout, spawn, limitMailbox, motion, motionUnresolved, notice: noticeEffect, birth, law, construct: constructEffect, scalar: scalarReadout, parameter: parameterReadout, breakpoint: breakpointEffect,
+    breath, blocked, wait, flow: flowEffect, yield: yieldEffect, shout, spawn, limitMailbox, motion, motionUnresolved, notice: noticeEffect, birth, law, construct: constructEffect, scalar: scalarReadout, parameter: parameterReadout, breakpoint: breakpointEffect,
 }
 
 function stepFrame(ctx, value, done, route, pump) {
@@ -2861,7 +3095,9 @@ function stepOnce(ctx, route, pump) {
         pump.motionAdmissionAsync != null || pump.laws.count() > 0 ||
         ctx.batch.touch != null
     try {
-        const input = admission ? admission.verdict : undefined
+        const flowOutcome = ctx._flowOutcome
+        if (flowOutcome) ctx._flowOutcome = null
+        const input = admission ? admission.verdict : flowOutcome
         if (admission) clearSuspension(ctx)
         ;({ value, done } = ctx.generator.next(input))
     } catch (error) {
@@ -2942,6 +3178,7 @@ export function createScheduler(generator, opts = {}) {
     root.address = ROOT_NAME
 
     root._frontier = 0
+    root._obsTime = 0
     root._obsEpoch = 0
 
     root._onSeatChange = null
@@ -3052,6 +3289,19 @@ export function createScheduler(generator, opts = {}) {
         get atCut() { return atCut(root) },
 
         isSettledThrough(H) { return settledThrough(registry, root, H, pump) },
+        hasInFlight() { return hasAnyInFlight(registry) },
+        poseAt(frame, t) { return frameWorldTransform(frame, t) },
+        splitFlow(frame, tSplit) {
+            if (!liveIn(registry, frame) || !frame.inFlight) return null
+            const split = splitFlowOnFrame(frame, tSplit, pump)
+            if (split && Number.isFinite(tSplit)) root._obsTime = tSplit
+            if (split && root._readouts?.size > 0) root._readouts.recompute(committedSnapshot(root._obsTime))
+            return split
+        },
+        refreshReadoutsAt(t) {
+            if (Number.isFinite(t)) root._obsTime = t
+            if (root._readouts?.size > 0) root._readouts.recompute(committedSnapshot(root._obsTime))
+        },
 
         get motionRevision() { return root._motionRevision },
 
@@ -3453,14 +3703,24 @@ export function createScheduler(generator, opts = {}) {
 
             const frontier = findFrontier(root, limit, pump.execution, Infinity)
             if (frontier === Infinity) {
-
-                if (owesComparison(root) && root._readouts?.size > 0) root._readouts.recompute(committedSnapshot())
+                if (Number.isFinite(limit)) root._obsTime = limit
+                if ((owesComparison(root) || hasAnyInFlight(registry)) && root._readouts?.size > 0) {
+                    root._readouts.recompute(committedSnapshot(root._obsTime))
+                }
                 this.done = allDone(root)
                 if (this.done) this.commandCount = sumCounts(root)
                 return false
             }
 
             if (frontier !== root._frontier) { root._frontier = frontier; root._obsEpoch++ }
+            root._obsTime = frontier
+
+            for (const frame of registry.values()) {
+                if (frame.inFlight && frame.inFlight.t1 <= frontier) {
+                    closeFlow(frame, pump)
+                    produced = true
+                }
+            }
 
             let parked = false
 
@@ -3510,7 +3770,7 @@ export function createScheduler(generator, opts = {}) {
                 }
             })
 
-            if (root._readouts?.size > 0) root._readouts.recompute(committedSnapshot())
+            if (root._readouts?.size > 0) root._readouts.recompute(committedSnapshot(root._obsTime))
             enforceResidency(registry, clock, stock)
 
             this._building = parked

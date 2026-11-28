@@ -1,7 +1,7 @@
 import { COMMANDS, DEFAULT_STYLE, contractOf } from "./commands.js"
 import { SE3 } from "./se3.js"
 import { recenterPose } from "./view.js"
-import { createStroke, extend as strokeExtend, flush as strokeFlush, fill as strokeFill } from "./stroke.js"
+import { createStroke, extend as strokeExtend, extendContour as strokeExtendContour, flush as strokeFlush, breakStroke as strokeBreak, fill as strokeFill } from "./stroke.js"
 import { matchPattern } from "./match.js"
 import { storageSpace } from "./localize.js"
 import { parseMemo } from "./mafs/parse_memo.js"
@@ -486,7 +486,7 @@ function* walkBody(body, rootScope, state, stroke) {
                     childScope['__depth__'] = currDepth + 1
 
                     stack.push({ kind: 'block', body: userFn.body, i: 0, scope: childScope, matched: false })
-                } else if (!target && !state.motionProtocol && !state.touch) {
+                } else if (!target && !state.motionProtocol && !state.touch && state.style.speed === Infinity) {
                     const emitted = runDirectCommand(node.value, spec, args, state, stroke)
                     if (emitted) {
                         for (let i = 0; i < emitted.length; i++) yield emitted[i]
@@ -750,7 +750,7 @@ function runDirectCommand(name, spec, args, state, stroke) {
             const event = strokeFill(stroke)
             if (event) (out ??= []).push(event)
         } else {
-            const event = strokeFlush(stroke)
+            const event = strokeBreak(stroke)
             if (event) (out ??= []).push(event)
         }
     }
@@ -861,6 +861,10 @@ function* callCommand(name, args, state, stroke, baseRevision) {
         }
     }
 
+    const wantsPaced = result.travel === "segment" && Number.isFinite(state.style.speed)
+    const stepDistance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
+    let atomicCouple = false
+
     if (result.transform && state.motionProtocol) {
         const admission = yield {
             type: "motion",
@@ -869,6 +873,7 @@ function* callCommand(name, args, state, stroke, baseRevision) {
             requested: result.transform,
             baseRevision,
             guarded: guard != null,
+            paced: wantsPaced && stepDistance(from.position, result.transform.position) > 0,
         }
 
         if (admission.kind === 'stale') {
@@ -890,10 +895,50 @@ function* callCommand(name, args, state, stroke, baseRevision) {
                 result.stroke = "break"
             }
         } else {
-
+            if (admission.componentMoved) atomicCouple = true
             result.transform = SE3.clone(admission.pose)
             if (result.stroke === "extend") result.point = [...result.transform.position]
         }
+    }
+
+    const flowDist = moved && wantsPaced && !atomicCouple && result.transform
+        ? stepDistance(from.position, result.transform.position) : 0
+    if (flowDist > 0) {
+        const durationMs = (flowDist / state.style.speed) * 1000
+        measure(state.elapsedTime + durationMs, { as: consumerOf(state), expr: "elapsed time" })
+        const draw = result.stroke === "extend"
+        const flushed = draw ? strokeFlush(stroke) : strokeBreak(stroke)
+        if (flushed) yield flushed
+        if (state.beatLines.size) {
+            const lines = [...state.beatLines]
+            yield { type: "beat", time: state.elapsedTime / 1000, birthtime: state.birthtime / 1000, line: lines[lines.length - 1], lines }
+            state.beatLines.clear()
+        }
+        const fromPos = [from.position[0], from.position[1], from.position[2]]
+        const toPos = [result.transform.position[0], result.transform.position[1], result.transform.position[2]]
+        const outcome = yield {
+            type: "flow",
+            from: fromPos,
+            to: toPos,
+            rotation: result.transform.rotation,
+            duration: durationMs,
+            draw,
+            color: state.style.color,
+            thickness: state.style.thickness,
+            headSize: state.style.showTurtle,
+            trace: state.trace ? { continuous: draw, fromWorld: fromWorld ?? null, fromLocal: fromPos } : null,
+        }
+        const landedPos = outcome?.position ? [...outcome.position] : toPos
+        const actualMs = outcome?.durationMs ?? durationMs
+        state.transform = { rotation: result.transform.rotation, position: landedPos }
+        state.elapsedTime += actualMs
+        stroke.lastPos = [...landedPos]
+        if (draw) strokeExtendContour(stroke, fromPos, landedPos, state.style)
+        if (hit) state.close = { loop: guard.loop }
+        if (state.trace && !outcome?.traceRecorded) {
+            retainPlace(state, draw, basis, fromWorld, fromPos)
+        }
+        return
     }
 
     if (result.transform) {
@@ -929,7 +974,7 @@ function* callCommand(name, args, state, stroke, baseRevision) {
             if (event) yield event
         } else {
 
-            const event = strokeFlush(stroke)
+            const event = strokeBreak(stroke)
             if (event) yield event
         }
     }

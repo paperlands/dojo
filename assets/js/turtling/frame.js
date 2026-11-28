@@ -41,6 +41,8 @@ export function createFrame(name, generator, opts = {}) {
         suspension: null,
 
         midInstant: false,
+        inFlight: null,
+        awaitingFlow: null,
 
         channel: createRingBuffer(opts.channelCapacity || 4096, { lossless: opts.lossless !== false }),
         sync: {},

@@ -2,9 +2,10 @@ import {
     Group,
     Vector3,
 } from '../utils/three-entry.js'
-import { materialize, accumulateTrail, flushTrail, createLabels } from "./materializer.js"
+import { materialize, accumulateTrail, flushTrail, createLabels, syncLiveTip, hideLiveTip } from "./materializer.js"
 import { exposed } from "./laws/batch.js"
 import { worldTransform, frameWorldTransform, visitPostOrder, findReferenceFrame, takeSync } from "./scheduler.js"
+import { flowPositionAt, flowPoseAt } from "./flow.js"
 import { SE3 } from "./se3.js"
 import { eyeCameraPose } from "./view.js"
 import { rebaseEpoch, idleFloorMs } from "./timeline.js"
@@ -124,7 +125,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
         const head = (createHead && makeHead) ? createHead(group) : null
         const shapist = createShapist ? createShapist(group) : null
 
-        const layer = { group, head, shapist, labels, trails: new Map(), vectors: new Map(), paths: new Map() }
+        const layer = { group, head, shapist, labels, trails: new Map(), vectors: new Map(), paths: new Map(), tip: null }
         ambientLayers.set(id, layer)
         return layer
     }
@@ -152,6 +153,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
         layer.vectors.clear()
 
         layer.paths?.clear()
+        layer.tip = null
     }
 
     function removeVector(layer, name) {
@@ -181,6 +183,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
         layer.labels.dispose()
         layer.group.traverse(disposeMesh)
         stage.scene.remove(layer.group)
+        layer.tip = null
         ambientLayers.delete(id)
     }
 
@@ -288,7 +291,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
         }
     }
 
-    function focusedEyeReframe() {
+    function focusedEyeReframe(t) {
         if (!focus.kindled) return null
         let eye = null
         let deepest = -1
@@ -299,35 +302,84 @@ export function createCompositor(scheduler, stage, opts = {}) {
             }
         }
         if (!eye) return null
-        const eyeInv = SE3.invert(eyeCameraPose(frameWorldTransform(eye)))
+        const eyeInv = SE3.invert(eyeCameraPose(frameWorldTransform(eye, t)))
         return isIdentitySE3(eyeInv) ? null : eyeInv
     }
 
-    function viewReframe() {
-        const eyeInv = focusedEyeReframe()
+    function viewReframe(t) {
+        const eyeInv = focusedEyeReframe(t)
         const offset = stage.viewOffset()
         if (isIdentitySE3(offset)) return eyeInv
         const offsetInv = SE3.invert(offset)
         return eyeInv ? SE3.compose(offsetInv, eyeInv) : offsetInv
     }
 
-    function seatedWorld(ambient) {
-        let wt = worldTransform(ambient)
+    function seatedWorld(ambient, t) {
+        let wt = worldTransform(ambient, t)
         if (ambient.targetFrame) {
             const target = findReferenceFrame(ambient, ambient.targetFrame)
-            if (target) wt = worldTransform(target)
+            if (target) wt = worldTransform(target, t)
         }
         return wt
     }
 
-    function updateGroupPositions() {
-        const eyeInv = viewReframe()
+    function updateInFlightVisuals(t) {
+        let anyFlying = false
+        for (const [id, ambient] of scheduler.registry) {
+            const flow = ambient.inFlight
+            if (!flow) {
+                const existing = ambientLayers.get(id)
+                if (existing?.tip?.mesh?.visible) hideLiveTip(existing)
+                continue
+            }
+            anyFlying = true
+            const isRoot = ambient === scheduler.root
+            const isPlace = !isRoot && exposed(ambient)
+            const layer = getOrCreateLayer(id, !isRoot && (!isPlace || Boolean(flow.headSize)))
+            const clampedT = Math.min(t, flow.t1)
+            const pos = flowPositionAt(flow, clampedT)
+            if (flow.draw) {
+                const p0 = flow.frameTarget ? SE3.apply(flow.frameTransform, flow.q0) : flow.q0
+                const p1 = flow.frameTarget ? SE3.apply(flow.frameTransform, pos) : pos
+                syncLiveTip(layer, p0, p1, flow.color, flow.thickness, stage.materials)
+            } else {
+                hideLiveTip(layer)
+            }
+            const pose = flowPoseAt(flow, clampedT)
+            const headPos = flow.frameTarget ? SE3.apply(flow.frameTransform, pose.position) : pose.position
+            const headRot = flow.frameTarget ? flow.frameTransform.rotation.multiply(pose.rotation) : pose.rotation
+            const camOn = ambient.isLens ? inFocusedSubtree(ambient) : focus.isFocused(ambient)
+            const headEvent = ambient.isLens
+                ? { type: 'view', position: frameWorldTransform(ambient, clampedT).position, rotation: frameWorldTransform(ambient, clampedT).rotation }
+                : { type: 'head', position: headPos, rotation: headRot, color: flow.color, headSize: flow.headSize }
+            materialize(headEvent, { pathGroup: layer.group, gridGroup: layer.group }, {
+                materials: stage.materials,
+                shapist: layer.shapist,
+                labels: layer.labels,
+                head: layer.head,
+                vectors: layer.vectors,
+                paths: layer.paths,
+                camera: camOn ? stage.camera : null,
+                controls: camOn ? controls : null,
+                frame: ambient,
+                requestRender: stage.requestRender,
+            })
+            setGroupOpacity(layer.group, opacityOf(ambient), stage.materials)
+        }
+        if (anyFlying) {
+            scheduler.refreshReadoutsAt?.(t)
+            stage.requestRender()
+        }
+    }
+
+    function updateGroupPositions(t) {
+        const eyeInv = viewReframe(t)
         for (const [id, ambient] of scheduler.registry) {
 
             const layer = ambientLayers.get(id)
             if (!layer) continue
 
-            let wt = seatedWorld(ambient)
+            let wt = seatedWorld(ambient, t)
             if (eyeInv && !ambient.isLens) wt = SE3.compose(eyeInv, wt)
             const p = layer.group.position, q = layer.group.quaternion
             const pos = wt.position, r = wt.rotation
@@ -453,7 +505,8 @@ export function createCompositor(scheduler, stage, opts = {}) {
     function finishPass(beats, scaleHeads = false) {
         if (!disposed) {
             drainAndMaterialize(beats)
-            updateGroupPositions()
+            updateInFlightVisuals(H)
+            updateGroupPositions(H)
             cleanupOrphanedLayers()
             if (scaleHeads) scaleChildHeads()
         }
@@ -497,7 +550,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
                 if (!layer.vectors || layer.vectors.size === 0) continue
                 const ambient = scheduler.registry.get(id)
                 if (!ambient) continue
-                const wt = seatedWorld(ambient)
+                const wt = seatedWorld(ambient, H)
                 for (const entry of layer.vectors.values()) {
                     const e = entry.event
                     if (!e?.from || !e?.to) continue
@@ -544,6 +597,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
                     groupHas: layer.trails.get(k).line?.mesh
                         ? layer.group.children.includes(layer.trails.get(k).line.mesh) : null,
                 })),
+                tip: layer.tip?.mesh?.visible ? layer.tip.active : null,
                 head: layer.head ? 'present' : null,
             }
         },
