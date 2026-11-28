@@ -65,6 +65,7 @@ function evaluateExprBody(expr, scope, { mathParser, mathEvaluator }, domain, te
         return mathEvaluator.run(tree, scope)
     }
     if (typeof tree.value === 'string' && IDENT_HEAD_RE.test(tree.value)) {
+        if (scope && Object.hasOwn(scope, tree.value)) return mathEvaluator.run(tree, scope)
         if (mathEvaluator.resolveExternal) {
             const resolved = mathEvaluator.readExternal
                 ? mathEvaluator.readExternal(tree.value) : mathEvaluator.resolveExternal(tree.value)

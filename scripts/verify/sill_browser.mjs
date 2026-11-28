@@ -19,6 +19,7 @@ async function open(options, probe = true) {
     // Colours are compared by the channels a browser paints, never by notation: one
     // gold written as hex, rgb or oklch is one gold; an unresolved token is not.
     await page.evaluate(() => {
+        window.__sillPhase = el => el?.className.match(/\bis-(running|paused|finished|fault)\b/)?.[1] ?? null
         window.__paint = color => {
             const canvas = document.createElement('canvas')
             canvas.width = canvas.height = 1
@@ -54,7 +55,7 @@ async function verifyFinishLight(page, { reduced = false } = {}) {
     const paper = await page.evaluate(() => document.documentElement.dataset.theme === 'light')
     const gold = await page.evaluate(color => window.__paint(color), paper ? GOLD_INK : GOLD)
     await page.waitForFunction(gold => {
-        const sill = document.querySelector('#core-sill[data-playback="finished"]')
+        const sill = document.querySelector('#core-sill.is-finished')
         const head = sill?.querySelector('.sill-head')
         const winder = sill?.querySelector('.sill-winder:enabled')
         const glyph = document.querySelector('#nerve-hud .nerve-helios .nerve-msg')
@@ -208,7 +209,7 @@ try {
     await page.waitForFunction(() => window.__probe.read().done)
     const replay = sill.getByRole('button', { name: 'Replay from beginning', exact: true })
     await replay.waitFor()
-    assert.equal(await sill.getAttribute('data-playback'), 'finished')
+    assert.equal(await sill.evaluate(el => window.__sillPhase(el)), 'finished')
     const zenith = await sill.evaluate(el => [...el.querySelectorAll('.sill-turn')]
         .map(t => Number(t.style.transform.match(/rotate\((-?[\d.]+)deg\)/)?.[1])))
     assert.equal(zenith[0], zenith[1], 'band and corona settle together')
@@ -228,7 +229,7 @@ try {
     const paints = await page.evaluate(colors => colors.map(color => window.__paint(color)), [GOLD, COLD])
     const [gold, cold] = paints
     await page.waitForFunction(([gold, cold]) => {
-        const sill = document.querySelector('#core-sill[data-playback="finished"]')
+        const sill = document.querySelector('#core-sill.is-finished')
         const head = sill?.querySelector('.sill-head')
         const winder = sill?.querySelector('.sill-winder:disabled')
         const paint = window.__paint
@@ -243,6 +244,35 @@ try {
     await edit(page, 'fw 23\nrt 45\nfw 21')
     await sill.waitFor({ state: 'hidden' })
     await page.waitForFunction(() => window.__probe.read().done)
+
+    await edit(page, 'loop 5 do\n  fw 100\n  rt 90\n  wait 1\nend')
+    await pause.waitFor()
+    await replay.waitFor()
+    await verifyFinishLight(page)
+    const loopEnd = await clock.textContent()
+    assert.ok(parseFloat(loopEnd) >= 5, 'the finish includes the fifth wait')
+    const corona = sill.locator('.sill-corona')
+    await corona.evaluate(async el => {
+        await Promise.all(el.getAnimations().map(animation => animation.finished))
+    })
+    assert.equal(await sill.evaluate(el => window.__sillPhase(el)), 'finished')
+    assert.equal(await clock.textContent(), loopEnd, 'the bloom does not change the settled time')
+    assert.equal(await restart.isEnabled(), true)
+    assert.equal(await corona.evaluate(el => getComputedStyle(el).opacity), '0.32')
+    await verifyFinishLight(page)
+    const palette = await sill.evaluate(async el => {
+        const head = el.querySelector('.sill-head')
+        const winder = el.querySelector('.sill-winder')
+        const colors = () => [getComputedStyle(head).stopColor, getComputedStyle(winder).color]
+        const before = colors()
+        for (const name of el.getAttributeNames()) {
+            if (name.startsWith('data-') && !name.startsWith('data-phx-')) el.removeAttribute(name)
+        }
+        colors()
+        await Promise.all([...head.getAnimations(), ...winder.getAnimations()].map(a => a.finished))
+        return { before, after: colors() }
+    })
+    assert.deepEqual(palette.after, palette.before, 'an ignored LiveView host merge cannot erase the finish palette')
     // A faulted seat replays ITS source, not the healthy predecessor in the slot.
     await edit(page, 'fw 55\nwait 0.4\nfw 70')
     await replay.waitFor()
@@ -252,9 +282,9 @@ try {
     await stopped.click()
     await page.waitForFunction(() => {
         const e = document.querySelector('#core-sill')
-        return !e.hidden && ['fault', 'finished'].includes(e.dataset.playback) ? e.dataset.playback : null
+        return !e.hidden && ['fault', 'finished'].includes(window.__sillPhase(e)) ? window.__sillPhase(e) : null
     })
-    assert.equal(await sill.getAttribute('data-playback'), 'fault', 'replay runs the faulted source')
+    assert.equal(await sill.evaluate(el => window.__sillPhase(el)), 'fault', 'replay runs the faulted source')
     await edit(page, timed)
     await pause.click()
     const single = await cut()
@@ -275,7 +305,7 @@ try {
         return {
             showed: !sill.hidden,
             leaving: sill.classList.contains('is-leaving'),
-            playback: sill.dataset.playback ?? null,
+            playback: window.__sillPhase(sill),
             winderDisabled: winder.disabled,
             dialDisabled: dial.disabled,
             before,
@@ -302,7 +332,7 @@ try {
         const start = window.__probe.read().simMs
         await wait(400)
         return {
-            word: sill.dataset.playback ?? null,
+            word: window.__sillPhase(sill),
             advanced: window.__probe.read().simMs > start,
             stageDone: !!window.__probe.read().done,
         }
@@ -335,7 +365,7 @@ try {
         window.__dialSamples = []
         const sill = document.querySelector('#core-sill')
         window.__dialTimer = setInterval(() => window.__dialSamples.push({
-            phase: sill.dataset.playback ?? null,
+            phase: window.__sillPhase(sill),
             hidden: sill.hidden,
             leaving: sill.classList.contains('is-leaving'),
         }), 20)

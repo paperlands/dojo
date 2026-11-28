@@ -179,7 +179,7 @@
 @media (prefers-reduced-motion: no-preference) {
   .nerve-sill .sill-turn { transition: transform 300ms linear; }
   /* Settlement glides the head to zenith on the Helios curve as the ring closes. */
-  .nerve-sill[data-playback="finished"] .sill-turn {
+  .nerve-sill.is-finished .sill-turn {
     transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   /* AN ACCEPTED REWIND IS A CHORD: one wave leaves the aperture and rides the
@@ -205,11 +205,11 @@
   --sill-tail: oklch(from var(--sill-light) calc(l * var(--sill-tail-factor)) calc(c * var(--sill-tail-chroma)) h);
   --sill-haze: .29;
 }
-.nerve-sill.is-resting { --sill-light: oklch(from var(--sill-held) calc(l * .83) c h); --sill-haze: 0; }
+.nerve-sill.is-paused { --sill-light: oklch(from var(--sill-held) calc(l * .83) c h); --sill-haze: 0; }
 /* A catch is a live play held in place: full lamp, one amber with the caught line. */
 .nerve-sill.is-caught { --sill-light: var(--sill-live); --sill-haze: .25; }
-.nerve-sill[data-playback="finished"] { --sill-light: var(--sill-finished); --sill-haze: .22; }
-.nerve-sill[data-playback="fault"] { --sill-light: var(--nerve-wound); --sill-haze: 0; }
+.nerve-sill.is-finished { --sill-light: var(--sill-finished); --sill-haze: .32; }
+.nerve-sill.is-fault { --sill-light: var(--nerve-wound); --sill-haze: 0; }
 /* Paper's ring is the SUN's own ink, not a deepened copy of it: on a light ground two
    inks a tenth of a lightness apart do not read as two lamps, they read as a printing
    error. The study's darker paper lamp is refused for the same reason the proof exists. */
@@ -219,13 +219,13 @@
   --sill-tail-chroma: .82;
   --sill-haze: 0;
 }
-:root[data-theme="light"] .nerve-sill.is-resting { --sill-light: oklch(from var(--sill-held) calc(l * 1.07) c h); }
+:root[data-theme="light"] .nerve-sill.is-paused { --sill-light: oklch(from var(--sill-held) calc(l * 1.07) c h); }
 :root[data-theme="light"] .nerve-sill.is-caught { --sill-light: var(--sill-live); --sill-haze: 0; }
-:root[data-theme="light"] .nerve-sill[data-playback="finished"] {
+:root[data-theme="light"] .nerve-sill.is-finished {
   --sill-light: var(--sill-finished);
   --sill-haze: 0;
 }
-:root[data-theme="light"] .nerve-sill[data-playback="fault"] {
+:root[data-theme="light"] .nerve-sill.is-fault {
   --sill-light: oklch(from var(--nerve-wound) calc(l * .76) calc(c * .82) h);
 }
 :root[data-theme="light"] .nerve-sill.is-caught .sill-time { text-shadow: none; }
@@ -246,12 +246,12 @@
   fill: none; stroke: currentColor; stroke-width: 1.5px;
   stroke-linecap: round; stroke-linejoin: round;
 }
-.nerve-sill[data-playback="paused"] .sill-moon,
-.nerve-sill[data-playback="fault"] .sill-stall,
-.nerve-sill[data-playback="running"] .sill-pause,
-.nerve-sill[data-playback="paused"] .sill-play,
-.nerve-sill[data-playback="finished"] .sill-replay,
-.nerve-sill[data-playback="fault"] .sill-replay { display: block; }
+.nerve-sill.is-paused .sill-moon,
+.nerve-sill.is-fault .sill-stall,
+.nerve-sill.is-running .sill-pause,
+.nerve-sill.is-paused .sill-play,
+.nerve-sill.is-finished .sill-replay,
+.nerve-sill.is-fault .sill-replay { display: block; }
 /* The moon keeps its bone while the ring is caught: the hold is the hold. */
 .nerve-sill.is-caught .sill-phase { color: var(--sill-held); }
 .nerve-sill .sill-dial:enabled:focus-visible .sill-phase { visibility: hidden; }
@@ -276,7 +276,7 @@
    than the ring it describes. While a play runs the reading stands at caption value
    and steps back to full ink the instant it holds, ends or stops: stillness is when a
    number becomes a fact. (id:nav-core-sill) */
-.nerve-sill[data-playback="running"] .sill-time { color: var(--helios-caption); }
+.nerve-sill.is-running .sill-time { color: var(--helios-caption); }
 /* PAPER DOES NOT RECEDE, and it must not be made to. Its full ink is only 4.7:1 on the
    page — there is no contrast to spend, and thinning the digits to "quiet" would put a
    numeral at 2.5:1. The recession is a dark-room move: 9:1 of headroom, and a reading
@@ -289,10 +289,10 @@
    at the end — the one moment a restart is what the hand wants — and keeps the gold
    OUT of it: gold is the acknowledgement's (a press landed), never a standing state.
    A disabled winder stays quiet even here. (id:nav-core-sill) */
-.nerve-sill[data-playback="finished"] .sill-winder:where(:enabled) {
+.nerve-sill.is-finished .sill-winder:where(:enabled) {
   color: var(--helios-sun);
 }
-.nerve-sill[data-playback="finished"] .sill-winder:where(:enabled:not(:hover, :active)) {
+.nerve-sill.is-finished .sill-winder:where(:enabled:not(:hover, :active)) {
   filter:
     drop-shadow(0 0 4px var(--helios-glow-55))
     drop-shadow(0 0 10px var(--helios-glow-28));
@@ -300,12 +300,14 @@
 
 @media (prefers-reduced-motion: no-preference) {
   @keyframes sill-settle {
-    from { opacity: 0; }
-    35% { opacity: calc(var(--sill-haze) * 2.4); }
-    to { opacity: var(--sill-haze); }
+    0%, 100% { opacity: var(--sill-haze); }
+    /* The ring's own closure walks first (620ms, sill.js): the haze is a breath OUT of
+       a ring that has already shut, so light answers the seal instead of covering the
+       seam it was hiding. (id:nav-core-sill) */
+    53% { opacity: calc(var(--sill-haze) * 3.125); }
   }
-  .nerve-sill[data-playback="finished"] .sill-corona {
-    animation: sill-settle 900ms cubic-bezier(0.22, 1, 0.36, 1);
+  .nerve-sill.is-finished .sill-corona {
+    animation: sill-settle 1500ms cubic-bezier(0.4, 0, 0.2, 1);
   }
 }
 @media (prefers-reduced-motion: no-preference) {

@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { mountSill } from '../../../assets/js/nerve/sill.js'
+import { CLOSED } from '../../../assets/js/nerve/ring.js'
 
 // The smallest host that answers what mountSill asks of one. `innerHTML = …` builds
 // fresh nodes, exactly as a real re-mount would, which is how ownership changes hands.
@@ -153,14 +154,14 @@ test('a replaced host rejects the old paint and the old acknowledgement', (t) =>
     const first = mountSill(host, { read: paused })
     const staleWinder = host.querySelector('.sill-winder')   // the predecessor's own button
     first.paint()
-    assert.equal(host.dataset.playback, 'paused')
+    assert.equal(host.classList.contains('is-paused'), true)
 
     const second = mountSill(host, { read: running })      // successor takes the host
     second.paint()
-    assert.equal(host.dataset.playback, 'running')
+    assert.equal(host.classList.contains('is-running'), true)
 
     first.paint()                                          // the old organ keeps ticking
-    assert.equal(host.dataset.playback, 'running', 'a stale paint cannot relabel the successor')
+    assert.equal(host.classList.contains('is-running'), true, 'a stale paint cannot relabel the successor')
 
     staleWinder.click()                                    // …and its handler must not fire gold
     t.mock.timers.tick(60)
@@ -442,6 +443,90 @@ test('settlement closes both contours and glides the head to the nearest zenith'
     const writes = faceTurn._transformWrites
     sill.paint()                                        // idle repaints after settle write nothing
     assert.equal(faceTurn._transformWrites, writes)
+})
+
+// A compositor frame loop the test drives by hand: the closure is a WALK, so its
+// intermediate shapes are facts a browser would show and Node would otherwise skip.
+const contours = d => d.match(/M/g).length
+function clockwork() {
+    const perf = Object.getOwnPropertyDescriptor(globalThis, 'performance')
+    const raf = globalThis.requestAnimationFrame
+    const caf = globalThis.cancelAnimationFrame
+    const frames = []
+    let now = 0
+    Object.defineProperty(globalThis, 'performance', { configurable: true, writable: true, value: { now: () => now } })
+    globalThis.requestAnimationFrame = (fn) => frames.push(fn)
+    globalThis.cancelAnimationFrame = () => { frames.length = 0 }
+    return {
+        frames,
+        at(t) { now = t },
+        tick() { frames.shift()?.() },
+        restore() {
+            if (perf) Object.defineProperty(globalThis, 'performance', perf)
+            if (raf === undefined) delete globalThis.requestAnimationFrame
+            else globalThis.requestAnimationFrame = raf
+            if (caf === undefined) delete globalThis.cancelAnimationFrame
+            else globalThis.cancelAnimationFrame = caf
+        },
+    }
+}
+
+test('the day ends by walking the aperture shut, never by switching the face', () => {
+    const clock = clockwork()
+    try {
+        const host = new Host()
+        let current = { key: 'A:1', ms: 0, phase: 'running', caught: false, can: {} }
+        const sill = mountSill(host, { read: () => current })
+        sill.paint()
+        const band = host.querySelector('.sill-band')
+        assert.equal(contours(band.getAttribute('d')), 1, 'a live play leaves an aperture')
+
+        current = { key: 'A:1', ms: 0, phase: 'finished', caught: false, can: {} }
+        sill.paint()
+        assert.equal(clock.frames.length, 1, 'the closure asks for a frame')
+        assert.equal(contours(band.getAttribute('d')), 1, 'and begins on the band that was already there')
+
+        clock.at(310)
+        clock.tick()
+        assert.equal(contours(band.getAttribute('d')), 1, 'halfway the band is still one contour')
+        assert.notEqual(band.getAttribute('d'), CLOSED, 'and not yet the ring')
+
+        clock.at(700)
+        clock.tick()
+        assert.equal(band.getAttribute('d'), CLOSED, 'the seal lands on the shipped ring')
+        assert.equal(
+            host.querySelector('.sill-corona-mask').getAttribute('d'),
+            CLOSED,
+            'the haze wears the same silhouette',
+        )
+        assert.equal(clock.frames.length, 0, 'and the walk stops asking for frames')
+    } finally {
+        clock.restore()
+    }
+})
+
+test('a rewind breathes the aperture open; a sill that arrives finished closes nothing', () => {
+    const clock = clockwork()
+    try {
+        const host = new Host()
+        let current = { key: 'A:1', ms: 0, phase: 'finished', caught: false, can: {} }
+        const sill = mountSill(host, { read: () => current })
+        sill.paint()
+        const band = host.querySelector('.sill-band')
+        assert.equal(band.getAttribute('d'), CLOSED, 'a finished play wears the ring')
+        assert.equal(clock.frames.length, 0, 'and the instrument did not act out a closing it never saw')
+
+        current = { key: 'A:2', ms: 0, phase: 'running', caught: false, can: {} }
+        sill.paint()
+        assert.equal(clock.frames.length, 1, 'the rewind breathes rather than cuts')
+
+        clock.at(400)
+        clock.tick()
+        assert.equal(contours(band.getAttribute('d')), 1, 'and lands on the open band')
+        assert.equal(clock.frames.length, 0, 'in less than the day took to shut it')
+    } finally {
+        clock.restore()
+    }
 })
 
 test('a rewind after multiple laps unwraps within half a turn instead of whipping back', () => {

@@ -17,14 +17,16 @@ const at = (a, r) => `${(20 + r * Math.cos(a)).toFixed(3)} ${(20 + r * Math.sin(
 export const radians = deg => (deg - 90) * Math.PI / 180
 
 function contour(head, seal) {
-    const span = seal ? TAU : TAU - GAP
-    const from = seal ? 0 : APERTURE + GAP / 2
+    const s = clamp(seal)
+    const span = TAU - GAP * (1 - s)
+    const from = APERTURE + GAP / 2 // the leading tip holds its seat: the mouth shuts from its trailing edge, so the walk continues the stroke instead of sliding the hole
+    const rest = a => 1.36 + .36 * Math.cos(a - ZENITH)
     const width = u => {
         const a = from + u * span
+        if (s >= 1) return rest(a)
         const edge = smooth(Math.min(u, 1 - u) * span / TIP)
         const belly = .20 + .80 * Math.exp(2.25 * (Math.cos(a - head) - 1))
-        const rest = 1.36 + .36 * Math.cos(a - ZENITH)
-        return mix(T * edge * belly, rest, seal)
+        return mix(T * edge * belly, rest(a), s)
     }
     const outer = [], inner = []
     for (let i = 0; i <= STEPS; i++) {
@@ -33,7 +35,7 @@ function contour(head, seal) {
         inner.push(at(a, R - w))
     }
     const out = `M${outer.join('L')}`, back = inner.reverse().join('L')
-    return seal ? `${out}Z M${back}Z` : `${out}L${back}Z`
+    return s >= 1 ? `${out}Z M${back}Z` : `${out}L${back}Z`
 }
 
 const track = (() => {
@@ -52,6 +54,7 @@ export const dialAngle = ms => START_DEG + (ms * 360) / LAP_MS
 export const nearestAngle = (from, target) => from + ((((target - from) % 360) + 540) % 360 - 180)
 
 export const openAt = head => contour(head, 0)
+export const sealAt = (head, seal) => contour(head, seal)
 export const OPEN = openAt(radians(START_DEG))
 export const CLOSED = contour(ZENITH, 1)
 export const TRACK = track

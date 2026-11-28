@@ -1,11 +1,20 @@
 import { ASTNode } from "../ast.js"
 import { Lexer } from "./lexer.js"
 import { getOperator } from "./operators.js"
-import { isOpenType, isCloseType, closerTypeFor, glyphOf } from "./delimiters.js"
+import { isOpenType, isCloseType, closerTypeFor, openerTypeFor, glyphOf } from "./delimiters.js"
 import { isNumericLiteral } from "./number.js"
 import { SCALAR_BUILTINS, SHADOWABLE_BUILTINS } from "./tower.js"
 
 import { CALLABLE_ARITY } from "../geometry.js"
+
+const EXPRESSION_START = new Set(['NUMBER', 'IDENTIFIER', 'STRING', 'LPAREN', 'LBRACKET'])
+
+const startsExpression = (token) => token.type === 'OPERATOR'
+    ? Boolean(getOperator(token.value, 'prefix'))
+    : EXPRESSION_START.has(token.type)
+
+const nothingToClose = (token) =>
+    new Error(`Nothing to close: '${token.value}' has no opening '${glyphOf(openerTypeFor(token.type))}'`)
 
 export function heldValue(value) {
     if (Array.isArray(value)) return value.map(heldValue)
@@ -56,9 +65,7 @@ export class Parser {
 
             if (this.position < this.tokens.length) {
                 const token = this.currentToken();
-                if (token.value === ')' || token.value === ']') {
-                    throw new Error('Missing opening brackets');
-                }
+                if (isCloseType(token.type)) throw nothingToClose(token);
                 throw new Error(`Unexpected token: ${token.value}`);
             }
 
@@ -134,7 +141,7 @@ export class Parser {
             }
             return new ASTNode('access', path.value, [name]);
         }
-        throw new Error(`Unexpected token: ${token.value}`);
+        throw isCloseType(token.type) ? nothingToClose(token) : new Error(`Unexpected token: ${token.value}`);
     }
 
     parseIdentifier(options) {
@@ -158,7 +165,11 @@ export class Parser {
         this.advance();
         const args = this.parseArgumentList(closeType, options);
 
-        if (!this.currentToken() || this.currentToken().type !== closeType) {
+        const found = this.currentToken();
+        if (!found || found.type !== closeType) {
+            if (found && found.type !== closeType && !isCloseType(found.type) && startsExpression(found)) {
+                throw new Error(`A comma separates arguments: ${name}(1, 2)`);
+            }
             throw this.closingError(openType);
         }
         this.advance();
@@ -198,8 +209,10 @@ export class Parser {
         const isBracket = openType === 'LBRACKET';
         this.advance();
 
-        if (isBracket && this.currentToken()?.type === closeType) {
-            throw new Error('An empty vector literal has no components');
+        if (this.currentToken()?.type === closeType) {
+            throw new Error(isBracket
+                ? 'An empty vector literal has no components'
+                : 'An empty grouping has nothing to group');
         }
 
         const elements = [this.parseExpression(0, options)];
@@ -211,10 +224,18 @@ export class Parser {
             if (this.currentToken()?.type === closeType) break;
             elements.push(this.parseExpression(0, options));
         }
-        if (this.currentToken()?.type !== closeType) {
+        const found = this.currentToken();
+        if (found?.type === closeType) {
+            this.advance();
+        } else if (!found || isCloseType(found.type)) {
             throw this.closingError(openType);
+        } else if (startsExpression(found)) {
+            throw new Error(isBracket
+                ? 'A comma separates components: [1, 2]'
+                : 'A comma separates coordinates: (1, 2)');
+        } else {
+            throw new Error(`Unexpected token: ${found.value}`);
         }
-        this.advance();
 
         if (!listed) return elements[0];
         return new ASTNode(isBracket ? 'vector' : 'point', null, elements);

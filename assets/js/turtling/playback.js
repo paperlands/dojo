@@ -35,12 +35,12 @@ export function playOf(turtle, seat) {
     if (!frame) return null
     const stage = stageOf(turtle)
 
-    const exhausted = allDone(frame)
+    const quiescent = allDone(frame)
     let waited = false
     let fault = false
     walkPlay(frame, (node) => {
-        if (node.elapsedTime > 0) waited = true
-        if (exhausted && node.done && node.error) fault = true
+        if (node.elapsedTime > 0 || node.awaitingFlow != null) waited = true
+        if (quiescent && node.done && node.error) fault = true
     })
     return {
         seat,
@@ -53,8 +53,8 @@ export function playOf(turtle, seat) {
         ms: Math.max(0, (stage.end ?? scheduler.lastTickTime) - frame.logicalBirth),
         alone: stage.alone,
 
-        done: exhausted,
-        phase: exhausted ? (fault ? 'fault' : 'finished')
+        done: quiescent,
+        phase: quiescent ? (fault ? 'fault' : 'finished')
             : stage.held ? 'paused' : 'running',
     }
 }

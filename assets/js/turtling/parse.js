@@ -665,7 +665,29 @@ function bridgesAcross(left, right) {
     return endsWithOperator(left) || startsWithOperator(right)
 }
 
-function parseArguments(chunks, source) {
+const withoutSeparatorCommas = (chunk) => chunk.replace(/^,+/, '').replace(/,+$/, '')
+
+function splitTopLevel(text, separator = ',') {
+    const segments = []
+    const stack = []
+    let start = 0
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i], closer = stack.at(-1)
+        if (ch === closer) stack.pop()
+        else if (CLOSERS[ch] && closer !== '"' && closer !== "'") stack.push(CLOSERS[ch])
+        else if (ch === separator && stack.length === 0) {
+            segments.push(text.slice(start, i))
+            start = i + 1
+        }
+    }
+    segments.push(text.slice(start))
+    return segments
+}
+
+const argumentChunks = (text) => splitTopLevel(text).flatMap((segment) => readArguments(segment))
+
+function parseArguments(rawChunks, source) {
+    const chunks = rawChunks.map(withoutSeparatorCommas).filter((chunk) => chunk.length > 0)
     const args = []
     let cursor = 0
     const locate = (text) => {
@@ -764,8 +786,29 @@ function declarationEquals(source) {
 
 const QUOTED_WORD = /^(?:'[^']*'|"[^"]*")$/
 const names = (lhs) => /^[A-Za-z_][\w-]*$/.test(lhs) || QUOTED_WORD.test(lhs)
+const PARAM_NAME = /^[A-Za-z_][\w-]*$/
 
-function parseStatement(tokens, state, rec) {
+const HEAD_OPEN = /^([A-Za-z_][\w-]*)([(\[][\s\S]*)$/
+
+const groupInner = (text) => {
+    const closer = text[0] === '(' ? ')' : ']'
+    return text.at(-1) === closer ? text.slice(1, -1) : null
+}
+
+const openHead = (tokens) => {
+    const head = HEAD_OPEN.exec(tokens[0])
+    if (!head) return tokens
+    const inner = groupInner(head[2])
+    return [head[1], ...(inner === null ? [head[2]] : argumentChunks(inner)), ...tokens.slice(1)]
+}
+
+const spreadParams = (chunks) => {
+    const inner = chunks.length === 1 ? groupInner(chunks[0]) : null
+    return inner === null ? chunks : argumentChunks(inner)
+}
+
+function parseStatement(rawTokens, state, rec) {
+    const tokens = openHead(rawTokens)
     const kw = tokens[0];
     const len = tokens.length;
 
@@ -920,11 +963,14 @@ function parseStatement(tokens, state, rec) {
     }
 
     if (kw === 'def' || kw === 'draw') {
-        if (len < 3) return errorNode(rec, `a name after '${kw}'`, DO);
+        const signature = openHead(tokens.slice(1));
+        if (signature.length < 2) return errorNode(rec, `a name after '${kw}'`, DO);
 
-        const name = tokens[1];
-        const argTokens = tokens.slice(2, len - 1);
-        const args = argTokens.map(arg => new ASTNode('Argument', arg));
+        const name = signature[0];
+        const params = spreadParams(signature.slice(1, signature.length - 1));
+        const stray = params.find((param) => !PARAM_NAME.test(param));
+        if (stray !== undefined) return errorNode(rec, 'a parameter name', stray);
+        const args = params.map((param) => new ASTNode('Argument', param));
 
         return blockNode((block) => new ASTNode('Define', name, block, { args }));
     }

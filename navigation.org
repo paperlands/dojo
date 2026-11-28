@@ -959,7 +959,7 @@ half/full carry, identical-pair control; no motion promotion or perceptual succe
 :PROPERTIES:
 :ID: nav-dojo-kairos
 :KEYWORDS: kairos opening Paperman character design screenplay storyboard animatic offline rig Grok Imagine effort strain gait Goldberg Genie Takahata Tanabe Kaguya Kon compositing contact release
-:LATEST: [[id:dojo-kairos-inner-fire]] — expressive calligraphic performance; prior blocking is technical evidence, not an approved movement master.
+:LATEST: [[id:dojo-kairos-duet-phrase]] — two-actor gait and weight transfer study; builds on [[id:dojo-kairos-inner-fire]], not an approved movement master.
 :PATH: design/readme/dojo/kairos/TREATMENT.org
 :END:
 [[id:dojo-kairos-treatment]] — proposed eighteen-second act: resisted pull, listening,
@@ -4256,11 +4256,12 @@ keeps only the intents it last painted. Shell (=hooks/shell/inner.js=) owns
 eligibility and the replay recipe. Runtime (=turtling/playback.js=) owns elapsed,
 completion and fault, plus the scoped hold.
 *Existence is asked, never pushed*: =paint()= derives the one seat from standing
-state — the authored root of the current buffer, alone, and any frame of that
-play has waited. No =track()=/=clear()= call sites, so a redundant source publish
-or a green hold cannot unseat it. A claim is a publication, not an identity:
-=terminal.js= republishes only when the source actually changed. The authority
-edge sets the owner and revokes, THEN paints, and publishes last.
+state — the document root of the current buffer. The dial depicts a subtree with
+elapsed time or an admitted paced move, or a play with a chosen breakpoint. A
+=speed= setting alone is not timed work. No =track()=/=clear()= call sites, so a
+redundant source publish or a green hold cannot unseat it. A claim is a publication,
+not an identity: =terminal.js= republishes only when the source actually changed.
+The authority edge sets the owner and revokes, THEN paints, and publishes last.
 A hold is a LEASE, not a remembered click: the compositor stores the exact play
 incarnation (frame id + run) and re-asks its witness at each drive and at each
 top-level seat edge (=root._onSeatChange=) — a new sibling, a replacement, an
@@ -4306,9 +4307,10 @@ The ring is centred on =--sill-axis= and the count above it and the readout besi
 share =--sill-reading= (=--sill-axis= + 26px), so the instrument reads as three columns:
 the waiting verb, the light, the facts. The readout stands on the ring's equator, so
 the face and the time read as one mark; compact visual spacing leaves the 44px
-hit targets intact. Contours are static states: only =data-playback= rewrites
-them, while elapsed time turns both the rim gradient and its static-blurred
-corona mask via compositor transitions (=300ms linear=, gliding to zenith on
+hit targets intact. Playback phase is a client-owned class: LiveView merges
+=data-*= attributes even on an ignored host. Contours are static states: phase
+changes rewrite the band and corona mask. The head turns inside both via
+compositor transitions (=300ms linear=, gliding to zenith on
 finish) — zero perpetual keyframes and zero per-frame geometry.
 Painting references and rationale: =design/sill/README.org=.
 Live pass: =node scripts/verify/sill_browser.mjs=.
@@ -4316,6 +4318,8 @@ Debugger study: [[id:debugger-priors][A debugger for a living drawing]]. The [[i
 separate selection, evidence, and control. [[id:debugger-play-interplay][Pause × Hand × Catch × Replay]]
 compares continuation with a fresh play seeded by the same Hand adjustment;
 the [[file:probe/source-catch/README.org][source catch probe]] distinguishes a match from a settled stop.
+[[id:debugger-trial-at-age][Trial at the same elapsed time]] asks a different run a
+question without disturbing the held drawing. Draft contract and falsifiers; not a live command.
 The [[id:sill-live-experiment][live experiment]] and [[file:probe/sill-command-edges/README.org][native command bench]] test what Continue preserves and what a refused Restart must leave alone.
 [[id:outer-sill][Two Sills, one stage]] specifies the Outer mount, draft grant, and place-scoped teardown.
 =onBeat= is post-pass observation, not a stop.

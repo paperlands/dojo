@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { CLOSED, LAP_MS, OPEN, START_DEG, TRACK, dialAngle, nearestAngle, openAt, radians } from '../../../assets/js/nerve/ring.js'
+import { CLOSED, LAP_MS, OPEN, START_DEG, TRACK, dialAngle, nearestAngle, openAt, radians, sealAt } from '../../../assets/js/nerve/ring.js'
 
 const R = 15.1, GAP = Math.PI * 58 / 180, APERTURE = -Math.PI / 9
 const TAU = 2 * Math.PI
@@ -58,6 +58,45 @@ test('a finished play closes into two contours, heaviest at noon', () => {
     assert.ok(Math.abs(heaviest.x - 20) < 1 && heaviest.y < 20, 'the weight rests at the zenith')
 })
 
+// The closure WALKS: the seal is one continuous parameter whose two ends are the two
+// shipped states, so the ring is never a cut. (id:nav-core-sill)
+const widestGap = d => {
+    const a = angles(d).map(x => (x + TAU) % TAU).sort((p, q) => p - q)
+    let widest = 0
+    for (let i = 0; i < a.length; i++) {
+        const next = i === a.length - 1 ? a[0] + TAU : a[i + 1]
+        widest = Math.max(widest, next - a[i])
+    }
+    return widest
+}
+const sameRing = (a, b) => {
+    const ra = radii(a).sort((x, y) => x - y), rb = radii(b).sort((x, y) => x - y)
+    return ra.length === rb.length && ra.every((r, i) => Math.abs(r - rb[i]) < .02)
+}
+const tipAngle = d => {
+    const tip = points(d)[0]
+    return Math.atan2(tip.y - 20, tip.x - 20)
+}
+test('the seal walks from the open band to the closed ring without a step', () => {
+    const head = radians(150)
+    assert.equal(sealAt(head, 0), openAt(head), 'seal 0 IS the open band')
+    assert.ok(sameRing(sealAt(head, 1), CLOSED), 'seal 1 IS the closed ring, to the renderer rounding')
+    assert.equal(sealAt(head, 1).match(/M/g).length, 2, 'and rests as the shipped two-contour annulus')
+    assert.ok(sameRing(sealAt(radians(-30), 1), CLOSED), 'a closed ring forgets the head that closed it')
+
+    const walk = [0, .2, .4, .6, .8, 1].map(seal => sealAt(head, seal))
+    for (const d of walk.slice(0, -1)) assert.equal(d.match(/M/g).length, 1, 'one contour while it walks')
+    // The stroke finishes itself: the mouth closes from its trailing edge and never slides.
+    for (const d of walk) assert.ok(Math.abs(tipAngle(d) - tipAngle(walk[0])) < 1e-3, 'the leading tip holds its seat')
+    const gaps = walk.map(widestGap)
+    for (let i = 1; i < gaps.length; i++) {
+        assert.ok(gaps[i] < gaps[i - 1], `the aperture narrows at every step, not at ${i}`)
+    }
+    assert.ok(Math.abs(gaps[0] - GAP) < .02, 'an open band leaves the whole aperture')
+    assert.ok(gaps[1] < gaps[0] * .8, 'the first fifth is already a visible closing')
+    assert.ok(gaps.at(-1) < .1, 'a sealed ring leaves none')
+    assert.ok(widthNear(walk[3], head) < widthNear(walk[0], head), 'the wetted head relaxes as it shuts')
+})
 test('the light travels the band it belongs to', () => {
     assert.equal(TRACK.match(/M/g).length, 1)
     assert.ok(!TRACK.includes('Z'), 'the track ends where the opening begins')

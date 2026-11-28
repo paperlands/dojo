@@ -1,8 +1,11 @@
 import { createEffect, pulse, whenDone } from '../kernel/motion.js'
 import { controlsOf, sameVerb } from './controls.js'
-import { CLOSED, LAP_MS, OPEN, START_DEG, TRACK, dialAngle, nearestAngle, openAt, radians } from './ring.js'
+import { CLOSED, LAP_MS, OPEN, START_DEG, TRACK, dialAngle, nearestAngle, openAt, radians, sealAt } from './ring.js'
 
 const EXIT_MS = 700
+const SEAL_MS = 620
+const UNSEAL_MS = 340
+const PHASE_CLASSES = ['is-running', 'is-paused', 'is-finished', 'is-fault']
 
 let FACES = 0
 
@@ -84,19 +87,76 @@ export function mountSill(el, { read }) {
     let lapOffset = 0
 
     let faceKey = null
-    function faceTo(sealed, head) {
-        const key = sealed ? 'sealed' : head
+    let seal = 0, sealGoal = 0, sealing = false
+    const settle = createEffect()
+
+    // The face's `d` cannot be interpolated by CSS (the open band is one contour, the ring two), so the seat between them is walked here. (id:nav-core-sill)
+    function faceTo(deg, seat) {
+        const key = seat >= 1 ? 'sealed' : seat <= 0 ? deg : `${seat.toFixed(4)}:${deg}`
         if (key === faceKey) return
         faceKey = key
-        const d = sealed ? CLOSED : openAt(head)
+        const d = seat >= 1 ? CLOSED : seat <= 0 ? openAt(radians(deg)) : sealAt(radians(deg), seat)
         band?.setAttribute('d', d)
         coronaMask?.setAttribute('d', d)
+    }
+
+    const clock = () => (typeof performance === 'object' && typeof performance.now === 'function' ? performance.now() : Date.now())
+
+    function renderedDeg(fallback) {
+        if (typeof getComputedStyle !== 'function' || !turns.length) return fallback
+        const m = getComputedStyle(turns[0]).transform
+        const n = m?.startsWith('matrix') ? m.slice(m.indexOf('(') + 1, -1).split(',').map(Number) : null
+        if (!n || !Number.isFinite(n[0]) || !Number.isFinite(n[1]) || (!n[0] && !n[1])) return fallback
+        return nearestAngle(fallback, Math.atan2(n[1], n[0]) * 180 / Math.PI)
+    }
+
+    function settleTo(goal, fromDeg, toDeg) {
+        const from = seal
+        sealing = true
+        sealGoal = goal
+        settle.start((fenced) => {
+            const ms = goal === 1 ? SEAL_MS : UNSEAL_MS
+            const begun = clock()
+            let id = 0
+            const frame = () => {
+                if (!fenced()) return
+                if (dead || !owned()) { sealing = false; return }
+                const k = Math.min(1, Math.max(0, (clock() - begun) / ms))
+                const e = 1 - Math.pow(1 - k, 5)
+                seal = from + (goal - from) * e
+                faceTo(fromDeg + (toDeg - fromDeg) * e, seal)
+                if (k < 1) { id = requestAnimationFrame(frame); return }
+                sealing = false
+                faceTo(toDeg, seal)
+            }
+            frame()
+            return () => {
+                sealing = false
+                if (id) cancelAnimationFrame(id)
+            }
+        })
+    }
+
+    function showFace(settled, beam) {
+        const goal = settled ? 1 : 0
+        const toDeg = angle ?? START_DEG
+        if (sealing) {
+            if (goal === sealGoal) return
+            settle.end()
+        }
+        if (goal === seal) { faceTo(toDeg, seal); return }
+        if (beam == null || calm() || typeof requestAnimationFrame !== 'function') {
+            seal = goal
+            faceTo(toDeg, seal)
+            return
+        }
+        settleTo(goal, renderedDeg(beam), toDeg)
     }
 
     const beat = createEffect()
     const sunset = createEffect()
 
-    el.classList.remove('is-rewinding', 'is-leaving')
+    el.classList.remove('is-rewinding', 'is-leaving', 'is-caught', ...PHASE_CLASSES)
     el.removeAttribute('inert')
 
     const calm = () => {
@@ -111,14 +171,16 @@ export function mountSill(el, { read }) {
     function vanish() {
 
         sunset.end()
+        settle.end()
         if (!owned()) return
-        el.classList.remove('is-leaving', 'is-caught')
+        el.classList.remove('is-leaving', 'is-caught', ...PHASE_CLASSES)
         el.removeAttribute('inert')
-
-        delete el.dataset.playback
         painted = null
         angle = null
         lapOffset = 0
+        seal = 0
+        sealing = false
+        faceKey = null
         el.hidden = true
     }
 
@@ -194,14 +256,14 @@ export function mountSill(el, { read }) {
         if (painted?.caught !== r.caught) el.classList.toggle('is-caught', r.caught === true)
         const shown = controlsOf(r)
         if (painted?.phase !== r.phase) {
-            el.dataset.playback = r.phase
-            el.classList.toggle('is-resting', r.phase !== 'running')
+            for (const cls of PHASE_CLASSES) el.classList.toggle(cls, cls === `is-${r.phase}`)
 
             dial.setAttribute('aria-label', shown.name)
         }
+        const beam = angle
         turnTo(r)
 
-        faceTo(r.phase === 'finished', radians(angle ?? START_DEG))
+        showFace(r.phase === 'finished', beam)
 
         if (!sameVerb(painted?.toggle, shown.toggle)) dial.disabled = shown.toggle == null
         if (!sameVerb(painted?.restart, shown.restart)) winder.disabled = shown.restart == null
@@ -256,11 +318,12 @@ export function mountSill(el, { read }) {
 
             beat.end()
             sunset.end()
+            settle.end()
             winder.removeEventListener('click', replay)
             dial.removeEventListener('click', toggle)
 
             if (!owned()) return
-            el.classList.remove('is-rewinding', 'is-leaving')
+            el.classList.remove('is-rewinding', 'is-leaving', 'is-caught', ...PHASE_CLASSES)
             el.removeAttribute('inert')
             el.replaceChildren()
             el.hidden = true
