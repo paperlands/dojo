@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { mountSill } from '../../../assets/js/nerve/sill.js'
-import { CLOSED } from '../../../assets/js/nerve/ring.js'
+import { CLOSED, openAt, radians } from '../../../assets/js/nerve/ring.js'
 
 // The smallest host that answers what mountSill asks of one. `innerHTML = …` builds
 // fresh nodes, exactly as a real re-mount would, which is how ownership changes hands.
@@ -470,6 +470,30 @@ function clockwork() {
         },
     }
 }
+
+// The turn is a 300ms glide retargeted every tick, so the dial's last TARGET stands ahead
+// of the light the eye actually sees. The brush is the light's, not the clock's.
+// (id:nav-core-sill)
+test('the brush rides the light, never its last target', () => {
+    const prior = globalThis.getComputedStyle
+    const light = 175, pointed = 189        // the dial asked for 189°; the light is still at 175°
+    const rad = light * Math.PI / 180
+    const cos = Math.cos(rad), sin = Math.sin(rad)
+    globalThis.getComputedStyle = () => ({ transform: `matrix(${cos}, ${sin}, ${-sin}, ${cos}, 0, 0)` })
+    try {
+        const host = new Host()
+        const sill = mountSill(host, {
+            read: () => ({ key: 'A:1', ms: 1300, phase: 'running', caught: false, can: {} }),
+        })
+        sill.paint()
+        const band = host.querySelector('.sill-band').getAttribute('d')
+        assert.equal(band, openAt(radians(light)), 'built where the light stands')
+        assert.notEqual(band, openAt(radians(pointed)), 'not where the dial last pointed')
+    } finally {
+        if (prior === undefined) delete globalThis.getComputedStyle
+        else globalThis.getComputedStyle = prior
+    }
+})
 
 test('the day ends by walking the aperture shut, never by switching the face', () => {
     const clock = clockwork()

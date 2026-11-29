@@ -107,7 +107,7 @@ export function mountSill(el, { read }) {
         const m = getComputedStyle(turns[0]).transform
         const n = m?.startsWith('matrix') ? m.slice(m.indexOf('(') + 1, -1).split(',').map(Number) : null
         if (!n || !Number.isFinite(n[0]) || !Number.isFinite(n[1]) || (!n[0] && !n[1])) return fallback
-        return nearestAngle(fallback, Math.atan2(n[1], n[0]) * 180 / Math.PI)
+        return Math.round(nearestAngle(fallback, Math.atan2(n[1], n[0]) * 180 / Math.PI) * 100) / 100
     }
 
     function settleTo(goal, fromDeg, toDeg) {
@@ -137,20 +137,20 @@ export function mountSill(el, { read }) {
         })
     }
 
-    function showFace(settled, beam) {
+    function showFace(settled, beam, light) {
         const goal = settled ? 1 : 0
         const toDeg = angle ?? START_DEG
         if (sealing) {
             if (goal === sealGoal) return
             settle.end()
         }
-        if (goal === seal) { faceTo(toDeg, seal); return }
+        if (goal === seal) { faceTo(light, seal); return }
         if (beam == null || calm() || typeof requestAnimationFrame !== 'function') {
             seal = goal
-            faceTo(toDeg, seal)
+            faceTo(light, seal)
             return
         }
-        settleTo(goal, renderedDeg(beam), toDeg)
+        settleTo(goal, light, toDeg)
     }
 
     const beat = createEffect()
@@ -261,9 +261,10 @@ export function mountSill(el, { read }) {
             dial.setAttribute('aria-label', shown.name)
         }
         const beam = angle
+        const light = renderedDeg(beam ?? START_DEG) // must precede turnTo: a read taken after its own retarget can answer mid-glide (D079)
         turnTo(r)
 
-        showFace(r.phase === 'finished', beam)
+        showFace(r.phase === 'finished', beam, light)
 
         if (!sameVerb(painted?.toggle, shown.toggle)) dial.disabled = shown.toggle == null
         if (!sameVerb(painted?.restart, shown.restart)) winder.disabled = shown.restart == null
