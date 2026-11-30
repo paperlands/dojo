@@ -1,5 +1,3 @@
-// An open input revision defers dependent execution, not observation.
-// Permissions are live: closing one scope cannot release another. (id:execution-input-revisions)
 export function createExecution({ current, depends, onRelease = () => {} }) {
     const revisions = new Map()
 

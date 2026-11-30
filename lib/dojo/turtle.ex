@@ -1,19 +1,4 @@
 defmodule Dojo.Turtle do
-  # The reflect envelope. `commands` is the buffer's WHOLE standing tree (D022);
-  # `attend` is where the author is looking in it (D025 R1).
-  #
-  # CARRIED, NEVER INTERPRETED — the tree and the line alike. The server has no
-  # printer and no AST walker and must not grow one: it had one, with zero
-  # callers, and it drifted until it emitted a node type retired by D013. So no
-  # rate-limiting by line, no fan-out by phase.
-  #
-  # `diagnostics` is a LIST, not a state — healthy parts live (D020).
-  #
-  # `state` is NOT news for a person — the client says every sentence itself,
-  # from the wounds. It is the client telling the SERVER whether this reflect
-  # may become the recall baseline (OuterShell.observe keeps last_good on
-  # :success), which the server cannot decide for itself because it has no
-  # walker. `message` was the human half and had no reader left; it is gone.
   defstruct state: :hatch,
             path: nil,
             commands: [],
@@ -21,11 +6,8 @@ defmodule Dojo.Turtle do
             diagnostics: [],
             source: nil,
             choices: nil,
-            # MILLISECONDS: a version stamp readers compare with `>`. At second
-            # resolution the watcher's gate dropped all but one hatch a second.
             time: nil,
             buffer_id: nil,
-            # The live hand's own context; nil for a draft/peer with none.
             work_id: nil,
             base_id: nil
 
@@ -56,12 +38,9 @@ defmodule Dojo.Turtle do
       File.mkdir(dest_dir)
     end
 
-    # path is relative — routable addr comes from presence (Gate)
     with file when is_binary(file) <-
            DojoWeb.Utils.Base64.to_file(path, Path.join([dest_dir, id])),
          ext when byte_size(ext) > 0 <- Path.extname(file) do
-      # Same unit as `time` (ms) so bump_path_time in shell_live does not
-      # rewrite the cache-buster from seconds into milliseconds mid-life.
       Path.join(["frames", clan, id]) <>
         ext <> "?t=#{System.os_time(:millisecond)}" <> Dojo.Cluster.Routing.asset_path_params()
     else
@@ -79,7 +58,6 @@ defmodule Dojo.Turtle do
     try do
       String.to_existing_atom(key)
     rescue
-      # Keep as string if atom doesn't exist
       ArgumentError -> key
     end
   end

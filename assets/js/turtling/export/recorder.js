@@ -11,7 +11,6 @@ import {
 } from '../../utils/mediabunny.min.mjs';
 import { capScale, composeLayers, cropInto, encodeURL, inkBox, inkOf } from './picture.js';
 
-
 export const RecorderQuality = {
     LOW: QUALITY_LOW,
     MEDIUM: QUALITY_MEDIUM,
@@ -26,17 +25,12 @@ const RecorderState = {
     ERROR: 'error',
 };
 
-/**
- * Codec negotiation utilities
- */
 class CodecNegotiator {
-    /**
-     * Get codec variations to try in order of preference
-     */
+
     static getCodecFallbacks(preferredCodec) {
         const fallbackChains = {
             'avc': [
-                // H.264 profiles in order of compatibility
+
                 { codec: 'avc', profile: 'baseline', string: 'avc1.42001E' },
                 { codec: 'avc', profile: 'main', string: 'avc1.4D001E' },
                 { codec: 'avc', profile: 'high', string: 'avc1.64001E' },
@@ -55,13 +49,10 @@ class CodecNegotiator {
             ],
         };
 
-        // Fallback order across codecs
         const codecOrder = ['avc', 'vp9', 'vp8', 'av1'];
-        
-        // Start with preferred codec variations
+
         let variations = [...(fallbackChains[preferredCodec] || [])];
-        
-        // Add other codecs as fallbacks
+
         for (const codec of codecOrder) {
             if (codec !== preferredCodec) {
                 variations.push(...(fallbackChains[codec] || []));
@@ -71,13 +62,9 @@ class CodecNegotiator {
         return variations;
     }
 
-    /**
-     * Get resolution variations to try
-     */
     static getResolutionFallbacks(width, height) {
         const aspectRatio = width / height;
-        
-        // Common resolutions to try
+
         const commonResolutions = [
             { width: 3840, height: 2160, name: '4K' },
             { width: 2560, height: 1440, name: '1440p' },
@@ -87,26 +74,22 @@ class CodecNegotiator {
             { width: 640, height: 360, name: '360p' },
         ];
 
-        // Start with original dimensions
         const variations = [{ width, height, name: 'original' }];
 
-        // Try dimensions that are multiples of 2 (required by many encoders)
         const alignedWidth = Math.floor(width / 2) * 2;
         const alignedHeight = Math.floor(height / 2) * 2;
         if (alignedWidth !== width || alignedHeight !== height) {
             variations.push({ width: alignedWidth, height: alignedHeight, name: 'aligned' });
         }
 
-        // Try standard resolutions with similar aspect ratio
         for (const res of commonResolutions) {
             const resAspect = res.width / res.height;
-            if (Math.abs(resAspect - aspectRatio) < 0.1 && 
+            if (Math.abs(resAspect - aspectRatio) < 0.1 &&
                 (res.width !== width || res.height !== height)) {
                 variations.push(res);
             }
         }
 
-        // Try scaling down proportionally
         if (width > 1920 || height > 1080) {
             const scale = Math.min(1920 / width, 1080 / height);
             const scaledWidth = Math.floor(width * scale / 2) * 2;
@@ -117,14 +100,10 @@ class CodecNegotiator {
         return variations;
     }
 
-    /**
-     * Get bitrate variations to try
-     */
     static getBitrateFallbacks(baseBitrate, width, height) {
         const pixelCount = width * height;
         const base = typeof baseBitrate === 'number' ? baseBitrate : 5_000_000;
-        
-        // Scale bitrate based on resolution
+
         const scaleFactor = pixelCount / (1920 * 1080);
         const scaledBase = Math.floor(base * scaleFactor);
 
@@ -134,29 +113,24 @@ class CodecNegotiator {
             Math.floor(scaledBase * 0.6),
             Math.floor(scaledBase * 0.4),
             Math.floor(scaledBase * 0.2),
-            1_000_000, // Minimum viable bitrate
+            1_000_000,
         ].filter(b => b > 0);
     }
 
-    /**
-     * Find a supported encoder configuration
-     */
     static async findSupportedConfig(canvas, options) {
         const { codec: preferredCodec, frameRate, bitrate } = options;
         const { width, height } = canvas;
 
         console.log(`[CodecNegotiator] Finding supported config for ${width}x${height}, codec: ${preferredCodec}`);
 
-        // Get variations to try
         const codecVariations = this.getCodecFallbacks(preferredCodec);
         const resolutionVariations = this.getResolutionFallbacks(width, height);
         const hardwarePreferences = ['prefer-hardware', 'no-preference', 'prefer-software'];
 
-        // Try combinations
         for (const codecInfo of codecVariations) {
             for (const resolution of resolutionVariations) {
                 const bitrateVariations = this.getBitrateFallbacks(bitrate, resolution.width, resolution.height);
-                
+
                 for (const testBitrate of bitrateVariations) {
                     for (const hwAccel of hardwarePreferences) {
                         const config = {
@@ -170,7 +144,7 @@ class CodecNegotiator {
 
                         try {
                             const support = await VideoEncoder.isConfigSupported(config);
-                            
+
                             if (support.supported) {
                                 console.log(`[CodecNegotiator] ✅ Found supported config:`, {
                                     codec: codecInfo.codec,
@@ -206,7 +180,7 @@ class CodecNegotiator {
                                 };
                             }
                         } catch (error) {
-                            // This config not supported, continue
+
                         }
                     }
                 }
@@ -217,9 +191,6 @@ class CodecNegotiator {
         return { supported: false };
     }
 
-    /**
-     * Get detailed codec capabilities
-     */
     static async getCodecCapabilities() {
         const codecs = {
             'avc': ['avc1.42001E', 'avc1.4D001E', 'avc1.64001E', 'avc1.42E01E'],
@@ -262,14 +233,14 @@ class CodecNegotiator {
                         if (support.supported) {
                             variationResults.push(res);
                             capabilities[codecName].supported = true;
-                            
+
                             if (!capabilities[codecName].maxResolution ||
                                 res.width > capabilities[codecName].maxResolution.width) {
                                 capabilities[codecName].maxResolution = res;
                             }
                         }
                     } catch (error) {
-                        // Not supported
+
                     }
                 }
 
@@ -283,12 +254,9 @@ class CodecNegotiator {
     }
 }
 
-/**
- * Enhanced WebGL Recorder with automatic codec negotiation
- */
 export class Recorder {
     constructor(canvas, options = {}) {
-        // Validation
+
         if (!(canvas instanceof HTMLCanvasElement)) {
             throw new TypeError('WebGLRecorder requires a valid HTMLCanvasElement');
         }
@@ -303,13 +271,10 @@ export class Recorder {
         this._state = RecorderState.IDLE;
         this._error = null;
 
-        // Configuration
         this._config = this._normalizeConfig(options);
-        
-        // Negotiated configuration (filled during startRecording)
+
         this._negotiatedConfig = null;
 
-        // Recording state
         this._output = null;
         this._canvasSource = null;
         this._frameCount = 0;
@@ -317,7 +282,6 @@ export class Recorder {
         this._pausedTime = 0;
         this._lastFrameTime = 0;
 
-        // Statistics
         this._stats = {
             framesRecorded: 0,
             framesCaptured: 0,
@@ -343,25 +307,22 @@ export class Recorder {
             bitrateMode: 'variable',
             snapshotFormat: 'png',
             snapshotQuality: 0.95,
-            // Longest edge of a still, in pixels; null keeps the surface's own size.
-            // A cap trades the record's resolution for a cheaper readback and encode.
+
             snapshotMaxEdge: null,
             targetFrameTime: null,
             dropFramesWhenBehind: true,
-            
-            // NEW: Auto-negotiation options
-            autoNegotiate: true,          // Automatically find supported config
-            allowCodecFallback: true,      // Allow falling back to different codec
-            allowResolutionScaling: true,  // Allow scaling resolution
-            allowBitrateAdjustment: true,  // Allow adjusting bitrate
-            preferredFormat: 'mp4',        // 'mp4' or 'webm'
-            
-            // Callbacks
+
+            autoNegotiate: true,
+            allowCodecFallback: true,
+            allowResolutionScaling: true,
+            allowBitrateAdjustment: true,
+            preferredFormat: 'mp4',
+
             onFrameEncoded: null,
             onProgress: null,
             onStateChange: null,
             onError: null,
-            onConfigNegotiated: null,      // NEW: Called when config is negotiated
+            onConfigNegotiated: null,
         };
 
         const config = { ...defaults, ...options };
@@ -373,16 +334,12 @@ export class Recorder {
         return config;
     }
 
-    // Public API - same as before
     get state() { return this._state; }
     get isRecording() { return this._state === RecorderState.RECORDING; }
     get isPaused() { return this._state === RecorderState.PAUSED; }
     get isDestroyed() { return this._destroyed; }
     get error() { return this._error; }
 
-    /**
-     * Get the negotiated configuration (available after startRecording)
-     */
     get negotiatedConfig() {
         return this._negotiatedConfig;
     }
@@ -402,7 +359,7 @@ export class Recorder {
 
     async startRecording() {
         this._assertNotDestroyed();
-        
+
         if (this._state === RecorderState.RECORDING) {
             console.warn('Already recording');
             return;
@@ -415,15 +372,14 @@ export class Recorder {
 
         try {
             this._setState(RecorderState.RECORDING);
-            
-            // NEW: Negotiate codec configuration
+
             if (this._config.autoNegotiate) {
                 const negotiation = await CodecNegotiator.findSupportedConfig(
                     this._canvas,
                     this._config
                 );
 
-                if (this._destroyed) return;   // death during negotiation retires the start
+                if (this._destroyed) return;
                 if (!negotiation.supported) {
                     throw new Error(
                         'No supported encoder configuration found. ' +
@@ -432,39 +388,35 @@ export class Recorder {
                 }
 
                 this._negotiatedConfig = negotiation.negotiated;
-                
-                // Notify about negotiation
+
                 if (this._config.onConfigNegotiated) {
                     this._config.onConfigNegotiated(this._negotiatedConfig);
                 }
 
                 console.log('[Recorder] Using negotiated config:', this._negotiatedConfig);
             } else {
-                // Use original config without negotiation
+
                 this._negotiatedConfig = {
                     codec: this._config.codec,
                     codecString: this._getCodecString(this._config.codec),
                     width: this._canvas.width,
                     height: this._canvas.height,
-                    bitrate: typeof this._config.bitrate === 'number' 
-                        ? this._config.bitrate 
+                    bitrate: typeof this._config.bitrate === 'number'
+                        ? this._config.bitrate
                         : 5_000_000,
                     frameRate: this._config.frameRate,
                     hardwareAcceleration: this._config.hardwareAcceleration,
                 };
             }
 
-            // Initialize output with negotiated config
             await this._initializeOutput();
-            if (this._destroyed) return;   // the continuation allocates nothing on a dead recorder
-            
-            // Reset timing
+            if (this._destroyed) return;
+
             this._startTime = performance.now();
             this._pausedTime = 0;
             this._lastFrameTime = this._startTime;
             this._frameCount = 0;
-            
-            // Reset stats
+
             this._stats = {
                 framesRecorded: 0,
                 framesCaptured: 0,
@@ -483,7 +435,7 @@ export class Recorder {
 
     pause() {
         this._assertNotDestroyed();
-        
+
         if (this._state !== RecorderState.RECORDING) {
             console.warn('Cannot pause: not recording');
             return;
@@ -495,14 +447,14 @@ export class Recorder {
 
     resume() {
         this._assertNotDestroyed();
-        
+
         if (this._state !== RecorderState.PAUSED) {
             console.warn('Cannot resume: not paused');
             return;
         }
 
         this._setState(RecorderState.RECORDING);
-        
+
         const pauseDuration = performance.now() - this._pausedTime;
         this._startTime += pauseDuration;
         this._lastFrameTime += pauseDuration;
@@ -510,7 +462,7 @@ export class Recorder {
 
     async stopRecording() {
         this._assertNotDestroyed();
-        
+
         if (this._state !== RecorderState.RECORDING && this._state !== RecorderState.PAUSED) {
             console.warn('Cannot stop: not recording');
             return null;
@@ -518,22 +470,22 @@ export class Recorder {
 
         try {
             this._setState(RecorderState.FINALIZING);
-            
+
             if (this._canvasSource) {
                 this._canvasSource.close();
             }
 
             await this._output.finalize();
-            
+
             const result = await this._getRecordingResult();
-            
+
             this._stats.endTimestamp = performance.now();
             this._stats.recordingDuration = (this._stats.endTimestamp - this._stats.startTimestamp) / 1000;
             this._stats.fileSize = result.blob.size;
-            
+
             this._cleanup();
             this._setState(RecorderState.IDLE);
-            
+
             return result;
 
         } catch (error) {
@@ -544,7 +496,7 @@ export class Recorder {
 
     captureFrame() {
         this._assertNotDestroyed();
-        
+
         if (this._state !== RecorderState.RECORDING) {
             return false;
         }
@@ -552,9 +504,9 @@ export class Recorder {
         try {
             const now = performance.now();
             const elapsed = now - this._lastFrameTime;
-            
+
             const shouldCapture = elapsed >= this._config.targetFrameTime;
-            
+
             if (!shouldCapture && this._config.dropFramesWhenBehind) {
                 return false;
             }
@@ -563,12 +515,12 @@ export class Recorder {
             const duration = 1 / this._config.frameRate;
 
             this._canvasSource.add(timestamp, duration);
-            
+
             this._lastFrameTime = now;
             this._frameCount++;
             this._stats.framesRecorded++;
             this._stats.framesCaptured++;
-            
+
             if (this._config.onFrameEncoded) {
                 this._config.onFrameEncoded({
                     frameNumber: this._frameCount,
@@ -595,24 +547,20 @@ export class Recorder {
 
     async takeSnapshot(options = {}) {
         this._assertNotDestroyed();
-        
+
         const config = {
             format: options.format || this._config.snapshotFormat,
             quality: options.quality || this._config.snapshotQuality,
             trim: options.trim !== false,
-            // The full frame is owed only to a save; the keep publishes the crop.
+
             full: options.full !== false,
             maxEdge: options.maxEdge ?? this._config.snapshotMaxEdge ?? null,
         };
-        // Flush ink dies at thumbnail size; two pixels of air keep the last stroke.
+
         const AIR = 2;
 
         try {
-            // Caller-supplied pixels (the async PBO readback in stage.hatch)
-            // must be used as-is: by the time this runs the non-preserved
-            // drawing buffer has been composited and cleared, so a readPixels
-            // here would return only zeros. Dimensions ride along too — the
-            // canvas may have resized between the enqueue and the fence.
+
             const width = options.width ?? this._canvas.width;
             const height = options.height ?? this._canvas.height;
 
@@ -624,25 +572,18 @@ export class Recorder {
 
             this._flipPixelsVertically(pixels, width, height);
 
-            // A view over the readback's own bytes: one copy of the frame, not two.
             const imageData = new ImageData(
                 new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.length), width, height);
 
-            // The picture is every surface, not just the buffer: the caller hands
-            // over the layers that sit above the canvas, and they land here — one
-            // GPU blit each — before anything is encoded.
             const layers = options.layers ?? [];
             const still = document.createElement('canvas');
             still.width = width;
             still.height = height;
-            // Written once, read once: this surface never goes to the GPU, and a
-            // software backing keeps the trim's readback off the fast-path warning.
+
             const stillCtx = still.getContext('2d', { willReadFrequently: true });
             stillCtx.putImageData(imageData, 0, 0);
             composeLayers(stillCtx, layers, width, height);
 
-            // One crop decision, one blit per still: the whole frame only when a record
-            // asked for it, and never a synchronous encode. (id:host-surface)
             const box = config.trim ? inkBox(inkOf(stillCtx, layers, width, height, imageData)) : null;
             const stillOf = (area, pad) => {
                 const scale = capScale(config.maxEdge, area.width + pad * 2, area.height + pad * 2);
@@ -660,7 +601,6 @@ export class Recorder {
                 box ? encodeURL(stillOf(box, AIR), config.format, config.quality) : null,
             ]);
 
-            // `full` is null when nobody asked for it: a save needs one, a hatch does not.
             return {
                 full,
                 trimmed,
@@ -689,10 +629,9 @@ export class Recorder {
         this._setState(RecorderState.IDLE);
     }
 
-    // Private methods
     _getCodecString(codec) {
         const codecStrings = {
-            'avc': 'avc1.42001E',  // Baseline
+            'avc': 'avc1.42001E',
             'vp9': 'vp09.00.10.08',
             'vp8': 'vp8',
             'av1': 'av01.0.04M.08',
@@ -701,7 +640,7 @@ export class Recorder {
     }
 
     async _initializeOutput() {
-        // Choose format based on codec
+
         const useWebM = ['vp8', 'vp9', 'av1'].includes(this._negotiatedConfig.codec) &&
                         this._config.preferredFormat === 'webm';
 
@@ -714,7 +653,6 @@ export class Recorder {
             target: new BufferTarget(),
         });
 
-        
         this._canvasSource = new CanvasSource(this._canvas, {
             codec: this._negotiatedConfig.codec,
             bitrate: this._negotiatedConfig.bitrate,
@@ -722,9 +660,8 @@ export class Recorder {
             hardwareAcceleration: this._negotiatedConfig.hardwareAcceleration,
             latencyMode: this._config.latencyMode,
             bitrateMode: this._config.bitrateMode,
-            
-            // Handle resolution scaling if needed
-            ...(this._negotiatedConfig.width !== this._canvas.width || 
+
+            ...(this._negotiatedConfig.width !== this._canvas.width ||
                 this._negotiatedConfig.height !== this._canvas.height ? {
                 width: this._negotiatedConfig.width,
                 height: this._negotiatedConfig.height,
@@ -732,25 +669,22 @@ export class Recorder {
             } : {}),
         });
 
-        // Use negotiated dimensions (may be different from canvas size)
         const videoTrack = this._output.addVideoTrack(this._canvasSource,{
             width: this._negotiatedConfig.width,
             height: this._negotiatedConfig.height,
             frameRate: this._negotiatedConfig.frameRate,
         });
 
-
-
         await this._output.start();
     }
 
     async _getRecordingResult() {
         const buffer = this._output.target.buffer;
-        const mimeType = this._output.format instanceof WebMOutputFormat 
-            ? 'video/webm' 
+        const mimeType = this._output.format instanceof WebMOutputFormat
+            ? 'video/webm'
             : 'video/mp4';
         const blob = new Blob([buffer], { type: mimeType });
-        
+
         return {
             blob,
             url: URL.createObjectURL(blob),
@@ -793,7 +727,7 @@ export class Recorder {
     _setState(newState) {
         const oldState = this._state;
         this._state = newState;
-        
+
         if (this._config.onStateChange) {
             this._config.onStateChange({ oldState, newState });
         }
@@ -802,11 +736,11 @@ export class Recorder {
     _handleError(error) {
         this._error = error;
         this._setState(RecorderState.ERROR);
-        
+
         if (this._config.onError) {
             this._config.onError(error);
         }
-        
+
         this._cleanup();
     }
 
@@ -816,7 +750,6 @@ export class Recorder {
         }
     }
 
-    // Static methods
     static async isSupported() {
         try {
             if (!window.VideoEncoder || !window.VideoFrame) {
@@ -847,9 +780,9 @@ export class Recorder {
             'vp8': 'vp8',
             'av1': 'av01.0.04M.08',
         };
-        
+
         const supported = [];
-        
+
         for (const codec of codecs) {
             try {
                 const config = {
@@ -859,29 +792,23 @@ export class Recorder {
                     framerate: 30,
                     bitrate: 1000000,
                 };
-                
+
                 const result = await VideoEncoder.isConfigSupported(config);
                 if (result.supported) {
                     supported.push(codec);
                 }
             } catch (error) {
-                // Not supported
+
             }
         }
-        
+
         return supported;
     }
 
-    /**
-     * NEW: Get detailed codec capabilities for this browser
-     */
     static async getCodecCapabilities() {
         return await CodecNegotiator.getCodecCapabilities();
     }
 
-    /**
-     * NEW: Test if a specific configuration is supported
-     */
     static async isConfigSupported(canvas, options) {
         const result = await CodecNegotiator.findSupportedConfig(canvas, {
             codec: options.codec || 'avc',

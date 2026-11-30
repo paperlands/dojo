@@ -94,3 +94,5 @@ rel/packaging/resources/VC_redist.x64.exe
 /vendor/*/_build/
 /vendor/*/.expert/
 /vendor/*/mix.lock
+# a script once expanded a quoted "~/" into a literal dir here (chromium profile dump)
+/~/

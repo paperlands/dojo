@@ -1,0 +1,5 @@
+# On the given square, N, O and Q are midpoints. What can M get away with?
+let M = (3, 0)
+let N = (4, 2)
+let O = (2, 4)
+let Q = (0, 2)

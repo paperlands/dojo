@@ -57,7 +57,7 @@ export function nameGen(){
 
   return function() {
     if (currentIndex%len == 0) {
-      // Fisher-Yates shuffle for true randomness
+
       for (let i = indices.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [indices[i], indices[j]] = [indices[j], indices[i]];

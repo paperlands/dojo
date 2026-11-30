@@ -1,45 +1,29 @@
-// A free `let A` is a point one can touch; `as A` gives that same A a head.
-// Then the point is a reading, not another handle. (id:laws-place-head-frame)
-//
-// The mark is a bodyless place's own presence: a flat dot — a point on paper is
-// a dot, never a lit pearl — inside the ring whose radius IS the hit test, and one
-// arm along the heading the place was born with, which opens to a ring when that
-// heading lies along the sight line. A declaration is already the
-// walk's reached pose, facing forward (seatPlace), so the arm reads a door the
-// source opened rather than inventing a direction; and it is the only direction
-// this mark may carry, because a place with a body gives its centre to the arrow,
-// and the arrow is that place's own facing. (id:laws-decl-interface)
-
 const TAU = Math.PI * 2
 const PAPER = '243,237,223'
+const WAIT = 'rgb(250,204,99)'
 
-const DOT_REST = 2.5     // the place itself, at rest
-const DOT_HELD = 3.5     // a hand is on it
-const FACING_MIN = 4     // px: a facing the eye flattened away is no facing
-const ARM_MIN = 4        // px: an arm shorter than its own base is no arm
-// One ink at one weight: the mark's colour through the state's alpha, so a tint
-// never flattens the held/resting ladder. (id:laws-decl-interface)
+const DOT_REST = 2.5
+const DOT_HELD = 3.5
+const FACING_MIN = 4
+const ARM_MIN = 4
+
 const inkAt = (ctx, ink, alpha) => { ctx.globalAlpha = alpha; return ink || `rgb(${PAPER})` }
 
-// One coordinate, as the drawing states it: the plane is two numbers, and the
-// third appears only when the point has actually left it. (id:laws-decl-interface)
 export function coordinate(position) {
     const [x, y, z] = position
     const plane = `${x.toFixed(2)}, ${y.toFixed(2)}`
     if (!Number.isFinite(z)) return plane
     const depth = z.toFixed(2)
-    // Nonzero at the shown precision, not below it: `, 0.00` is noise, not depth.
+
     return depth === '0.00' || depth === '-0.00' ? plane : `${plane}, ${depth}`
 }
 
 export function drawPin(ctx, { cx, cy, name = '', right = 0, withHead = false,
-    touchable = false, held = false, accepted = null, outcome = null, ghost = null, facing = null, ink = null }) {
+    touchable = false, held = false, accepted = null, cue = null, ghost = null, facing = null, ink = null }) {
     ctx.save()
     const radius = touchable || withHead ? 18 : 9
     const dot = held ? DOT_HELD : DOT_REST
-    // The arm is drawn under the ring: the world's mark beneath the hand's.
-    // The projection gives the direction, the pin gives the length, so the arm
-    // is the same size wherever the camera stands. (id:laws-decl-interface)
+
     const reach = radius - 5
     const base = dot + 0.5
     const span = facing ? Math.hypot(facing.x, facing.y) : 0
@@ -55,8 +39,6 @@ export function drawPin(ctx, { cx, cy, name = '', right = 0, withHead = false,
         ctx.fill()
     }
 
-    // A free point has a touch-sized ring. A headed point has a ring only to
-    // couple it visibly to the arrow; neither steals the other's centre.
     ctx.beginPath()
     ctx.arc(cx, cy, radius, 0, TAU)
     ctx.strokeStyle = inkAt(ctx, ink, touchable ? (held ? 0.85 : 0.5) : 0.28)
@@ -68,10 +50,7 @@ export function drawPin(ctx, { cx, cy, name = '', right = 0, withHead = false,
         ctx.arc(cx, cy, dot, 0, TAU)
         const dotAlpha = held ? 0.95 : 0.82
         if (facing && span < FACING_MIN) {
-            // The facing lies along the sight line, so it has no screen direction and
-            // the compass has no bearing to give either. The dot opens instead of
-            // vanishing — "it points at you", never "it has no facing". A facing we
-            // did not read at all is not this case, and stays filled.
+
             ctx.strokeStyle = inkAt(ctx, ink, dotAlpha)
             ctx.lineWidth = 1
             ctx.stroke()
@@ -82,23 +61,20 @@ export function drawPin(ctx, { cx, cy, name = '', right = 0, withHead = false,
     }
 
     const lines = [name]
-    // The pin IS the position; naming it again as a second, live coordinate
-    // would say the same number twice. The verdict is the only other line.
+
     if (held && accepted) lines.push(coordinate(accepted))
-    if (held && outcome && outcome !== 'accepted') lines.push(outcome)
-    else if (!held && touchable && ghost?.fade > 0) lines.push(ghost.text)
+    if (held && cue) lines.push(cue.text)
+    else if (!held && (touchable || ghost?.uncertain) && ghost?.fade > 0) lines.push(ghost.text)
     drawName(ctx, {
         cx, cy: cy - radius + 2, right, ink, gap: radius + 12,
         lines: lines.map((text, index) => ({
-            text, alpha: (index === 0 ? 0.52 : 0.34) * (!held && index > 0 ? ghost?.fade ?? 1 : 1),
+            text, ink: (held ? cue : ghost)?.uncertain && index === lines.length - 1 && index > 0 ? WAIT : null,
+            alpha: (index === 0 ? 0.52 : 0.34) * (!held && index > 0 ? ghost?.fade ?? 1 : 1),
         })),
     })
     ctx.restore()
 }
 
-// Screen anchor for a name that reads beyond an object's tip: pad along the object's
-// OWN screen direction, so the arrowhead never swallows it. Pure and testable.
-// (id:notation-coordinate-vector, id:laws-decl-interface)
 export function nameAnchor(from, to, pad = 12) {
     if (!to) return null
     if (!from) return { x: to.x + pad, y: to.y }
@@ -108,9 +84,6 @@ export function nameAnchor(from, to, pad = 12) {
     return { x: to.x + dx / len * pad, y: to.y + dy / len * pad }
 }
 
-// The NAME protocol, one: monospace, measured, flipped at the field's edge. A
-// pin's label and a vector's name are the same reading, ink riding the mark's.
-// (id:notation-coordinate-vector, id:laws-decl-interface)
 export function drawName(ctx, { cx, cy, right = 0, lines = [], ink = null, gap = 0 }) {
     if (!lines.some((line) => line?.text)) return
     ctx.save()
@@ -118,17 +91,14 @@ export function drawName(ctx, { cx, cy, right = 0, lines = [], ink = null, gap =
     const flip = cx + gap + Math.max(...lines.map((line) => ctx.measureText(line?.text ?? '').width)) > right
     ctx.textAlign = flip ? 'right' : 'left'
     ctx.textBaseline = 'alphabetic'
-    lines.forEach(({ text, alpha = 0.52 }, index) => {
+    lines.forEach(({ text, alpha = 0.52, ink: lineInk }, index) => {
         if (!text) return
-        ctx.fillStyle = inkAt(ctx, ink, alpha)
+        ctx.fillStyle = inkAt(ctx, lineInk ?? ink, alpha)
         ctx.fillText(text, cx + (flip ? -gap : gap), cy + index * 13)
     })
     ctx.restore()
 }
 
-// A dashed mark: one polyline, one stroke, so the dash reads as a cadence and not
-// as per-segment dots. One cadence for the dashed ink; only the alphas differ.
-// (id:laws-freedom)
 const GHOST_DASH = [4, 5]
 function strokeDashed(ctx, screenPoints, alpha) {
     if (!screenPoints || screenPoints.length < 2) return
@@ -148,20 +118,10 @@ function strokeDashed(ctx, screenPoints, alpha) {
     ctx.restore()
 }
 
-
-// A trace: a locus the play only ever SAMPLES — motion along it is a walk of
-// samples, not the exact curve. Dashed, so the mark never claims the locus it
-// samples; an exact continuation is earned only when play asks for one.
-// (id:laws-freedom)
 export function drawTrace(ctx, screenPoints) {
     strokeDashed(ctx, screenPoints, 0.26)
 }
 
-// A bounded shell's contour: the rim the eye sees. Every point of it is really on
-// the surface at the stated distance, so it is no guess — but it is a fact about
-// the eye as much as the world, so it never borrows the dashed cadence that means
-// "where the point may go". A plain faint outline: the figure's edge, not a locus.
-// (id:laws-freedom)
 const RIM_ALPHA = 0.18
 export function drawRim(ctx, screenPoints) {
     if (!screenPoints || screenPoints.length < 2) return
@@ -180,22 +140,17 @@ export function drawRim(ctx, screenPoints) {
     ctx.restore()
 }
 
-// One alternative solution, as a dotted ghost: the branch not taken is offered,
-// never hidden. (id:laws-freedom)
-export function drawGhostMark(ctx, x, y, r = 3.5) {
+export function drawGhostMark(ctx, x, y, r = 3.5, alpha = 0.4) {
     ctx.save()
     ctx.beginPath()
     ctx.arc(x, y, r, 0, Math.PI * 2)
     ctx.setLineDash(GHOST_DASH)
-    ctx.strokeStyle = `rgba(${PAPER},0.4)`
+    ctx.strokeStyle = `rgba(${PAPER},${alpha})`
     ctx.lineWidth = 1
     ctx.stroke()
     ctx.restore()
 }
 
-// One dotted segment between two screen points, at the weight the caller names: a
-// spoke is the distance itself, a wish is where the pointer asked to land, a held
-// point's span is where it came from. (id:laws-freedom)
 const SPAN_DASH = [1, 3]
 export function drawSpan(ctx, from, to, { alpha, mark = false, ink = PAPER } = {}) {
     if (!from || !to) return
@@ -209,13 +164,12 @@ export function drawSpan(ctx, from, to, { alpha, mark = false, ink = PAPER } = {
     ctx.strokeStyle = `rgba(${ink},${alpha})`
     ctx.lineWidth = 1
     ctx.stroke()
-    // A far-end mark is a place, not a stroke: solid, or a dotted ring would read
-    // as another segment's end. (id:laws-freedom)
+
     if (mark) {
         ctx.setLineDash([])
         ctx.beginPath()
         ctx.arc(to.x, to.y, 3, 0, TAU)
-        ctx.strokeStyle = `rgba(${PAPER},0.5)`
+        ctx.strokeStyle = `rgba(${ink},0.5)`
         ctx.stroke()
     }
     ctx.restore()
@@ -234,9 +188,6 @@ export function drawAxis(ctx, a, b, { strong = false } = {}) {
     ctx.restore()
 }
 
-// One surface curve, depth-faded: near brighter, far fainter — the surface reads
-// as a volume without transparency. Points carry `t` in [0,1], near to far.
-// (id:laws-freedom)
 export function drawCurve(ctx, points, { near = 0.5, far = 0.14 } = {}) {
     if (!points) return
     ctx.save()

@@ -3,8 +3,6 @@ import { parseMemo } from './mafs/parse_memo.js'
 
 const IDENT_HEAD_RE = /^[a-zA-Z]/
 
-// Retry the whole attempt, never a partial answer. The scheduler owns the wait.
-// (id:laws-ordered-birth, id:laws-dependency-driven-place)
 export function* retryBlocked(attempt) {
     while (true) {
         try { return attempt() }
@@ -33,8 +31,6 @@ export function readsDeferred(tree, names) {
     return (tree.children ?? []).some(child => readsDeferred(child, names))
 }
 
-// A reading owns its result and observations, including a failed attempt's evidence.
-// (id:laws-dependency-driven-place)
 export function readExpr(expr, scope, deps, domain = 'measure', sample = null, bind = null, term = null) {
     const evaluator = deps.mathEvaluator, parent = evaluator.reads
     const reads = evaluator.beginReads()
@@ -49,8 +45,6 @@ export function readExpr(expr, scope, deps, domain = 'measure', sample = null, b
     }
 }
 
-// Nested value cells own their sampling; a parent's replay must not enter them.
-// (id:laws-reactive-randomness)
 export function evaluateExpr(expr, scope, deps, domain = 'measure', term = null) {
     const evaluator = deps.mathEvaluator, parent = evaluator.reads
     evaluator.reads = null
@@ -71,13 +65,14 @@ function evaluateExprBody(expr, scope, { mathParser, mathEvaluator }, domain, te
         return mathEvaluator.run(tree, scope)
     }
     if (typeof tree.value === 'string' && IDENT_HEAD_RE.test(tree.value)) {
+        if (scope && Object.hasOwn(scope, tree.value)) return mathEvaluator.run(tree, scope)
         if (mathEvaluator.resolveExternal) {
             const resolved = mathEvaluator.readExternal
                 ? mathEvaluator.readExternal(tree.value) : mathEvaluator.resolveExternal(tree.value)
             if (resolved !== undefined) return resolved
         }
         if (domain === 'word') return tree.value
-        // A headless rehearsal has no ambient tree to negotiate with. (D019)
+
         if (tree.value.includes('.')) return null
         throw new Error(`Undefined variable: ${tree.value}`)
     }

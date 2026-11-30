@@ -1,38 +1,12 @@
-// The journal door — verbs over a worker (id:kb-6).
-//
-// Promise-per-call over postMessage with a request id. The engine never leaks:
-// no store name, no transaction, no request handle in any signature or return.
-// put takes bytes, not (id, bytes) — the name is not a choice (id:kc-law 3).
-//
-// The worker is a boundary, not a speedup (id:kc-env). One hash per snap needs
-// no worker; folding the clan's history on reconnect is what earns it.
-//
-// At boot, root() warms — the door resolves and caches the journal's name
-// (id:kb-vet2-root). The mint may wait; the hatch never does.
-//
-// The engine lives behind the worker only. This module speaks verbs and nothing
-// lower — greppable by the absence of any storage API name.
-
 import { name } from "./entry.js"
 import { VERB_SET } from "./verbs.js"
 
-/**
- * Open the durability door.
- *
- * @param {object} [opts]
- * @param {{ [op: string]: (...args: any) => any, close?: () => any }} [opts.engine]
- *   Inject the store directly (node tests — no Worker). The public surface is
- *   identical; the engine still never appears in return values.
- * @param {Worker} [opts.worker] - prebuilt worker
- * @param {string | URL} [opts.workerUrl]
- * @param {typeof Worker} [opts.Worker]
- */
 export function createJournal(opts = {}) {
     const transport = makeTransport(opts)
     let closed = false
-    /** @type {string | null} */
+
     let cached = null
-    /** @type {Promise<string> | null} */
+
     let rootP = null
 
     async function request(op, args) {
@@ -41,11 +15,6 @@ export function createJournal(opts = {}) {
         return transport.request(op, args)
     }
 
-    /**
-     * The journal's name — one door, always a promise (id:kc-p-fence).
-     * Idempotent find-or-create; never a getter, never a capability probe.
-     * @returns {Promise<string>} hex64 root
-     */
     function clearRoot() {
         cached = null
         rootP = null
@@ -55,7 +24,7 @@ export function createJournal(opts = {}) {
         if (closed) return Promise.reject(new Error("journal: closed"))
         if (cached != null) return Promise.resolve(cached)
         if (rootP) return rootP
-        // Only the promise that is still current may populate the cache.
+
         const pending = request("genesis", []).then((bytes) => {
             if (closed) throw new Error("journal: closed")
             const value = name(bytes)
@@ -70,14 +39,13 @@ export function createJournal(opts = {}) {
     }
 
     const door = {
-        /** One way to ask who am I. Always a promise. */
+
         root,
-        /** Local hand lineage, active first; never mints or reads the key. */
+
         roots() {
             return request("roots", [])
         },
 
-        /** The public verbs — always promises. */
         put(bytes, extras) {
             return request("put", [bytes, extras ?? {}])
         },
@@ -87,7 +55,7 @@ export function createJournal(opts = {}) {
         list(r, n) {
             return request("list", n === undefined ? [r] : [r, n])
         },
-        /** n bounds the fold and the ship page (id:kb-8-page, id:kb-9). */
+
         local(r, n, opts) {
             if (n === undefined && opts === undefined) return request("local", [r])
             if (opts === undefined) return request("local", [r, n])
@@ -99,7 +67,7 @@ export function createJournal(opts = {}) {
         image(id) {
             return request("image", [id])
         },
-        /** Read retained exact-byte evidence; never sign on read or expose a key. */
+
         proof(bytes) {
             return request("proof", [bytes])
         },
@@ -107,27 +75,19 @@ export function createJournal(opts = {}) {
             return request("source", [sourceId])
         },
 
-        /**
-         * Read-or-mint the genesis entry itself (bytes). Prefer root() when
-         * only the name is needed; readiness is hand()'s question.
-         * @returns {Promise<string>} the genesis bytes
-         */
         async genesis() {
             const bytes = await request("genesis", [])
             if (closed) throw new Error("journal: closed")
             return bytes
         },
-        /**
-         * Computed readiness; never mints. A cached name may be another tab's
-         * old hand, so it must not outlive this read: drop it first. (id:keep-auth-write-guard)
-         */
+
         async hand() {
             clearRoot()
             const reading = await request("hand", [])
             if (closed) throw new Error("journal: closed")
             return reading
         },
-        /** Explicit recovery; clears the root cache on success or refusal. */
+
         async newHand({ expectedRoot } = {}) {
             try {
                 const result = await request("newHand", [{ expectedRoot }])
@@ -148,25 +108,19 @@ export function createJournal(opts = {}) {
         },
     }
 
-    // Warm the root. Failure is deferred to the first real verb — a missing
-    // store should not throw at import time on the classroom path.
     void root().catch(() => {})
 
-    // Where the API exists, ask once, best-effort; nothing ever reads the
-    // answer (id:kb-vet3 27). Absence forbids reliance, never the ask.
     try {
         globalThis.navigator?.storage?.persist?.()
     } catch {
-        /* best-effort */
+
     }
 
     return door
 }
 
-// ── transport ───────────────────────────────────────────────────────
-
 function makeTransport(opts) {
-    // One injection point: engine, or the worker (id:kb-vet4 36).
+
     if (opts.engine) {
         const engine = opts.engine
         return {
@@ -186,9 +140,6 @@ function workerTransport(opts) {
         throw new Error("journal: no Worker (inject opts.engine under node)")
     }
 
-    // IIFE build cannot use import.meta.url (empty under esbuild iife).
-    // The digested path is stamped into a meta tag by root.html.heex so
-    // phx.digest's fingerprint is the door's truth, not a hardcoded string.
     const url =
         opts.workerUrl ??
         (typeof document !== "undefined" &&
@@ -197,13 +148,11 @@ function workerTransport(opts) {
                 ?.getAttribute("content")) ??
         "/assets/js/keep/journal.worker.js"
 
-    // Classic worker: the entry is a self-contained IIFE (engine inlined).
     const worker = opts.worker ?? new WorkerCtor(url)
     let seq = 0
-    /** @type {Map<number, {resolve: Function, reject: Function}>} */
+
     const pending = new Map()
-    // Latch dead once — answers or refuses, never hangs (id:kb-vet4 30).
-    /** @type {Error | null} */
+
     let dead = null
 
     function latchDead(inFlight) {
@@ -233,7 +182,6 @@ function workerTransport(opts) {
         latchDead(new Error(ev?.message || "journal worker error"))
     }
 
-    // Unusable channel — same fence as onerror (id:kb-vet4 30).
     worker.onmessageerror = () => {
         latchDead()
     }
@@ -261,4 +209,3 @@ function workerTransport(opts) {
         },
     }
 }
-

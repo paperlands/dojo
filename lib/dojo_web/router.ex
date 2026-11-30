@@ -14,6 +14,10 @@ defmodule DojoWeb.Router do
     plug :accepts, ["json"]
   end
 
+  pipeline :read do
+    plug :accepts, ["html", "json"]
+  end
+
   scope "/paperlang", DojoWeb do
     get "/:version", PaperLangController, :show
     options "/:version", PaperLangController, :options
@@ -34,26 +38,22 @@ defmodule DojoWeb.Router do
   scope "/", DojoWeb do
     pipe_through :api
 
-    # The read ladder: a room, a river, a moment, a picture. All open — privacy
-    # is residence, and the room holds only what was already shipped. The binds
-    # defend authorship on the way IN (id:ka-rule).
     get "/keeps", KeepController, :latest
-    # One river, cursored (id:ka-door-shape). Revalidates — a work is a
-    # continuant and its head moves.
     get "/keeps/:ref/history", KeepController, :history
-    # One moment, for the fork word (id:la-fork-pull).
-    get "/keeps/:ref", KeepController, :pull
-    # The picture (id:kb-13). Immutable — the id names an occurrent.
-    get "/keeps/:id/image", KeepController, :image
   end
 
-  # Enable LiveDashboard and Swoosh mailbox preview in development
+  scope "/", DojoWeb do
+    get "/keeps/:id/image", KeepController, :image
+    get "/keeps/:id/card.png", KeepController, :card
+  end
+
+  scope "/", DojoWeb do
+    pipe_through :read
+
+    get "/keeps/:ref", KeepController, :pull
+  end
+
   if Application.compile_env(:dojo, :dev_routes) do
-    # If you want to use the LiveDashboard in production, you should put
-    # it behind authentication and allow only admins to access it.
-    # If your application does not have an admins-only section yet,
-    # you can use Plug.BasicAuth to set up some basic authentication
-    # as long as you are also using SSL (which you should anyway).
     import Phoenix.LiveDashboard.Router
 
     scope "/dev" do

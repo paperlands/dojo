@@ -14,8 +14,7 @@ import { reactiveReading } from './laws/reactive.js'
 import { acquireArgument } from './arguments.js'
 import { evalOrBlock, evaluateExpr, readExpr, readOrBlock, readsDeferred } from './expressions.js'
 import { isGeometry, isPath, isWalkName } from './geometry.js'
-// A source carries its initial reading and the operations it permits.
-// (id:notation-coordinate-vector, id:eval-relational)
+
 function readingSource(node, scope, deps, initial, revisable) {
     const expr = node.meta.expr
     return {
@@ -33,28 +32,23 @@ function declarationSource(node, scope, deps) {
         ? { value: evaluateExpr(expr, scope, deps, 'measure', node), reads: null }
         : readExpr(expr, scope, deps, 'measure', null, null, node)
     if (['TowerRefusal', 'DomainRefusal'].includes(initial.error?.name)) throw initial.error
-    // A retained shape is a value. The read is answered once. (id:path-a-walk-of-places)
+
     const retained = !initial.error && isGeometry(initial.value)
     return readingSource(node, scope, deps, initial, !sampled && !retained)
 }
 
-// Every position spelling uses this law effect; the reading retains its raw tower value.
-// (id:notation-coordinate-vector, id:laws-dependency-driven-place)
 function lawEffect(feature, target, source, { axis = null, owner = null, ...details }) {
     const { initial, observe } = source
     return {
         type: 'law', feature, target,
         value: feature === 'position' ? (toSpace(initial.value) ?? initial.value) : initial.value,
         ...details, axis, owner,
-        // The reading is retained whenever the row admits revision; whether it is DRIVEN
-        // is decided by provenance — a live frame in the inputs — not by a spelling.
+
         read: initial.reads?.live || initial.reads?.inputs?.length
             ? reactiveReading(initial, observe) : null,
-        // The frames this reading touched are the law's dependencies, so retiring one
-        // retracts what stood on it. Same set the driver read. (id:laws-dependency-driven-place)
+
         sources: initial.reads?.frames?.size ? [...initial.reads.frames].map((f) => f.id ?? f) : [],
-        // The reading itself: a name that denotes a derived value carries its OWN inputs,
-        // which the scheduler resolves against the readout store. (id:laws-dependency-driven-place)
+
         reads: initial.reads ?? null,
     }
 }
@@ -76,9 +70,6 @@ function vectorEffect(name, source, owner, state) {
         read: source.read ?? (() => value) }
 }
 
-// A retained PATH carries its display with it: the mark is current state owned by the
-// binding (D055), not ink, not a turtle, and never recomputed — so the effect names the
-// runs once and the readout gives them a life. (id:path-accepted-places)
 function valueEffect(name, source, owner, state) {
     const value = source.initial.value
     if (isPath(value)) {
@@ -118,8 +109,6 @@ export function* declareValue(node, scope, state) {
     if (effect.type === 'scalar' || effect.type === 'parameter') markLocal(scope, name)
 }
 
-// Names keep their spelling until bound; bound beings keep their identity.
-// Framed point literals are data, not names. (id:being-facets-centers-review)
 function* lawSubjects(meta, scope, deps) {
     const selectors = meta.subjects ?? [meta.target], subjects = []
     for (const selector of selectors) {
@@ -175,8 +164,6 @@ function* declareFigure(name, figure, owner, scope, state) {
     })
 }
 
-// A child inherits one snapshot of pose, style, vocabulary, bindings and logical birth.
-// Ambient bodies and figure declarations share this door. (id:turtle-ambient-calculus)
 export function spawnEvent(state, scope, name, body, functions, extra = {}) {
     return {
         type: 'spawn', name, ...extra,
@@ -189,17 +176,13 @@ export function spawnEvent(state, scope, name, body, functions, extra = {}) {
     }
 }
 
-// Recipe calls use the command argument boundary; brackets supply an explicit list.
-// (id:gw-grammar, id:laws-figures-phase34-review)
-// (id:gw-grammar, id:laws-figures-phase34-review)
 function figureCallOf(expr, functions) {
     if (typeof expr !== 'string') return null
     const head = /^\s*([A-Za-z_][A-Za-z0-9_]*)/.exec(expr)
     if (!head) return null
     const name = head[1]
     const tail = expr.slice(head[0].length)
-    // `path A B` walks; `path(A, B)` is the value. The bracket is the difference.
-    // (id:path-append-composition)
+
     const walk = isWalkName(name) && tail[0] !== '('
     if (!functions?.[name] && !COMMANDS.get(name) && !walk) return null
     const rest = tail.trim()

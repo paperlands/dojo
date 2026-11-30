@@ -1,7 +1,3 @@
-// Stop before the accepted statement, then take the caller's hold.
-// Continue passes that node once; the arm stays. Function bodies are not
-// claimed. (id:nav-core-sill)
-
 function siteIn(frame, line) {
     const stack = [...(frame?.seed?.ast ?? [])]
     while (stack.length > 0) {
@@ -17,14 +13,12 @@ function siteIn(frame, line) {
     return null
 }
 
-// Can this seat catch this line? A finished or paused drawing still answers.
 export function catchSite(turtle, seat, line) {
     const frame = turtle?.scheduler?.root?.children?.get(seat) ?? null
     const node = frame && siteIn(frame, line)
     return node ? { line: node.span.line, type: node.type } : null
 }
 
-// The caller owns the lease. No timer, no public observer.
 export function createPlayCatch(turtle, { seat, line, hold = null, release = null, witness = null } = {}) {
     const schedulerOf = () => turtle?.scheduler ?? null
     const compositorOf = () => turtle?.compositor ?? null
@@ -60,7 +54,7 @@ export function createPlayCatch(turtle, { seat, line, hold = null, release = nul
         if (receipt != null) {
             const held = receipt
             receipt = null
-            try { release?.(held) } catch { /* release is the caller's */ }
+            try { release?.(held) } catch {  }
         }
         setBreak(null)
         pendingBreak = false
@@ -68,9 +62,8 @@ export function createPlayCatch(turtle, { seat, line, hold = null, release = nul
         return true
     }
 
-    // A read describes the arm. Only an edge retires it. (id:nav-core-sill)
     const stale = () => {
-        // Ask the source: a drive can land before any notice. (id:nav-core-sill)
+
         if (witness != null && witness() !== true) return true
         const scheduler = schedulerOf()
         if (!frame || !scheduler) return false
@@ -78,7 +71,7 @@ export function createPlayCatch(turtle, { seat, line, hold = null, release = nul
         if (scheduler.root.children.size !== 1) return true
         return scheduler.root.children.get(seat) !== frame || frame.run !== run
     }
-    // A drive or a cancel retires. A read does not.
+
     const checkStale = () => (stale() ? detach('stale') : false)
 
     const handle = {
@@ -104,7 +97,7 @@ export function createPlayCatch(turtle, { seat, line, hold = null, release = nul
             instant = lastEligible
             state = 'waiting'
         },
-        // The one lease edge: after the pump and materialization, before observers.
+
         settle() {
             if (!matched || receipt != null || checkStale()) return
             const scheduler = schedulerOf()
@@ -112,7 +105,7 @@ export function createPlayCatch(turtle, { seat, line, hold = null, release = nul
             if (!pendingBreak && (!scheduler.isSettledThrough(instant) || !scheduler.atCut)) { state = 'waiting'; return }
             receipt = hold ? hold() : null
             state = receipt != null ? 'hit' : 'waiting-hold'
-            // Never leave a finished play pretending to be caught without a lease.
+
             if (receipt == null && scheduler.done) detach('unreachable')
         },
         arm() {
@@ -136,7 +129,7 @@ export function createPlayCatch(turtle, { seat, line, hold = null, release = nul
             turtle?.requestRender?.()
             return handle.read()
         },
-        // A sample, not a step: report the binding, never break it.
+
         read() {
             return {
                 state,
@@ -151,7 +144,7 @@ export function createPlayCatch(turtle, { seat, line, hold = null, release = nul
             if (receipt != null) {
                 const held = receipt
                 receipt = null
-                try { release?.(held) } catch { /* release is the caller's */ }
+                try { release?.(held) } catch {  }
             }
             setBreak(null)
             pendingBreak = false

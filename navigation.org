@@ -118,8 +118,8 @@ projection (=async_cache_put=). Briefly diverged as WIP; reconciled by =1d19ad4=
 :PATH: lib/dojo/gate.ex
 :END:
 Decision 002: presence doubles as metadata transport. Tracker key is
-Law: =reg_key = "#{topic}:#{root}"= ([[file:specs/weave/keep-carve.org][keep-carve]]
-=kc-repro=). Door still keys =topic:author_id= until the occupancy cut.
+=reg_key = "#{topic}:#{root}"= (keep-cut II; [[file:specs/weave/keep-carve.org][keep-carve]]
+=kc-repro=), seated from the browser journal via =seatHand=.
 
 ** persistence — nebulex cache as primary store
 :PROPERTIES:
@@ -420,7 +420,7 @@ No schema, no changeset. Name is derived ([[id:keep-kernel]]).
 :PATH: lib/dojo/keep.ex
 :END:
 Pre-cut: =receive= still binds. Law is =put= then =share= then hang ([[id:keep-cut]] IV).
-Door still takes =author_id= until phase II. LiveView event ="keep"=.
+Keep path takes no person key (keep-cut II); =:author_id= defaults to =root=. LiveView event ="keep"=.
 
 ** keep referents — what a keep points at
 :PROPERTIES:
@@ -436,6 +436,26 @@ keep without a picture is a row, and =face= is the named absence. One
 ceiling for both plus the message: =@max_text= / =@max_image= → =why:
 :too_big=. LiveView door: =shell_live= event ="keep"=. Read: =GET
 /keeps/:id/image= · =image_of/1=.
+
+** keep card & unfurl — dynamic Resvg preview plate and OG head
+:PROPERTIES:
+:ID: nav-keep-card
+:KEYWORDS: keep card unfurl og image twitter preview resvg svg png paperland velvet fontdb cache local
+:PATH: lib/dojo_web/keep_card.ex
+:END:
+Shared keeps unfurl from the shell's own dead-render head ([[id:la-fork-pull]]):
+=Dojo.Keep.card/1= folds title, author (=letters=), honest fork lineage
+(=nil | :fork | {:fork, peer}=), day and strict 13-byte IHDR PNG size without
+touching =keeps.clan=; =DojoWeb.KeepAddress= owns hex64 validation, canonical
+shell paths and proxy-safe origin; =DojoWeb.KeepMeta= emits bounded OG/Twitter
+tags pointing at content-fingerprinted =GET /keeps/:id/card.png?v=<8hex>=
+(=1200×630=). =DojoWeb.KeepCard= (=palette.ex=, =text.ex=, =layout.ex=,
+=svg.ex=, =server.ex=) composes PaperLand's borderless Velvet + Rising Sun Gate
+plate (deduplicated =<use href="#fig"/>=) and rasterizes via =:resvg= NIF with a
+warm bundled-font =fontdb=, O1–O4 =:protected= ETS FIFO cache (=max_entries= +
+=max_bytes=), and bounded single-flight queue. =:resvg= is gated out of =:local=
+Burrito builds (=only: [:dev, :test, :prod]=); fallbacks serve =/keeps/:id/image=
+or =no-cache= raw PNG.
 
 ** keep by-target — one index, three doors
 :PROPERTIES:
@@ -604,7 +624,7 @@ process laws (head vs fork); chrome projects *one* open seat: class
 =at-open=, attribute =data-seat= for draft-only surfaces (drop, parent
 word). One open atom (=open(which)=); =is-ready= / =is-keeping= light
 =.river-open= without dual data-key selectors. Organs: =river/keeps.js=,
-=river/fold.js=, =river/mode.js=, =river/chrome.js=, =river/memory.js=
+=river/fold.js=, =river/compare.js=, =river/mode.js=, =river/chrome.js=, =river/memory.js=
 (work heads+drafts), =river/light.js=, =river/atoms.js=, =river/paint.js=,
 =river/wheel.js=, =utils/clipboard.js=, =kernel/motion.js=
 ([[id:nav-kernel-motion]] — landing + flare). A refused keep restores the
@@ -747,6 +767,52 @@ against its own absence: the rescue at =partisan_adapter.ex::lookup= and
 :PATH: lib/dojo_web/live/shell_live.ex
 :END:
 From a JS =pushEvent= name, jump with =C-c d e= or grep =handle_event("name"=.
+State transitions live in the pure core modules under =lib/dojo_web/live/layout/=:
+=OuterShell= (selector & snapshots), [[id:nav-seat][Seat]] (room occupancy lease),
+[[id:nav-follow-lane][FollowLane]] (single owned read lane), and
+[[id:nav-room-census][RoomCensus]] (hands, weather ledger, lamps, viewport).
+
+** seat — room occupancy and Table lease state machine
+:PROPERTIES:
+:ID: nav-seat
+:KEYWORDS: seat seatHand join_disciples syncShell pending_keep class clan lurker normalize_name enter_clan declare_root set_name table_up table_down park_keep
+:PATH: lib/dojo_web/live/layout/seat.ex::def declare_root
+:MODULE: lib/dojo_web/live/layout/seat.ex test/dojo_web/live/layout/seat_test.exs
+:END:
+Pure zero-I/O state machine for a =ShellLive= process's room =Table= lease.
+LiveView processes die with their WebSocket transport; reconnect restores the
+lease via one causal chain: =reconnected()= -> =seatHand= -> =Seat= join ->
+=syncShell= -> client =hatchTurtle=. Blank names normalize to =nil= in
+=DojoWeb.Session= so lurkers never join a =Table=. Transitions return
+={seat, effects}= interpreted by =ShellLive.step_seat/2=.
+
+** follow lane — one owned peer-read state machine
+:PROPERTIES:
+:ID: nav-follow-lane
+:KEYWORDS: follow_lane follow_read follow_gen follow_code retry backoff coalesce again demand retire bump
+:PATH: lib/dojo_web/live/layout/follow_lane.ex::def demand
+:MODULE: lib/dojo_web/live/layout/follow_lane.ex test/dojo_web/live/layout/follow_lane_test.exs
+:END:
+Pure zero-I/O state machine for the single owned peer-read lane (=gen= + =slot=).
+At most one async =:follow_code= read OR one backoff timer exists at any moment;
+extra hatch demands coalesce into one =again= bit. Transitions return
+={lane, effects}= interpreted by =ShellLive.step_follow/2=.
+
+** room census — hands, weather semilattice, lamps, viewport
+:PROPERTIES:
+:ID: nav-room-census
+:KEYWORDS: room_census disciples lanterns lamps visible_disciples weather put_hand drop_hand put_weather merge_lamps viewport settle_weather pulled_weather mark_settled
+:PATH: lib/dojo_web/live/layout/room_census.ex::def settle_weather
+:MODULE: lib/dojo_web/live/layout/room_census.ex test/dojo_web/live/layout/room_census_test.exs
+:END:
+Pure join-semilattice projections for the room strip: =put_hand/3= retains
+non-Tracker =:meta= across =Gate.change= (presence owns =:root= natively);
+=drop_hand/3= fences leaves by =phx_ref=; =put_weather/4= joins hatch weather
+monotonically; =settle_weather/3=, =mark_settled/3=, and =pulled_weather/3=
+track visible thumbnail debt as a level ledger keyed by ={phx_ref, time}= so
+one =:pull_weather= lane settles every owed hand without overwriting bursts;
+=merge_lamps/2= and =without_root/2= deduplicate and self-filter durable lamps
+by =root= ordered desc by ={at, id}=.
 
 ** outer shell layout — zones around the editor
 :PROPERTIES:
@@ -893,7 +959,7 @@ half/full carry, identical-pair control; no motion promotion or perceptual succe
 :PROPERTIES:
 :ID: nav-dojo-kairos
 :KEYWORDS: kairos opening Paperman character design screenplay storyboard animatic offline rig Grok Imagine effort strain gait Goldberg Genie Takahata Tanabe Kaguya Kon compositing contact release
-:LATEST: [[id:dojo-kairos-inner-fire]] — expressive calligraphic performance; prior blocking is technical evidence, not an approved movement master.
+:LATEST: [[id:dojo-kairos-duet-phrase]] — two-actor gait and weight transfer study; builds on [[id:dojo-kairos-inner-fire]], not an approved movement master.
 :PATH: design/readme/dojo/kairos/TREATMENT.org
 :END:
 [[id:dojo-kairos-treatment]] — proposed eighteen-second act: resisted pull, listening,
@@ -996,6 +1062,9 @@ under the pointer · lawful to hold (=hitAt/3=) — so the cursor never promises
 the press would refuse. The DOM layer asks once per move: =grabbing= while a hand is
 held (capture keeps it true off-canvas), =grab= where a press would take one,
 =default= everywhere else — never a blanket cursor on the whole glass.
+=requestMotion= returns committed world positions (before · requested · landed)
+and only followers whose positions changed. =gestureCue= names unanswered hands
+without implying a contradiction. Fence: =test/js/laws/{gesture,handle,pin}_test.mjs=.
 Cheap by construction: the draw's own read pass publishes =_pinCandidates= (frame +
 the drawn CLIENT point), so the cursor skips the point-state projection and the
 =candidates()= rebuild entirely; a press still reads the exact list. The style write
@@ -1009,6 +1078,14 @@ cursor is honest about the grab point, not the drawn one.
 :KEYWORDS: deck cards command control flip
 :PATH: lib/dojo_web/components/deck.ex
 :END:
+Card anatomy is the deck; a parameter's grammar is =assets/css/deck.css= (A ·
+ink & hairline) — [[id:nav-field-width]].
+A primitive's arguments are a *line*: a keyword list of wells, or a tagged shape
+(=let= is ={:law, vals}=) when the line carries syntax worth drawing. The view
+switches on the shape, never on the command's name — the table says what a line
+is, the view only knows how to draw one. A well's name is a DOM id
+(=cmdparam-<command>-<arg>=) and its position is the command's wire order, so
+renaming or reordering one changes what the deck writes.
 
 ** play rig — drive the live shell headlessly (CDP)
 :PROPERTIES:
@@ -1042,11 +1119,14 @@ First executable slice (candidate): =assets/js/turtling/geometry.js::spanCrossin
 =tests= in =test/js/laws/path_crossing_test.mjs=, specimen in =scripts/play/rungs/path-crossing.plang=.
 [[id:path-usecase-crossing-review][Review]] — bounded trace retention, keyed guide marks, and guarded straight steps.
 =loop until touch(guide.path)= is exercised by =test/js/laws/touch_step_test.mjs= and
-=scripts/play/rungs/touch-stop.plang=. A loop's head is a count, a fact, or nothing at
-all — =loop 10=, =loop until touch(<path>)=, =loop= — so there is ONE repetition; the
+=scripts/play/rungs/touch-stop.plang=. A loop's head is always named — =loop 10=,
+=loop forever=, =loop until <fact>=, =loop when <fact>= — so there is ONE repetition; the
 body's own =stop= closes it too. Entry reads a retained screen; accepted contact ends
 the loop. An unbounded loop requires a finite slice and a usable breath cadence.
-=loop until x == 10= shares the =when= condition reader and checks before each body.
+=loop until x == 10= and =loop when x != 10= share the =when= condition reader and ask
+before the first body and before each next one: =until= stops on a true fact, =when=
+runs while it holds. Bare =loop do= is a parse error — infinitude is never implied;
+=loop forever= says it, and an event has no place in a head (it belongs in the body).
 [[id:touch-route-consolidation][Route consolidation]] — command travel provenance, one proposal chart, overlap entry, and one admission/close.
 [[id:touch-pose-prefix][Pose-prefix witness]] — arc versus chord, independent radius certification, and accepted-route output.
 [[id:path-sufficiency][Sufficiency test]]: feed the intersection and accepted trace into another construction or walk.
@@ -1260,6 +1340,9 @@ name text is an index, not an end-of-walk existence requirement. [[id:laws-order
 [[id:laws-build-p1a-verdict]] · [[id:laws-build-p1b-verdict]] · [[id:laws-build-p1c-verdict]] · [[id:laws-build-p1d-verdict]]. A read of a
 declared-but-unreached local name is a located =Use before introduction=. Fence:
 =declaration_test.mjs= ordered-birth tests.
+A bare reseat of a free joint can reuse =programFollowing= through =followOffer=;
+=birth= checks the whole candidate before =settleAttempt= publishes it, or leaves the prefix intact.
+See =test/js/laws/attempt_test.mjs= for the interpolated ten-link recipe and pinned control.
 
 ** one acquisition — a name finds the same being wherever it is written
 :PROPERTIES:
@@ -1386,6 +1469,10 @@ laws. Holding two foci gives an ellipsoid; the plane cuts it into an ellipse.
 :KEYWORDS: span sum length budget distance independent bars
 :PATH: test/js/laws/shared_length_test.mjs
 :END:
+=length(A,B)= lowers to the same single-span law as =distance(A,B)=; the printer
+keeps the spelling. A satisfied fixed span gets a neutral guide; refusal gets red. Both and the
+read-only perimeter challenge are
+witnessed in =test/js/laws/span_law_test.mjs=.
 =length(F,P,G)= and =distance(F,P) + distance(P,G)= bind the same two spans.
 The independent-tip reach splits any correction by least squared displacement;
 the hand gives the grabbed tip priority. =scripts/play/rungs/shared-length.plang=
@@ -1403,6 +1490,10 @@ budget with fixed foci draws the attempted spans in red until repair.
 keyed ink, not a theorem gate. Fence: cross corners, then freeze one midpoint
 at the same initial pose and repeat the drag. [[id:laws-midpoint-proof-play]].
 Mendel's controls: [[file:probe/proof-substitution-mendel/RESULTS.org::proof-substitution-mendel-results][premise retirement, coincident substitutes and unsettled cuts]].
+The [[file:scripts/play/challenges/README.org][Varignon challenge]] puts genuine,
+frozen, and translated constructions through the same moves. =captureCut= /
+=measureAtCut= measure without repairing; =laws/affine_proof.js= checks exact
+cancellation without a world reader and refutes only on exact submitted coordinates. Fence: =test/js/laws/varignon_challenge_test.mjs=.
 
 ** affine recipes — an equality has no output slot
 :PROPERTIES:
@@ -2250,6 +2341,11 @@ The walker owns command order, preemption and stroke state. Its reusable centers
   Value-effect rows do not mutate scope; point and position share =lawEffect=.
   =declareValue= marks local values after delivery; =spawnEvent= supplies one
   inheritance snapshot for ambient and figure bodies.
+- =assets/js/turtling/flow.js=: =createLinearFlow=, =flowPositionAt=, =flowPoseAt=,
+  =flowVelocity= and =splitFlow=; superdense =Jump(t, n)= + =LinearFlow([t0, t1], t1 > t0)=
+  motion algebra wired through =commands.js= (=speed=), =executor.js=, =scheduler.js=
+  (=EFFECTS.flow=, pre-visit close phase, =splitFlow=), and =compositor.js= (ephemeral
+  =inFlight= live tip over append-only =GrowLine=). Fences: =test/js/turtling/flow_worlds_test.mjs=.
 Birth/scope semantics are unchanged. Fences: =test/js/runtime/declaration_reading_test.mjs=,
 =test/js/runtime/expression_centers_test.mjs= and =test/js/laws/reactive_randomness_test.mjs=.
 
@@ -3416,29 +3512,47 @@ unknown name mounts nothing. Peers, not nesting ([[id:lex-unmarked]]).
 ** field width — the browser measures, nothing else may
 :PROPERTIES:
 :ID: nav-field-width
-:KEYWORDS: field width field-sizing content autosize tab name cmdparam deck hydration jump resize second authority
+:KEYWORDS: field width field-sizing content autosize tab name cmdparam deck well hairline caret hydration jump resize second authority
+:PATH: assets/css/deck.css
 :PATH: lib/dojo_web/components/deck.ex
 :PATH: assets/js/terminal/tabber.js
 :END:
-A text field's width is =field-sizing: content= plus =min-w=/=max-w= clamps
-(=min-w-[1ch]= on a tab name, =max-w-[8ch]= on a deck parameter, =w-[8ch]= on
-the law dropdown). Measured widths — inline =style= or JS — are a SECOND
-authority, and a second authority was the jump: the server painted each
-parameter at its =max-w=, then =.AutoCh= re-sized it to its placeholder after
-paint, while =Tabber.resizeInput= used =n + 0.5ch= and the tab's inline
-handlers used =n + 1ch= and =n= in turn. All four are gone; a tab now sizes
-nothing. The cost is honest: Firefox stable (152) ignores the property and
-shows a clamped fixed box — no growth, but no jump either. Pinned by
+A text field's width is =field-sizing: content= plus clamps (=min-w-[1ch]= on
+a tab name, =1ch=–=12ch= on a deck parameter, =1ch= on the law picker).
+Measured widths — inline =style= or JS — are a SECOND authority, and a second
+authority was the jump: the server painted each parameter at its =max-w=, then
+=.AutoCh= re-sized it to its placeholder after paint, while
+=Tabber.resizeInput= used =n + 0.5ch= and the tab's inline handlers used
+=n + 1ch= and =n= in turn. All four are gone; a tab now sizes nothing. The cost
+is honest: Firefox stable (152) ignores the property and shows a clamped fixed
+box — no growth, but no jump either. Pinned by
 =test/dojo_web/components/deck_test.exs=, which fails if a measured width
 comes back.
-Half a =ch= of =pr=[0.5ch]= keeps the caret off the ceiling: content sizing
-counts text, not the cursor behind it.
-Floors are fingers, not glyphs: =min-w-6= (24px, WCAG 2.5.8) on every
-parameter and on both rename fields — content sizing gives growth, the floor
-gives a child something to hit. Width only, never height: an input centres its
-line box, so =min-h= lands between the digits and the =border-b-2= rule, and
-the rule is the affordance — it must stay under the writing. =.well_class=
-already carries the persistent =bg-base-200/50=, so nothing else is needed.
+Deck parameters wear A · ink & hairline (=design/deck/variants.html=, wired in
+=assets/css/deck.css=): no resting box, one 1px rule under the glyphs the field
+actually holds — dotted where the glyph is a choice, with a caret in an 11px
+lane that stays in flow so the =50= after it never sits beside a void. The 26px
+tap target is the bleed mirrored by an equal negative =margin=, so a child's
+finger costs the line nothing; the =.deck-well= span owns ::before (wash) and
+::after (rule), the control owns only the ink. Height is never floored — a
+=min-h= lands between the digits and the rule. The well is
+=inline-flex=, never =inline=: an inline box resolves its absolute children
+against a fragment, and the rule then measures the bleed instead of the glyphs.
+Argument rows carry =row-gap= equal to the two vertical bleeds, so a wrapped
+line's invisible target cannot take the click above it.
+Two levers, =--well-air= and =--well-bleed=, carry the geometry; the dot's
+margin is derived from the bleed, because a dot must give back what the wells
+reach past it. A finger is not a cursor: =@media (any-pointer: coarse)= moves
+both — the bleed to =(24px - 1ch) / 2=, so a one-glyph field is a 24x26 target
+(WCAG 2.5.8), and the air with it, or a law fuses and a wrapped row overlaps. On
+a mouse the block cannot match: the rendered deck is pixel-identical without it.
+All of it is measured on the live shell by =scripts/verify/deck_well.mjs=:
+no shear, no overlap, a glyph-wide rule, quiet focus, a speaking empty field,
+wrapped rows apart, 24x26 for a finger.
+Half a =ch= of =pr=[0.5ch]= keeps the caret off the ceiling on tab names:
+content sizing counts text, not the cursor behind it. Rename fields keep
+=min-w-6= (24px, WCAG 2.5.8) — content sizing gives growth, the floor gives a
+child something to hit.
 
 ** shell lifecycle — the boot seam law
 :PROPERTIES:
@@ -3546,11 +3660,27 @@ The breath every half-adopted list reimplemented. Atom is a value over it.
 ** kernel arena — one lifetime, no individual free
 :PROPERTIES:
 :ID: nav-kernel-arena
-:KEYWORDS: kernel arena createArena LIFO child destroy clear on timer zombie mount
+:KEYWORDS: kernel arena createArena LIFO child destroy clear on timer raf self-retire zombie mount pass take current epoch fence
 :PATH: assets/js/kernel/arena.js::export function createArena
 :END:
 APR/region law: LIFO cleanups, nested children die first, register-after-destroy
-throws. =test/js/kernel/kernel_test.mjs=.
+throws. =timer()= and =raf()= self-retire in O(1) on fire; early =child.destroy()=
+detaches from parent. =arena.pass()= allocates a lifetime-bound commit fence
+(={ take, current }= returning =alive && n === seq= predicates): lifetime owns
+effects; pass owns commits. =test/js/kernel/kernel_test.mjs=.
+
+** kernel hook — arena-owned LiveView hook wrapper
+:PROPERTIES:
+:ID: nav-kernel-hook
+:KEYWORDS: kernel hook makeHook arena mounted updated disconnected reconnected destroyed on handleEvent removeHandleEvent
+:PATH: assets/js/kernel/hook.js::export function makeHook
+:END:
+Wraps a Phoenix LiveView hook with one =createArena()= lifetime: =mounted(arena)=
+registers every DOM listener, observer, timer, and =this.on(event, fn)=
+(=handleEvent= + =removeHandleEvent=) onto =arena=; =updated=, =disconnected=,
+and =reconnected= guard on =arena.alive=; =destroyed= calls =arena.destroy()=
+with no hand-written teardown inverse. Used by =Box=, =DiscipleWindow=,
+=ConnectionDot=, =Draggables=, =NerveHook=, and =makeShellHook=.
 
 ** kernel attach — a claim that outlives no occupant
 :PROPERTIES:
@@ -4126,11 +4256,12 @@ keeps only the intents it last painted. Shell (=hooks/shell/inner.js=) owns
 eligibility and the replay recipe. Runtime (=turtling/playback.js=) owns elapsed,
 completion and fault, plus the scoped hold.
 *Existence is asked, never pushed*: =paint()= derives the one seat from standing
-state — the authored root of the current buffer, alone, and any frame of that
-play has waited. No =track()=/=clear()= call sites, so a redundant source publish
-or a green hold cannot unseat it. A claim is a publication, not an identity:
-=terminal.js= republishes only when the source actually changed. The authority
-edge sets the owner and revokes, THEN paints, and publishes last.
+state — the document root of the current buffer. The dial depicts a subtree with
+elapsed time or an admitted paced move, or a play with a chosen breakpoint. A
+=speed= setting alone is not timed work. No =track()=/=clear()= call sites, so a
+redundant source publish or a green hold cannot unseat it. A claim is a publication,
+not an identity: =terminal.js= republishes only when the source actually changed.
+The authority edge sets the owner and revokes, THEN paints, and publishes last.
 A hold is a LEASE, not a remembered click: the compositor stores the exact play
 incarnation (frame id + run) and re-asks its witness at each drive and at each
 top-level seat edge (=root._onSeatChange=) — a new sibling, a replacement, an
@@ -4151,23 +4282,44 @@ Helios. A timed, solitary authored seat may hold or restart; seek is not wired.
 The shell template's =.shell-bottom= grid owns placement for the bottom-left
 instrument stack and the centered disciple strip. On narrow screens the strip
 takes its own row only when open and populated; no instrument needs its height.
-Helios lights the glyph, not its count. Sill's tip shares the running amber,
-cools on pause, and settles to pale gold at completion. An enabled Restart
-echoes the finish gold; a disabled one stays dim. The quicker rewind pulse
-acknowledges an accepted command. Reduced motion keeps the colour without a pulse.
+Helios lights the glyph, not its count. The sill's FACE is one annular contour
+(=assets/js/nerve/ring.js=): open while a play stands, closed once it ends, and
+one light that walks its rim. The open band is a LOADED BRUSH — wettest where the
+head stands, dried thinner behind it — so the silhouette is a function of the
+head and is written only when the head moves; the ink's gradient and the corona's
+mask both read that one contour. Edge and light share the running amber, cool on
+pause, and settle to the acknowledgement gold at completion. The WINDER is a verb,
+not a phase: it stands in the room's own shadow (=--sill-cold=, the ground's hue and
+not a dimmed lamp) while a play has the light, takes the sun's own orange once the day
+ends and a restart is what the hand wants, dims further when it cannot act, and wears
+gold only for the beat — a press landed is an event, never a standing state. Bone is
+then the moon's alone. The READING keeps its voice down while it is the subject: caption
+value while a play runs (9:1 on the dark ground), full ink the instant it holds, ends or
+stops, because stillness is when a number becomes a fact. Paper does not recede — its
+full ink is 4.7:1, so nothing is left to spend. Reduced motion keeps the colour without
+a pulse.
 A real compositor hold freezes both glyph and time. The settled clock is ASKED
 too: =scheduler.end= is stamped at the =done= edge (the tick that walked), because
 =lastTickTime= goes on advancing through idle and camera frames — =paint()= keeps
 no memory of it. Once the run has no more work, terminal frame errors paint the
 dial with the Nerve wound ink; notices do not.
-The arc and readout share =--sill-axis=; compact visual spacing leaves the
-44px hit targets intact.
+The ring is centred on =--sill-axis= and the count above it and the readout beside it
+share =--sill-reading= (=--sill-axis= + 26px), so the instrument reads as three columns:
+the waiting verb, the light, the facts. The readout stands on the ring's equator, so
+the face and the time read as one mark; compact visual spacing leaves the 44px
+hit targets intact. Playback phase is a client-owned class: LiveView merges
+=data-*= attributes even on an ignored host. Contours are static states: phase
+changes rewrite the band and corona mask. The head turns inside both via
+compositor transitions (=300ms linear=, gliding to zenith on
+finish) — zero perpetual keyframes and zero per-frame geometry.
 Painting references and rationale: =design/sill/README.org=.
 Live pass: =node scripts/verify/sill_browser.mjs=.
 Debugger study: [[id:debugger-priors][A debugger for a living drawing]]. The [[id:debugger-priors-worktree][stop and hand-motion witnesses]]
 separate selection, evidence, and control. [[id:debugger-play-interplay][Pause × Hand × Catch × Replay]]
 compares continuation with a fresh play seeded by the same Hand adjustment;
 the [[file:probe/source-catch/README.org][source catch probe]] distinguishes a match from a settled stop.
+[[id:debugger-trial-at-age][Trial at the same elapsed time]] asks a different run a
+question without disturbing the held drawing. Draft contract and falsifiers; not a live command.
 The [[id:sill-live-experiment][live experiment]] and [[file:probe/sill-command-edges/README.org][native command bench]] test what Continue preserves and what a refused Restart must leave alone.
 [[id:outer-sill][Two Sills, one stage]] specifies the Outer mount, draft grant, and place-scoped teardown.
 =onBeat= is post-pass observation, not a stop.
@@ -4649,3 +4801,29 @@ report book (one self-contained HTML); =--pdf= typesets the same walk — newest
 hand first, pandoc + XeTeX — from =keepbook.mjs --json=, one walk and two faces
 ([[file:scripts/ops/keepbook-pdf.mjs][keepbook-pdf.mjs]]). Runbook: read a clan,
 extract images, restore — [[file:scripts/ops/prodkeep.org][scripts/ops/prodkeep.org]] =ops-prodkeep=.
+
+** shell wire — single Elixir↔JS protocol table
+:PROPERTIES:
+:ID: nav-shell-wire
+:KEYWORDS: wire schema shell_live push_event handle_event dispatchPhx outerSelect forkBuffer offline reconnect contract
+:PATH: priv/shell/wire.json
+:END:
+One-screen table of every Shell LiveView / DOM =phx:= event: direction
+(=s->c=, =c->s=, =hybrid=, =dom=), reply flag, offline posture (=local=,
+=reconcile=, =best-effort=), and =seeOuterShell.keys= (consumed directly by
+=OuterShell.payload_keys/0= and JS =OUTER_SHELL_KEYS=). Cross-language drift
+checked by =test/dojo_web/live/shell_wire_test.exs= and
+=test/js/shell/wire_contract_test.mjs=.
+
+** keep mint verdict — pure branch table for hand minting
+:PROPERTIES:
+:ID: nav-keep-mint-verdict
+:KEYWORDS: keep mint verdict registerKeeper decideHand decideNewHand decideOrigin decideSnapshot originRoot mintErrorMessage inner river
+:PATH: assets/js/keep/mint-verdict.js::export function decideHand
+:END:
+Pure value-returning verdict table extracted from =registerKeeper= (=hooks/shell/inner.js=)
+and shared with =pageRootOf= (=hooks/shell/river.js=): =originRoot=, =decideHand=,
+=decideNewHand=, =decideOrigin=, =decideSnapshot=, =mintErrorMessage=.
+=test/js/keep/mint_verdict_test.mjs=.
+
+

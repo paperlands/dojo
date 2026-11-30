@@ -1,39 +1,15 @@
-// Pure command functions — no side effects, no this-binding.
-// CommandFn = (ctx, ...args) => Delta
-// ctx   = { transform: SE3, style }
-// Delta = { transform?, travel?, style?, stroke?, point?, effects?, limits? }
-//
-// pose / stroke+point / effects.
-// Point consumers use world geometry; body-relative motion keeps its explicit reference.
-// (id:world-coordinate-phase-2)
-
 import { Versor } from "./mafs/versors.js"
 import { SE3, AXIS_X, AXIS_Y, AXIS_Z } from "./se3.js"
 import { conditionOf, demand, measure, format, FINITE } from "./numerics.js"
 import { directionBetween } from "./laws/vec3.js"
 
-// A command may not propose an invalid pose. The RESULTING pose is admitted, not
-// assumed: a step whose arithmetic overflowed is NOT TAKEN, so a non-finite
-// coordinate never becomes state, ink or an event. The command is dropped, never the
-// figure, and the preceding valid walk stands. A finite step can still overflow, so
-// admission at the argument is not enough. (phase 1: valid resulting state)
-//
-// The same rule guards whatever else will become geometry — a size, a thickness, a
-// duration. A value that cannot be drawn is not drawn.
-// A SCALAR's condition is the numerics surface's, not this file's. (conditionOf)
 const admitted = (v) => conditionOf(v) === FINITE
 const resultMeasure = (ctx, value, expr) => admitted(value) ? value : measure(value, { as: ctx.as, expr })
-// A resulting POSE's validity is SE3.isValid's — the one authority the scheduler already
-// names at admission. The command carries the accepted rotation, so only a position's
-// arithmetic can newly break it. This guard never repairs and never re-decides the fact;
-// it NAMES the refused value for the author. (phase 1: valid resulting state)
-// (phase 1: valid resulting state)
+
 const refuseBadPose = (ctx, pose, expr) => {
     if (SE3.isValid({ rotation: ctx.transform.rotation, position: pose })) return
     resultMeasure(ctx, pose.find((v) => !admitted(v)), expr)
 }
-
-// --- Movement commands ---
 
 function fw(ctx, distance = 0) {
     return relativeTravel(ctx, distance, "segment", "fw position")
@@ -48,8 +24,6 @@ function relativeTravel(ctx, distance, travel, expr) {
     return proposal
 }
 
-// Travel describes the proposal, not the ink. A pen-up step still sweeps a segment.
-// The endpoint is expressed in the same chart as the input pose. (id:touch-generative-centers)
 function place(ctx, position, travel, expr = "position") {
     refuseBadPose(ctx, position, expr)
     const transform = { position }
@@ -66,8 +40,6 @@ function jmpto(ctx, target) { return place(ctx, target, "jump") }
 function jmp(ctx, distance = 0) {
     return relativeTravel(ctx, distance, "jump", "jmp position")
 }
-
-// --- Rotation commands ---
 
 function yaw(ctx, angle = 0) {
     return {
@@ -95,18 +67,12 @@ function left(ctx, angle = 0) {
     return yaw(ctx, angle)
 }
 
-// --- Absolute orientation ---
-
 function faceto(ctx, target) {
-    // Aim at a world point; home remains an explicit own-reference operation.
+
     const pos = ctx.transform.position
-    // The displacement is admitted BEFORE it is asked: a step whose arithmetic
-    // overflowed is not taken, and the author is told. (phase 1: valid resulting state)
+
     refuseBadPose(ctx, [target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]], "faceto direction")
-    // Then the question is the kernel's, judged on the displacement alone: where the
-    // figure stands is not a policy, so a resolvable separation aims at every placement
-    // and the same figure keeps its bearing in every frame. null is exactly the
-    // coincident pair — there is nothing to aim at, and no bearing is invented. (P1)
+
     const dir = directionBetween(pos, target)
     if (dir === null) return {}
     const yawAngle = Math.atan2(dir[1], dir[0]) * (180 / Math.PI)
@@ -119,10 +85,6 @@ function faceto(ctx, target) {
     return { transform: { rotation } }
 }
 
-// --- Event-producing commands ---
-
-// A vector or text has no condition of its own; the display gate still owes the
-// author a notice when a component is non-finite. The first such component speaks.
 const nonFiniteIn = (value) => {
     if (Array.isArray(value)) {
         for (const component of value) {
@@ -136,11 +98,9 @@ const nonFiniteIn = (value) => {
 
 function label(ctx, text = ".", size = 1) {
     const pos = ctx.transform.position
-    // One home for how big a name prints: the style. (id:notation-coordinate-vector)
+
     const textSize = resultMeasure(ctx, size * (ctx.style.label ?? 5), "label size")
-    // A value lowered into text is DISPLAY: it rounds for the eye, and a non-number is
-    // NAMED rather than printed as a numeral — with the author told, since a label is
-    // how a figure speaks. (ruling 5)
+
     const stray = nonFiniteIn(text)
     const shown = demand(stray ?? text, { as: "display", expr: "label" })
     const printing = {
@@ -186,7 +146,7 @@ function fill(ctx) {
 function wait(ctx, duration = 1) {
     const milliseconds = resultMeasure(ctx, duration * 1000, "wait duration")
     return {
-        // Flush current path before temporal boundary
+
         stroke: "break",
         effects: [{
             type: "wait",
@@ -199,7 +159,6 @@ function wait(ctx, duration = 1) {
     }
 }
 
-// Language yield — voluntary give-up-turn (coop multitasking). Instant completes.
 function yieldCmd(ctx) {
     return {
         effects: [{
@@ -210,10 +169,15 @@ function yieldCmd(ctx) {
     }
 }
 
-// --- Style commands ---
-
 function bold(ctx, x = 1) {
     return { style: { thickness: resultMeasure(ctx, x * 2, "bold thickness") } }
+}
+
+function speed(ctx, rate = Infinity) {
+    if (rate === Infinity) return { style: { speed: Infinity } }
+    const value = resultMeasure(ctx, rate, "speed")
+    if (!(value > 0)) throw new Error(`speed: rate must be positive (got ${value})`)
+    return { style: { speed: value } }
 }
 
 function beColour(ctx, color = "silver") {
@@ -237,17 +201,13 @@ function hide(ctx) {
 }
 
 function home(ctx) {
-    // Home is the default pose, not the origin with the heading still banked:
-    // position back to the birth frame's origin and the facing back to right
-    // (+x). One way back — the same principle as the camera's recenter.
+
     return {
         transform: { rotation: SE3.identity().rotation, position: [0, 0, 0] },
         travel: "jump",
         stroke: "break"
     }
 }
-
-// --- Limit commands ---
 
 function limitRecurse(ctx, limit = 361) {
     return { limits: { maxRecurseDepth: limit + 1 } }
@@ -263,18 +223,6 @@ function limitMessage(ctx, limit = 8192) {
     }
 }
 
-// --- Command table ---
-// ONE source: a spec per callable — its implementation, every name it answers to,
-// and its HOLES (the contract for "how many expressions this place contains, and of
-// what kind"). `COMMANDS` (name → implementation) and `contractOf` (name → spec) are
-// two views of this one list, so a name, an arity, and a hole kind cannot disagree,
-// and a surplus argument is refused — never silently dropped. (id:gw-grammar)
-//
-// Hole kinds: "word" a name costume; "measure" any scalar reading; "finite" a finite number.
-// A spec is ONE per callable, shared across every alias. A trailing options object
-// carries the callable's consumer contract — a coordinate target, or `display: true`
-// (a bound being reads as its location) — so an alias inherits it with no second name
-// list. (id:world-coordinate-phase-2)
 const def = (fn, names, ...holes) => {
     const opts = holes.length && typeof holes[holes.length - 1] === 'object' ? holes.pop() : null
     return { fn, names, holes: Object.freeze(holes), ...(opts ?? {}) }
@@ -300,33 +248,32 @@ const SPECS = [
     def(home, ["home"]),
     def(fill, ["fill"]),
     def(wait, ["wait"], "finite"),
+    def(speed, ["speed"], "measure"),
     def(yieldCmd, ["yield"]),
     def(limitRecurse, ["limitRecurse"], "measure"),
     def(limitCommand, ["limitCommand"], "measure"),
     def(limitMessage, ["limitMessage"], "measure"),
     def(beColour, ["beColour", "color", "colour"], "word"),
-    def(null, ["shout"], "word", "measure"),   // a directive the executor answers itself
-    def(null, ["stop"]),                          // a directive the executor answers itself
+    def(null, ["shout"], "word", "measure"),
+    def(null, ["stop"]),
 ]
 
 export const COMMANDS = new Map()
 export const CONTRACTS = new Map()
 for (const spec of SPECS) {
     for (const name of spec.names) {
-        if (spec.fn) COMMANDS.set(name, spec.fn)   // a directive (fn: null) owns holes, not an implementation
+        if (spec.fn) COMMANDS.set(name, spec.fn)
         CONTRACTS.set(name, spec)
     }
 }
 export const contractOf = (name) => CONTRACTS.get(name)
 
-
-// Default style — used by executor to initialize context
 export const DEFAULT_STYLE = Object.freeze({
     down: true,
     color: "silver",
-    // How big a NAME prints, in the head's own units. Display policy lives with the
-    // style, not with the walk that happens to want a label. (id:notation-coordinate-vector)
+
     label: 5,
     thickness: 2,
-    showTurtle: 10
+    showTurtle: 10,
+    speed: Infinity
 })

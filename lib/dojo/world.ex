@@ -129,7 +129,6 @@ defmodule Dojo.World do
     next(state, rule_pattern(rule), times, opts)
   end
 
-  # 1st state
   def next([str | []] = state, patterns, times, %{class: pid}) when is_map(patterns) do
     str2 = String.last(str) <> str <> String.first(str)
 

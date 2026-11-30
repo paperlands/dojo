@@ -1,0 +1,72 @@
+# Sun-Gate Harmonics — 24 epicycle rings, 12 spokes, concentric circles, and dual triangles.
+hide
+
+def ring cx cy radius steps do
+  jmpto (cx + radius, cy)
+  loop steps do
+    let a = 360 * (count + 1) / steps
+    goto (cx + radius * cos(a), cy + radius * sin(a))
+  end
+end
+
+def tri radius offset do
+  jmpto (radius * cos(offset), radius * sin(offset))
+  loop 3 do
+    let a = offset + 120 * (count + 1)
+    goto (radius * cos(a), radius * sin(a))
+  end
+end
+
+# 12 radial spokes
+beColour F3ECD8
+bold 0.35
+loop 12 do
+  let a = 30 * count
+  jmpto (0, 0)
+  goto (176 * cos(a), 176 * sin(a))
+end
+
+# 4 concentric harmonic rings
+beColour FF9933
+bold 0.55
+ring 0 0 176 96
+ring 0 0 88 72
+
+beColour F3ECD8
+bold 0.45
+ring 0 0 132 84
+
+beColour FDE68A
+bold 0.65
+ring 0 0 44 60
+
+# 24 epicycle petals (16 gold, 8 sun-gate orange at 45-degree harmonics)
+beColour F5C77A
+bold 0.65
+loop 8 do
+  let base = 45 * count
+  let a1 = base + 15
+  let a2 = base + 30
+  ring (78 * cos(a1)) (78 * sin(a1)) 78 64
+  ring (78 * cos(a2)) (78 * sin(a2)) 78 64
+end
+
+beColour FF9933
+bold 0.8
+loop 8 do
+  let a = 45 * count
+  ring (78 * cos(a)) (78 * sin(a)) 78 64
+end
+
+# Interlocking equilateral triangles + luminous center
+beColour F3ECD8
+bold 0.9
+tri 132 90
+
+beColour FF9933
+bold 0.95
+tri 132 270
+
+beColour FFF6E5
+bold 1.3
+ring 0 0 4 24

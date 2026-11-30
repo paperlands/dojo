@@ -4,6 +4,7 @@
 @import "./disciple.css";
 @import "./helios-light.css";
 @import "./sill.css";
+@import "./deck.css";
 @source "../css";
 @source "../js";
 @source "../../lib/dojo_web";
@@ -599,8 +600,9 @@
   text-shadow: var(--helios-glyph-glow);
 }
 
+/* Context sits one rung quieter than the elapsed reading on the same rail. */
 .nerve-helios-count {
-  color: var(--helios-caption);
+  color: var(--helios-whisper);
 }
 .nerve-helios-count:empty { display: none; }
 

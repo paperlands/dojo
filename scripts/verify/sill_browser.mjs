@@ -16,6 +16,20 @@ async function open(options, probe = true) {
     page.on('pageerror', error => errors.push(error.message))
     await page.goto(new URL(probe ? '/shell?perf=1' : '/shell', base).href, { waitUntil: 'domcontentloaded', timeout: 20000 })
     await page.waitForFunction(probe => (!probe || window.__probe) && document.querySelector('#core-sill .sill-dial'), probe)
+    // Colours are compared by the channels a browser paints, never by notation: one
+    // gold written as hex, rgb or oklch is one gold; an unresolved token is not.
+    await page.evaluate(() => {
+        window.__sillPhase = el => el?.className.match(/\bis-(running|paused|finished|fault)\b/)?.[1] ?? null
+        window.__paint = color => {
+            const canvas = document.createElement('canvas')
+            canvas.width = canvas.height = 1
+            const context = canvas.getContext('2d')
+            context.fillStyle = '#000'
+            context.fillStyle = color
+            context.fillRect(0, 0, 1, 1)
+            return [...context.getImageData(0, 0, 1, 1).data].join()
+        }
+    })
     return { page, errors }
 }
 
@@ -27,16 +41,30 @@ async function edit(page, source) {
     }, source)
 }
 
+// The channels each lamp resolves to in the built theme: the acknowledgement gold, the
+// same gold at paper's ink density, and the room's shadow a waiting verb wears. A token
+// that fails to resolve paints black. A finished play wears TWO lights, never one.
+const GOLD = 'rgb(254, 230, 133)'        // ack-core, the dark room's completion
+const GOLD_INK = 'rgb(111, 92, 0)'       // ack-core × .52/.86: what paper's ground can hold
+const COLD = 'rgb(147, 135, 153)'        // --sill-cold: the ground's hue, lifted
+
 async function verifyFinishLight(page, { reduced = false } = {}) {
-    await page.waitForFunction(() => {
-        const sill = document.querySelector('#core-sill[data-playback="finished"]')
-        const tip = sill?.querySelector('.sill-cut')
+    // A finished play has TWO lights and must never wear one for both: the ring settles to
+    // the completion gold — as much of it as this ground can hold — while the just-woken
+    // Restart takes the very sun the glyph beside it wears.
+    const paper = await page.evaluate(() => document.documentElement.dataset.theme === 'light')
+    const gold = await page.evaluate(color => window.__paint(color), paper ? GOLD_INK : GOLD)
+    await page.waitForFunction(gold => {
+        const sill = document.querySelector('#core-sill.is-finished')
+        const head = sill?.querySelector('.sill-head')
         const winder = sill?.querySelector('.sill-winder:enabled')
-        return tip && winder && getComputedStyle(tip).stroke === 'rgb(253, 230, 138)' &&
-            getComputedStyle(winder).color === 'rgb(253, 230, 138)'
-    })
-    const tip = page.locator('#core-sill .sill-cut')
-    assert.equal(await tip.evaluate(el => getComputedStyle(el).animationName),
+        const glyph = document.querySelector('#nerve-hud .nerve-helios .nerve-msg')
+        const paint = window.__paint
+        return head && winder && glyph && paint(getComputedStyle(head).stopColor) === gold &&
+            paint(getComputedStyle(winder).color) === paint(getComputedStyle(glyph).color)
+    }, gold)
+    const haze = page.locator('#core-sill .sill-corona')
+    assert.equal(await haze.evaluate(el => getComputedStyle(el).animationName),
         reduced ? 'none' : 'sill-settle', 'the finish cue only blooms when motion is allowed')
 }
 
@@ -113,22 +141,63 @@ try {
     assert.equal(await sun.evaluate(el => el.closest('.nerve-helios').classList.contains('helios-held')), true)
     assert.deepEqual(await cut(), held, 'the paused scene does not advance')
     assert.equal(await sill.locator('.sill-play').isVisible(), true, 'keyboard focus reveals the action')
+    assert.equal(await sill.locator('.sill-phase').evaluate(el => getComputedStyle(el).visibility), 'hidden',
+        'the action replaces the phase mark instead of overlapping it')
+    const turnHold = await sill.evaluate(el => [...el.querySelectorAll('.sill-turn')].map(t => ({
+        anim: getComputedStyle(t).animationName,
+        running: t.getAnimations().length,
+        transform: t.style.transform,
+    })))
+    assert.equal(turnHold.length, 2, 'band and corona both turn')
+    assert.equal(turnHold[0].transform, turnHold[1].transform, 'band and corona stay in lockstep')
+    for (const t of turnHold) {
+        assert.equal(t.anim, 'none', 'no perpetual keyframe drives the ring')
+        assert.equal(t.running, 0, 'a held ring coasts to zero active transitions')
+    }
     assert.match(await count.textContent(), /^\d+$/, 'the command count is a separate caption')
     assert.equal(await count.evaluate(el => getComputedStyle(el).textShadow), 'none', 'only the glyph radiates')
-    assert.ok(await sill.locator('.sill-action').evaluate(el =>
-        el.getBoundingClientRect().left > el.closest('.sill-time').getBoundingClientRect().right
-    ), 'the action hint sits beside the elapsed number')
+    assert.ok(await sill.locator('.sill-action').evaluate(el => {
+        const hint = el.getBoundingClientRect(), ring = el.closest('.sill-ring').getBoundingClientRect()
+        return hint.left >= ring.left && hint.right <= ring.right && hint.top >= ring.top && hint.bottom <= ring.bottom
+    }), 'the action hint takes the ring\'s interior')
     const dialLayout = await sill.evaluate(el => {
         const box = selector => el.querySelector(selector).getBoundingClientRect()
-        const arc = box('.sill-arc'), time = box('.sill-time')
+        const ring = box('.sill-ring'), time = box('.sill-time'), winder = box('.sill-winder svg')
         return {
-            drift: Math.abs((arc.left + arc.right - time.left - time.right) / 2),
-            gap: time.top - arc.bottom,
+            equator: Math.abs(ring.top + ring.bottom - time.top - time.bottom) / 2,
+            winderEquator: Math.abs(ring.top + ring.bottom - winder.top - winder.bottom) / 2,
+            leftGap: ring.left - winder.right,
+            gap: time.left - ring.right,
             hitHeight: Math.min(...[...el.querySelectorAll('button')].map(button => parseFloat(getComputedStyle(button).height))),
         }
     })
-    assert.ok(dialLayout.drift < 1, 'the arc and elapsed time share a meridian')
-    assert.ok(dialLayout.gap >= 0 && dialLayout.gap <= 6, 'the elapsed time sits close to the arc')
+    // ONE RAIL, ONE MERIDIAN. The count above and the reading beside the ring share a left
+    // edge, and the glyph between them stands on the axis they are read against: three
+    // columns, or the eye reads a stumble where a column should be. (id:nav-core-sill)
+    const rail = await page.evaluate(() => {
+        const stack = document.querySelector('#nerve-hud').closest('.core-instruments').getBoundingClientRect()
+        const line = document.querySelector('#nerve-hud .nerve-helios .nerve-msg')
+        const inkBox = document.createRange()
+        inkBox.selectNodeContents(line)
+        const ink = inkBox.getBoundingClientRect()
+        const count = document.querySelector('#nerve-hud .nerve-helios-count').getBoundingClientRect()
+        const time = document.querySelector('#core-sill .sill-time').getBoundingClientRect()
+        return {
+            lines: inkBox.getClientRects().length,
+            skew: Math.abs(count.left - time.left),
+            meridian: (ink.left + ink.right) / 2 - stack.left,
+            rail: time.left - stack.left,
+        }
+    })
+    assert.equal(rail.lines, 1, `the Helios glyph stays on one line (got ${rail.lines})`)
+    assert.ok(rail.skew < .5, `the count and the reading share one rail (skew ${rail.skew.toFixed(2)}px)`)
+    assert.ok(Math.abs(rail.meridian - 54) < .5, `the glyph stands on the meridian (${rail.meridian.toFixed(2)}px)`)
+    assert.ok(Math.abs(rail.rail - 80) < .5, `the rail sits 26px past the axis (${rail.rail.toFixed(2)}px)`)
+    assert.ok(dialLayout.equator < 1, 'the reading stands on the ring\'s equator')
+    assert.ok(dialLayout.winderEquator < 1, 'the winder stands on the ring\'s equator')
+    assert.ok(dialLayout.gap >= 0 && dialLayout.gap <= 8, 'the reading sits close to the ring')
+    assert.ok(Math.abs(dialLayout.leftGap - dialLayout.gap) <= 1.5,
+        `winder and reading flank the ring symmetrically (left ${dialLayout.leftGap.toFixed(1)}px, right ${dialLayout.gap.toFixed(1)}px)`)
     assert.ok(dialLayout.hitHeight >= 44, 'the visual spacing does not shrink the hit targets')
     await verifyBottomLayout(page, { stacked: false })
     await restart.click()
@@ -140,7 +209,11 @@ try {
     await page.waitForFunction(() => window.__probe.read().done)
     const replay = sill.getByRole('button', { name: 'Replay from beginning', exact: true })
     await replay.waitFor()
-    assert.equal(await sill.getAttribute('data-playback'), 'finished')
+    assert.equal(await sill.evaluate(el => window.__sillPhase(el)), 'finished')
+    const zenith = await sill.evaluate(el => [...el.querySelectorAll('.sill-turn')]
+        .map(t => Number(t.style.transform.match(/rotate\((-?[\d.]+)deg\)/)?.[1])))
+    assert.equal(zenith[0], zenith[1], 'band and corona settle together')
+    assert.equal(((zenith[0] % 360) + 360) % 360, 0, 'settlement rests at zenith')
     const finalTime = await clock.textContent()
     assert.ok(parseFloat(finalTime) >= 3)
     await page.mouse.move(600, 400)
@@ -151,13 +224,18 @@ try {
     await page.evaluate(() => window.__probe.paint({
         runs: [{ slot: 'sill-browser-neighbour', name: 'neighbour', code: 'wait 1' }],
     }))
-    await page.waitForFunction(() => {
-        const sill = document.querySelector('#core-sill[data-playback="finished"]')
-        const tip = sill?.querySelector('.sill-cut')
+    // A neighbour's run ends the story but not this seat: the ring settles gold, and a
+    // Restart that cannot act keeps the shadow glyph — no bloom, no sun, no gold.
+    const paints = await page.evaluate(colors => colors.map(color => window.__paint(color)), [GOLD, COLD])
+    const [gold, cold] = paints
+    await page.waitForFunction(([gold, cold]) => {
+        const sill = document.querySelector('#core-sill.is-finished')
+        const head = sill?.querySelector('.sill-head')
         const winder = sill?.querySelector('.sill-winder:disabled')
-        return tip && winder && getComputedStyle(tip).stroke === 'rgb(253, 230, 138)' &&
-            getComputedStyle(winder).filter === 'none' && getComputedStyle(winder).color !== 'rgb(253, 230, 138)'
-    })
+        const paint = window.__paint
+        return head && winder && paint(getComputedStyle(head).stopColor) === gold &&
+            getComputedStyle(winder).filter === 'none' && paint(getComputedStyle(winder).color) === cold
+    }, [gold, cold])
     await page.evaluate(() => window.__probe.paint({ gone: ['sill-browser-neighbour'] }))
     await replay.click()
     await pause.waitFor()
@@ -166,6 +244,35 @@ try {
     await edit(page, 'fw 23\nrt 45\nfw 21')
     await sill.waitFor({ state: 'hidden' })
     await page.waitForFunction(() => window.__probe.read().done)
+
+    await edit(page, 'loop 5 do\n  fw 100\n  rt 90\n  wait 1\nend')
+    await pause.waitFor()
+    await replay.waitFor()
+    await verifyFinishLight(page)
+    const loopEnd = await clock.textContent()
+    assert.ok(parseFloat(loopEnd) >= 5, 'the finish includes the fifth wait')
+    const corona = sill.locator('.sill-corona')
+    await corona.evaluate(async el => {
+        await Promise.all(el.getAnimations().map(animation => animation.finished))
+    })
+    assert.equal(await sill.evaluate(el => window.__sillPhase(el)), 'finished')
+    assert.equal(await clock.textContent(), loopEnd, 'the bloom does not change the settled time')
+    assert.equal(await restart.isEnabled(), true)
+    assert.equal(await corona.evaluate(el => getComputedStyle(el).opacity), '0.32')
+    await verifyFinishLight(page)
+    const palette = await sill.evaluate(async el => {
+        const head = el.querySelector('.sill-head')
+        const winder = el.querySelector('.sill-winder')
+        const colors = () => [getComputedStyle(head).stopColor, getComputedStyle(winder).color]
+        const before = colors()
+        for (const name of el.getAttributeNames()) {
+            if (name.startsWith('data-') && !name.startsWith('data-phx-')) el.removeAttribute(name)
+        }
+        colors()
+        await Promise.all([...head.getAnimations(), ...winder.getAnimations()].map(a => a.finished))
+        return { before, after: colors() }
+    })
+    assert.deepEqual(palette.after, palette.before, 'an ignored LiveView host merge cannot erase the finish palette')
     // A faulted seat replays ITS source, not the healthy predecessor in the slot.
     await edit(page, 'fw 55\nwait 0.4\nfw 70')
     await replay.waitFor()
@@ -175,9 +282,9 @@ try {
     await stopped.click()
     await page.waitForFunction(() => {
         const e = document.querySelector('#core-sill')
-        return !e.hidden && ['fault', 'finished'].includes(e.dataset.playback) ? e.dataset.playback : null
+        return !e.hidden && ['fault', 'finished'].includes(window.__sillPhase(e)) ? window.__sillPhase(e) : null
     })
-    assert.equal(await sill.getAttribute('data-playback'), 'fault', 'replay runs the faulted source')
+    assert.equal(await sill.evaluate(el => window.__sillPhase(el)), 'fault', 'replay runs the faulted source')
     await edit(page, timed)
     await pause.click()
     const single = await cut()
@@ -198,7 +305,7 @@ try {
         return {
             showed: !sill.hidden,
             leaving: sill.classList.contains('is-leaving'),
-            playback: sill.dataset.playback ?? null,
+            playback: window.__sillPhase(sill),
             winderDisabled: winder.disabled,
             dialDisabled: dial.disabled,
             before,
@@ -225,7 +332,7 @@ try {
         const start = window.__probe.read().simMs
         await wait(400)
         return {
-            word: sill.dataset.playback ?? null,
+            word: window.__sillPhase(sill),
             advanced: window.__probe.read().simMs > start,
             stageDone: !!window.__probe.read().done,
         }
@@ -258,7 +365,7 @@ try {
         window.__dialSamples = []
         const sill = document.querySelector('#core-sill')
         window.__dialTimer = setInterval(() => window.__dialSamples.push({
-            phase: sill.dataset.playback ?? null,
+            phase: window.__sillPhase(sill),
             hidden: sill.hidden,
             leaving: sill.classList.contains('is-leaving'),
         }), 20)
@@ -281,21 +388,20 @@ try {
     await edit(phone.page, timed)
     const mobileSill = phone.page.locator('#core-sill')
     await mobileSill.waitFor()
-    const phoneNeedle = mobileSill.locator('.sill-cut')
-    const lit = await phoneNeedle.evaluate(el => ({
-        stroke: getComputedStyle(el).stroke, filter: getComputedStyle(el).filter,
-    }))
+    const phoneHead = mobileSill.locator('.sill-head')
+    const lit = await phoneHead.evaluate(el => getComputedStyle(el).stopColor)
     const phoneSun = phone.page.locator('#nerve-hud .nerve-helios .nerve-msg')
-    assert.equal(lit.stroke, await phoneSun.evaluate(el => getComputedStyle(el).color), 'one sun hue in the light theme')
-    assert.notEqual(lit.filter, 'none', 'the running needle carries a tight halo')
+    assert.equal(lit, await phoneSun.evaluate(el => getComputedStyle(el).color), 'one sun hue in the light theme')
+    assert.equal(await mobileSill.locator('.sill-corona').evaluate(el => getComputedStyle(el).opacity),
+        '0', 'paper carries the ring as ink, never as light')
     await verifyBottomLayout(phone.page, { stacked: true })
     await mobileSill.getByRole('button', { name: 'Pause', exact: true }).tap()
     assert.equal(await mobileSill.locator('.sill-action').isVisible(), false)
     assert.ok(await mobileSill.locator('.sill-time').isVisible())
     assert.equal(await mobileSill.evaluate(e => getComputedStyle(e).animationName), 'none')
     assert.equal(await phoneSun.evaluate(el => getComputedStyle(el).animationName), 'none')
-    assert.equal(await phoneNeedle.evaluate(el => getComputedStyle(el).filter), 'none', 'the cold needle casts no halo')
-    assert.notEqual(await phoneNeedle.evaluate(el => getComputedStyle(el).stroke), lit.stroke)
+    assert.notEqual(await phoneHead.evaluate(el => getComputedStyle(el).stopColor), lit,
+        'a held ring wears the moon, not the sun')
     await mobileSill.getByRole('button', { name: 'Play', exact: true }).tap()
     await verifyFinishLight(phone.page, { reduced: true })
     assert.deepEqual(phone.errors, [])

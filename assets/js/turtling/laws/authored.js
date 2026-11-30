@@ -1,6 +1,3 @@
-// One descriptor per authored relation. Entries stay explicit; wiring is uniform.
-// A descriptor is not a registry that hides branches. (id:relationships-row-contract)
-
 import { affineResidual, affineProject, affineCoefficients } from "./affine.js"
 import { AXES, wrapDegrees, realizeBearing } from "./relationships.js"
 import { forwardOf, DEG, headingOf, compassOf, wrapPositive, upOf } from "./relations.js"
@@ -16,16 +13,12 @@ const missing = (law, what) => ({ status: "cannot-measure", law, reason: `the ${
 const unreadable = (law) => ({ status: "cannot-measure", law, reason: `cannot measure the ${law.feature}` })
 const violation = (law, residual) => ({ status: "violation", law, residual })
 
-// The one predicate-evaluation core. The row supplies the reading, its residual and (via
-// `payload`) its required value; the core owns the finite check and the tolerance verdict.
-// Measurement and candidate checking consume the SAME bound payload. (D058)
 const verdict = (law, residual) => !Number.isFinite(residual) ? unreadable(law)
     : Math.abs(residual) > ACCEPT_TOL ? violation(law, residual) : { status: "valid" }
 const residualOf = (row, got, want) => (row.residual ? row.residual(got, want) : got - want)
 const assess = (row, law, got, want) => (got == null || want == null)
     ? unreadable(law) : verdict(law, residualOf(row, got, want))
 
-// Reading and replacement share the row's payload slot. (id:laws-payload-boundary)
 const payloadSlot = (field) => ({
     payload: (term) => term[field],
     replacePayload: (term, payload) => ({ ...term, [field]: payload }),
@@ -46,16 +39,12 @@ function tiltAngle(world, pose) {
     return Number.isFinite(angle) ? { ok: true, angle } : { ok: false, reason: "cannot measure the tilt" }
 }
 
-// A cone is symmetric: half-angle θ and 180 − θ are one double nappe, and whole
-// turns are the same cone. A child's 190 is 170, 360 is 0 — forgiving folds, never
-// a domain error for an inane reason. (id:laws-freedom)
 function normalizeTilt(deg) {
     if (!Number.isFinite(deg)) return deg
     const turn = ((deg % 360) + 360) % 360
     return turn > 180 ? 360 - turn : turn
 }
 
-// The distance to the cone: the nearer of its two nappe angles. (id:laws-freedom)
 function tiltResidual(got, want) {
     const w = normalizeTilt(want)
     return Math.min(Math.abs(got - w), Math.abs(got - (180 - w)))
@@ -67,19 +56,14 @@ function coneOf(pose, halfAngle) {
     return axis ? coneSet(pose.position, axis, halfAngle) : null
 }
 
-// A legacy caller's fields, adapted through the SAME normalized binding shape binding
-// uses — one construction recipe, not two. (D058)
 function asLaw(row, spec) {
     const endpoints = row.endpoints(spec)
     const binding = { endpoints, frame: spec.observer.id, axis: spec.axis, predicate: spec.value, source: spec.expression ?? null }
     return { feature: row.name, ...binding, expression: normalizeExpression(row.name, binding) }
 }
 
-// The reach already carries the bound candidate; only a caller without one reconstructs.
 const boundLaw = (row, spec) => spec.law ?? asLaw(row, spec)
 
-// The row names a reading and a set. Measure and validate are that reading;
-// propose is nearest on the set. A pin is the remaining policy override.
 function defaults(row) {
     return {
         ...row,
@@ -92,8 +76,7 @@ function defaults(row) {
         }),
         propose: row.propose ?? ((spec) => {
             const bound = boundLaw(row, spec)
-            // The value is the BOUND CANDIDATE's payload, never the loose field a driver
-            // happened to save. (id:laws-payload-boundary, D058)
+
             const value = payloadOf(row.name, boundTerm(bound)) ?? spec.value
             if (row.guard?.finite && !Number.isFinite(value)) {
                 return { ok: false, kind: "relation", reason: `a ${row.name} needs a finite value` }
@@ -134,37 +117,22 @@ function bearingHalf(pose, value) {
     return halfplaneSet(pose.position, [-dir[1], dir[0], 0], dir)
 }
 
-// A reference is an identity token: a non-empty name or a finite numeric id. A
-// malformed reference never masquerades as a self-distance. (id:laws-distance-term-normalization)
 const identityToken = (id) => (typeof id === 'string' && id.length > 0) ||
     (typeof id === 'number' && Number.isFinite(id))
 
-// A distance input is a live entity (an identity token) or a framed point value fixed
-// in a placement frame. The term carries two; the radius is theirs.
-// (id:laws-distance-literal-address)
 function isFramedInput(input) {
     return input != null && typeof input === 'object' && !Array.isArray(input) &&
         identityToken(input.frame) && finite3(input.value)
 }
 
-// A fixed point has coordinates, not a declaring frame. (id:world-coordinate-phase-3)
 const isPointInput = (input) => input != null && typeof input === 'object' &&
     !Array.isArray(input) && input.frame == null && input.relative !== true && finite3(input.value)
 
-// Live entity inputs are the only solve participants; a framed value never moves.
 export const isLiveInput = (input) => identityToken(input)
 
-// STRUCTURAL: both inputs are live entities. This is not an initialization choice — a
-// dotted distance has two live inputs and is still target-only. (D058)
 export const hasTwoLiveInputs = (term) => term?.references?.length === 2 && term.references.every(isLiveInput)
 const distanceInputOk = (input) => identityToken(input) || isPointInput(input) || isFramedInput(input)
 
-
-// One interpretation of an input's world position, over a reader context. A live
-// entity reads its live position; a framed point its placement; a relative vector its
-// live head. Every consumer — measurement, construction, continuation, conflicts and
-// display — uses this one, so their meanings cannot drift.
-// (id:laws-distance-literal-address)
 export function inputPosition(input, ctx) {
     if (identityToken(input)) return ctx.worldOf(input)
     if (isPointInput(input)) return [...input.value]
@@ -173,15 +141,11 @@ export function inputPosition(input, ctx) {
     return pose ? SE3.apply(pose, input.value) : null
 }
 
-// The placement frames a law's inputs stand on (a framed centre's frame); retraction
-// uses these, never as a solve participant. (id:laws-distance-literal-address)
 export function inputFrames(law) {
     const refs = law?.expression?.references
     return Array.isArray(refs) ? refs.filter(isFramedInput).map((r) => r.frame) : []
 }
 
-// The one checked term accessor: an original typed term, or nothing. A malformed
-// or unknown term never borrows the derived predicate. (id:laws-distance-term-normalization)
 function checkedDistanceTerm(law) {
     const term = law?.expression
     return term?.type === 'distance' && Array.isArray(term.references) && term.references.length === 2 &&
@@ -189,14 +153,10 @@ function checkedDistanceTerm(law) {
         Number.isFinite(term.radius) && term.radius >= 0 ? term : null
 }
 
-// Build the term once, for both spellings. RHS text is provenance, never reparsed.
-// (id:laws-distance-term-normalization, D058)
 export function makeDistanceTerm(references, radius, source = null) {
     return { type: 'distance', references: Array.isArray(references) ? [...references] : [], radius, source }
 }
 
-// Numeric terms retain payload and participants; angular terms also name a placement reference.
-// (id:world-coordinate-phase-3)
 function makeValueTerm(type, { references, axis = null, value, source = null }) {
     return { type, references: Array.isArray(references) ? [...references] : [], axis, value, source }
 }
@@ -213,34 +173,23 @@ function checkedFramedTerm(law, type, payloadOk) {
     return t && identityToken(t.frame) ? t : null
 }
 
-// The shared binding normalizer: legacy callers without a term get the same shape.
 export function normalizeExpression(feature, binding) {
     return AUTHORED[feature]?.normalizeTerm?.(binding) ?? null
 }
 
-// The row's authored payload from its term. The binder asks the row — it never reads
-// distance's schema. (D058)
 export function payloadOf(feature, term) {
-    if (term == null) return null   // a malformed term has no payload, and never throws
+    if (term == null) return null
     return AUTHORED[feature]?.payload?.(term) ?? null
 }
 
-// The row's REQUIRED value for a law: its own payload, or a world-space expectation the row
-// derives (a position's declared point). Row validation is predicate-checking over THIS. (D058)
 export function expectedOf(row, law, ctx) {
     return row.expected ? row.expected(law, ctx) : payloadOf(row.name, boundTerm(law))
 }
 
-// The one checked term accessor every view shares: the row's original typed term,
-// or nothing. (id:laws-distance-term-normalization, D058)
 export function boundTerm(law) {
     return AUTHORED[law?.feature]?.term?.(law) ?? null
 }
 
-// The two derived incidence views, from the rows. Validity references are the inputs
-// whose change requires a recheck; participants are the positional entities a solve
-// may move together. A shared frame is validity, never a solve edge.
-// (id:laws-free-relations-read-validity, D058)
 export function boundParticipants(law) {
     return AUTHORED[law?.feature]?.participants?.(law) ?? []
 }
@@ -252,16 +201,13 @@ export function boundReferences(law) {
 const distance = {
     name: "distance",
     family: "relational", kind: "length",
-    // A relational payload is a reading like any other: a live RHS makes the law a
-    // driver, a literal one costs nothing. The capability permits; the readings decide.
-    // (id:laws-dependency-driven-place)
+
     drive: true,
     guard: { finite: true, nonNegative: true }, bounds: { min: 0, max: Infinity },
     properties: ["distance"],
     reachPolicies: ["target-only", "balanced"],
     reachPolicy: ({ participants }) => participants?.length === 2 ? "balanced" : "target-only",
-    // The declared symmetry: a distance is undirected, so a reversed pair is the SAME
-    // relationship. Coordinate's (target, axis) is role-ordered and is NOT. (D058)
+
     symmetric: true,
     address: (endpoints, law) => checkedDistanceTerm(law)?.references ?? endpoints,
     endpoints: (spec) => spec.participants?.map((f) => f.id) ?? targetObserver(spec),
@@ -270,31 +216,19 @@ const distance = {
         ? [{ id: r, aspect: "position" }]
         : isFramedInput(r) ? [{ id: r.frame, aspect: r.relative ? "position" : "placement" }] : []),
     term: checkedDistanceTerm,
+    fixedVerdict: fixedSpanVerdict,
     ...payloadSlot("radius"),
     normalizeTerm: ({ endpoints, predicate, source }) => makeDistanceTerm(endpoints, predicate, source ?? null),
-    // Identity facts precede search and numerical tolerance. (id:laws-free-relations-f1)
-    staticVerdict(law) {
-        const term = checkedDistanceTerm(law)
-        const [a, b] = term?.references ?? []
-        if (!term || !identityToken(a) || !identityToken(b) || a !== b) return null
-        return term.radius === 0 ? { status: 'tautology' }
-            : { status: 'contradiction', reason: 'self-distance is zero, not a positive radius' }
-    },
-    // A VERIFIED tautology constrains nothing, so it is a NEUTRAL contribution: it neither
-    // disables a meet nor invents a hold. Retained for ownership and lifetime; its own
-    // checking stands. (id:laws-freedom, D058)
-    tautology: (law) => distance.staticVerdict(law)?.status === 'tautology',
+
+    staticVerdict: staticSpanVerdict,
+    tautology: spanTautology,
     measure(law, ctx) {
         const term = checkedDistanceTerm(law)
         if (!term) return { status: 'cannot-measure', law, reason: 'the original distance expression is outside its domain' }
         const a = inputPosition(term.references[0], ctx)
         const b = inputPosition(term.references[1], ctx)
         if (!a || !b) return missing(law, 'participant')
-        const d = len(sub(a, b))
-        if (!Number.isFinite(d)) return unreadable(law)
-        const residual = d - term.radius
-        if (distance.staticVerdict(law)?.status === 'contradiction') return violation(law, residual)
-        return verdict(law, residual)
+        return spanVerdict(law, spanDistance(a, b) - term.radius)
     },
     propose({ law, reachPolicy, operation, pinWorld, tie, ...ctx }) {
         const term = checkedDistanceTerm(law)
@@ -305,8 +239,7 @@ const distance = {
             return result.ok ? { ok: true, worlds: new Map([[first, result.positions[0]], [second, result.positions[1]]]) } : result
         }
         if (reachPolicy !== 'target-only') return { ok: false, kind: "relation", reason: `unknown reach policy '${reachPolicy}'` }
-        // The live end moves; the other end — a held live entity, or a framed centre —
-        // is the sphere's centre. A framed value never moves. (id:laws-distance-literal-address)
+
         const moving = operation?.movable[0] ?? (identityToken(first) ? first : second)
         const centre = first === moving ? second : first
         if (!identityToken(moving) || moving === undefined) {
@@ -337,8 +270,7 @@ const distance = {
         if (!term) return null
         const other = term.references.find((r) => r !== writerId)
         const centre = inputPosition(other, ctx)
-        // A zero distance is a POINT on both sides — the set and the constraint record name
-        // the same geometry, so no consumer chooses its own representation. (D058)
+
         return finite3(centre) && Number.isFinite(term.radius)
             ? (term.radius === 0 ? pointSet(centre) : sphereSet(centre, term.radius)) : null
     },
@@ -348,10 +280,9 @@ const distance = {
         const other = term.references.find((r) => r !== writerId)
         const centre = inputPosition(other, ctx)
         if (!finite3(centre)) return null
-        // A framed centre is fixed in its frame: held, never a movable partner.
+
         const otherHeld = !identityToken(other) || heldOf?.(other) === true
-        // The SET carries the geometry; only the policy fact stays beside it — a set cannot
-        // tell a held partner from a free one. (D058)
+
         const c = { feature: "distance", otherHeld }
         c.set = term.radius > 0 ? sphereSet(centre, term.radius) : pointSet(centre)
         return c
@@ -359,7 +290,6 @@ const distance = {
     points: (law) => (checkedDistanceTerm(law)?.references ?? []).filter(identityToken),
 }
 
-// Both spellings bind the same flat sequence of undirected pairs, not a path through the list.
 export function makeLengthTerm(refs, value, source, paired = false) {
     const references = paired ? refs : refs.slice(1).flatMap((b, i) => [refs[i], b])
     return makeValueTerm('length', { references, value, source })
@@ -370,21 +300,58 @@ function* pairs(refs) {
 }
 function lengthTerm(law) {
     const t = law?.expression
-    return t?.type === 'length' && Array.isArray(t.references) && t.references.length >= 2 && t.references.length % 2 === 0 &&
+    return t?.type === 'length' && Array.isArray(t.references) && t.references.length >= 4 && t.references.length % 2 === 0 &&
         t.references.every(distanceInputOk) && Number.isFinite(t.value) && t.value >= 0 ? t : null
 }
 
-function spanLength(t, ctx, moved) {
+function spanDistance(a, b) {
+    return finite3(a) && finite3(b) ? len(sub(a, b)) : NaN
+}
+
+function spanLength(refs, read) {
     let total = 0
-    for (const [a, b] of pairs(t.references)) {
-        const p = moved?.get(a) ?? inputPosition(a, ctx), q = moved?.get(b) ?? inputPosition(b, ctx)
-        if (!finite3(p) || !finite3(q)) return NaN
-        total += len(sub(p, q))
+    for (const [a, b] of pairs(refs)) {
+        total += spanDistance(read(a), read(b))
+        if (!Number.isFinite(total)) return NaN
     }
     return total
 }
 
-// Hold the other vertices: fixed spans spend the budget; at most two arms remain.
+// A sum of self-spans is exactly zero, regardless of numeric tolerance. (D058)
+function staticSpanVerdict(law) {
+    const term = boundTerm(law)
+    if (!term) return null
+    for (const [a, b] of pairs(term.references)) if (!identityToken(a) || a !== b) return null
+    const want = payloadOf(law.feature, term)
+    if (want === 0) return { status: 'tautology' }
+    const reason = law.feature === 'distance' ? 'self-distance is zero, not a positive radius'
+        : 'self-spans total zero, not a positive length'
+    return { status: 'contradiction', residual: -want, reason }
+}
+
+function spanTautology(law) {
+    return staticSpanVerdict(law)?.status === 'tautology'
+}
+
+function spanVerdict(law, residual) {
+    return Number.isFinite(residual) && staticSpanVerdict(law)?.status === 'contradiction'
+        ? violation(law, residual) : verdict(law, residual)
+}
+
+// Unlike a temporarily held point, a pin supplies evidence for contradiction. (D058)
+function fixedSpanVerdict(law, pinOf) {
+    const term = boundTerm(law)
+    if (!term) return null
+    const want = payloadOf(law.feature, term)
+    const fixedPoints = new Map(term.references.map(ref => [ref, isPointInput(ref) ? ref.value : pinOf(ref)]))
+    const read = ref => fixedPoints.get(ref)
+    const fixed = spanLength(term.references, read)
+    const check = verdict(law, fixed - want)
+    return check.status === 'violation' ? { status: 'contradiction', residual: check.residual,
+        guides: [...pairs(term.references)].map(([a, b]) => [read(a), read(b)]),
+        reason: `the fixed length is ${fixed}; this law asks for ${want}` } : null
+}
+
 function lengthGeometry(law, ctx) {
     const t = lengthTerm(law), moving = ctx.writerId
     if (!t?.references.includes(moving)) return null
@@ -416,7 +383,6 @@ function lengthSet(law, ctx) {
     return twoFocus(arms[0], arms[1], budget)
 }
 
-// Independent tips: projecting their radii onto the length budget minimizes squared motion.
 function independentSpans(t, spec, movers) {
     if (!t) return null
     let fixed = 0
@@ -448,10 +414,6 @@ function independentSpans(t, spec, movers) {
         [id, add(base, scale(r > 0 ? scale(arm, 1 / r) : spec.tie, Math.max(0, r + shift)))]))
 }
 
-// A lawful SOURCE is a placement, never an absence of edits the gate must then refuse.
-// One mover names one position; several (or an unreadable baseline) name none, which is
-// the empty answer their guards already allowed. No second reader, no widened rights.
-// (id:laws-hand-action-state, D058)
 const sourcePlacement = (spec) => {
     const only = spec.operation?.movable?.length === 1 ? spec.operation.movable[0] : null
     const base = only == null ? null : spec.worldOf(only)
@@ -465,6 +427,9 @@ const length = {
     endpoints: (spec) => spec.participants?.map((f) => f.id) ?? targetOnly(spec),
     normalizeTerm: ({ endpoints, predicate, source }) => makeLengthTerm(endpoints, predicate, source),
     term: lengthTerm,
+    fixedVerdict: fixedSpanVerdict,
+    staticVerdict: staticSpanVerdict,
+    tautology: spanTautology,
     ...payloadSlot('value'),
     participants: (law) => [...new Set((lengthTerm(law)?.references ?? []).filter(identityToken))],
     references(law) {
@@ -487,7 +452,9 @@ const length = {
     },
     measure(law, ctx) {
         const t = lengthTerm(law)
-        return t ? verdict(law, spanLength(t, ctx) - t.value) : unreadable(law)
+        if (!t) return unreadable(law)
+        const residual = spanLength(t.references, ref => inputPosition(ref, ctx)) - t.value
+        return spanVerdict(law, residual)
     },
     propose(spec) {
         if (length.measure(spec.law, spec).status === 'valid') return sourcePlacement(spec)
@@ -500,7 +467,7 @@ const length = {
         const writerId = movers[0]
         const ctx = { ...spec, writerId }
         const geometry = lengthGeometry(spec.law, ctx)
-        // A temporary hold can't prove impossibility. Only fixed inputs earn this witness.
+
         if (geometry?.arms.length === 2 &&
             spec.operation.held.every((r) => isLiveInput(r) ? finite3(spec.pinWorld?.(r)) : !r.relative)) {
             const minimum = geometry.fixed + len(sub(...geometry.arms))
@@ -521,8 +488,8 @@ const length = {
         const t = lengthTerm(spec.law)
         const moving = spec.operation?.movable[0]
         const moved = spec.worlds ?? (spec.world == null ? null : new Map([[moving, spec.world]]))
-        const residual = t ? spanLength(t, spec, moved) - t.value : NaN
-        return Math.abs(residual) <= ACCEPT_TOL ? { ok: true, residual }
+        const residual = t ? spanLength(t.references, ref => moved?.get(ref) ?? inputPosition(ref, spec)) - t.value : NaN
+        return spanVerdict(spec.law, residual).status === 'valid' ? { ok: true, residual }
             : { ok: false, reason: 'the candidate does not keep the route length' }
     },
 }
@@ -603,8 +570,7 @@ const affine = {
         return t ? verdict(law, affineResidual(t, ctx.worldOf)) : unreadable(law)
     },
     propose(spec) {
-        // A private (witness) law always takes the metric below: a lawful pose is not
-        // evidence that its witnesses were interpreted. (id:laws-hand-action-state)
+
         if (!spec.law.witnesses?.length && affine.measure(spec.law, spec).status === 'valid')
             return sourcePlacement(spec)
         const worlds = affineEdits(spec.retained, spec.law.endpoints, spec, (id) =>
@@ -624,24 +590,19 @@ const position = defaults({
     family: "spatial", kind: "point",
     guard: { finite3: true }, bounds: null,
     properties: ["position"],
-    // A position ADMITS a dependency-driven revision: a live RHS becomes a place driver.
-    // A capability is declared here; the scheduler enforces what it means.
-    // (id:laws-dependency-driven-place)
+
     drive: true,
-    // Only a position may PLACE a missing subject. The capability permits; ownership
-    // and the environment decide (laws/resolution.js). (laws-first-two-pin-birth, D058)
+
     mayEstablish: true,
     address: one,
     endpoints: targetOnly,
-    // Only the constrained being supplies geometry; the declaring scope owns lifetime.
-    // (id:world-coordinate-phase-3)
+
     participants: (law) => [law.endpoints[0]],
     references: (law) => [{ id: law.endpoints[0], aspect: "position" }],
     term: (law) => checkedValueTerm(law, "position", finite3),
     ...payloadSlot("value"),
     normalizeTerm: ({ endpoints, predicate, source }) => makeValueTerm("position", { references: endpoints, value: predicate, source: source ?? null }),
-    // The reading IS the point's live position; the expectation is its declared world point,
-    // so a candidate is checked against the bound payload — not mere finiteness. (D058)
+
     read(law, at) {
         return finite3(at) ? [...at] : null
     },
@@ -651,11 +612,10 @@ const position = defaults({
     },
     residual: (got, want) => Math.hypot(got[0] - want[0], got[1] - want[1], got[2] - want[2]),
     propose({ law, target, conflictAt, ownerOf, value }) {
-        // The bound payload is the world point; ownership supplies no implicit geometry.
-        // (id:world-coordinate-phase-3)
+
         const t = boundTerm(law)
         const payload = t ? t.value : value
-        // The guard's own predicate: a hole in a sparse array is not a coordinate.
+
         if (!finite3(payload)) {
             return { ok: false, reason: "a position needs three finite coordinates" }
         }
@@ -672,7 +632,7 @@ const position = defaults({
         const t = boundTerm(law)
         return t ? pointSet(t.value) : null
     },
-    // A pin's record carries its own set: no consumer reconstructs it. (D058)
+
     constraint(law, ctx) {
         const set = position.set(law, ctx)
         return { pinned: true, ...(set ? { set } : {}) }
@@ -731,7 +691,7 @@ const tilt = defaults({
     properties: ["tilt"],
     address: one,
     endpoints: targetOnly,
-    // A tilt reads the point's live position and its frame's placement.
+
     participants: (law) => [law.endpoints[0]],
     references: (law) => [
         { id: law.endpoints[0], aspect: "position" },
@@ -752,9 +712,7 @@ const tilt = defaults({
         const t = boundTerm(law)
         return t ? coneOf(placementOf(t.frame), normalizeTilt(t.value)) : null
     },
-    // A tilt from a frame. A point on the apex has no direction to read, so the
-    // declaration realizes a generator from the frame's own up and the paper-scale
-    // arm instead of failing to measure. (id:laws-freedom)
+
     propose({ law, target, observer, value, worldOf, placementOf }) {
         const t = boundTerm(law)
         if (law && !t) return { ok: false, kind: "unresolved", reason: "the tilt has no bound term" }
@@ -780,7 +738,6 @@ const tilt = defaults({
     points: (law) => [law.endpoints[0]],
 })
 
-
 const bearing = defaults({
     name: "bearing",
     reference: "placement",
@@ -790,7 +747,7 @@ const bearing = defaults({
     properties: ["bearing"],
     address: one,
     endpoints: targetOnly,
-    // A bearing reads the point's live position and its frame's placement.
+
     participants: (law) => [law.endpoints[0]],
     references: (law) => [
         { id: law.endpoints[0], aspect: "position" },
@@ -809,8 +766,7 @@ const bearing = defaults({
         const t = boundTerm(law)
         return t ? bearingHalf(placementOf(t.frame), t.value) : null
     },
-    // A bearing from a frame. A point on the vertex has no direction, so the
-    // declaration realizes a paper-scale arm on the ray. (id:laws-freedom)
+
     propose({ law, target, observer, value, worldOf, placementOf }) {
         const t = boundTerm(law)
         if (law && !t) return { ok: false, kind: "unresolved", reason: "the bearing has no bound term" }
@@ -832,23 +788,12 @@ const bearing = defaults({
     points: (law) => [law.endpoints[0]],
 })
 
-
-// Explicit rows. A new authored relation is one more object here, not a new seam.
 export const AUTHORED = { distance, position, coordinate, tilt, bearing, length, affine }
 
-// Which features admit a dependency-driven revision, and the datum space a driver
-// re-applies them in. A capability is DATA a row declares; the shared mechanisms
-// enforce its consequences — registration, retirement, queueing, re-application.
-// (id:laws-dependency-driven-place)
 export const driveOf = (feature) => AUTHORED[feature]?.drive ?? null
 
-// Which operators may PLACE a subject. Operator semantics, not a binding role: it
-// permits establishment and decides nothing else. (laws-first-two-pin-birth, D058)
 export const mayEstablishOf = (feature) => AUTHORED[feature]?.mayEstablish === true
 
-// Replace ONLY the payload-bearing field of a term, keeping every other field — frame,
-// references, axis, provenance and any future meaning. The row's schema decides which
-// field that is; a view never enumerates them. (id:laws-payload-boundary)
 export function withPayload(term, payload) {
     if (term == null) return null
     return AUTHORED[term.type]?.replacePayload?.(term, payload) ?? null
@@ -861,8 +806,6 @@ export function parseProperty(property) {
     return null
 }
 
-// The INVERSE of parseProperty: the authored spelling of a feature (and axis). One
-// home for the mapping, so a printer never enumerates features. (D058)
 export function propertyOf(feature, axis = null) {
     const row = AUTHORED[feature]
     if (!row) return feature
@@ -884,26 +827,20 @@ export function parseSupport() {
     return `a supported relation (${names.slice(0, -1).join(", ")} or ${names[names.length - 1]})`
 }
 
-
 export function addressShape(feature) {
     return AUTHORED[feature]?.address ?? null
 }
 
-// The row's declared symmetries — the ONLY canonicalization the address may apply.
 export function symmetricOf(feature) {
     return AUTHORED[feature]?.symmetric === true
 }
 
-
-// One way to read the world, so every consumer wires the SAME two readings and identity
-// resolution lives here alone. Both readers are required: a missing one is a wiring
-// error, not a missing value. (id:laws-decl-interface, D058)
 export function bindWorld(getFrame, { live, placement, ...extras } = {}) {
     if (typeof live !== 'function' || typeof placement !== 'function') {
         throw new Error('bindWorld needs a live and a placement reader')
     }
     const frameOf = (frameOrId) => {
-        if (frameOrId == null) return null   // id 0 is a valid identity, not absent
+        if (frameOrId == null) return null
         return typeof frameOrId === 'object' && frameOrId.id != null ? frameOrId : getFrame(frameOrId)
     }
     const read = (reader, frameOrId) => {
@@ -912,7 +849,7 @@ export function bindWorld(getFrame, { live, placement, ...extras } = {}) {
     }
     return {
         livePoseOf: (frameOrId) => read(live, frameOrId),
-        // A live position is the live pose's projection, never a third reading.
+
         worldOf: (frameOrId) => read(live, frameOrId)?.position ?? null,
         placementOf: (frameOrId) => read(placement, frameOrId),
         frameOf,
@@ -920,12 +857,8 @@ export function bindWorld(getFrame, { live, placement, ...extras } = {}) {
     }
 }
 
-// Point incidence is enumerable, so indexed and scanning queries share the same row. (D058)
 export const pointSubjects = (law) => AUTHORED[law?.feature]?.points?.(law) ?? []
 
-// One ordered index for one question/read pass: exact input order, one contribution
-// per row, typed keys, same row refs. Values are resolved by each pointQuery; no point
-// set is cached. The selector is explicit. (D058)
 export function indexByIdentities(laws, selector) {
     const index = new Map()
     for (const law of laws) {
@@ -937,23 +870,16 @@ export function indexByIdentities(laws, selector) {
     return index
 }
 
-// One point query: the laws that TOUCH one point, their resolved set contributions and their
-// constraint records. OTHER INPUTS ARE HELD — this is the point's own truths, not the
-// complete configuration space; a sphere cannot replace the relationship between two free
-// ends. Callers keep every original obligation and apply their own selection policy. (D058)
 export function pointQuery(id, laws, ctx) {
     const contributions = []
     for (const law of laws instanceof Map ? (laws.get(id) ?? []) : laws) {
         const row = AUTHORED[law.feature]
         if (!pointSubjects(law).includes(id)) continue
-        // A verified tautology is NEUTRAL: it forms no set and names no unavailability, so
-        // it can never disable an otherwise supported meet. (D058)
+
         const neutral = row.tautology?.(law) === true
         const constraint = row.constraint ? row.constraint(law, ctx) : null
         const set = neutral || !row.set ? null : row.set(law, ctx)
-        // An UNAVAILABLE contribution is REPORTED with its reason, never silently dropped —
-        // and a failed SET counts, even when a constraint record SURVIVES: a pin's fact is
-        // retained while its geometry is not offered. (id:laws-activation-order, D058)
+
         const missing = boundTerm(law) == null ? 'unreadable' : 'unsupported'
         const reason = neutral ? null
             : row.set != null && set == null ? missing
@@ -974,8 +900,6 @@ export function pointQuery(id, laws, ctx) {
     }
 }
 
-// The view a point's state consumes: the surviving records AND the unavailable
-// contributions, with reasons. (D058)
 export function constraintsView(id, laws, ctx) {
     const q = pointQuery(id, laws, ctx)
     return { constraints: q.constraints, unavailable: q.unavailable, complete: q.complete }

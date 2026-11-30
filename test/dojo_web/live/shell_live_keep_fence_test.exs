@@ -14,16 +14,16 @@ defmodule DojoWeb.ShellLiveKeepFenceTest do
   alias DojoWeb.ShellLive
   alias Phoenix.LiveView.Socket
 
-  @author "11111111-2222-3333-4444-555555555555"
+  @wren_root String.duplicate("1", 64)
   @old_target String.duplicate("b", 64)
 
-  defp start_table(topic, key) do
+  defp start_table(topic, key, root \\ @wren_root) do
     start_supervised!(
       {Dojo.Table,
        %{
          track_pid: self(),
          topic: topic,
-         disciple: %Dojo.Disciple{name: "wren", author_id: @author, action: "active"},
+         disciple: %Dojo.Disciple{name: "wren", root: root, action: "active"},
          reg_key: key
        }},
       id: key,
@@ -31,14 +31,15 @@ defmodule DojoWeb.ShellLiveKeepFenceTest do
     )
   end
 
-  defp socket(table, topic) do
+  defp socket(table, topic, root \\ @wren_root) do
     %Socket{
       assigns: %{
         __changed__: %{},
         class: table,
         clan: topic,
+        root: root,
         outershell: %DojoWeb.ShellLive.OuterShell{},
-        session: %Session{id: @author, name: "wren"}
+        session: %Session{name: "wren"}
       }
     }
   end
@@ -104,7 +105,7 @@ defmodule DojoWeb.ShellLiveKeepFenceTest do
     r1 = Dojo.KeepSigning.identity("m3-fence-r1")
     r2 = Dojo.KeepSigning.identity("m3-fence-r2")
     topic = "class:shell:KeepFence#{System.unique_integer([:positive])}"
-    key = "#{topic}:#{@author}"
+    key = "#{topic}:#{@wren_root}"
     table = start_table(topic, key)
     sock = socket(table, topic)
 
@@ -153,7 +154,7 @@ defmodule DojoWeb.ShellLiveKeepFenceTest do
   test "no hint preserves the existing live publication" do
     root = Dojo.KeepSigning.root(String.duplicate("f", 64))
     topic = "class:shell:KeepHint#{System.unique_integer([:positive])}"
-    key = "#{topic}:#{@author}"
+    key = "#{topic}:#{@wren_root}"
     table = start_table(topic, key)
     sock = socket(table, topic)
 

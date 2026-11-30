@@ -1,6 +1,5 @@
 import { createDial } from "./dial.js"
 
-// The registered Outer reader alone can bind this world face. (id:outer-sill-lifetime)
 export function createOuterPlayback(turtle, { terminals, controls, acted }) {
     let open = true
     let current = null
@@ -18,7 +17,7 @@ export function createOuterPlayback(turtle, { terminals, controls, acted }) {
     })
 
     const port = {
-        /** @param {{addr: string, mount: object, selected?: () => boolean}} target */
+
         bind({ addr, mount, selected = () => true }) {
             const available = () => open && addr != null && mount != null && terminals.get() === mount && selected()
             if (!available()) return null

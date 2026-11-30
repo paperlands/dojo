@@ -40,8 +40,8 @@ defmodule Dojo.LifecycleTest do
 
   # ── helpers ──────────────────────────────────────────────────────────────
 
-  defp make_disciple(name, author_id \\ nil) do
-    %Disciple{name: name, action: "active", author_id: author_id || name}
+  defp make_disciple(name, root \\ nil) do
+    %Disciple{name: name, action: "active", root: root || name}
   end
 
   defp reg_key(name), do: "#{@topic}:#{name}"

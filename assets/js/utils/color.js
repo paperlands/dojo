@@ -1,21 +1,32 @@
 import {
     Color,
 } from './three-entry.js'
-// Utility class to convert various color formats to RGB arrays
+
+const RGB_CACHE = new Map()
+const RGB_CACHE_MAX = 512
+const DEFAULT_RGB = Object.freeze([1.0, 1.0, 1.0])
+const _scratchColor = new Color()
+
 export class ColorConverter {
     static toRGBArray(color) {
         if (Array.isArray(color)) {
             return color;
         }
-        if (typeof color === 'string') {
-            const threeColor = new Color(color);
-            return [threeColor.r, threeColor.g, threeColor.b];
+        if (typeof color === 'string' || typeof color === 'number') {
+            const cacheable = typeof color === 'number' || !color.includes('(')
+            if (cacheable) {
+                const cached = RGB_CACHE.get(color)
+                if (cached) return cached
+            }
+            _scratchColor.set(color)
+            const rgb = Object.freeze([_scratchColor.r, _scratchColor.g, _scratchColor.b])
+            if (cacheable) {
+                if (RGB_CACHE.size >= RGB_CACHE_MAX) RGB_CACHE.clear()
+                RGB_CACHE.set(color, rgb)
+            }
+            return rgb
         }
-        if (typeof color === 'number') {
-            const threeColor = new Color(color);
-            return [threeColor.r, threeColor.g, threeColor.b];
-        }
-        return [1.0, 1.0, 1.0];
+        return DEFAULT_RGB;
     }
 
     static toHex(color) {
@@ -38,9 +49,8 @@ export class ColorConverter {
                 Math.min(color[1] * 1.5, 1.0),
                 Math.min(color[2] * 1.5, 1.0)
             ];
-            
+
         }
 
     }
 }
-

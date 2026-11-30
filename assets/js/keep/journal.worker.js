@@ -1,14 +1,3 @@
-// The journal worker — concurrent boundary, not a speedup (id:kc-env, id:kb-5).
-//
-// One hash per snap needs no worker. Folding the clan's history on reconnect —
-// N entries mid-animation — is the operation that earns it. The render thread
-// never hashes, serializes, or waits on a transaction.
-//
-// The engine never leaks past the door (id:kb-6). This file is plumbing only —
-// it names no store, no index, no transaction; journal.store.js is the one place
-// indexedDB is reached. Verbs arrive as {id, op, args}; replies as
-// {id, ok, value|error}.
-
 import { createEngine } from "./journal.store.js"
 import { VERB_SET } from "./verbs.js"
 

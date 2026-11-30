@@ -1,7 +1,3 @@
-// The child's letters — session assign, mirrored in localStorage by Box.
-// Shells pass this into askKeep; keep/cell does not read the session.
-
-/** @returns {string | null} */
 export function sessionName() {
     try {
         if (typeof localStorage === "undefined") return null

@@ -1,54 +1,20 @@
-// Helios — the world's weather as one glyph. Event, never state.
-// Pure: walk pulls `read()`, no DOM/store. (id:output-ledger-r2-progress)
-// Building is boolean — the sun walks its day, not a load bar. Faults are health (seat base).
-
-// Glyph atoms — invent none at call sites.
 export const CAST = Object.freeze({
-    sky: '-',            // empty sky cell
-    sunWhite: '☼',       // walking body (U+263C)
-    sunBlack: '☀︎',      // resting body (U+2600 + VS15)
-    dust: '⋆',           // low-sun sides (U+22C6; not ASCII *)
+    sky: '-',
+    sunWhite: '☼',
+    sunBlack: '☀︎',
+    dust: '⋆',
     markL: 'ˋ', markR: 'ˊ',
-    flourishL: 'ˏ', flourishR: 'ˎ',  // success mid marks; no outer ˗
+    flourishL: 'ˏ', flourishR: 'ˎ',
 })
 
-export const TRACK = 5   // path width (seats 0..4)
-export const CENTER = 2  // high sun / rest seat
+export const TRACK = 5
+export const CENTER = 2
 
-// East→west, then one night beat so the wrap reads as a new day, not a glitch.
-/** @typedef {0|1|2|3|4|'night'} HeliosSky */
 export const SKY = Object.freeze([0, 1, 2, 3, 4, 'night'])
 
-export const SKY_DWELL_MS = 150     // hold per sky seat
-export const SETTLE_DWELL_MS = 60   // hold per settle step
+export const SKY_DWELL_MS = 150
+export const SETTLE_DWELL_MS = 60
 
-/** @typedef {'building'|'settled'} HeliosPhase */
-/** @typedef {HeliosSky|'noon'|'success'} HeliosRungId */
-
-/**
- * @typedef {object} HeliosProgress
- * @property {HeliosPhase} [phase]
- * @property {boolean} [held]
- * @property {number} [lines]
- * @property {number} [commands]
- * @property {number} [ambients]
- * @property {number} [run] monotonic — a new run is a new sun
- */
-
-/**
- * Truth bag for the adapter; not a signal. See signals.helios(view).
- * @typedef {object} HeliosView
- * @property {HeliosRungId} id
- * @property {string} glyph
- * @property {number} lines
- * @property {number} commands
- * @property {number} ambients
- * @property {HeliosPhase} phase
- */
-
-/** @typedef {{ id: HeliosRungId, glyph: string, seat: number|null, body: string, sides: string, note: string }} HeliosRung */
-
-// Grammar in one table — paint and tests read this shape.
 export const LADDER = Object.freeze([
     Object.freeze({ id: 0,         glyph: '☼----',   seat: 0,      body: '☼',  sides: '—',     note: 'rises east' }),
     Object.freeze({ id: 1,         glyph: '⋆☼⋆--',   seat: 1,      body: '☼',  sides: '⋆ ⋆',   note: 'climbs · dust' }),
@@ -60,17 +26,14 @@ export const LADDER = Object.freeze([
     Object.freeze({ id: 'success', glyph: 'ˏˋ☀︎ˎˊ',  seat: CENTER, body: '☀︎', sides: 'ˏˋˎˊ',  note: 'holds · no outer ˗' }),
 ])
 
-/** Fault is not weather — only building | settled. */
 export function phaseOf(p = {}) {
     return p.phase === 'building' ? 'building' : 'settled'
 }
 
-// Truth says rest or up; the walk says where in the sky (world has no ratio).
 export function rungIdFor(p = {}) {
     return phaseOf(p) === 'settled' ? 'success' : 0
 }
 
-/** Bare at horizons, dust climbing, marks at center. */
 export function sideAt(seat) {
     if (seat === CENTER) return 'mark'
     if (seat <= 0 || seat >= TRACK - 1) return null
@@ -95,21 +58,19 @@ export function nightGlyph() {
     return CAST.sky.repeat(TRACK)
 }
 
-/** ˏˋ☀︎ˎˊ — no outer ˗. */
 export function successGlyph() {
     return CAST.flourishL + CAST.markL + CAST.sunBlack + CAST.flourishR + CAST.markR
 }
 
 export function glyphForRung(id) {
     for (const r of LADDER) if (r.id === id) return r.glyph
-    return LADDER[0].glyph  // unknown → rise east; never invent a seat
+    return LADDER[0].glyph
 }
 
 export function glyphFor(progress = {}) {
     return glyphForRung(rungIdFor(progress))
 }
 
-// Truth view: weather only. Counts ride as payload at the HUD, never in the glyph.
 export function heliosView(progress = {}) {
     const phase = phaseOf(progress)
     const id = rungIdFor({ phase })
@@ -123,31 +84,26 @@ export function heliosView(progress = {}) {
     }
 }
 
-// Display walk over building|settled. Pulls `read` (a held sample is stale).
-// Speaks on edges only (view or null). Inject read/now for tests; shell owns timers.
-// progress.run is sun identity — a tiny run that settles in one breath still rises.
 export function createHeliosWalk(opts = {}) {
     const read = opts.read ?? (() => ({}))
     const skyMs = opts.skyMs ?? SKY_DWELL_MS
     const settleMs = opts.settleMs ?? SETTLE_DWELL_MS
-    let step = null           // index into SKY; null before rise
-    /** @type {HeliosRungId|null} */
+    let step = null
+
     let shown = null
     let lastStepAt = 0
-    /** @type {'idle'|'building'|'settling'} */
+
     let mode = 'idle'
     let heldAt = null
-    /** @type {number|null} */
-    let lastRun = null
-    let spoken = null         // last stamp — walk owns its edge
 
-    /** @returns {HeliosView|null} view only when glyph or breath moved */
+    let lastRun = null
+    let spoken = null
+
     function tick(now = 0) {
         const progress = read() ?? {}
         const truth = heliosView(progress)
         const run = progress.run ?? null
 
-        // New run, or busy again under the same run → rise east.
         if (run !== lastRun || (truth.phase === 'building' && mode === 'idle')) {
             lastRun = run
             step = null
@@ -157,10 +113,9 @@ export function createHeliosWalk(opts = {}) {
             mode = 'building'
         }
 
-        // Settled: head home. Shell keeps ticking while isAnimating().
         if (truth.phase === 'settled' && mode === 'building') {
             mode = 'settling'
-            lastStepAt = shown === null ? 0 : now  // keep beat if already up
+            lastStepAt = shown === null ? 0 : now
         }
 
         const held = progress.held === true && mode === 'building'
@@ -175,7 +130,6 @@ export function createHeliosWalk(opts = {}) {
                    : mode === 'settling' ? stepSettle(truth, now)
                    : hold(truth)
 
-        // Hold and resume are edges even though the glyph stays put.
         const stamp = `${run}|${view.glyph}|${view.phase}|${held}`
         if (stamp === spoken) return null
         spoken = stamp
@@ -208,7 +162,6 @@ export function createHeliosWalk(opts = {}) {
         return viewAt(truth, shown)
     }
 
-    // Along the day to noon, ☼→☀︎, flourish. Never reverse — a day runs one way.
     function stepSettle(truth, now) {
         if (shown === null || step === null) return rise(truth, now)
         if (now - lastStepAt < settleMs) return viewAt(truth, shown)
@@ -218,14 +171,13 @@ export function createHeliosWalk(opts = {}) {
             shown = 'success'
             mode = 'idle'
         } else if (shown === CENTER) {
-            shown = 'noon'  // same seat; body settles ☼ → ☀︎
+            shown = 'noon'
         } else {
             nextSeat()
         }
         return viewAt(truth, shown)
     }
 
-    // Building always animates so the shell tick lives through quiet `wait`.
     function isAnimating() {
         if (mode === 'building') return heldAt === null
         if (mode === 'settling') return shown !== 'success'

@@ -11,8 +11,6 @@ defmodule DojoWeb.HotspotLive do
   Uses start_async/handle_async for non-blocking operations.
   """
 
-  # ── Lifecycle ────────────────────────────────────────────────────────
-
   def mount(socket) do
     {:ok,
      socket
@@ -30,12 +28,10 @@ defmodule DojoWeb.HotspotLive do
      )}
   end
 
-  # PubSub relay from parent LiveView — authoritative state from Server
   def update(%{hotspot_status: status_map}, socket) do
     {:ok, assign_status(socket, status_map)}
   end
 
-  # First update — kick off async fetch
   def update(%{id: id, username: name}, socket) when not is_map_key(socket.assigns, :id) do
     {:ok,
      socket
@@ -43,10 +39,7 @@ defmodule DojoWeb.HotspotLive do
      |> start_async(:fetch_status, fn -> Dojo.Hotspot.Server.get_status() end)}
   end
 
-  # Subsequent updates — no-op
   def update(%{id: _id}, socket), do: {:ok, socket}
-
-  # ── Async callbacks ──────────────────────────────────────────────────
 
   def handle_async(:fetch_status, {:ok, status}, socket) do
     {:noreply, assign_status(socket, status)}
@@ -61,13 +54,10 @@ defmodule DojoWeb.HotspotLive do
   end
 
   def handle_async(:start_hotspot, {:ok, :ok}, socket) do
-    # Server broadcast will arrive via PubSub with authoritative state.
-    # Set optimistic active in case relay hasn't arrived yet.
     {:noreply, assign(socket, status: :active)}
   end
 
   def handle_async(:start_hotspot, {:ok, {:error, _reason}}, socket) do
-    # Error state comes via PubSub broadcast from Server — no-op here.
     {:noreply, socket}
   end
 
@@ -90,8 +80,6 @@ defmodule DojoWeb.HotspotLive do
        error: %{message: "Stop failed: #{inspect(reason)}", hint: nil, kind: :error}
      )}
   end
-
-  # ── Template ─────────────────────────────────────────────────────────
 
   def render(assigns) do
     ~H"""
@@ -283,8 +271,6 @@ defmodule DojoWeb.HotspotLive do
     """
   end
 
-  # ── Events ───────────────────────────────────────────────────────────
-
   def handle_event("toggle_hotspot", _, %{assigns: %{status: :active}} = socket) do
     {:noreply,
      socket
@@ -316,12 +302,9 @@ defmodule DojoWeb.HotspotLive do
     {:noreply, assign(socket, show_password: !socket.assigns.show_password)}
   end
 
-  # ── Helpers ──────────────────────────────────────────────────────────
-
   defp assign_status(socket, status_map) do
     assign(socket,
       status: status_map.status,
-      # ssid: status_map.ssid,
       password: status_map.password,
       interface: status_map.interface,
       ip: status_map.ip,
@@ -330,8 +313,6 @@ defmodule DojoWeb.HotspotLive do
       peer_count: status_map[:peer_count] || 0
     )
   end
-
-  # ── View helpers ─────────────────────────────────────────────────────
 
   defp status_color(:active), do: "text-accent-content"
   defp status_color(:starting), do: "text-amber-400 animate-pulse"

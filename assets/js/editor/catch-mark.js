@@ -1,4 +1,3 @@
-// The number is the breakpoint. The line wash only arrives on an actual catch.
 export function createCatchMark({ Decoration, EditorView, StateEffect, StateField, GutterMarker, gutter }, choose) {
     if (![Decoration, EditorView, StateEffect, StateField, GutterMarker, gutter]
         .every(api => typeof api === 'function' || typeof api === 'object' && api != null)) {
@@ -26,13 +25,12 @@ export function createCatchMark({ Decoration, EditorView, StateEffect, StateFiel
         }
         eq(other) { return this.number === other.number && this.state === other.state }
         toDOM() {
+            if (this.state !== 'unavailable') return document.createTextNode(String(this.number))
             const el = document.createElement('span')
             el.textContent = String(this.number)
-            if (this.state === 'unavailable') el.title = 'No catchable command on this line'
+            el.title = 'No catchable command on this line'
             return el
         }
-        eq(other) { return this.number === other.number && this.elementClass === other.elementClass }
-        toDOM() { return document.createTextNode(String(this.number)) }
     }
     const spacer = view => new NumberMark(view.state.doc.lines, null)
     return {
@@ -49,7 +47,7 @@ export function createCatchMark({ Decoration, EditorView, StateEffect, StateFiel
             domEventHandlers: {
                 mousedown: (view, block, e) => {
                     if (e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false
-                    // Not a caret. Focusing can edit the page under the catch.
+
                     e.preventDefault()
                     return choose(view, view.state.doc.lineAt(block.from).number)
                 },
