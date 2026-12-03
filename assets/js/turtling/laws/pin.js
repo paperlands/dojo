@@ -18,16 +18,40 @@ export function coordinate(position) {
     return depth === '0.00' || depth === '-0.00' ? plane : `${plane}, ${depth}`
 }
 
-export function drawPin(ctx, { cx, cy, name = '', right = 0, withHead = false,
+export function pinOf(frame, { world, head, withHead = false }) {
+    const derived = frame?.profile === 'derived'
+    return {
+        kind: derived ? 'origin' : withHead ? 'head' : 'point',
+        pose: derived && frame.birthPose ? world : head,
+    }
+}
+
+export function drawPin(ctx, { cx, cy, name = '', right = 0, withHead = false, kind = 'point', active = false,
     touchable = false, held = false, accepted = null, cue = null, ghost = null, facing = null, ink = null }) {
     ctx.save()
-    const radius = touchable || withHead ? 18 : 9
+    if (kind === 'origin') {
+        const arm = active ? 7 : 5
+        ctx.beginPath()
+        ctx.moveTo(cx - arm, cy)
+        ctx.lineTo(cx + arm, cy)
+        ctx.moveTo(cx, cy - arm)
+        ctx.lineTo(cx, cy + arm)
+        ctx.strokeStyle = inkAt(ctx, ink, active ? 0.5 : 0.22)
+        ctx.lineWidth = 1
+        ctx.stroke()
+        drawName(ctx, { cx, cy: cy - arm - 3, right, ink, gap: arm + 7,
+            lines: [{ text: name, alpha: active ? 0.55 : 0.44 }] })
+        ctx.restore()
+        return
+    }
+    const headed = withHead || kind === 'head'
+    const radius = touchable || headed ? 18 : 9
     const dot = held ? DOT_HELD : DOT_REST
 
     const reach = radius - 5
     const base = dot + 0.5
     const span = facing ? Math.hypot(facing.x, facing.y) : 0
-    if (!withHead && span >= FACING_MIN && reach - base >= ARM_MIN) {
+    if (!headed && span >= FACING_MIN && reach - base >= ARM_MIN) {
         const ux = facing.x / span, uy = facing.y / span
         const half = held ? 2.2 : 1.6
         ctx.beginPath()
@@ -45,7 +69,7 @@ export function drawPin(ctx, { cx, cy, name = '', right = 0, withHead = false,
     ctx.lineWidth = touchable && held ? 1.6 : 1
     ctx.stroke()
 
-    if (!withHead) {
+    if (!headed) {
         ctx.beginPath()
         ctx.arc(cx, cy, dot, 0, TAU)
         const dotAlpha = held ? 0.95 : 0.82
@@ -173,6 +197,11 @@ export function drawSpan(ctx, from, to, { alpha, mark = false, ink = PAPER } = {
         ctx.stroke()
     }
     ctx.restore()
+}
+
+export function drawHeldSpokes(ctx, project, truthSpokes, scopePosition, pinPosition) {
+    const spokes = truthSpokes?.length ? truthSpokes : [[scopePosition, pinPosition]]
+    for (const [from, to] of spokes) drawSpan(ctx, project(from), project(to), { alpha: 0.45 })
 }
 
 export function drawAxis(ctx, a, b, { strong = false } = {}) {

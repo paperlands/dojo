@@ -8,7 +8,6 @@ import { INK } from "./ink.js"
 import { bridged } from "../bridged.js"
 import { createStage } from "./stage.js"
 import { createViewFan } from "./view_fan.js"
-import { SE3 } from "./se3.js"
 import { createScheduler, metaRoot, sumCounts, frameWorldTransform, worldTransform } from "./scheduler.js"
 import { pointStateOf, preparePointRead } from "./laws/point_state.js"
 import { createCompositor } from "./compositor.js"
@@ -20,7 +19,7 @@ import { exposed, pointCandidates } from "./laws/batch.js"
 import { viewMapping } from "./laws/handle.js"
 import { verdictFade, OUTCOME, gestureCue } from "./laws/outcome.js"
 import { VERDICT_DECAY_MS } from "./laws/feel.js"
-import { drawPin, drawTrace, drawRim, drawGhostMark, drawAxis, drawCurve, drawSpan, nameAnchor, drawName } from "./laws/pin.js"
+import { pinOf, drawPin, drawTrace, drawRim, drawGhostMark, drawAxis, drawCurve, drawSpan, drawHeldSpokes, nameAnchor, drawName } from "./laws/pin.js"
 import { axesOf, marksOf, boundsOf, fixedDistanceSpans } from "./laws/constraints.js"
 import { unionBounds, viewDirection, viewTargets } from "./laws/fit.js"
 import { hintsVisible, normalizeReveal, movedEnough } from "./laws/reveal.js"
@@ -412,15 +411,15 @@ export class Turtle {
             if (state.private) continue
 
             const v = getView()
-            const world = (frame.profile === 'derived' && frame.birthPose)
-                ? SE3.compose(worldTransform(frame), frame.birthPose)
-                : frameWorldTransform(frame)
-            const at = v.project(world.position)
+            const head = frameWorldTransform(frame)
+            const pin = pinOf(frame, { world: worldTransform(frame), head,
+                withHead: this.compositor?.renderOf(frame.id)?.visible ?? false })
+            const at = v.project(pin.pose.position)
             if (!at) continue
 
-            const [fx, fy, fz] = world.rotation.rotateVec(FACING_STEP, 0, 0)
+            const [fx, fy, fz] = head.rotation.rotateVec(FACING_STEP, 0, 0)
             const facing = v.project([
-                world.position[0] + fx, world.position[1] + fy, world.position[2] + fz,
+                head.position[0] + fx, head.position[1] + fy, head.position[2] + fz,
             ])
             const touchable = state.interaction.offered
 
@@ -430,15 +429,12 @@ export class Turtle {
             const ghost = this._ghost?.id === frame.id
                 ? { ...this._ghost, fade: verdictFade(now - this._ghost.at) } : null
 
-            if (held) {
-                const partners = [...state.truth.distances.map((d) => d.other),
-                    ...(state.truth.lengthSpans ?? []).map(([other]) => other), ...(state.locus?.foci ?? [])]
-                const targets = partners.length ? partners : [worldTransform(frame.parent).position]
-                for (const target of targets) drawSpan(drawCtx(), v.project(target), at, { alpha: 0.45 })
-            }
+            if (held) drawHeldSpokes(drawCtx(), v.project, state.truth.spokes,
+                worldTransform(frame.parent).position, pin.pose.position)
             drawPin(drawCtx(), {
                 cx: at.x, cy: at.y, right: overlay.right, name: frame.name,
                 ink: this._inkOf(frame),
+                kind: pin.kind, active: frame.done !== true,
                 withHead: this.compositor?.renderOf(frame.id)?.visible ?? false,
                 touchable, held, accepted: frame.transform.deref().position,
                 facing: facing ? { x: facing.x - at.x, y: facing.y - at.y } : null,
@@ -854,7 +850,7 @@ export class Turtle {
         })
     }
 
-    upsertAmbient(key, displayName, code, { hatch = true, vocab = null, nodes = null, vocabNodes = null, fresh = false, choices, preparePlay } = {}) {
+    upsertAmbient(key, displayName, code, { hatch = true, vocab = null, nodes = null, vocabNodes = null, fresh = false, choices, preparePlay, source = null } = {}) {
         try {
 
             let instructions = nodes
@@ -884,6 +880,7 @@ export class Turtle {
             const seat = this.scheduler.withSlice(this.compositor?.budgetMs ?? 4, () =>
                 this.scheduler.hotSwapChild(key, {
                     name: displayName,
+                    source,
                     code: { ast: instructions, functions: ns?.functions ?? null },
                     style: { color: this.color },
                     env: ns?.userspace?.size ? { userspace: ns.userspace } : null

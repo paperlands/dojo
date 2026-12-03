@@ -41,8 +41,8 @@ export function createReadouts({ permits = () => true } = {}) {
     let cachedCycle = null
     let cachedInvalid = null
 
-    const work = node => node.build && node.pending && !node.cycled &&
-        (node.scope == null || permits(node.scope))
+    const work = (node, permitsScope = permits) => node.build && node.pending && !node.cycled &&
+        (node.scope == null || permitsScope(node.scope))
 
     const announce = (change) => {
         const drives = nodes.get(change.id)?.drives
@@ -501,7 +501,7 @@ export function createReadouts({ permits = () => true } = {}) {
         stats() { return { size: nodes.size, recomputes, drains, builds } },
 
         hasPending() { for (const node of nodes.values()) if (node.pending) return true; return false },
-        hasWork() { for (const node of nodes.values()) if (work(node)) return true; return false },
+        hasWork(permitsScope) { for (const node of nodes.values()) if (work(node, permitsScope)) return true; return false },
         list() {
             return [...nodes.values()].map((n) => ({
                 id: n.id, keyed: !!n.build, hasValue: n.value !== undefined,

@@ -2,7 +2,10 @@
 // Run: node --test test/js/laws/pin_test.mjs
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { drawPin } from "../../../assets/js/turtling/laws/pin.js"
+import { pinOf, drawPin, drawHeldSpokes } from "../../../assets/js/turtling/laws/pin.js"
+import { buildWorld, fork } from "./harness.mjs"
+import { worldTransform, frameWorldTransform } from "../../../assets/js/turtling/scheduler.js"
+import { projectPoint } from "../../../assets/js/turtling/view_snapshot.js"
 
 const stub = () => {
     const calls = []
@@ -13,6 +16,7 @@ const stub = () => {
         moveTo(x, y) { calls.push(['moveTo', x, y]) },
         lineTo(x, y) { calls.push(['lineTo', x, y]) },
         closePath() { calls.push(['close']) },
+        setLineDash() {},
         stroke() { calls.push(['stroke', ctx.strokeStyle, ctx.globalAlpha]) },
         fill() { calls.push(['fill', ctx.fillStyle, ctx.globalAlpha]) },
         save() { calls.push(['save']) },
@@ -27,6 +31,22 @@ const texts = (calls) => calls.filter(c => c[0] === 'text').map(c => c[1])
 const arcs = (calls) => calls.filter(c => c[0] === 'arc')
 const fills = (calls) => calls.filter(c => c[0] === 'fill').length
 const strokes = (calls) => calls.filter(c => c[0] === 'stroke').length
+
+test('a held pin draws either the declaring origin or its truth spokes in screen space', () => {
+    const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    const view = { status: 'ready', width: 200, height: 100, worldToView: identity, projection: identity }
+    const position = [0.5, 0, 0], origin = [0, 0.5, 0]
+    for (const [truthSpokes, expected] of [
+        [[], [['moveTo', 100, 25], ['lineTo', 150, 50]]],
+        [[[[0, -0.5, 0], position], [[-0.5, 0, 0], position]],
+            [['moveTo', 100, 75], ['lineTo', 150, 50], ['moveTo', 50, 50], ['lineTo', 150, 50]]],
+    ]) {
+        const { ctx, calls } = stub()
+        drawHeldSpokes(ctx, world => projectPoint(view, world), truthSpokes, origin, position)
+        assert.deepEqual(calls.filter(([op]) => op === 'moveTo' || op === 'lineTo'), expected)
+        assert.equal(strokes(calls), expected.length / 2)
+    }
+})
 
 test("an empty A is a dot in its ring, and no arm the world did not give", () => {
     const { ctx, calls } = stub()
@@ -151,4 +171,41 @@ test("the mark and its name take the ink they are given, at the state's weight",
     const rest = paper.calls.filter(c => c[0] === 'fill')[0]
     assert.equal(rest[1], 'rgb(243,237,223)', "without ink, the mark is paper")
     assert.equal(rest[2], 0.82, "at the resting dot's weight")
+})
+
+test("a figure's pin marks its origin, not the reach composed twice", () => {
+    const scheduler = buildWorld()
+    const host = scheduler.hotSwapChild('host', fork('host',
+        `let A\nlet B\njmp 120\ndef span a b do\n  jmpto a\n  goto b\nend\nlet line = span A B\n`))
+    let now = 0
+    for (let i = 0; i < 40; i++) {
+        scheduler.tick(now += 1000)
+        for (const frame of scheduler.registry.values()) frame.channel.drain()
+    }
+    const line = host.children.get('line')
+    const world = worldTransform(line).position
+    const head = frameWorldTransform(line).position
+    const pin = pinOf(line, { world: worldTransform(line), head: frameWorldTransform(line), withHead: true })
+
+    assert.equal(pin.kind, 'origin', 'a derived figure wears the origin, not the head')
+    assert.deepEqual(pin.pose.position, world, 'the pin is the 120 the definition was reached at')
+    assert.notEqual(world[0], head[0], 'and that is not where its body walked to')
+    assert.notEqual(pin.pose.position[0], 240, 'the reach is not counted twice')
+})
+
+test("only a point or a head wears the ring; an origin wears a crosshair", () => {
+    assert.equal(pinOf({ profile: null }, { withHead: false }).kind, 'point')
+    assert.equal(pinOf({ profile: null }, { withHead: true }).kind, 'head')
+    assert.equal(pinOf({ profile: 'derived', birthPose: {} }, { world: { position: [1, 2, 3] } }).pose.position[0], 1)
+
+    const rest = stub(), reborn = stub()
+    drawPin(rest.ctx, { cx: 100, cy: 50, name: 'line', right: 200, kind: 'origin' })
+    assert.deepEqual(arcs(rest.calls), [], 'no ring, no pearl')
+    assert.equal(rest.calls.some(c => c[0] === 'close'), false, 'no arm')
+    assert.deepEqual(texts(rest.calls), ['line'])
+    assert.equal(rest.calls.filter(c => c[0] === 'moveTo' || c[0] === 'lineTo').length, 4, 'a crosshair is two ticks')
+
+    drawPin(reborn.ctx, { cx: 100, cy: 50, name: 'line', right: 200, kind: 'origin', active: true })
+    const weight = (calls) => calls.find(c => c[0] === 'stroke')[2]
+    assert.ok(weight(reborn.calls) > weight(rest.calls), 'a rebuild is louder than a resting origin')
 })
