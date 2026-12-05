@@ -1,24 +1,14 @@
-import {
-    Output,
-    Mp4OutputFormat,
-    WebMOutputFormat,
-    BufferTarget,
-    StreamTarget,
-    CanvasSource,
-    QUALITY_HIGH,
-    QUALITY_MEDIUM,
-    QUALITY_LOW,
-} from '../../utils/mediabunny.min.mjs';
 import { capScale, composeLayers, cropInto, encodeURL, inkBox, inkOf } from './picture.js';
 
-export const RecorderQuality = {
-    LOW: QUALITY_LOW,
-    MEDIUM: QUALITY_MEDIUM,
-    HIGH: QUALITY_HIGH,
-};
+function loadVideo() {
+    const url = document.querySelector('meta[name="dojo-video"]')?.content;
+    if (!url) throw new Error('Video encoder asset is unavailable');
+    return import(new URL(url, location.href).href);
+}
 
 const RecorderState = {
     IDLE: 'idle',
+    STARTING: 'starting',
     RECORDING: 'recording',
     PAUSED: 'paused',
     FINALIZING: 'finalizing',
@@ -299,7 +289,7 @@ export class Recorder {
         const defaults = {
             codec: 'avc',
             frameRate: 30,
-            bitrate: QUALITY_HIGH,
+            bitrate: 5_000_000,
             fastStart: 'in-memory',
             keyFrameInterval: 2,
             hardwareAcceleration: 'prefer-hardware',
@@ -360,7 +350,7 @@ export class Recorder {
     async startRecording() {
         this._assertNotDestroyed();
 
-        if (this._state === RecorderState.RECORDING) {
+        if (this._state === RecorderState.RECORDING || this._state === RecorderState.STARTING) {
             console.warn('Already recording');
             return;
         }
@@ -371,7 +361,7 @@ export class Recorder {
         }
 
         try {
-            this._setState(RecorderState.RECORDING);
+            this._setState(RecorderState.STARTING);
 
             if (this._config.autoNegotiate) {
                 const negotiation = await CodecNegotiator.findSupportedConfig(
@@ -426,8 +416,9 @@ export class Recorder {
                 startTimestamp: performance.now(),
                 endTimestamp: 0,
             };
-
+            this._setState(RecorderState.RECORDING);
         } catch (error) {
+            if (this._destroyed) return;
             this._handleError(error);
             throw error;
         }
@@ -619,7 +610,9 @@ export class Recorder {
             return;
         }
 
-        if (this._state === RecorderState.RECORDING || this._state === RecorderState.PAUSED) {
+        if (this._state === RecorderState.STARTING) {
+            this._output?.cancel().catch(() => {});
+        } else if (this._state === RecorderState.RECORDING || this._state === RecorderState.PAUSED) {
             this._canvasSource?.close();
             this._output?.finalize().catch(() => {});
         }
@@ -640,9 +633,11 @@ export class Recorder {
     }
 
     async _initializeOutput() {
-
+        const { Output, Mp4OutputFormat, WebMOutputFormat, BufferTarget, CanvasSource } = await loadVideo();
+        if (this._destroyed) return;
         const useWebM = ['vp8', 'vp9', 'av1'].includes(this._negotiatedConfig.codec) &&
                         this._config.preferredFormat === 'webm';
+        this._videoMime = useWebM ? 'video/webm' : 'video/mp4';
 
         const format = useWebM
             ? new WebMOutputFormat()
@@ -680,10 +675,7 @@ export class Recorder {
 
     async _getRecordingResult() {
         const buffer = this._output.target.buffer;
-        const mimeType = this._output.format instanceof WebMOutputFormat
-            ? 'video/webm'
-            : 'video/mp4';
-        const blob = new Blob([buffer], { type: mimeType });
+        const blob = new Blob([buffer], { type: this._videoMime });
 
         return {
             blob,

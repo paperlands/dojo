@@ -86,7 +86,8 @@ defmodule DojoWeb.ShellLive do
       assign(socket,
         page_title: meta.title,
         keep_meta: meta.meta,
-        keep_canonical: meta.canonical
+        keep_canonical: meta.canonical,
+        keep_preview: %{addr: addr, id: ref, title: meta.title, picture: card.picture}
       )
     else
       _ -> socket

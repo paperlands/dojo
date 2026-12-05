@@ -41,6 +41,7 @@
     <%!-- keep journal worker — digested path for the durability door (id:kb-6).
          IIFE cannot resolve import.meta.url; the door reads this meta. --%>
     <meta name="keep-journal-worker" content={~p"/assets/js/keep/journal.worker.js"} />
+    <meta name="dojo-video" content={~p"/assets/js/video.js"} />
     <%!-- id:assets-boot-witness · a bundle that cannot parse never runs, so the
          only witness left is this listener. ES5 only: it must survive the engines
          the bundle rejects. Writes one plausible event, then gets out of the way. --%>

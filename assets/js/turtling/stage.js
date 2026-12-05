@@ -73,6 +73,7 @@ export function createStage(canvas, bridge, instruments = {}, input = null) {
 
     let recorder = null
     let recorderResolved = false
+    let videoCommand = Promise.resolve()
     function getRecorder() {
         if (recorderResolved) return recorder
         if (typeof instruments.recorder !== "function") {
@@ -175,20 +176,18 @@ export function createStage(canvas, bridge, instruments = {}, input = null) {
                 controls,
                 level() { viewOffset = SE3.identity() },
             }, name)) {
-                if (name === "record") {
-                    try {
-                        const rec = getRecorder()
-                        if (rec) await rec.startRecording()
-                    } catch (err) {
-                        console.error("record failed:", err)
-                    }
-                } else if (name === "endrecord") {
-                    try {
-                        const video = recorder ? await recorder.stopRecording() : null
-                        if (video) bridge.pub(["saveRecord", { snapshot: video.blob, type: "video" }])
-                    } catch (err) {
-                        console.error("endrecord failed:", err)
-                    }
+                if (name === "record" || name === "endrecord") {
+                    videoCommand = videoCommand.then(async () => {
+                        if (disposed) return
+                        if (name === "record") {
+                            const rec = getRecorder()
+                            if (rec) await rec.startRecording()
+                        } else {
+                            const video = recorder ? await recorder.stopRecording() : null
+                            if (video && !disposed) bridge.pub(["saveRecord", { snapshot: video.blob, type: "video" }])
+                        }
+                    }).catch(err => console.error(`${name} failed:`, err))
+                    await videoCommand
                 }
             }
             stage.requestRender?.()

@@ -1,8 +1,10 @@
+import { createCell } from "../../kernel/cell.js"
 import { selectorFor } from "./outer-recovery.js"
 
 export function createSelectionIntent() {
     let pending = null
     let owner = null
+    let sourceAt = null
     let released = false
     let local = new WeakSet()
     let decisions = new WeakMap()
@@ -11,17 +13,24 @@ export function createSelectionIntent() {
         decisions.set(payload, { accepted, owner })
     }
 
-    return {
+    const notify = () => { if (active.get() === intent) active.changed() }
+    const commit = (token, payload) => {
+        owner = token
+        sourceAt = null
+        if (payload && typeof payload === "object") decide(payload, true)
+        notify()
+    }
+
+    const intent = {
 
         open(payload) {
             if (released || !payload || typeof payload !== "object") return null
             const addr = payload.addr
             if (typeof addr !== "string" || addr === "") return null
             const token = { addr }
-            owner = token
             pending = token
             local.add(payload)
-            decide(payload, true)
+            commit(token, payload)
             return token
         },
 
@@ -52,9 +61,8 @@ export function createSelectionIntent() {
             if (name === "outerClose") {
                 if (payload && typeof payload === "object" && decisions.has(payload)) return false
                 if (payload && typeof payload === "object" && payload.local === true) {
-                    owner = { addr: null }
-                    pending = owner
-                    decide(payload, true)
+                    pending = { addr: null }
+                    commit(pending, payload)
                     return true
                 }
 
@@ -63,9 +71,7 @@ export function createSelectionIntent() {
                     return true
                 }
 
-                owner = { addr: null }
-                pending = null
-                if (payload && typeof payload === "object") decide(payload, true)
+                commit({ addr: null }, payload)
                 return true
             }
 
@@ -100,12 +106,17 @@ export function createSelectionIntent() {
             }
 
             if (addr === null) {
-                owner = { addr: null }
-                decide(payload, true)
+                commit({ addr: null }, payload)
                 return
             }
-            if (owner == null) owner = { addr }
-            decide(payload, owner.addr === addr)
+            const first = owner == null
+            if (first) owner = { addr }
+            const accepted = owner.addr === addr
+            decide(payload, accepted)
+            if (accepted && name === "seeOuterShell" && payload.state === "success" && sourceAt === null) {
+                sourceAt = performance.now()
+                notify()
+            } else if (first) notify()
         },
 
         isLocal(payload) {
@@ -138,13 +149,15 @@ export function createSelectionIntent() {
         release() {
             released = true
             pending = null
-            owner = null
             local = new WeakSet()
             decisions = new WeakMap()
+            commit(null)
         },
 
         pending: () => pending,
+        sourceAt: () => sourceAt,
     }
+    return intent
 }
 
 export function completeSelection(intent, token, reply) {
@@ -163,17 +176,22 @@ export async function requestSelection(intent, token, send, accept) {
     } catch {  }
 }
 
-let current = null
+const active = createCell()
+let unseat = null
 
-export function installSelection(selection) {
-    if (current && current !== selection) current.release()
-    current = selection
+export function installSelection(next) {
+    const current = active.get()
+    if (current === next) return
+    current?.release()
+    unseat = active.register(next)
 }
 
-export function releaseSelection(selection) {
-    if (current === selection) current = null
+export function releaseSelection(current) {
+    if (active.get() !== current) return
+    const release = unseat
+    unseat = null
+    release?.()
 }
 
-export function selection() {
-    return current
-}
+export const selection = active.get
+export const watchSelection = active.watch

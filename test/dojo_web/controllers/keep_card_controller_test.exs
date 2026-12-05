@@ -222,6 +222,21 @@ defmodule DojoWeb.KeepCardControllerTest do
 
       assert body =~
                ~s(property="og:image" content="http://www.example.com/keeps/#{id}/card.png?v=#{v}")
+
+      assert [{"details", _, _}] =
+               Floki.find(
+                 Floki.parse_document!(body),
+                 "#keep-entry-preview[data-addr='/keeps/#{id}']"
+               )
+
+      assert [{"img", attrs, []}] =
+               Floki.find(Floki.parse_document!(body), "#keep-entry-preview img")
+
+      assert {"src", "/keeps/#{id}/image"} in attrs
+      assert {"fetchpriority", "high"} in attrs
+      assert {"loading", "eager"} in attrs
+      assert {"width", "1"} in attrs
+      assert {"height", "1"} in attrs
     end
 
     test "preserves non-default URL room in canonical link and description" do
@@ -243,12 +258,28 @@ defmodule DojoWeb.KeepCardControllerTest do
       assert body =~ ~s(name="twitter:card" content="summary")
       refute body =~ ~s(property="og:image")
       refute body =~ ~s(name="twitter:image")
+      assert body =~ ~s(id="keep-entry-preview")
+      assert Floki.find(Floki.parse_document!(body), "#keep-entry-preview img") == []
+    end
+
+    test "does not eagerly request legacy picture bytes without PNG dimensions" do
+      id = insert_keep(image: "not a PNG")
+      body = build_conn() |> get("/shell?addr=/keeps/#{id}") |> html_response(200)
+
+      assert body =~ ~s(id="keep-entry-preview")
+      assert Floki.find(Floki.parse_document!(body), "#keep-entry-preview img") == []
     end
 
     test "regular shell page emits an absolute fallback og:image URL" do
       body = build_conn() |> get("/shell") |> html_response(200)
 
       assert body =~ ~s(property="og:image" content="#{KeepAddress.default_og_image()}")
+      refute body =~ ~s(id="keep-entry-preview")
+    end
+
+    test "an unknown exact id never emits a preview" do
+      body = build_conn() |> get("/shell?addr=/keeps/#{@target}") |> html_response(200)
+      refute body =~ ~s(id="keep-entry-preview")
     end
   end
 end

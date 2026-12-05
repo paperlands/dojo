@@ -49,6 +49,7 @@ config :dojo, DojoWeb.Endpoint,
   secret_key_base: "KEdJ+ee0sG6zmon/Xq5DqWTBGHhsCtqdSYqYC6617aFq0RMj+3dOCl4j0ljdqAma",
   watchers: [
     esbuild: {Esbuild, :install_and_run, [:dojo, ~w(--sourcemap=inline --watch)]},
+    video: {Esbuild, :install_and_run, [:dojo_video, ~w(--sourcemap=inline --watch)]},
     tailwind: {Tailwind, :install_and_run, [:dojo, ~w(--watch)]}
   ]
 

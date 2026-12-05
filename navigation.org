@@ -673,6 +673,27 @@ The keeper captures that base as =prev= before the picture await.
 Source guard cross-door tests: =test/js/terminal/terminal_test.mjs= ("fork link")
 — missing never creates or overwrites; find-only preserves drafts; empty is valid.
 
+** first splash — direct keep entry, then live drawing
+:PROPERTIES:
+:ID: nav-keep-first-splash
+:KEYWORDS: keep shared URL initial preview SSR PNG first paint cold boot source received admitted first-live-draw recorder video lazy asset
+:PATH: lib/dojo_web/live/shell_live.html.heex
+:END:
+The dead mount's card lookup gives both the unfurl and =#keep-entry-preview=.
+The =KeepEntry= hook (=assets/js/hooks/shell/keep-preview.js=) owns the
+preview and its draw receipt. Native disclosure dismisses without JavaScript.
+The hook reads selection and world cells; the editor hooks do not manage it.
+=assets/js/turtling/draw-witness.js= witnesses submissions from the admitted
+play. Measure =keep-preview= (Element Timing) separately from
+=keep:source-received= → =keep:admitted= → =keep:first-live-draw=.
+Still capture is local to the recorder; only video loads the digested =video.js=.
+Browser witness (requires Chromium and the Playwright tools installed):
+#+begin_src sh
+MIX_ENV=test MIX_TEST_PARTITION=_keep_entry_browser DOJO_CHECK_VIDEO=1 \
+  mix do ecto.create --quiet + ecto.migrate --quiet + verify.assets + tailwind dojo --minify + \
+  run --no-start scripts/verify/keep_entry_browser.exs
+#+end_src
+
 * CLUSTERING — discovery, transport, roaming
 :PROPERTIES:
 :ID: nav-clustering
