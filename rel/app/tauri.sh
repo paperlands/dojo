@@ -63,7 +63,8 @@ ensure_windows_resources() {
     mkdir -p "$(dirname "${dest}")"
     echo "tauri.sh: staging the VC++ redistributable (${arch})"
     curl -fsSL --retry 3 --retry-delay 2 -o "${dest}" \
-      "https://aka.ms/vs/17/release/vc_redist.${arch}.exe"
+      "https://aka.ms/vs/17/release/vc_redist.${arch}.exe" ||
+      echo "tauri.sh: could not fetch the redistributable; the installer will skip it"
   fi
 }
 

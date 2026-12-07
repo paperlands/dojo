@@ -127,10 +127,7 @@ jobs:
             --arg pub "$PUB" \
             --arg feed "http://127.0.0.1:9911/latest.json" \
             '{
-               bundle: {
-                 createUpdaterArtifacts: true,
-                 resources: {"target/rel": "rel"}
-               },
+               bundle: {createUpdaterArtifacts: true},
                plugins: {updater: (
                  {endpoints: [$feed], dangerousInsecureTransportProtocol: true,
                   windows: {installMode: "passive"}}

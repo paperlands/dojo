@@ -405,22 +405,35 @@ jobs:
             export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
           fi
 
-          # Updater artifacts need the private key at build time. Without it
-          # the installers are still produced, just not self-updatable.
-          UPDATE_CONF=()
+          # One config, assembled here rather than in the repository, because
+          # both halves are per-job facts:
+          #   * the VC++ redistributable only exists in the Windows cells;
+          #   * updater artifacts only when the signing key is present.
+          # Tauri treats an unmatched resource glob as fatal, so the redist is
+          # referenced only when it was actually staged.
+          RESOURCES='{"target/rel":"rel"}'
+          if [ -n "${{ matrix.redist }}" ]; then
+            RESOURCES='{"target/rel":"rel","windows/vcredist/*.exe":"vcredist/"}'
+          fi
+
+          SIGN_UPDATES=false
           if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-            UPDATE_CONF=(--config '{"bundle":{"createUpdaterArtifacts":true}}')
+            SIGN_UPDATES=true
             echo "signing updater artifacts"
           else
             echo "no TAURI_SIGNING_PRIVATE_KEY — installers without updater artifacts"
           fi
+
+          CONF=$(jq -cn --argjson res "$RESOURCES" --argjson sign "$SIGN_UPDATES" \
+            '{bundle: ({resources: $res} + (if $sign then {createUpdaterArtifacts: true} else {} end))}')
+          echo "bundle config: $CONF"
 
           # Job logs are only readable by authenticated clients, but check-run
           # annotations are public — so a failure reports its own tail.
           set -o pipefail
           log="${RUNNER_TEMP}/tauri-build.log"
 
-          if tauri build --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}" "${UPDATE_CONF[@]}" 2>&1 | tee "$log"; then
+          if tauri build --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}" --config "$CONF" 2>&1 | tee "$log"; then
             exit 0
           fi
 
