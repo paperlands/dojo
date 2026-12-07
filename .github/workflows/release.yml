@@ -638,3 +638,172 @@ jobs:
             Write-Host "::error::uninstall check failed: $msg"
             throw
           }
+
+  # ── Publish ─────────────────────────────────────────────────────────────
+  publish:
+    name: Publish release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [prepare, desktop, smoke-windows-x86]
+    # A subset build has no complete fleet to publish.
+    if: success() && needs.prepare.outputs.targets == 'linux-x64,macos-arm64,macos-x64,windows-x64,windows-x86'
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: desktop-*
+          merge-multiple: true
+
+      - name: Verify the fleet is complete
+        run: |
+          ls -lh dist
+          expect() {
+            local pattern="$1" label="$2"
+            shopt -s nullglob
+            local found=(dist/$pattern)
+            test ${#found[@]} -gt 0 || { echo "::error::Missing $label (dist/$pattern)"; exit 1; }
+            echo "found $label: ${found[0]}"
+          }
+
+          expect '*x64-setup.exe'      "Windows x86_64 installer"
+          expect '*x86-setup.exe'      "Windows x86 (32-bit) installer"
+          expect '*aarch64.dmg'        "macOS ARM64 DMG"
+          expect '*x64.dmg'            "macOS x86_64 DMG"
+          expect '*.deb'               "Linux .deb"
+          expect '*.AppImage'          "Linux AppImage"
+
+      # The updater reads one static file per release. It is built from the
+      # artifacts that exist: a subset build (or a build without the signing
+      # key) simply produces no latest.json.
+      - name: Assemble latest.json
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          sigs=(dist/*.sig)
+          if [ ${#sigs[@]} -eq 0 ]; then
+            echo "no updater signatures — skipping latest.json"
+            exit 0
+          fi
+
+          plat() {
+            local pattern="$1" file=""
+            local matches=(dist/$pattern)
+            if [ ${#matches[@]} -eq 0 ]; then return 0; fi
+            file="${matches[0]}"
+            jq -cn --arg sig "$(cat "${file}.sig")" \
+              --arg url "https://github.com/${REPO}/releases/download/${TAG}/$(basename "$file")" \
+              '{signature: $sig, url: $url}'
+          }
+
+          platforms='{}'
+          add() {
+            local key="$1" entry
+            entry=$(plat "$2")
+            [ -n "$entry" ] || return 0
+            platforms=$(jq -c --arg k "$key" --argjson v "$entry" '. + {($k): $v}' <<<"$platforms")
+          }
+
+          add windows-x86_64  '*x64-setup.exe'
+          add windows-i686    '*x86-setup.exe'
+          add darwin-aarch64  '*aarch64.app.tar.gz'
+          add darwin-x86_64   '*x64.app.tar.gz'
+          add linux-x86_64    '*.AppImage'
+
+          jq -n --arg v "$VERSION" \
+                --arg d "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+                --argjson p "$platforms" \
+            '{version: $v, notes: "See the release notes on GitHub.", pub_date: $d, platforms: $p}' \
+            > dist/latest.json
+          cat dist/latest.json
+
+      # Optional Windows signing; skipped when the certificate is not present.
+      - name: Sign Windows installers (optional)
+        if: ${{ vars.CODE_SIGNING_ENABLED == 'true' }}
+        env:
+          CODE_SIGN_CERT: ${{ secrets.CODE_SIGN_CERT }}
+          CODE_SIGN_KEY: ${{ secrets.CODE_SIGN_KEY }}
+        run: |
+          sudo apt-get install -yq osslsigncode
+          echo "$CODE_SIGN_CERT" | base64 -d > /tmp/cert.pem
+          echo "$CODE_SIGN_KEY" | base64 -d > /tmp/key.pem
+          for INSTALLER in dist/*setup.exe; do
+            osslsigncode sign -certs /tmp/cert.pem -key /tmp/key.pem \
+              -n "PaperLand Dojo" -t http://timestamp.digicert.com \
+              -in "$INSTALLER" -out "${INSTALLER}.signed"
+            mv "${INSTALLER}.signed" "$INSTALLER"
+          done
+          rm -f /tmp/cert.pem /tmp/key.pem
+
+      - name: Create git tag
+        if: github.event_name == 'push' && github.ref == 'refs/heads/release'
+        run: |
+          git tag "${{ needs.prepare.outputs.tag }}"
+          git push origin "${{ needs.prepare.outputs.tag }}"
+
+      - name: Create GitHub Release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          gh release create "$TAG" --title "Dojo $TAG" --generate-notes dist/*
+
+  npm:
+    name: Publish PaperLang to npm
+    needs: [ci]
+    if: vars.NPM_PUBLISH_ENABLED == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE_COMMIT: ${{ github.sha }}
+
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+
+      - name: Install OIDC-capable npm
+        run: npm install --global npm@11
+
+      # Same bootstrap as CI: the host tests and the producer import esbuild from
+      # the gitignored scripts/vendor prefix. A publication must never depend on
+      # some other step having installed it, so it gets its own step.
+      - name: Install host build deps
+        run: npm ci --prefix scripts/vendor --no-audit --no-fund
+
+      - name: Verify host contracts and packed consumer
+        run: node --test test/js/host/*_test.mjs
+
+      - name: Build package
+        run: node scripts/release/host.mjs
+
+      - name: Verify clean, versioned release
+        run: |
+          VERSION=$(awk -F'"' '/^ *version: *"/ {print $2; exit}' mix.exs)
+          test -n "$VERSION" || { echo "::error::Could not read version from mix.exs"; exit 1; }
+          node scripts/release/verify-host.mjs dist/host "$VERSION" "$RELEASE_COMMIT"
+
+      - name: Publish with trusted publishing
+        working-directory: dist/host
+        run: npm publish --access public --provenance
