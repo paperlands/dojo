@@ -16,7 +16,7 @@
 //! tree, so quitting still runs `Dojo.Application.prep_stop/1` (mDNS goodbye).
 
 use std::fs::File;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -127,7 +127,45 @@ fn run_beam(app: &AppHandle, pubsub_url: &str) -> i32 {
             return 1;
         };
 
-        elixirkit::release(resources.join("rel"), "dojo")
+        let release_dir = resources.join("rel");
+        let mut command = elixirkit::release(&release_dir, "dojo");
+
+        // Mix's generated launcher (bin/dojo and bin/dojo.bat) works these out
+        // itself, but the batch version does it through
+        //     if not defined RELEASE_VSN (for /f ... ('type "!RELEASE_ROOT!\
+        //     releases\start_erl.data"') ...)
+        // and a `)` inside a quoted path closes that block: on a path like
+        // `C:\Program Files (x86)\...` cmd aborts with
+        //     \PaperLand was unexpected at this time.
+        // Handing it the two values skips the block entirely.
+        if let Some((erts_vsn, release_vsn)) = start_erl_data(&release_dir) {
+            command.env("ERTS_VSN", erts_vsn);
+            command.env("RELEASE_VSN", release_vsn);
+        }
+
+        // Desktop releases ship without releases/COOKIE, so every install gets
+        // its own instead of sharing one build-time value (see mix.exs). The
+        // launcher reads that file when RELEASE_COOKIE is unset, so it is
+        // handed the cookie directly — and persisted when the install tree is
+        // writable (Program Files is not, for a standard user).
+        if let Some(cookie) = install_cookie(&release_dir) {
+            command.env("RELEASE_COOKIE", cookie);
+        }
+
+        // The launcher copies sys.config into RELEASE_TMP on every boot (that
+        // is how runtime config is applied) and defaults it to the install
+        // tree, which a standard user cannot write to under Program Files.
+        if let Ok(data_dir) = app.path().app_local_data_dir() {
+            let tmp = data_dir.join("tmp");
+
+            if std::fs::create_dir_all(&tmp).is_ok() {
+                if let Some(tmp) = tmp.to_str() {
+                    command.env("RELEASE_TMP", tmp);
+                }
+            }
+        }
+
+        command
     };
 
     command.env("ELIXIRKIT_PUBSUB", pubsub_url);
@@ -169,6 +207,41 @@ fn pick_port() -> u16 {
             .map(|address| address.port())
             .unwrap_or(4000)
     }
+}
+
+/// `releases/start_erl.data` is `"<erts vsn> <release vsn>"`.
+fn start_erl_data(release_dir: &Path) -> Option<(String, String)> {
+    let data = std::fs::read_to_string(release_dir.join("releases").join("start_erl.data")).ok()?;
+    let mut parts = data.split_whitespace();
+
+    Some((parts.next()?.to_string(), parts.next()?.to_string()))
+}
+
+/// The distribution cookie for this install.
+///
+/// Desktop releases ship without `releases/COOKIE` so that no two Dojos on a
+/// LAN share one (see `remove_cookie/1` in mix.exs). Each install therefore
+/// generates its own on first launch: persisted next to the release when that
+/// tree is writable, otherwise used for this launch only — a fresh node per
+/// boot, which is what a desktop peer wants anyway.
+fn install_cookie(release_dir: &Path) -> Option<String> {
+    let path = release_dir.join("releases").join("COOKIE");
+
+    if let Ok(existing) = std::fs::read_to_string(&path) {
+        let cookie = existing.trim();
+
+        if !cookie.is_empty() {
+            return Some(cookie.to_string());
+        }
+    }
+
+    let mut bytes = [0u8; 32];
+    getrandom::getrandom(&mut bytes).ok()?;
+
+    let cookie: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    let _ = std::fs::write(&path, format!("{cookie}\n"));
+
+    Some(cookie)
 }
 
 fn log_path(app: &AppHandle) -> Option<PathBuf> {

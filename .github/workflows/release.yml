@@ -423,10 +423,24 @@ jobs:
           $p = Start-Process -FilePath $exe.FullName -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "installer exited $($p.ExitCode)" }
 
+      - name: Locate the install
+        shell: pwsh
+        run: |
+          # The 32-bit installer lands in Program Files (x86) on a 64-bit
+          # machine and in Program Files on a 32-bit one.
+          $candidates = @(
+            'C:\Program Files\PaperLand Dojo',
+            'C:\Program Files (x86)\PaperLand Dojo'
+          )
+          $dir = $candidates | Where-Object { Test-Path "$_\rel" } | Select-Object -First 1
+          if (-not $dir) { throw "Dojo installed into none of: $($candidates -join ', ')" }
+          "DOJO_INSTALL=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "install dir: $dir"
+
       - name: Assert the payload is 32-bit
         shell: pwsh
         run: |
-          $root = 'C:\Program Files (x86)\PaperLand Dojo\rel'
+          $root = "$env:DOJO_INSTALL\rel"
           if (-not (Test-Path $root)) { throw "release not installed at $root" }
 
           function Get-PeMachine($path) {
@@ -460,7 +474,7 @@ jobs:
       - name: Launch and wait for the endpoint
         shell: pwsh
         run: |
-          $installDir = 'C:\Program Files (x86)\PaperLand Dojo'
+          $installDir = $env:DOJO_INSTALL
           $log = "$env:LOCALAPPDATA\com.paperland.dojo\logs\dojo.log"
 
           # Annotations are public, job logs are not: a failure carries its own
@@ -514,7 +528,7 @@ jobs:
           Get-Process paperland-dojo, erl, epmd -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Sleep -Seconds 3
 
-          $uninstaller = 'C:\Program Files (x86)\PaperLand Dojo\uninstall.exe'
+          $uninstaller = "$env:DOJO_INSTALL\uninstall.exe"
           if (Test-Path $uninstaller) {
             $p = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
             Write-Host "uninstaller exit: $($p.ExitCode)"
@@ -524,8 +538,8 @@ jobs:
           Start-Sleep -Seconds 8
 
           $problems = @()
-          if (Test-Path 'C:\Program Files (x86)\PaperLand Dojo') {
-            $problems += "install dir survived: " + ((Get-ChildItem 'C:\Program Files (x86)\PaperLand Dojo' -Recurse -File |
+          if (Test-Path $env:DOJO_INSTALL) {
+            $problems += "install dir survived: " + ((Get-ChildItem $env:DOJO_INSTALL -Recurse -File |
                           Select-Object -First 10 | ForEach-Object { $_.FullName }) -join ', ')
           }
           $rules = netsh advfirewall firewall show rule name="PaperLand Dojo ERTS - erl.exe" | Out-String
