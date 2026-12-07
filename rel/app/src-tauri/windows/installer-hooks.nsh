@@ -28,6 +28,18 @@
 !define DOJO_FW_MDNS "PaperLand Dojo mDNS"
 
 !macro NSIS_HOOK_PREINSTALL
+  ; cmd.exe cannot run Mix's bin\dojo.bat from a path containing parentheses:
+  ; under `C:\Program Files (x86)\...` it dies with
+  ;     \PaperLand was unexpected at this time.
+  ; and exit 255 before the VM starts. The 32-bit installer therefore lands
+  ; beside the 64-bit one instead of in "Program Files (x86)", so both
+  ; architectures share one paren-free path under Program Files.
+  ${If} ${RunningX64}
+    StrCpy $INSTDIR "$PROGRAMFILES64\${PRODUCTNAME}"
+    CreateDirectory "$INSTDIR"
+    SetOutPath "$INSTDIR"
+  ${EndIf}
+
   ; A running BEAM holds rel\erts-*\bin open, so an upgrade would half-copy and
   ; leave a VM whose DLLs were swapped underneath it. The shell kills its child
   ; on Quit; a crashed shell leaves one behind, hence the sweep.
@@ -95,4 +107,10 @@
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_ERL}"'
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_EPMD}"'
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_MDNS}"'
+
+  ; The release tree is ours: the launcher writes releases\COOKIE there, and
+  ; that file is not in the installer's file list, so the stock uninstaller
+  ; leaves it — and then cannot remove the directory either.
+  Sleep 1500
+  RMDir /r "$INSTDIR\rel"
 !macroend
