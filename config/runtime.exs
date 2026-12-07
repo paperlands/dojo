@@ -226,13 +226,13 @@ config :partisan,
 # the handler's broadcast_channel/0, so a `channel_data` setting here would lie.
 config :phx_pubsub_partisan, Phoenix.PubSub.Partisan, channel_control: :control
 
-# Keep journal path — runtime, never inside a Burrito extract (id:keep-ms-sqlite-path).
+# Keep journal path — runtime, never inside the release tree (id:keep-ms-sqlite-path).
 # KEEP_PATH wins. Else beside the release, since a server release has no home
 # to speak of (nobody's is /nonexistent); only the desktop build falls to $HOME.
 if config_env() in [:prod, :local] do
   keep_home =
     case {config_env(), System.get_env("RELEASE_ROOT")} do
-      # Desktop (Burrito): home, never the extract, which is wiped per version.
+      # Desktop: home, never the release tree, which an installer replaces.
       {:local, _} -> Path.join(System.user_home!(), ".dojo")
       {_, nil} -> Path.join(System.user_home!(), ".dojo")
       {_, root} -> Path.join(root, "data")
