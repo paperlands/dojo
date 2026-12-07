@@ -393,6 +393,18 @@ jobs:
             export PATH="${MSVC_BIN}:${PATH}"
           fi
 
+          # Secrets pasted through the GitHub UI often carry a trailing
+          # newline, and minisign treats it as part of the passphrase — the
+          # symptom is "Wrong password for that key" from a correct passphrase.
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            TAURI_SIGNING_PRIVATE_KEY="$(printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" | tr -d '\r\n')"
+            export TAURI_SIGNING_PRIVATE_KEY
+          fi
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ]; then
+            TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(printf '%s' "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" | tr -d '\r\n')"
+            export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          fi
+
           # Updater artifacts need the private key at build time. Without it
           # the installers are still produced, just not self-updatable.
           UPDATE_CONF=()

@@ -161,7 +161,7 @@ jobs:
           fi
 
           export TAURI_SIGNING_PRIVATE_KEY="$DOJO_E2E_KEY"
-          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(cat "$DOJO_E2E_PASS")"
+          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(cat "$DOJO_E2E_PASS" | tr -d '\r\n')"
 
           build() {
             mix release --overwrite --path rel/app/src-tauri/target/rel
@@ -215,7 +215,7 @@ jobs:
           fi
 
           export TAURI_SIGNING_PRIVATE_KEY="$DOJO_E2E_KEY"
-          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(cat "$DOJO_E2E_PASS")"
+          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(cat "$DOJO_E2E_PASS" | tr -d '\r\n')"
 
           build() {
             mix release --overwrite --path rel/app/src-tauri/target/rel
