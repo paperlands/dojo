@@ -71,16 +71,20 @@
   ; The price is a transient doubling of disk use during the copy (~120 MB).
   RMDir /r "$INSTDIR\rel.prev"
 
-  StrCpy $R0 0
-  ${Do}
-    Rename "$INSTDIR\rel" "$INSTDIR\rel.prev"
-    ${IfNot} ${FileExists} "$INSTDIR\rel\*.*"
-      ${ExitDo}
-    ${EndIf}
-    ; A just-killed VM can hold the directory for a moment longer.
-    Sleep 800
-    IntOp $R0 $R0 + 1
-  ${LoopUntil} $R0 >= 3
+  ; Only on an upgrade: on a fresh install there is nothing to park, and the
+  ; retry loop would otherwise burn its sleeps for no reason.
+  ${If} ${FileExists} "$INSTDIR\rel\*.*"
+    StrCpy $R0 0
+    ${Do}
+      Rename "$INSTDIR\rel" "$INSTDIR\rel.prev"
+      ${IfNot} ${FileExists} "$INSTDIR\rel\*.*"
+        ${ExitDo}
+      ${EndIf}
+      ; A just-killed VM can hold the directory for a moment longer.
+      Sleep 800
+      IntOp $R0 $R0 + 1
+    ${LoopUntil} $R0 >= 3
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
