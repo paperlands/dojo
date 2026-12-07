@@ -46,18 +46,25 @@ rel/app/tauri.sh build --bundles dmg
 | `ElixirKit.Release.codesign/1` | `:local` releases only | Signs every Mach-O in the release; a server release must not be signed with a desktop identity. |
 | `&remove_cookie/1` | `:local` releases only | Otherwise every install ships the same Erlang cookie and any two Dojos on a LAN share one. |
 
+## Platform config
+
+`tauri.conf.json` stays platform-neutral: it references only `target/rel`, so a
+macOS or Linux bundle never misses a Windows-only resource.
+`tauri.windows.conf.json` adds `windows/vcredist/*.exe` (staged by the Windows
+CI cells) and repeats `target/rel`, so it is correct whether Tauri merges the
+file key-wise or replaces `resources` wholesale.
+
 ## Not here yet
 
-- **NSIS hooks** (`windows/installer-hooks.nsh`): VC++ redist check/install from
-  `rel/packaging/resources/VC_redist.*.exe`, `taskkill` of a running Dojo before
-  copy, and the static `netsh` rules for `rel\erts-<ver>\bin\{erl.exe,epmd.exe}`.
-  NSIS cannot glob a path *component*, so the hook `!include`s a generated
-  `windows/erts.nsh` (`!define DOJO_ERTS_BIN "erts-<ver>\bin"`) written after
-  `mix release`. This replaces `add_erts_fw_rules.ps1` and the SYSTEM logon task.
-- **Signing**: `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`,
-  `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` for
-  macOS (tauri notarizes and staples on its own); `trusted-signing-cli` for
-  Windows.
+- **Signing**: everything is ad-hoc today. `APPLE_SIGNING_IDENTITY` unset or
+  `-` takes the local signing path in `mix.exs` (`codesign --sign -`, no
+  `--timestamp` — that flag needs a Developer ID); set it to a real identity and
+  the release goes through `ElixirKit.Release.codesign/1` instead, after which
+  Tauri notarizes and staples on its own. Windows signing plugs in through
+  `bundle.windows.signCommand` (`trusted-signing-cli`).
 - **Updater**: `tauri-plugin-updater` + `createUpdaterArtifacts` + a minisign
   keypair and `latest.json`. The Windows uninstaller/updater must kill the BEAM
   first — `erl.exe` holds `rel\erts-*\bin` open.
+- **Binary name**: the shell executable is `paperland-dojo` (the Cargo package
+  name), not `PaperLand Dojo`. `mainBinaryName` would rename it, but the CI
+  smoke gate discovers the exe instead, so the cosmetic difference is deferred.

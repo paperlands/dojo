@@ -246,7 +246,8 @@ fn reveal_log(app: &AppHandle) {
     if let Some(path) = log_path(app) {
         let shown = path.display().to_string();
 
-        if app.opener().open_path(path, None::<&str>).is_err() {
+        // open_path takes impl Into<String>; a PathBuf is not one.
+        if app.opener().open_path(shown.clone(), None::<&str>).is_err() {
             app.dialog().message(shown).title("Dojo logs").show(|_| {});
         }
     }

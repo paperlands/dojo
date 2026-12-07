@@ -27,8 +27,7 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "target/rel": "rel",
-      "windows/vcredist/*.exe": "vcredist/"
+      "target/rel": "rel"
     },
     "macOS": {
       "entitlements": "App.entitlements",

@@ -12,7 +12,7 @@
 ;
 ;     !define DOJO_ERTS_DIR    "erts-17.1"
 ;     !define DOJO_REDIST_ARCH "x64"      ; "x86" for the 32-bit installer
-!include "erts.nsh"
+!include "${TAURIDIR}\windows\erts.nsh"
 
 !define DOJO_FW_ERL  "PaperLand Dojo ERTS - erl.exe"
 !define DOJO_FW_EPMD "PaperLand Dojo EPMD - epmd.exe"

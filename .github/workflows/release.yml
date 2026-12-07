@@ -159,7 +159,7 @@ jobs:
       - name: Cache Tauri CLI
         uses: actions/cache@v4
         with:
-          path: ~/.cargo/bin/cargo-tauri
+          path: ~/.cargo/bin/cargo-tauri*
           key: cargo-tauri-${{ runner.os }}-${{ matrix.target }}-${{ env.TAURI_CLI_VERSION }}
 
       - name: Install Tauri CLI
@@ -348,8 +348,15 @@ jobs:
       - name: Launch and wait for the endpoint
         shell: pwsh
         run: |
-          $exe = 'C:\Program Files (x86)\PaperLand Dojo\PaperLand Dojo.exe'
-          Start-Process -FilePath $exe
+          # The shell binary is named by mainBinaryName / the Cargo package, not
+          # by productName, so discover it rather than guessing.
+          $installDir = 'C:\Program Files (x86)\PaperLand Dojo'
+          $exe = Get-ChildItem $installDir -Filter *.exe |
+            Where-Object { $_.Name -notmatch '^(uninstall|VC_redist)' } |
+            Select-Object -First 1
+          if (-not $exe) { throw "no shell exe under $installDir" }
+          Write-Host "Launching $($exe.FullName)"
+          Start-Process -FilePath $exe.FullName
           $deadline = (Get-Date).AddSeconds(90)
           while ((Get-Date) -lt $deadline) {
             try {
@@ -366,7 +373,8 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          Get-Process 'PaperLand Dojo', erl, epmd -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process 'PaperLand Dojo', paperland-dojo, erl, epmd -ErrorAction SilentlyContinue |
+            Stop-Process -Force
           $uninstaller = 'C:\Program Files (x86)\PaperLand Dojo\uninstall.exe'
           if (Test-Path $uninstaller) {
             Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait
@@ -413,7 +421,7 @@ jobs:
 
           expect '*x64-setup.exe'      "Windows x86_64 installer"
           expect '*x86-setup.exe'      "Windows x86 (32-bit) installer"
-          expect '*arm64.dmg'          "macOS ARM64 DMG"
+          expect '*aarch64.dmg'        "macOS ARM64 DMG"
           expect '*x64.dmg'            "macOS x86_64 DMG"
           expect '*.deb'               "Linux .deb"
           expect '*.AppImage'          "Linux AppImage"

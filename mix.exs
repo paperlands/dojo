@@ -257,15 +257,64 @@ defmodule Dojo.MixProject do
 
   # macOS arm64 will not execute an unsigned Mach-O, and Tauri signs the app
   # bundle without descending into it, so every binary in the release is signed
-  # here. No Developer ID yet means an ad-hoc identity (``-``); set
-  # APPLE_SIGNING_IDENTITY to the real one when it exists. This is a no-op off
-  # macOS. The escape hatch is for a host with no codesign at all.
+  # here. Off macOS this is a no-op. DOJO_SKIP_CODESIGN=1 is the escape hatch
+  # for a host with no codesign at all.
   defp codesign_step do
     if System.get_env("DOJO_SKIP_CODESIGN") == "1" do
       []
     else
-      [&ElixirKit.Release.codesign/1]
+      [&codesign_release/1]
     end
+  end
+
+  # A Developer ID goes through ElixirKit verbatim — it passes `--timestamp`,
+  # which only a Developer ID can honour. An ad-hoc identity, which is all we
+  # have until the certificate exists, is signed here instead: the same walk
+  # and the same entitlements, without the timestamp, because
+  # `codesign --sign - --timestamp` fails.
+  defp codesign_release(%Mix.Release{} = release) do
+    cond do
+      :os.type() != {:unix, :darwin} -> release
+      developer_id?() -> ElixirKit.Release.codesign(release)
+      true -> ad_hoc_sign(release)
+    end
+  end
+
+  defp developer_id? do
+    case System.get_env("APPLE_SIGNING_IDENTITY") do
+      identity when identity in [nil, "", "-"] -> false
+      _ -> true
+    end
+  end
+
+  # ElixirKit's walk, minus the timestamp. `--options runtime` stays: the
+  # entitlements only mean anything under the hardened runtime.
+  defp ad_hoc_sign(%Mix.Release{path: path} = release) do
+    entitlements = release.options[:entitlements]
+
+    # The same walk Livebook/ElixirKit does: executable files that are Mach-O.
+    script =
+      "find \"#{path}\" -perm -111 -type f -exec sh -c " <>
+        "'file \"$1\" | grep --silent Mach-O && echo \"$1\"' _ {} \\;"
+
+    {output, 0} = System.cmd("sh", ["-c", script])
+
+    binaries = String.split(output, "\n", trim: true)
+    Mix.shell().info("codesign(ad-hoc): signing #{length(binaries)} Mach-O files")
+
+    Enum.each(binaries, fn binary ->
+      args =
+        ["--force", "--options", "runtime", "--sign", "-"] ++
+          if(entitlements, do: ["--entitlements", entitlements], else: []) ++
+          [binary]
+
+      case System.cmd("codesign", args, stderr_to_stdout: true) do
+        {_, 0} -> :ok
+        {output, code} -> Mix.raise("codesign failed (#{code}) on #{binary}:\n#{output}")
+      end
+    end)
+
+    release
   end
 
   # priv/ ships whole, so a keep_dev.db left in the tree would ride into an
