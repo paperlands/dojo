@@ -1,14 +1,25 @@
 ; PaperLand Dojo — NSIS hooks for the Tauri v2 installer.
 ;
-; Everything here exists because of one fact: on Windows the sockets belong to
-; erl.exe / epmd.exe inside rel\erts-<ver>\bin, not to the shell exe, and the
-; ERTS directory is renamed by every OTP bump. Dojo used to handle that with a
-; PowerShell script plus a SYSTEM logon task that swept every user profile for
-; %LOCALAPPDATA%\.burrito\*; with a fixed $INSTDIR\rel the whole problem is one
-; generated define and three netsh calls.
+; Two jobs, both at install time, so that nothing is left for the user to solve
+; later:
+;
+;   1. install somewhere cmd.exe can run the release from (see PREINSTALL), and
+;   2. open Windows Firewall for every socket Dojo will ever own.
+;
+; Dojo listens on three different things: the Phoenix endpoint (PORT, 4000 by
+; default), Partisan (a port in 53528..53627, picked at boot), and mDNS peer
+; discovery (UDP 5454). erl.exe owns all of them, epmd.exe owns the EPMD port
+; if distribution needs it. That is why the rules below are program-scoped as
+; well as port-scoped: the program rule survives the ports changing, and the
+; port rules survive a Group Policy that ignores program-scoped rules.
+;
+; The old Burrito installer could not do this: it extracted ERTS into
+; %LOCALAPPDATA%\.burrito\dojo_erts-<ver>_<app>/ per user, so the path did not
+; exist at install time and a SYSTEM logon task had to sweep every profile for
+; it. With a fixed $INSTDIR\rel this is a handful of netsh calls.
 ;
 ; `windows/erts.nsh` is generated after `mix release` (rel/app/tauri.sh, or the
-; CI job) and carries the two build-time facts:
+; CI job) and carries the build facts:
 ;
 ;     !define DOJO_ERTS_DIR    "erts-17.1"
 ;     !define DOJO_REDIST_ARCH "x64"      ; "x86" for the 32-bit installer
@@ -23,21 +34,27 @@
   !error "windows/erts.nsh is missing — run rel/app/tauri.sh erts after mix release"
 !endif
 
-!define DOJO_FW_ERL  "PaperLand Dojo ERTS - erl.exe"
-!define DOJO_FW_EPMD "PaperLand Dojo EPMD - epmd.exe"
-!define DOJO_FW_MDNS "PaperLand Dojo mDNS"
+!define DOJO_FW_ERTS  "PaperLand Dojo ERTS"
+!define DOJO_FW_EPMD  "PaperLand Dojo EPMD"
+!define DOJO_FW_EPMD_PORT "PaperLand Dojo EPMD port"
+!define DOJO_FW_MDNS  "PaperLand Dojo mDNS"
+!define DOJO_FW_UI    "PaperLand Dojo UI port"
+!define DOJO_FW_MESH  "PaperLand Dojo Partisan ports"
 
 !macro NSIS_HOOK_PREINSTALL
   ; cmd.exe cannot run Mix's bin\dojo.bat from a path containing parentheses:
   ; under `C:\Program Files (x86)\...` it dies with
   ;     \PaperLand was unexpected at this time.
   ; and exit 255 before the VM starts. The 32-bit installer therefore lands
-  ; beside the 64-bit one instead of in "Program Files (x86)", so both
-  ; architectures share one paren-free path under Program Files.
+  ; beside the 64-bit one, so both architectures share one paren-free path.
+  ; Only a per-machine install is rewritten: a per-user one already lives under
+  ; %LOCALAPPDATA%\Programs, which has no parentheses.
   ${If} ${RunningX64}
-    StrCpy $INSTDIR "$PROGRAMFILES64\${PRODUCTNAME}"
-    CreateDirectory "$INSTDIR"
-    SetOutPath "$INSTDIR"
+    ${If} $INSTDIR == "$PROGRAMFILES\${PRODUCTNAME}"
+      StrCpy $INSTDIR "$PROGRAMFILES64\${PRODUCTNAME}"
+      CreateDirectory "$INSTDIR"
+      SetOutPath "$INSTDIR"
+    ${EndIf}
   ${EndIf}
 
   ; A running BEAM holds rel\erts-*\bin open, so an upgrade would half-copy and
@@ -80,21 +97,43 @@
   SetRegView lastused
 
   ; ── Firewall ────────────────────────────────────────────────────────────
-  ; Windows Firewall attributes the sockets to the ERTS binaries, so a rule
-  ; scoped to the shell exe does nothing. Inbound is the half that matters
-  ; (outbound is allowed by default).
-  DetailPrint "Adding firewall rules for the ERTS binaries..."
+  ; Everything Dojo will ever listen on is opened here, once, as the
+  ; administrator the installer already is. "Delete then add" keeps re-installs
+  ; and upgrades idempotent.
+  DetailPrint "Opening Windows Firewall for Dojo's sockets..."
 
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_ERL}"'
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${DOJO_FW_ERL}" dir=in action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\erl.exe" protocol=any profile=any description="PaperLand Dojo local server"'
+  ; 1. The VM itself: Phoenix (4000 or a fallback port), Partisan's control and
+  ;    data channels, and the mDNS socket all belong to erl.exe.
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_ERTS}"'
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_ERTS} Out"'
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${DOJO_FW_ERTS}" dir=in action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\erl.exe" protocol=any profile=any description="PaperLand Dojo (Phoenix, Partisan, mDNS)"'
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${DOJO_FW_ERTS} Out" dir=out action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\erl.exe" protocol=any profile=any description="PaperLand Dojo outbound"'
 
+  ; 2. EPMD, if distribution ever asks for it (Partisan usually does not, but a
+  ;    machine with other Erlang nodes will have it running).
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_EPMD}"'
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_EPMD} Out"'
   nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${DOJO_FW_EPMD}" dir=in action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\epmd.exe" protocol=any profile=any description="PaperLand Dojo EPMD"'
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${DOJO_FW_EPMD} Out" dir=out action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\epmd.exe" protocol=any profile=any description="PaperLand Dojo EPMD outbound"'
 
-  ; mDNS peer discovery. The socket lives in erl.exe (covered above), but
-  ; multicast reception also wants the port opened.
+  ; 3. Belt and braces for a Group Policy that ignores program-scoped rules:
+  ;    the fixed ports, by number.
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_EPMD_PORT}"'
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${DOJO_FW_EPMD_PORT}" dir=in action=allow protocol=TCP localport=4369 profile=any description="PaperLand Dojo EPMD port"'
+
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_UI}"'
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${DOJO_FW_UI}" dir=in action=allow protocol=TCP localport=4000 profile=any description="PaperLand Dojo endpoint (default port)"'
+
+  ; Partisan picks a port in 53528..53627 at boot (config/runtime.exs).
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_MESH}"'
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${DOJO_FW_MESH}" dir=in action=allow protocol=TCP localport=53528-53627 profile=any description="PaperLand Dojo Partisan mesh"'
+
+  ; mDNS peer discovery: the socket is erl.exe's (covered above), but multicast
+  ; reception wants the port opened as well.
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_MDNS}"'
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_MDNS} Out"'
   nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${DOJO_FW_MDNS}" dir=in action=allow protocol=UDP localport=5454 profile=any description="PaperLand Dojo mDNS peer discovery"'
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${DOJO_FW_MDNS} Out" dir=out action=allow protocol=UDP remoteport=5454 profile=any description="PaperLand Dojo mDNS multicast"'
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
@@ -103,10 +142,16 @@
   nsExec::Exec 'taskkill /f /im erl.exe'
   nsExec::Exec 'taskkill /f /im epmd.exe'
 
-  ; The rules point into $INSTDIR, so they must go before the tree does.
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_ERL}"'
+  ; Every rule points into $INSTDIR, so they go before the tree does.
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_ERTS}"'
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_ERTS} Out"'
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_EPMD}"'
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_EPMD} Out"'
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_EPMD_PORT}"'
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_UI}"'
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_MESH}"'
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_MDNS}"'
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_MDNS} Out"'
 
   ; The release tree is ours: the launcher writes releases\COOKIE there, and
   ; that file is not in the installer's file list, so the stock uninstaller

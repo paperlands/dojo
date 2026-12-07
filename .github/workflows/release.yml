@@ -490,12 +490,40 @@ jobs:
             Write-Host "OK 32-bit: $binary"
           }
 
-      - name: Assert the firewall rules exist
+      - name: Assert the firewall is open
         shell: pwsh
         run: |
-          $rules = netsh advfirewall firewall show rule name="PaperLand Dojo ERTS - erl.exe" | Out-String
-          if ($rules -notmatch 'erl\.exe') { throw "ERTS firewall rule missing:`n$rules" }
-          Write-Host $rules
+          # Nothing may be left for the user to discover later. Every socket
+          # Dojo owns is opened by the installer: the VM (Phoenix + Partisan +
+          # mDNS all live in erl.exe), EPMD, and the fixed ports by number in
+          # case a Group Policy ignores program-scoped rules.
+          $expected = @(
+            @{ Name = 'PaperLand Dojo ERTS';           Match = 'erl\.exe' },
+            @{ Name = 'PaperLand Dojo ERTS Out';       Match = 'erl\.exe' },
+            @{ Name = 'PaperLand Dojo EPMD';           Match = 'epmd\.exe' },
+            @{ Name = 'PaperLand Dojo EPMD Out';       Match = 'epmd\.exe' },
+            @{ Name = 'PaperLand Dojo EPMD port';      Match = '4369' },
+            @{ Name = 'PaperLand Dojo UI port';        Match = '4000' },
+            @{ Name = 'PaperLand Dojo Partisan ports'; Match = '53528-53627' },
+            @{ Name = 'PaperLand Dojo mDNS';           Match = '5454' },
+            @{ Name = 'PaperLand Dojo mDNS Out';       Match = '5454' }
+          )
+
+          $missing = @()
+          foreach ($rule in $expected) {
+            $text = netsh advfirewall firewall show rule name="$($rule.Name)" | Out-String
+            if ($text -match 'No rules match' -or $text -notmatch $rule.Match) {
+              $missing += "$($rule.Name) (expected $($rule.Match))"
+            }
+          }
+
+          if ($missing.Count -gt 0) {
+            $body = (($missing -join "`n") -replace '%', '%25') -replace "`n", '%0A'
+            Write-Host "::error::firewall rules missing%0A$body"
+            throw "missing firewall rules: $($missing -join ', ')"
+          }
+
+          Write-Host "all $($expected.Count) firewall rules present"
 
       - name: Launch and wait for the endpoint
         shell: pwsh
@@ -568,8 +596,16 @@ jobs:
             $problems += "install dir survived: " + ((Get-ChildItem $env:DOJO_INSTALL -Recurse -File |
                           Select-Object -First 10 | ForEach-Object { $_.FullName }) -join ', ')
           }
-          $rules = netsh advfirewall firewall show rule name="PaperLand Dojo ERTS - erl.exe" | Out-String
-          if ($rules -match 'erl\.exe') { $problems += 'firewall rule survived uninstall' }
+          $survivors = @()
+          foreach ($name in @(
+            'PaperLand Dojo ERTS', 'PaperLand Dojo ERTS Out',
+            'PaperLand Dojo EPMD', 'PaperLand Dojo EPMD Out', 'PaperLand Dojo EPMD port',
+            'PaperLand Dojo UI port', 'PaperLand Dojo Partisan ports',
+            'PaperLand Dojo mDNS', 'PaperLand Dojo mDNS Out')) {
+            $text = netsh advfirewall firewall show rule name="$name" | Out-String
+            if ($text -notmatch 'No rules match') { $survivors += $name }
+          }
+          if ($survivors.Count -gt 0) { $problems += "firewall rules survived: $($survivors -join ', ')" }
 
           if ($problems.Count -gt 0) {
             $body = (($problems -join "`n") -replace '%', '%25') -replace "`n", '%0A'

@@ -61,6 +61,13 @@ file key-wise or replaces `resources` wholesale.
 
 ## Not here yet
 
+- **Firewall**: the installer opens every socket Dojo owns, at install time,
+  as the administrator it already is — the VM (`erl.exe`: Phoenix, Partisan,
+  mDNS), EPMD, and the fixed ports by number (4369, 4000, 53528-53627, UDP
+  5454). Program-scoped rules survive the ports changing; the port rules
+  survive a Group Policy that ignores program rules. That is the reason the
+  installer is per-machine: a per-user install cannot run `netsh`, and a
+  teacher would then meet a Windows Firewall prompt mid-lesson.
 - **Signing**: everything is ad-hoc today. `APPLE_SIGNING_IDENTITY` unset or
   `-` takes the local signing path in `mix.exs` (`codesign --sign -`, no
   `--timestamp` — that flag needs a Developer ID); set it to a real identity and
