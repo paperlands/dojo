@@ -555,7 +555,9 @@ jobs:
               $status = $_.Exception.Response.StatusCode.value__
             }
             if ($status -eq 200) {
-              Write-Host "HTTP 200 after $($i * 3)s"
+              $seconds = [math]::Round(((Get-Date) - $launched).TotalSeconds, 1)
+              # The number that decides whether a boot page is worth its keep.
+              Write-Host "::notice title=Cold boot::$seconds s from launch to HTTP 200"
               exit 0
             }
             if ($process.HasExited) {

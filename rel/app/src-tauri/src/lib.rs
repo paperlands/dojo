@@ -14,12 +14,23 @@
 //! `lib/dojo/desktop.ex` is the other half. When this process exits the socket
 //! closes, which triggers `on_exit: fn -> System.stop() end` in the supervision
 //! tree, so quitting still runs `Dojo.Application.prep_stop/1` (mDNS goodbye).
+//!
+//! At launch the shell opens its own loopback page rather than the app URL: the
+//! BEAM is not listening yet, and a browser that shows `ERR_CONNECTION_REFUSED`
+//! for four seconds is the worst first impression this app can make. See
+//! `boot.rs` — that page redirects the moment ElixirKit reports ready, and
+//! doubles as the beacon an open tab polls while an update is swapped in.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+mod boot;
+
+use boot::BootServer;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -44,6 +55,17 @@ struct Shell {
     /// An update the last check found, if any. Held so the tray item can turn
     /// into "Update to X…" without re-checking the network.
     pending: Mutex<Option<Update>>,
+    /// The loopback page the browser gets at launch; `None` if it could not
+    /// bind, in which case we fall back to opening the app URL directly.
+    boot: Option<BootServer>,
+    /// Kept so the shell can ask the BEAM to leave on its own terms before an
+    /// update replaces the tree it is running from.
+    pubsub: elixirkit::PubSub,
+    /// Set by the supervisor thread when the BEAM exits.
+    child_exited: Arc<AtomicBool>,
+    /// True once the boot page has been opened, so `landed` does not open a
+    /// second tab.
+    loader_opened: AtomicBool,
 }
 
 /// The tray's live state: what the user sees before Phoenix is up, and the two
@@ -72,6 +94,8 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             let menu = setup_tray(&handle)?;
+            let boot = BootServer::start().ok();
+            let child_exited = Arc::new(AtomicBool::new(false));
 
             app.manage(Shell {
                 local_url: Mutex::new(None),
@@ -79,6 +103,10 @@ pub fn run() {
                 menu,
                 quitting: AtomicBool::new(false),
                 pending: Mutex::new(None),
+                boot,
+                pubsub: pubsub.clone(),
+                child_exited: child_exited.clone(),
+                loader_opened: AtomicBool::new(false),
             });
 
             let landing = handle.clone();
@@ -92,6 +120,7 @@ pub fn run() {
             tauri::async_runtime::spawn_blocking(move || {
                 let status = run_beam(&exiting, &pubsub_url);
                 let state = exiting.state::<Shell>();
+                state.child_exited.store(true, Ordering::SeqCst);
 
                 // The BEAM is the app: when it stops, the shell stops with it.
                 // A Quit we initiated is not a crash, so it gets no dialog.
@@ -101,6 +130,9 @@ pub fn run() {
 
                 exiting.exit(status);
             });
+
+            // The click deserves an answer before the VM exists.
+            open_boot_page(&handle);
 
             Ok(())
         });
@@ -283,10 +315,24 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<MenuState> {
     let mut tray = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("PaperLand Dojo")
         .menu(&menu)
-        // Left click opens the menu. Without this (and without an
-        // on_tray_icon_event handler) a left click does nothing at all, which
-        // reads as "the app is broken".
-        .show_menu_on_left_click(true)
+        // Windows and Linux: a left click means "take me to the app", the menu
+        // is the adult surface behind a right click. macOS keeps the menu-bar
+        // convention, where a click on the icon *is* the menu.
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
+        .on_tray_icon_event(|tray, event| {
+            #[cfg(not(target_os = "macos"))]
+            if let tauri::tray::TrayIconEvent::Click {
+                button: tauri::tray::MouseButton::Left,
+                button_state: tauri::tray::MouseButtonState::Up,
+                ..
+            } = event
+            {
+                open_dojo(tray.app_handle());
+            }
+
+            #[cfg(target_os = "macos")]
+            let _ = (tray, event);
+        })
         .on_menu_event(move |app, event| match event.id.as_ref() {
             "open" => open_dojo(app),
             "copy-lan" => copy_lan_url(app),
@@ -308,11 +354,32 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<MenuState> {
     Ok(MenuState { status, open, copy_lan, check })
 }
 
-fn open_dojo(app: &AppHandle) {
-    let url = app.state::<Shell>().local_url.lock().unwrap().clone();
+/// First paint: the loopback page, which redirects once the BEAM is up.
+fn open_boot_page(app: &AppHandle) {
+    let state = app.state::<Shell>();
 
-    if let Some(url) = url {
-        let _ = app.opener().open_url(url, None::<&str>);
+    let Some(boot) = state.boot.as_ref() else {
+        // No listener: the best we can do is the app URL, and accept the
+        // connection-refused window on a cold start.
+        open_dojo(app);
+        return;
+    };
+
+    state.loader_opened.store(true, Ordering::SeqCst);
+    let _ = app.opener().open_url(boot.url(), None::<&str>);
+}
+
+/// "Bring me back": the live app if it is up, otherwise the page that is
+/// waiting for it. Never a dead icon.
+fn open_dojo(app: &AppHandle) {
+    let state = app.state::<Shell>();
+    let url = state.local_url.lock().unwrap().clone();
+
+    match url {
+        Some(url) => {
+            let _ = app.opener().open_url(url, None::<&str>);
+        }
+        None => open_boot_page(app),
     }
 }
 
@@ -358,6 +425,12 @@ fn parse_ready(message: &[u8]) -> Option<(String, Option<String>)> {
 /// click that started all this happened before this moment.
 fn landed(app: &AppHandle, local_url: String, lan_url: Option<String>) {
     let state = app.state::<Shell>();
+    let loader_opened = state.loader_opened.load(Ordering::SeqCst);
+
+    if let Some(boot) = state.boot.as_ref() {
+        // Any boot page, or an overlay waiting out an update, follows this.
+        boot.set_ready(&local_url);
+    }
 
     {
         *state.local_url.lock().unwrap() = Some(local_url);
@@ -374,7 +447,11 @@ fn landed(app: &AppHandle, local_url: String, lan_url: Option<String>) {
 
     let _ = state.menu.status.set_text(label);
 
-    open_dojo(app);
+    // If the boot page is open it is about to redirect itself; opening the app
+    // URL here as well would leave the child with two tabs.
+    if !loader_opened {
+        open_dojo(app);
+    }
 
     // After the tab, never before it: an update check must not delay the thing
     // the user clicked for.
@@ -520,22 +597,86 @@ fn install_pending(app: AppHandle) {
             }
         };
 
-        // The installer's PREINSTALL hook kills a running VM before it copies;
-        // flagging `quitting` stops that death from looking like a crash.
-        app.state::<Shell>().quitting.store(true, std::sync::atomic::Ordering::SeqCst);
+        // Whatever the download does, an update is not a crash: suppress the
+        // exit dialog from here on, and tell any open tab to wait.
+        {
+            let state = app.state::<Shell>();
+            state.quitting.store(true, Ordering::SeqCst);
+
+            if let Some(boot) = state.boot.as_ref() {
+                boot.clear_ready();
+            }
+        }
+
+        // Ask the BEAM to leave on its own terms before the installer touches
+        // its files: `prep_stop/1` sends the mDNS goodbye and checkpoints the
+        // SQLite WAL, which the installer's taskkill cannot do. The job of the
+        // wait is to make that exit happen *before* NSIS starts; the installer's
+        // PREINSTALL sweep stays as the backstop.
+        drain_beam(&app);
 
         match update.download_and_install(progress, || {}).await {
             Ok(()) => {
-                let _ = tray.set_text("Restarting…");
-                app.restart();
+                // On Windows `install_inner` ends in `std::process::exit(0)`
+                // after spawning the installer, so this arm is unreachable
+                // there: the NSIS `/R` handoff (restart_after_install, left at
+                // its default) is what brings the new build back up.
+                #[cfg(not(target_os = "windows"))]
+                {
+                    let _ = tray.set_text("Restarting…");
+                    app.restart();
+                }
             }
             Err(error) => {
-                app.state::<Shell>().quitting.store(false, std::sync::atomic::Ordering::SeqCst);
-                let _ = tray.set_text("Check for Updates…");
-                show_message(&app, "Update failed", &error.to_string());
+                // Cancelled UAC, a standard account, a corrupt payload: put the
+                // app back exactly as it was and say something calm. Codes 5
+                // (access denied) and 1223 (cancelled) are decisions, not bugs.
+                let state = app.state::<Shell>();
+                state.quitting.store(false, Ordering::SeqCst);
+                let _ = state.menu.check.set_text("Check for Updates…");
+
+                if let Some(boot) = state.boot.as_ref() {
+                    let url = state.local_url.lock().unwrap().clone();
+
+                    if let Some(url) = url {
+                        boot.set_ready(&url);
+                    }
+                }
+
+                let message = error.to_string();
+
+                if message.contains("1223") || message.contains("cancelled") {
+                    // The child said no at the UAC prompt. Nothing to fix.
+                } else {
+                    show_message(&app, "Update did not install", &message);
+                }
             }
         }
     });
+}
+
+/// Ask the BEAM to stop, then wait briefly for it to actually go.
+///
+/// The broadcast blocks until the BEAM has connected, so it is only sent when a
+/// URL has already been reported; a boot-time quit is not this path.
+fn drain_beam(app: &AppHandle) {
+    let state = app.state::<Shell>();
+
+    if state.local_url.lock().unwrap().is_some() {
+        let _ = state.pubsub.broadcast(TOPIC, br#"{"event":"update-drain"}"#);
+    } else {
+        return;
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(4);
+
+    while Instant::now() < deadline {
+        if state.child_exited.load(Ordering::SeqCst) {
+            return;
+        }
+
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 fn handle_update_click(app: &AppHandle) {
