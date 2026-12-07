@@ -12,6 +12,11 @@ on:
   # Dry run from the default branch once this file lands there: builds and
   # smoke-tests the whole matrix without a tag or a release.
   workflow_dispatch:
+    inputs:
+      targets:
+        description: 'Comma-separated matrix cells to build (empty = all)'
+        required: false
+        default: ''
 concurrency:
   # Per-ref, so a spike branch never queues behind a release.
   group: release-${{ github.ref }}
@@ -72,6 +77,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # A workflow that fails to parse runs nothing: every job shows as skipped
+      # and the failure looks like a hang. Lint the file itself first.
+      - name: Lint workflows
+        uses: raven-actions/actionlint@v2
+        with:
+          files: .github/workflows/*.yml
+
       - name: Extract version from mix.exs
         id: version
         run: |
@@ -104,15 +116,15 @@ jobs:
         env:
           # REMOVE the branch default before merging: while this branch is
           # being fixed, only rebuild the cell that is broken.
-          WANT: ${{ github.event.inputs.targets || vars.DESKTOP_TARGETS || (github.ref == 'refs/heads/release' && 'all' || 'windows-x86') }}
+          WANT: ${{ inputs.targets || vars.DESKTOP_TARGETS || (github.ref == 'refs/heads/release' && 'all' || 'windows-x86') }}
         run: |
-          cat > /tmp/all.json <<'JSON'
+          cat > /tmp/all.json <<JSON
           [
-            {"name":"linux-x64",  "os":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","otp":"29.1.2","otp_arch":"64","bundles":"deb,appimage","redist":"","msvc":"x64","assets":"download"},
-            {"name":"macos-arm64","os":"macos-15",    "target":"aarch64-apple-darwin",     "otp":"29.1.2","otp_arch":"64","bundles":"app,dmg","redist":"","msvc":"x64","assets":"download"},
-            {"name":"macos-x64",  "os":"macos-15-intel","target":"x86_64-apple-darwin",   "otp":"29.1.2","otp_arch":"64","bundles":"app,dmg","redist":"","msvc":"x64","assets":"download"},
-            {"name":"windows-x64","os":"windows-2022","target":"x86_64-pc-windows-msvc",  "otp":"29.1.2","otp_arch":"64","bundles":"nsis","redist":"x64","msvc":"x64","assets":"build"},
-            {"name":"windows-x86","os":"windows-2022","target":"i686-pc-windows-msvc",    "otp":"28.5.0.8","otp_arch":"32","bundles":"nsis","redist":"x86","msvc":"x86","assets":"download"}
+            {"name":"linux-x64",  "os":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","otp":"${OTP_VERSION}","otp_arch":"64","bundles":"deb,appimage","redist":"","msvc":"x64","assets":"download"},
+            {"name":"macos-arm64","os":"macos-15",    "target":"aarch64-apple-darwin",     "otp":"${OTP_VERSION}","otp_arch":"64","bundles":"app,dmg","redist":"","msvc":"x64","assets":"download"},
+            {"name":"macos-x64",  "os":"macos-15-intel","target":"x86_64-apple-darwin",   "otp":"${OTP_VERSION}","otp_arch":"64","bundles":"app,dmg","redist":"","msvc":"x64","assets":"download"},
+            {"name":"windows-x64","os":"windows-2022","target":"x86_64-pc-windows-msvc",  "otp":"${OTP_VERSION}","otp_arch":"64","bundles":"nsis","redist":"x64","msvc":"x64","assets":"build"},
+            {"name":"windows-x86","os":"windows-2022","target":"i686-pc-windows-msvc",    "otp":"${OTP_VERSION_WIN32}","otp_arch":"32","bundles":"nsis","redist":"x86","msvc":"x86","assets":"download"}
           ]
           JSON
 
@@ -153,67 +165,6 @@ jobs:
     timeout-minutes: 15
     needs: prepare
 
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Erlang & Elixir
-        uses: erlef/setup-beam@v1
-        with:
-          otp-version: ${{ env.OTP_VERSION }}
-          elixir-version: ${{ env.ELIXIR_VERSION }}
-          version-type: strict
-
-      - name: Cache deps
-        uses: actions/cache@v4
-        with:
-          path: |
-            deps
-            ~/.hex
-          key: deps-${{ runner.os }}-${{ hashFiles('mix.lock') }}
-          restore-keys: deps-${{ runner.os }}-
-
-      - name: Install Elixir dependencies
-        run: |
-          mix local.hex --if-missing --force
-          mix local.rebar --if-missing --force
-          mix deps.get --only $MIX_ENV
-
-      - name: Compile
-        run: mix compile
-
-      - name: Restore assets
-        id: cache
-        uses: actions/cache@v4
-        with:
-          path: priv/static
-          key: assets-${{ hashFiles('assets/**', 'mix.lock', 'config/*.exs') }}
-
-      - name: Build assets
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: mix assets.deploy
-
-      - name: Assets are present
-        shell: bash
-        run: test -f priv/static/cache_manifest.json
-
-      - name: Upload assets
-        uses: actions/upload-artifact@v4
-        with:
-          name: assets-static
-          path: priv/static
-          if-no-files-found: error
-          retention-days: 2
-
-  # ── Desktop installers ──────────────────────────────────────────────────
-  # One native build per platform: `mix release` bundles the runner's own ERTS,
-  # so there is no download at wrap time and no cross-compiled NIF. Everything
-  # after the release — signing, DMG/NSIS layout, firewall rules — is Tauri.
-  desktop:
-    name: Build ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    needs: [prepare, assets]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
