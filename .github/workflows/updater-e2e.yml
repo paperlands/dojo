@@ -99,28 +99,70 @@ jobs:
         run: mix assets.deploy
 
       # ── signing key: ephemeral, per run ──────────────────────────────────
-      - name: Generate an ephemeral update key
+      - name: Choose the signing key
         shell: bash
+        env:
+          REPO_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          REPO_PASS: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           KEY="${RUNNER_TEMP}/dojo-e2e.key"
-          tauri signer generate --ci --password "" -w "$KEY" >/dev/null
-          PUB=$(cat "${KEY}.pub")
+          PASS="${RUNNER_TEMP}/dojo-e2e.pass"
 
-          # Everything below is exported for the *shell*; GitHub env vars set
-          # through GITHUB_ENV are not visible in the `env` context.
+          if [ -n "${REPO_KEY}" ]; then
+            # The real keypair: this is what proves the published latest.json is
+            # signed by the key the shipped app trusts.
+            printf '%s' "${REPO_KEY}" > "$KEY"
+            printf '%s' "${REPO_PASS}" > "$PASS"
+            PUB=""
+            echo "signing with the repository key"
+          else
+            tauri signer generate --ci --password "" -w "$KEY" >/dev/null
+            : > "$PASS"
+            PUB=$(cat "${KEY}.pub")
+            echo "no repository key — using an ephemeral one"
+          fi
+
+          # jq builds the config so a missing pubkey does not leave a dangling comma
+          CONF=$(jq -cn \
+            --arg pub "$PUB" \
+            --arg feed "http://127.0.0.1:9911/latest.json" \
+            '{
+               bundle: {createUpdaterArtifacts: true},
+               plugins: {updater: (
+                 {endpoints: [$feed], dangerousInsecureTransportProtocol: true,
+                  windows: {installMode: "passive"}}
+                 + (if $pub == "" then {} else {pubkey: $pub} end)
+               )}
+             }')
+
           {
-            echo "TAURI_SIGNING_PRIVATE_KEY=${KEY}"
-            echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD="
-            echo "DOJO_E2E_CONF={\"bundle\":{\"createUpdaterArtifacts\":true},\"plugins\":{\"updater\":{\"pubkey\":\"${PUB}\",\"endpoints\":[\"http://127.0.0.1:9911/latest.json\"],\"dangerousInsecureTransportProtocol\":true,\"windows\":{\"installMode\":\"passive\"}}}}"
+            echo "DOJO_E2E_KEY=${KEY}"
+            echo "DOJO_E2E_PASS=${PASS}"
+            echo "DOJO_E2E_CONF=${CONF}"
           } >> "$GITHUB_ENV"
 
-          echo "key generated, pubkey ${PUB:0:24}…"
+          echo "config: ${CONF}"
 
       - name: Build 0.6.0
         shell: bash
         run: |
           set -o pipefail
           log="${RUNNER_TEMP}/build-a.log"
+
+          # Git Bash puts /usr/bin first and coreutils ships a `link.exe` that
+          # shadows the MSVC linker rustc wants — the same fix as release.yml.
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            VSWHERE="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+            VS="$("${VSWHERE}" -latest -products '*' \
+                  -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 \
+                  -property installationPath)"
+            MSVC_BIN="$(ls -d "$(cygpath -u "${VS}")/VC/Tools/MSVC/"*/bin/Hostx64/x64 | tail -1)"
+            export PATH="${MSVC_BIN}:${PATH}"
+          fi
+
+          export TAURI_SIGNING_PRIVATE_KEY="$DOJO_E2E_KEY"
+          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(cat "$DOJO_E2E_PASS")"
+
           build() {
             mix release --overwrite --path rel/app/src-tauri/target/rel
             cd rel/app/src-tauri
@@ -129,6 +171,7 @@ jobs:
             printf '!define DOJO_ERTS_DIR    "%s"\n!define DOJO_REDIST_ARCH "x64"\n' "$ERTS_DIR" > windows/erts.nsh
             tauri build --target "$TARGET" --bundles nsis --config "$DOJO_E2E_CONF"
           }
+
           if build 2>&1 | tee "$log"; then exit 0; fi
           summary=$(tail -n 60 "$log" | tr -d '\r' | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
           echo "::error::0.6.0 build failed%0A${summary}"
@@ -159,12 +202,28 @@ jobs:
         run: |
           set -o pipefail
           log="${RUNNER_TEMP}/build-b.log"
+
+          # Git Bash puts /usr/bin first and coreutils ships a `link.exe` that
+          # shadows the MSVC linker rustc wants — the same fix as release.yml.
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            VSWHERE="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+            VS="$("${VSWHERE}" -latest -products '*' \
+                  -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 \
+                  -property installationPath)"
+            MSVC_BIN="$(ls -d "$(cygpath -u "${VS}")/VC/Tools/MSVC/"*/bin/Hostx64/x64 | tail -1)"
+            export PATH="${MSVC_BIN}:${PATH}"
+          fi
+
+          export TAURI_SIGNING_PRIVATE_KEY="$DOJO_E2E_KEY"
+          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(cat "$DOJO_E2E_PASS")"
+
           build() {
             mix release --overwrite --path rel/app/src-tauri/target/rel
             cd rel/app/src-tauri
             tauri build --target "$TARGET" --bundles nsis --config "$DOJO_E2E_CONF"
             ls -l "target/${TARGET}/release/bundle/nsis/"
           }
+
           if build 2>&1 | tee "$log"; then exit 0; fi
           summary=$(tail -n 60 "$log" | tr -d '\r' | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
           echo "::error::0.6.1 build failed%0A${summary}"
