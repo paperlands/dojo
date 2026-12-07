@@ -508,8 +508,6 @@ jobs:
           merge-multiple: true
 
       - name: Verify the fleet is complete
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           ls -lh dist
           expect() {

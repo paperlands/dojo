@@ -49,10 +49,8 @@ npm-debug.log
 .elixir_ls/
 
 # Burrito build output (binaries, installers, DMGs).
-/burrito_out/
 
 # Downloaded at build time from Microsoft CDN.
-rel/packaging/resources/VC_redist.x64.exe
 # Stray npm caches (project is zero-npm; JS tests run on node:test)
 /node_modules/
 

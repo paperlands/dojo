@@ -2,3 +2,5 @@
 # Generated beside the installer hooks: the ERTS directory name is only known
 # after `mix release`, and NSIS cannot glob a path component.
 /windows/erts.nsh
+# Staged by CI from aka.ms/vs/17/release (25 MB per arch)
+/windows/vcredist
