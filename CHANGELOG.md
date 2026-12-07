@@ -15,6 +15,8 @@ What changed in **PaperLand Dojo**
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-08
+
 ### Added
 
 - **Laws that hold while you play**: state a geometric rule once (`let` / `as`) and pull any point. (#36, #37).
@@ -92,7 +94,8 @@ What changed in **PaperLand Dojo**
 
 - First tagged release of PaperLand Dojo. Let there be light.
 
-[unreleased]: https://github.com/paperlands/dojo/compare/v0.5.0...HEAD
+[unreleased]: https://github.com/paperlands/dojo/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/paperlands/dojo/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/paperlands/dojo/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/paperlands/dojo/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/paperlands/dojo/compare/v0.4.0...v0.4.1
