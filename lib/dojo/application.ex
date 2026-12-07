@@ -22,8 +22,7 @@ defmodule Dojo.Application do
         # no shell to talk to. `on_exit` stops the VM when the shell goes away,
         # which is what lets prep_stop/1 send the mDNS TTL=0 goodbye.
         {ElixirKit.PubSub,
-         connect: System.get_env("ELIXIRKIT_PUBSUB") || :ignore,
-         on_exit: fn -> System.stop() end},
+         connect: System.get_env("ELIXIRKIT_PUBSUB") || :ignore, on_exit: fn -> System.stop() end},
         %{
           id: Dojo.PubSub.Supervisor,
           type: :supervisor,
