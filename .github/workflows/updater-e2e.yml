@@ -1,0 +1,251 @@
+name: Updater e2e
+
+# Proves the update path end to end on a real Windows machine, without a
+# published release and without the production signing key:
+#
+#   build 0.6.0  →  install it  →  build 0.6.1 signed with an ephemeral key
+#   →  serve latest.json over loopback  →  the installed app updates itself
+#   →  the installed exe reports 0.6.1 and serves the app again
+#
+# The ephemeral key is generated in the job, so this needs no repository
+# secrets. Production uses the same code with the real key and a GitHub release
+# endpoint instead of http://127.0.0.1 — the only difference in config is the
+# endpoint and `dangerousInsecureTransportProtocol`, which exists for exactly
+# this kind of local test.
+#
+# Windows x64 only: the updater path is platform-independent code, and the
+# 32-bit cells are already covered by the release workflow's smoke gate.
+
+on:
+  push:
+    branches: [desktop/tauri-native]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: updater-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  MIX_ENV: local
+  ELIXIR_VERSION: "1.20.5"
+  OTP_VERSION: "29.1.2"
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  TARGET: x86_64-pc-windows-msvc
+  INSTALL_DIR: C:\Program Files\PaperLand Dojo
+  APP_EXE: C:\Program Files\PaperLand Dojo\PaperLand Dojo.exe
+  SERVE_DIR: ${{ github.workspace }}/serve
+
+jobs:
+  windows-x64:
+    name: Update 0.6.0 → 0.6.1 (Windows x64)
+    runs-on: windows-2022
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Erlang & Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{ env.OTP_VERSION }}
+          elixir-version: ${{ env.ELIXIR_VERSION }}
+          version-type: strict
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.TARGET }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rel/app/src-tauri
+          key: ${{ env.TARGET }}
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install Tauri CLI
+        run: |
+          npm install --global "@tauri-apps/cli@2"
+          tauri --version
+
+      - name: MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+
+      - name: Install Elixir dependencies
+        run: |
+          mix local.hex --if-missing --force
+          mix local.rebar --if-missing --force
+          mix deps.get --only $MIX_ENV
+
+      - name: Compile
+        run: mix compile
+
+      - name: Build assets
+        run: mix assets.deploy
+
+      # ── signing key: ephemeral, per run ──────────────────────────────────
+      - name: Generate an ephemeral update key
+        shell: bash
+        run: |
+          KEY="${RUNNER_TEMP}/dojo-e2e.key"
+          tauri signer generate --ci --password "" -w "$KEY" >/dev/null
+          PUB=$(cat "${KEY}.pub")
+
+          # Everything below is exported for the *shell*; GitHub env vars set
+          # through GITHUB_ENV are not visible in the `env` context.
+          {
+            echo "TAURI_SIGNING_PRIVATE_KEY=${KEY}"
+            echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD="
+            echo "DOJO_E2E_CONF={\"bundle\":{\"createUpdaterArtifacts\":true},\"plugins\":{\"updater\":{\"pubkey\":\"${PUB}\",\"endpoints\":[\"http://127.0.0.1:9911/latest.json\"],\"dangerousInsecureTransportProtocol\":true,\"windows\":{\"installMode\":\"passive\"}}}}"
+          } >> "$GITHUB_ENV"
+
+          echo "key generated, pubkey ${PUB:0:24}…"
+
+      - name: Build 0.6.0
+        shell: bash
+        run: |
+          mix release --overwrite --path rel/app/src-tauri/target/rel
+          cd rel/app/src-tauri
+          ERTS_DIR=$(cd target/rel && ls -d erts-* | head -1)
+          mkdir -p windows
+          printf '!define DOJO_ERTS_DIR    "%s"\n!define DOJO_REDIST_ARCH "x64"\n' "$ERTS_DIR" > windows/erts.nsh
+          tauri build --target "$TARGET" --bundles nsis --config "$DOJO_E2E_CONF"
+
+      - name: Install 0.6.0
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem 'rel/app/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis' -Filter '*0.6.0*x64-setup.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'no 0.6.0 installer produced' }
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exited $($p.ExitCode)" }
+          $v = (Get-Item $env:APP_EXE).VersionInfo.FileVersion
+          Write-Host "installed version: $v"
+          if ($v -notlike '0.6.0*') { throw "expected 0.6.0, got $v" }
+
+      # ── 0.6.1, signed with the same key ──────────────────────────────────
+      - name: Bump to 0.6.1
+        shell: bash
+        run: |
+          sed -i 's/^      version: "0.6.0"/      version: "0.6.1"/' mix.exs
+          sed -i 's/^version = "0.6.0"/version = "0.6.1"/' rel/app/src-tauri/Cargo.toml
+          sed -i 's/"version": "0.6.0"/"version": "0.6.1"/' rel/app/src-tauri/tauri.conf.json
+          grep -h '0.6.1' mix.exs rel/app/src-tauri/Cargo.toml rel/app/src-tauri/tauri.conf.json
+
+      - name: Build 0.6.1 and sign it
+        shell: bash
+        run: |
+          mix release --overwrite --path rel/app/src-tauri/target/rel
+          cd rel/app/src-tauri
+          tauri build --target "$TARGET" --bundles nsis --config "$DOJO_E2E_CONF"
+          ls -l target/x86_64-pc-windows-msvc/release/bundle/nsis/
+
+      - name: Serve 0.6.1 as latest.json
+        shell: bash
+        run: |
+          BUNDLE="rel/app/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis"
+          SETUP=$(ls "$BUNDLE"/*0.6.1*x64-setup.exe | head -1)
+          SIG=$(cat "${SETUP}.sig")
+          mkdir -p "$SERVE_DIR"
+          cp "$SETUP" "$SERVE_DIR/dojo-0.6.1-setup.exe"
+
+          cat > "$SERVE_DIR/latest.json" <<JSON
+          {
+            "version": "0.6.1",
+            "notes": "e2e: proves the update path",
+            "pub_date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "platforms": {
+              "windows-x86_64": {
+                "signature": "${SIG}",
+                "url": "http://127.0.0.1:9911/dojo-0.6.1-setup.exe"
+              }
+            }
+          }
+          JSON
+
+          cat "$SERVE_DIR/latest.json"
+          python -m http.server 9911 --bind 127.0.0.1 --directory "$SERVE_DIR" > serve.log 2>&1 &
+          sleep 2
+          curl -fsS http://127.0.0.1:9911/latest.json | head -5
+
+      - name: Let the installed app update itself
+        shell: pwsh
+        run: |
+          # DOJO_UPDATER=auto is the unattended policy: check on boot, install
+          # without asking. Exactly what a lab machine wants.
+          $env:DOJO_UPDATER = 'auto'
+          Start-Process -FilePath $env:APP_EXE
+
+          $deadline = (Get-Date).AddSeconds(240)
+          $version = $null
+          while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 5
+            try { $version = (Get-Item $env:APP_EXE).VersionInfo.FileVersion } catch { $version = $null }
+            Write-Host "version now: $version"
+            if ($version -like '0.6.1*') { break }
+          }
+
+          if ($version -notlike '0.6.1*') {
+            $evidence = @()
+            foreach ($log in @("$env:LOCALAPPDATA\com.paperland.dojo\logs\dojo.log", 'serve.log')) {
+              if (Test-Path $log) { $evidence += "--- $log`n" + ((Get-Content $log -Tail 40) -join "`n") }
+            }
+            $evidence += "--- http server`n" + (Get-Content 'serve.log' -Tail 20 -ErrorAction SilentlyContinue)
+            $body = (($evidence -join "`n") -replace '%', '%25') -replace "`r", '' -replace "`n", '%0A'
+            Write-Host "::error::update did not apply (still $version)%0A$body"
+            throw "expected 0.6.1, got $version"
+          }
+
+          Write-Host "update applied: $version"
+
+      - name: Restart and assert the new build serves
+        shell: pwsh
+        run: |
+          Get-Process 'PaperLand Dojo', paperland-dojo, erl, epmd -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 5
+          Start-Process -FilePath $env:APP_EXE
+
+          $deadline = (Get-Date).AddSeconds(120)
+          while ((Get-Date) -lt $deadline) {
+            try {
+              if ((Invoke-WebRequest 'http://127.0.0.1:4000/welcome' -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200) {
+                Write-Host 'HTTP 200 from the updated build'
+                exit 0
+              }
+            } catch { Start-Sleep -Seconds 3 }
+          }
+
+          $log = "$env:LOCALAPPDATA\com.paperland.dojo\logs\dojo.log"
+          $tail = if (Test-Path $log) { (Get-Content $log -Tail 40) -join "`n" } else { '<no log>' }
+          $body = ($tail -replace '%', '%25') -replace "`r", '' -replace "`n", '%0A'
+          Write-Host "::error::updated build did not serve%0A$body"
+          throw 'the updated build never answered on 127.0.0.1:4000'
+
+      - name: Uninstall
+        if: always()
+        shell: pwsh
+        run: |
+          Get-Process 'PaperLand Dojo', paperland-dojo, erl, epmd -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 3
+          $uninstaller = Join-Path $env:INSTALL_DIR 'uninstall.exe'
+          if (Test-Path $uninstaller) { Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait }
+          Start-Sleep -Seconds 8
+          if (Test-Path $env:INSTALL_DIR) {
+            Write-Host "::error::install dir survived uninstall"
+            throw 'install dir survived uninstall'
+          }
+          Write-Host 'uninstalled cleanly'

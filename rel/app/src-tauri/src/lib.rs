@@ -27,6 +27,7 @@ use tauri::{AppHandle, Manager, Wry};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_updater::{Update, UpdaterExt};
 
 const TRAY_ID: &str = "dojo-tray";
 const TOPIC: &str = "dojo";
@@ -40,6 +41,9 @@ struct Shell {
     lan_url: Mutex<Option<String>>,
     menu: MenuState,
     quitting: AtomicBool,
+    /// An update the last check found, if any. Held so the tray item can turn
+    /// into "Update to X…" without re-checking the network.
+    pending: Mutex<Option<Update>>,
 }
 
 /// The tray's live state: what the user sees before Phoenix is up, and the two
@@ -48,6 +52,7 @@ struct MenuState {
     status: MenuItem<Wry>,
     open: MenuItem<Wry>,
     copy_lan: MenuItem<Wry>,
+    check: MenuItem<Wry>,
 }
 
 pub fn run() {
@@ -63,6 +68,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let handle = app.handle().clone();
             let menu = setup_tray(&handle)?;
@@ -72,6 +78,7 @@ pub fn run() {
                 lan_url: Mutex::new(None),
                 menu,
                 quitting: AtomicBool::new(false),
+                pending: Mutex::new(None),
             });
 
             let landing = handle.clone();
@@ -264,12 +271,13 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<MenuState> {
     let open = MenuItem::with_id(app, "open", "Open PaperLand Dojo", false, None::<&str>)?;
     let copy_lan = MenuItem::with_id(app, "copy-lan", "Copy LAN Address", false, None::<&str>)?;
     let view_logs = MenuItem::with_id(app, "view-logs", "View Logs", true, None::<&str>)?;
+    let check = MenuItem::with_id(app, "check-updates", "Check for Updates…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
 
     let menu = Menu::with_items(
         app,
-        &[&status, &separator, &open, &copy_lan, &view_logs, &separator, &quit],
+        &[&status, &separator, &open, &copy_lan, &view_logs, &check, &separator, &quit],
     )?;
 
     let mut tray = TrayIconBuilder::with_id(TRAY_ID)
@@ -283,6 +291,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<MenuState> {
             "open" => open_dojo(app),
             "copy-lan" => copy_lan_url(app),
             "view-logs" => reveal_log(app),
+            "check-updates" => handle_update_click(app),
             "quit" => {
                 app.state::<Shell>().quitting.store(true, Ordering::SeqCst);
                 app.exit(0);
@@ -296,7 +305,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<MenuState> {
 
     tray.build(app)?;
 
-    Ok(MenuState { status, open, copy_lan })
+    Ok(MenuState { status, open, copy_lan, check })
 }
 
 fn open_dojo(app: &AppHandle) {
@@ -366,6 +375,185 @@ fn landed(app: &AppHandle, local_url: String, lan_url: Option<String>) {
     let _ = state.menu.status.set_text(label);
 
     open_dojo(app);
+
+    // After the tab, never before it: an update check must not delay the thing
+    // the user clicked for.
+    check_for_update(app.clone(), false);
+}
+
+// ── updater ─────────────────────────────────────────────────────────────────
+//
+// The shell owns updates, not the BEAM: the installer replaces the release tree
+// the VM is running from, so this process is the one that has to survive the
+// swap. DOJO_UPDATER is the policy knob — `off` for a lab that patches through
+// Intune, `auto` for unattended machines, anything else (the default) means
+// "check quietly, install when the user asks".
+
+/// Test and enterprise override: point the updater somewhere else.
+fn update_endpoint() -> Option<tauri::Url> {
+    std::env::var("DOJO_UPDATER_ENDPOINT").ok()?.parse().ok()
+}
+
+fn update_policy() -> String {
+    std::env::var("DOJO_UPDATER").unwrap_or_else(|_| "notify".to_string())
+}
+
+fn build_updater(app: &AppHandle) -> Option<tauri_plugin_updater::Updater> {
+    let mut builder = app.updater_builder();
+
+    if let Some(endpoint) = update_endpoint() {
+        builder = builder.endpoints(vec![endpoint]).ok()?;
+    }
+
+    builder.build().ok()
+}
+
+/// Runs off the main thread. `interactive` is the tray ("Check for Updates…"),
+/// which is the only path allowed to produce a dialog when nothing is found.
+fn check_for_update(app: AppHandle, interactive: bool) {
+    if !interactive && update_policy() == "off" {
+        return;
+    }
+
+    tauri::async_runtime::spawn(async move {
+        let Some(updater) = build_updater(&app) else {
+            if interactive {
+                show_message(&app, "Updates", "This build has no update key configured.");
+            }
+
+            return;
+        };
+
+        match updater.check().await {
+            Ok(Some(update)) => offer_update(&app, update, interactive),
+            Ok(None) => {
+                if interactive {
+                    show_message(
+                        &app,
+                        "Updates",
+                        &format!("You're running the latest version ({}).", app.package_info().version),
+                    );
+                }
+            }
+            Err(error) => {
+                if interactive {
+                    show_message(&app, "Update check failed", &error.to_string());
+                }
+            }
+        }
+    });
+}
+
+fn offer_update(app: &AppHandle, update: Update, interactive: bool) {
+    let version = update.version.clone();
+    let notes = update.body.clone().unwrap_or_default();
+    let policy = update_policy();
+
+    // The tray is the invitation; a dialog is only ever the answer to a click.
+    if let Some(state) = app.try_state::<Shell>() {
+        let _ = state.menu.check.set_text(format!("Update to {version}…"));
+    }
+
+    let auto = policy == "auto";
+    {
+        let state = app.state::<Shell>();
+        *state.pending.lock().unwrap() = Some(update);
+    }
+
+    if !auto {
+        if interactive {
+            confirm_install(app.clone(), version, notes);
+        }
+
+        return;
+    }
+
+    // Unattended: no question, no window.
+    install_pending(app.clone());
+}
+
+fn confirm_install(app: AppHandle, version: String, notes: String) {
+    let mut message = format!("PaperLand Dojo {version} is available.");
+
+    if !notes.trim().is_empty() {
+        message.push_str("\n\n");
+        message.push_str(notes.trim());
+    }
+
+    message.push_str("\n\nDojo will close, update, and reopen. Your journal is untouched.");
+
+    app.dialog()
+        .message(message)
+        .title("Update available")
+        .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancel)
+        .show(move |confirmed| {
+            if confirmed {
+                install_pending(app.clone());
+            }
+        });
+}
+
+/// Called by the tray item when an update is already known, or after a dialog
+/// confirmation. Downloads first, then tells the installer to take over.
+fn install_pending(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let update = {
+            let state = app.state::<Shell>();
+            let taken = state.pending.lock().unwrap().take();
+            taken
+        };
+
+        let Some(update) = update else {
+            check_for_update(app, true);
+            return;
+        };
+
+        let version = update.version.clone();
+        let tray = app.state::<Shell>().menu.check.clone();
+        let _ = tray.set_text(format!("Downloading {version}…"));
+
+        let tick = tray.clone();
+        let progress = move |chunk: usize, total: Option<u64>| {
+            if let Some(total) = total.filter(|total| *total > 0) {
+                let percent = (chunk as u64 * 100 / total).min(100);
+                let _ = tick.set_text(format!("Downloading {version}… {percent}%"));
+            }
+        };
+
+        // The installer's PREINSTALL hook kills a running VM before it copies;
+        // flagging `quitting` stops that death from looking like a crash.
+        app.state::<Shell>().quitting.store(true, std::sync::atomic::Ordering::SeqCst);
+
+        match update.download_and_install(progress, || {}).await {
+            Ok(()) => {
+                let _ = tray.set_text("Restarting…");
+                app.restart();
+            }
+            Err(error) => {
+                app.state::<Shell>().quitting.store(false, std::sync::atomic::Ordering::SeqCst);
+                let _ = tray.set_text("Check for Updates…");
+                show_message(&app, "Update failed", &error.to_string());
+            }
+        }
+    });
+}
+
+fn handle_update_click(app: &AppHandle) {
+    let pending = {
+        let state = app.state::<Shell>();
+        let present = state.pending.lock().unwrap().is_some();
+        present
+    };
+
+    if pending {
+        install_pending(app.clone());
+    } else {
+        check_for_update(app.clone(), true);
+    }
+}
+
+fn show_message(app: &AppHandle, title: &str, message: &str) {
+    app.dialog().message(message).title(title).show(|_| {});
 }
 
 fn show_exit_dialog(app: &AppHandle, code: i32) {

@@ -74,9 +74,27 @@ file key-wise or replaces `resources` wholesale.
   the release goes through `ElixirKit.Release.codesign/1` instead, after which
   Tauri notarizes and staples on its own. Windows signing plugs in through
   `bundle.windows.signCommand` (`trusted-signing-cli`).
-- **Updater**: `tauri-plugin-updater` + `createUpdaterArtifacts` + a minisign
-  keypair and `latest.json`. The Windows uninstaller/updater must kill the BEAM
-  first — `erl.exe` holds `rel\erts-*\bin` open.
+- **Updater**: implemented, and gated on the release signing key. The shell
+  checks quietly after the tab opens (never before), turns the tray item into
+  "Update to X…" when something is waiting, and only installs when the user
+  clicks or when `DOJO_UPDATER=auto`. Quitting mid-install cannot show a crash
+  dialog (`quitting` is set), and the NSIS `PREINSTALL` hook is what actually
+  stops the VM before files are replaced.
+
+  Policy knob: `DOJO_UPDATER=off` (a lab that patches with Intune) ·
+  `notify` (default) · `auto` (unattended). `DOJO_UPDATER_ENDPOINT` overrides
+  the feed, for mirrors and for the e2e job.
+
+  Deployment: the public key is committed in `tauri.conf.json`, the private key
+  belongs in the repo secrets as `TAURI_SIGNING_PRIVATE_KEY` (plus
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). When it is absent, CI builds ordinary
+  installers and skips `latest.json` — nothing fails, the build is just not
+  updatable. Losing the private key means no future updates for everyone who
+  installed a signed build, so keep it in the password manager, not only in
+  GitHub.
+
+  `.deb` cannot self-update (the format has no hook for it); AppImage, DMG and
+  the NSIS installer can.
 - **Binary name**: the shell executable is `paperland-dojo` (the Cargo package
   name), not `PaperLand Dojo`. `mainBinaryName` would rename it, but the CI
   smoke gate discovers the exe instead, so the cosmetic difference is deferred.

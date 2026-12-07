@@ -45,5 +45,16 @@
         "installerHooks": "windows/installer-hooks.nsh"
       }
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ5M0FBMkU3QUMwNjM0Q0UKUldUT05BYXM1Nkk2U1VsRjVDZGo2dTNrL08zMi8yWDBtRStNa2dVeE5GS09XL2pxdDZpcGVmK0MK",
+      "endpoints": [
+        "https://github.com/paperlands/dojo/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

@@ -376,6 +376,8 @@ jobs:
         working-directory: rel/app/src-tauri
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY || '-' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           # Git Bash puts /usr/bin first, and coreutils ships a `link.exe` that
           # shadows the MSVC linker rustc wants: the build dies with
@@ -391,12 +393,22 @@ jobs:
             export PATH="${MSVC_BIN}:${PATH}"
           fi
 
+          # Updater artifacts need the private key at build time. Without it
+          # the installers are still produced, just not self-updatable.
+          UPDATE_CONF=()
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            UPDATE_CONF=(--config '{"bundle":{"createUpdaterArtifacts":true}}')
+            echo "signing updater artifacts"
+          else
+            echo "no TAURI_SIGNING_PRIVATE_KEY — installers without updater artifacts"
+          fi
+
           # Job logs are only readable by authenticated clients, but check-run
           # annotations are public — so a failure reports its own tail.
           set -o pipefail
           log="${RUNNER_TEMP}/tauri-build.log"
 
-          if tauri build --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}" 2>&1 | tee "$log"; then
+          if tauri build --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}" "${UPDATE_CONF[@]}" 2>&1 | tee "$log"; then
             exit 0
           fi
 
@@ -409,7 +421,8 @@ jobs:
         run: |
           mkdir -p dist
           BUNDLE="rel/app/src-tauri/target/${{ matrix.target }}/release/bundle"
-          find "$BUNDLE" -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' \) -exec cp {} dist/ \;
+          find "$BUNDLE" -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.deb' \
+            -o -name '*.AppImage' -o -name '*.sig' -o -name '*.app.tar.gz' \) -exec cp {} dist/ \;
           ls -lh dist
 
       - name: Upload artifacts
@@ -653,6 +666,53 @@ jobs:
           expect '*x64.dmg'            "macOS x86_64 DMG"
           expect '*.deb'               "Linux .deb"
           expect '*.AppImage'          "Linux AppImage"
+
+      # The updater reads one static file per release. It is built from the
+      # artifacts that exist: a subset build (or a build without the signing
+      # key) simply produces no latest.json.
+      - name: Assemble latest.json
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          sigs=(dist/*.sig)
+          if [ ${#sigs[@]} -eq 0 ]; then
+            echo "no updater signatures — skipping latest.json"
+            exit 0
+          fi
+
+          plat() {
+            local pattern="$1" file=""
+            local matches=(dist/$pattern)
+            if [ ${#matches[@]} -eq 0 ]; then return 0; fi
+            file="${matches[0]}"
+            jq -cn --arg sig "$(cat "${file}.sig")" \
+              --arg url "https://github.com/${REPO}/releases/download/${TAG}/$(basename "$file")" \
+              '{signature: $sig, url: $url}'
+          }
+
+          platforms='{}'
+          add() {
+            local key="$1" entry
+            entry=$(plat "$2")
+            [ -n "$entry" ] || return 0
+            platforms=$(jq -c --arg k "$key" --argjson v "$entry" '. + {($k): $v}' <<<"$platforms")
+          }
+
+          add windows-x86_64  '*x64-setup.exe'
+          add windows-i686    '*x86-setup.exe'
+          add darwin-aarch64  '*aarch64.app.tar.gz'
+          add darwin-x86_64   '*x64.app.tar.gz'
+          add linux-x86_64    '*.AppImage'
+
+          jq -n --arg v "$VERSION" \
+                --arg d "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+                --argjson p "$platforms" \
+            '{version: $v, notes: "See the release notes on GitHub.", pub_date: $d, platforms: $p}' \
+            > dist/latest.json
+          cat dist/latest.json
 
       # Optional Windows signing; skipped when the certificate is not present.
       - name: Sign Windows installers (optional)
