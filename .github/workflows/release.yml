@@ -366,7 +366,18 @@ jobs:
             export PATH="${MSVC_BIN}:${PATH}"
           fi
 
-          cargo tauri build --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}"
+          # Job logs are only readable by authenticated clients, but check-run
+          # annotations are public — so a failure reports its own tail.
+          set -o pipefail
+          log="${RUNNER_TEMP}/tauri-build.log"
+
+          if cargo tauri build --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}" 2>&1 | tee "$log"; then
+            exit 0
+          fi
+
+          summary=$(tail -n 40 "$log" | tr -d '\r' | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
+          echo "::error::tauri build failed on ${{ matrix.name }}%0A${summary}"
+          exit 1
 
       - name: Collect artifacts
         shell: bash

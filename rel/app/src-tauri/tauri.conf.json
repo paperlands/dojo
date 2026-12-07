@@ -39,7 +39,7 @@
       },
       "nsis": {
         "installMode": "perMachine",
-        "installerIcon": "icons/icon.ico",
+        "installerIcon": "icons/installer.ico",
         "headerImage": "windows/header.bmp",
         "sidebarImage": "windows/sidebar.bmp",
         "installerHooks": "windows/installer-hooks.nsh"
