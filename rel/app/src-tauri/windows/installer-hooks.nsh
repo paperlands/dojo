@@ -12,7 +12,16 @@
 ;
 ;     !define DOJO_ERTS_DIR    "erts-17.1"
 ;     !define DOJO_REDIST_ARCH "x64"      ; "x86" for the 32-bit installer
-!include "${TAURIDIR}\windows\erts.nsh"
+;
+; ${__FILEDIR__} is the directory of *this* file. `${TAURIDIR}` exists in newer
+; bundler templates but not in the released one (tauri-cli 2.12.4 includes the
+; hooks at installer.nsi:32, before any TAURIDIR define), so it expanded to a
+; literal and makensis could not find the file.
+!if /FileExists "${__FILEDIR__}\erts.nsh"
+  !include "${__FILEDIR__}\erts.nsh"
+!else
+  !error "windows/erts.nsh is missing — run rel/app/tauri.sh erts after mix release"
+!endif
 
 !define DOJO_FW_ERL  "PaperLand Dojo ERTS - erl.exe"
 !define DOJO_FW_EPMD "PaperLand Dojo EPMD - epmd.exe"
