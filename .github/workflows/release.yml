@@ -3,7 +3,9 @@ name: Release
 on:
   push:
     branches: [release]
-
+  # Dry run: build and smoke-test the whole matrix from any branch, without a
+  # tag or a release. The tag/release steps are gated on a push.
+  workflow_dispatch:
 concurrency:
   group: release
   cancel-in-progress: false
@@ -61,9 +63,12 @@ jobs:
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
           echo "Detected version: $VERSION"
 
-          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null 2>&1; then
-            echo "::error::Tag v$VERSION already exists. Bump the version in mix.exs before pushing to release."
-            exit 1
+          # A dispatch is a dry run: the same version may already be tagged.
+          if [ "${{ github.event_name }}" = "push" ]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null 2>&1; then
+              echo "::error::Tag v$VERSION already exists. Bump the version in mix.exs before pushing to release."
+              exit 1
+            fi
           fi
 
       # The shell and the release are two version numbers in two files; a
@@ -432,11 +437,13 @@ jobs:
           rm -f /tmp/cert.pem /tmp/key.pem
 
       - name: Create git tag
+        if: github.event_name == 'push'
         run: |
           git tag "${{ needs.prepare.outputs.tag }}"
           git push origin "${{ needs.prepare.outputs.tag }}"
 
       - name: Create GitHub Release
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
