@@ -1,10 +1,6 @@
 # Changelog
 
-What changed in **PaperLand Dojo**, told plainly.
-
-We follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html), and one house rule:
-say what happens when someone opens the page, not the name of the gear that turned it.
+What changed in **PaperLand Dojo**
 
 <!--
   Contributors: add user-facing entries under [Unreleased] using the standard
@@ -21,9 +17,9 @@ say what happens when someone opens the page, not the name of the gear that turn
 
 ### Added
 
-- **Laws that hold while you play**: state a geometric rule once (`let` / `as`) and pull any point. The figure obeys; impossible paths are refused before the drawing can lie (#36, #37).
+- **Laws that hold while you play**: state a geometric rule once (`let` / `as`) and pull any point. (#36, #37).
 - **PaperLang without the Dojo**: embed a live canvas in any web page with `@paperland/paperlang`, no server required.
-- **A proper desktop home**: Dojo now lives as a native app on Windows, macOS, and Linux — one icon in your tray, one running copy at a time, and links that open where you expect.
+- **A proper desktop home**: Dojo now lives as a native app on Windows, macOS, and Linux one icon in your tray, one running copy at a time.
 
 ### Changed
 
@@ -34,7 +30,7 @@ say what happens when someone opens the page, not the name of the gear that turn
 
 ### Removed
 
-- Retired the Burrito wrapper and a shelf of unused book-renderer code that had outlived its story.
+- Retired the Burrito wrapper, no fillings.
 
 ## [0.5.0] - 2026-09-28
 
@@ -94,7 +90,7 @@ say what happens when someone opens the page, not the name of the gear that turn
 
 ### Added
 
-- First tagged release of PaperLand Dojo. The door opens.
+- First tagged release of PaperLand Dojo. Let there be light.
 
 [unreleased]: https://github.com/paperlands/dojo/compare/v0.5.0...HEAD
 [0.5.0]: https://github.com/paperlands/dojo/compare/v0.4.2...v0.5.0
