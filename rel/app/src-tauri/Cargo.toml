@@ -30,6 +30,16 @@ getrandom = "0.2"
 # protocol, so the crate and the :elixirkit dep are pinned to the same commit.
 elixirkit = { path = "../../../deps/elixirkit/elixirkit_rs" }
 
+[target.'cfg(windows)'.dependencies]
+# Job objects (orphan-free BEAM) and the UAC capability probe. Kept to the two
+# features that are actually used.
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
+] }
+
 [profile.release]
 codegen-units = 1
 lto = true

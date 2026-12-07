@@ -64,6 +64,23 @@
   nsExec::Exec 'taskkill /f /im "paperland-dojo.exe"'
   nsExec::Exec 'taskkill /f /im erl.exe'
   nsExec::Exec 'taskkill /f /im epmd.exe'
+
+  ; Park the old release rather than deleting it: a same-volume rename is
+  ; instant, it sweeps every stale erts-*/lib/* tree from earlier upgrades in
+  ; one move, and if extraction fails the previous release is still on disk.
+  ; The price is a transient doubling of disk use during the copy (~120 MB).
+  RMDir /r "$INSTDIR\rel.prev"
+
+  StrCpy $R0 0
+  ${Do}
+    Rename "$INSTDIR\rel" "$INSTDIR\rel.prev"
+    ${IfNot} ${FileExists} "$INSTDIR\rel\*.*"
+      ${ExitDo}
+    ${EndIf}
+    ; A just-killed VM can hold the directory for a moment longer.
+    Sleep 800
+    IntOp $R0 $R0 + 1
+  ${LoopUntil} $R0 >= 3
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
@@ -97,43 +114,58 @@
   SetRegView lastused
 
   ; ── Firewall ────────────────────────────────────────────────────────────
-  ; Everything Dojo will ever listen on is opened here, once, as the
-  ; administrator the installer already is. "Delete then add" keeps re-installs
-  ; and upgrades idempotent.
+  ; Every socket Dojo will ever listen on is opened here, once, as the
+  ; administrator the installer already is.
+  ;
+  ; Written to one script and executed with a single `netsh -f` rather than
+  ; eighteen `netsh` spawns: on a slow school laptop with Defender inspecting
+  ; every process start, that is several seconds of the install. The trade-off
+  ; is that `netsh -f` reports one exit code for the batch, so the smoke gate
+  ; asserts that all nine rules exist afterwards instead of trusting the calls.
   DetailPrint "Opening Windows Firewall for Dojo's sockets..."
+  CreateDirectory "$PLUGINSDIR"
+
+  FileOpen $9 "$PLUGINSDIR\dojo-firewall.txt" w
 
   ; 1. The VM itself: Phoenix (4000 or a fallback port), Partisan's control and
   ;    data channels, and the mDNS socket all belong to erl.exe.
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_ERTS}"'
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_ERTS} Out"'
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${DOJO_FW_ERTS}" dir=in action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\erl.exe" protocol=any profile=any description="PaperLand Dojo (Phoenix, Partisan, mDNS)"'
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${DOJO_FW_ERTS} Out" dir=out action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\erl.exe" protocol=any profile=any description="PaperLand Dojo outbound"'
+  FileWrite $9 'advfirewall firewall delete rule name="${DOJO_FW_ERTS}"$\r$\n'
+  FileWrite $9 'advfirewall firewall delete rule name="${DOJO_FW_ERTS} Out"$\r$\n'
+  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_ERTS}" dir=in action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\erl.exe" protocol=any profile=any description="PaperLand Dojo (Phoenix, Partisan, mDNS)"$\r$\n'
+  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_ERTS} Out" dir=out action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\erl.exe" protocol=any profile=any description="PaperLand Dojo outbound"$\r$\n'
 
-  ; 2. EPMD, if distribution ever asks for it (Partisan usually does not, but a
-  ;    machine with other Erlang nodes will have it running).
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_EPMD}"'
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_EPMD} Out"'
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${DOJO_FW_EPMD}" dir=in action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\epmd.exe" protocol=any profile=any description="PaperLand Dojo EPMD"'
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${DOJO_FW_EPMD} Out" dir=out action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\epmd.exe" protocol=any profile=any description="PaperLand Dojo EPMD outbound"'
+  ; 2. EPMD, if distribution ever asks for it.
+  FileWrite $9 'advfirewall firewall delete rule name="${DOJO_FW_EPMD}"$\r$\n'
+  FileWrite $9 'advfirewall firewall delete rule name="${DOJO_FW_EPMD} Out"$\r$\n'
+  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_EPMD}" dir=in action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\epmd.exe" protocol=any profile=any description="PaperLand Dojo EPMD"$\r$\n'
+  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_EPMD} Out" dir=out action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\epmd.exe" protocol=any profile=any description="PaperLand Dojo EPMD outbound"$\r$\n'
 
-  ; 3. Belt and braces for a Group Policy that ignores program-scoped rules:
-  ;    the fixed ports, by number.
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_EPMD_PORT}"'
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${DOJO_FW_EPMD_PORT}" dir=in action=allow protocol=TCP localport=4369 profile=any description="PaperLand Dojo EPMD port"'
+  ; 3. The fixed ports by number, as a belt for a Group Policy that ignores
+  ;    program-scoped rules.
+  FileWrite $9 'advfirewall firewall delete rule name="${DOJO_FW_EPMD_PORT}"$\r$\n'
+  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_EPMD_PORT}" dir=in action=allow protocol=TCP localport=4369 profile=any description="PaperLand Dojo EPMD port"$\r$\n'
 
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_UI}"'
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${DOJO_FW_UI}" dir=in action=allow protocol=TCP localport=4000 profile=any description="PaperLand Dojo endpoint (default port)"'
+  FileWrite $9 'advfirewall firewall delete rule name="${DOJO_FW_UI}"$\r$\n'
+  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_UI}" dir=in action=allow protocol=TCP localport=4000 profile=any description="PaperLand Dojo endpoint (default port)"$\r$\n'
 
   ; Partisan picks a port in 53528..53627 at boot (config/runtime.exs).
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_MESH}"'
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${DOJO_FW_MESH}" dir=in action=allow protocol=TCP localport=53528-53627 profile=any description="PaperLand Dojo Partisan mesh"'
+  FileWrite $9 'advfirewall firewall delete rule name="${DOJO_FW_MESH}"$\r$\n'
+  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_MESH}" dir=in action=allow protocol=TCP localport=53528-53627 profile=any description="PaperLand Dojo Partisan mesh"$\r$\n'
 
   ; mDNS peer discovery: the socket is erl.exe's (covered above), but multicast
   ; reception wants the port opened as well.
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_MDNS}"'
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${DOJO_FW_MDNS} Out"'
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${DOJO_FW_MDNS}" dir=in action=allow protocol=UDP localport=5454 profile=any description="PaperLand Dojo mDNS peer discovery"'
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${DOJO_FW_MDNS} Out" dir=out action=allow protocol=UDP remoteport=5454 profile=any description="PaperLand Dojo mDNS multicast"'
+  FileWrite $9 'advfirewall firewall delete rule name="${DOJO_FW_MDNS}"$\r$\n'
+  FileWrite $9 'advfirewall firewall delete rule name="${DOJO_FW_MDNS} Out"$\r$\n'
+  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_MDNS}" dir=in action=allow protocol=UDP localport=5454 profile=any description="PaperLand Dojo mDNS peer discovery"$\r$\n'
+  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_MDNS} Out" dir=out action=allow protocol=UDP remoteport=5454 profile=any description="PaperLand Dojo mDNS multicast"$\r$\n'
+
+  FileClose $9
+  nsExec::ExecToLog 'netsh -f "$PLUGINSDIR\dojo-firewall.txt"'
+
+  ; The new tree is fully in place: the parked one can go.
+  ${If} ${FileExists} "$INSTDIR\rel.prev\*.*"
+    RMDir /r "$INSTDIR\rel.prev"
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
@@ -157,5 +189,6 @@
   ; that file is not in the installer's file list, so the stock uninstaller
   ; leaves it — and then cannot remove the directory either.
   Sleep 1500
+  RMDir /r "$INSTDIR\rel.prev"
   RMDir /r "$INSTDIR\rel"
 !macroend

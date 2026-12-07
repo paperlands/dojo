@@ -61,6 +61,15 @@ file key-wise or replaces `resources` wholesale.
 
 ## Not here yet
 
+- **Upgrades park, then delete**: `PREINSTALL` renames `rel` to `rel.prev`
+  (instant on the same volume, and it sweeps every stale `erts-*`/`lib/*` tree
+  in one move), `POSTINSTALL` deletes the parked copy once the new tree is
+  complete. A failed extraction therefore leaves a working release on disk
+  rather than a half-written one; the cost is ~120 MB of transient extra space.
+- **Firewall**: the installer writes all eighteen commands to one script and
+  runs a single `netsh -f`, because eighteen `netsh` spawns cost seconds on a
+  slow laptop. `netsh -f` reports one exit code for the batch, so the smoke gate
+  asserting all nine rules is the real check.
 - **Firewall**: the installer opens every socket Dojo owns, at install time,
   as the administrator it already is — the VM (`erl.exe`: Phoenix, Partisan,
   mDNS), EPMD, and the fixed ports by number (4369, 4000, 53528-53627, UDP

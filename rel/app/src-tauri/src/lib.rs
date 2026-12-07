@@ -24,11 +24,12 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod boot;
+mod windows_ext;
 
 use boot::BootServer;
 
@@ -67,6 +68,9 @@ struct Shell {
     /// take the BEAM's exit as a reason to quit the shell: the installer is
     /// about to run, and it needs a parent process that is still alive.
     updating: AtomicBool,
+    /// Crashes since the last successful boot. Reset by `landed`, so a machine
+    /// that runs for a week gets a fresh budget after each good start.
+    restarts: AtomicUsize,
     /// True once the boot page has been opened, so `landed` does not open a
     /// second tab.
     loader_opened: AtomicBool,
@@ -111,6 +115,7 @@ pub fn run() {
                 pubsub: pubsub.clone(),
                 child_exited: child_exited.clone(),
                 updating: AtomicBool::new(false),
+                restarts: AtomicUsize::new(0),
                 loader_opened: AtomicBool::new(false),
             });
 
@@ -219,7 +224,15 @@ fn run_beam(app: &AppHandle, pubsub_url: &str) -> i32 {
         }
     }
 
-    match command.status() {
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(_) => return 1,
+    };
+
+    // Before anything else: whatever this child spawns must die with the shell.
+    windows_ext::adopt_child(child.id());
+
+    match child.wait() {
         Ok(status) => status.code().unwrap_or(1),
         Err(_) => 1,
     }
@@ -371,6 +384,17 @@ fn spawn_beam(app: AppHandle, pubsub_url: Option<String>) {
         }
 
         if status != 0 && !quitting {
+            // A BEAM that dies once is usually a transient (port race, a slow
+            // disk); a BEAM that dies three times is a broken release. Restart
+            // quietly while it is still plausible, and only then say something.
+            let crashes = state.restarts.fetch_add(1, Ordering::SeqCst) + 1;
+
+            if crashes <= 2 {
+                std::thread::sleep(Duration::from_millis(400 * crashes as u64));
+                spawn_beam(app.clone(), None);
+                return;
+            }
+
             show_exit_dialog(&app, status);
         }
 
@@ -469,6 +493,7 @@ fn landed(app: &AppHandle, local_url: String, lan_url: Option<String>) {
         None => "Running · local only".to_string(),
     };
 
+    state.restarts.store(0, Ordering::SeqCst);
     let _ = state.menu.status.set_text(label);
 
     // If the boot page is open it is about to redirect itself; opening the app
@@ -550,16 +575,29 @@ fn offer_update(app: &AppHandle, update: Update, interactive: bool) {
         return;
     }
 
+    // Whether *this account* could finish an install. False does not disable
+    // the update — a teacher can still type credentials at the UAC prompt — it
+    // only changes the wording and rules out installing unattended.
+    let can_elevate = windows_ext::can_approve_elevation();
+
     let version = update.version.clone();
     let notes = update.body.clone().unwrap_or_default();
     let policy = update_policy();
 
     // The tray is the invitation; a dialog is only ever the answer to a click.
     if let Some(state) = app.try_state::<Shell>() {
-        let _ = state.menu.check.set_text(format!("Update to {version}…"));
+        let label = if can_elevate {
+            format!("Update to {version}…")
+        } else {
+            format!("Update to {version}… (ask a grown-up)")
+        };
+
+        let _ = state.menu.check.set_text(label);
     }
 
-    let auto = policy == "auto";
+    // Unattended means unattended *and* possible: on an account where nobody is
+    // there to answer UAC, installing would fail every time.
+    let auto = policy == "auto" && can_elevate;
     {
         let state = app.state::<Shell>();
         *state.pending.lock().unwrap() = Some(update);
