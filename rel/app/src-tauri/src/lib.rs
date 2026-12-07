@@ -63,6 +63,10 @@ struct Shell {
     pubsub: elixirkit::PubSub,
     /// Set by the supervisor thread when the BEAM exits.
     child_exited: Arc<AtomicBool>,
+    /// True while an update is draining/installing. The supervisor must not
+    /// take the BEAM's exit as a reason to quit the shell: the installer is
+    /// about to run, and it needs a parent process that is still alive.
+    updating: AtomicBool,
     /// True once the boot page has been opened, so `landed` does not open a
     /// second tab.
     loader_opened: AtomicBool,
@@ -106,6 +110,7 @@ pub fn run() {
                 boot,
                 pubsub: pubsub.clone(),
                 child_exited: child_exited.clone(),
+                updating: AtomicBool::new(false),
                 loader_opened: AtomicBool::new(false),
             });
 
@@ -116,20 +121,7 @@ pub fn run() {
                 }
             });
 
-            let exiting = handle.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                let status = run_beam(&exiting, &pubsub_url);
-                let state = exiting.state::<Shell>();
-                state.child_exited.store(true, Ordering::SeqCst);
-
-                // The BEAM is the app: when it stops, the shell stops with it.
-                // A Quit we initiated is not a crash, so it gets no dialog.
-                if status != 0 && !state.quitting.load(Ordering::SeqCst) {
-                    show_exit_dialog(&exiting, status);
-                }
-
-                exiting.exit(status);
-            });
+            spawn_beam(handle.clone(), Some(pubsub_url));
 
             // The click deserves an answer before the VM exists.
             open_boot_page(&handle);
@@ -354,6 +346,38 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<MenuState> {
     Ok(MenuState { status, open, copy_lan, check })
 }
 
+/// Start (or restart) the BEAM and supervise it.
+///
+/// The shell's rule is "the BEAM is the app: when it stops, the shell stops" —
+/// except while an update is in flight, where the BEAM *must* stop and the
+/// shell *must* stay alive to launch the installer. That distinction is the
+/// whole reason this is a function.
+fn spawn_beam(app: AppHandle, pubsub_url: Option<String>) {
+    let pubsub_url = pubsub_url.unwrap_or_else(|| app.state::<Shell>().pubsub.url());
+    let exited = app.state::<Shell>().child_exited.clone();
+    exited.store(false, Ordering::SeqCst);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let status = run_beam(&app, &pubsub_url);
+        exited.store(true, Ordering::SeqCst);
+
+        let state = app.state::<Shell>();
+        let updating = state.updating.load(Ordering::SeqCst);
+        let quitting = state.quitting.load(Ordering::SeqCst);
+
+        if updating {
+            // The installer takes over from here; this process is its parent.
+            return;
+        }
+
+        if status != 0 && !quitting {
+            show_exit_dialog(&app, status);
+        }
+
+        app.exit(status);
+    });
+}
+
 /// First paint: the loopback page, which redirects once the BEAM is up.
 fn open_boot_page(app: &AppHandle) {
     let state = app.state::<Shell>();
@@ -522,6 +546,10 @@ fn check_for_update(app: AppHandle, interactive: bool) {
 }
 
 fn offer_update(app: &AppHandle, update: Update, interactive: bool) {
+    if app.state::<Shell>().updating.load(Ordering::SeqCst) {
+        return;
+    }
+
     let version = update.version.clone();
     let notes = update.body.clone().unwrap_or_default();
     let policy = update_policy();
@@ -602,6 +630,7 @@ fn install_pending(app: AppHandle) {
         {
             let state = app.state::<Shell>();
             state.quitting.store(true, Ordering::SeqCst);
+            state.updating.store(true, Ordering::SeqCst);
 
             if let Some(boot) = state.boot.as_ref() {
                 boot.clear_ready();
@@ -633,6 +662,12 @@ fn install_pending(app: AppHandle) {
                 // (access denied) and 1223 (cancelled) are decisions, not bugs.
                 let state = app.state::<Shell>();
                 state.quitting.store(false, Ordering::SeqCst);
+                state.updating.store(false, Ordering::SeqCst);
+
+                if state.child_exited.load(Ordering::SeqCst) {
+                    // The drain already took the BEAM down; bring it back.
+                    spawn_beam(app.clone(), None);
+                }
                 let _ = state.menu.check.set_text("Check for Updates…");
 
                 if let Some(boot) = state.boot.as_ref() {
