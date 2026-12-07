@@ -17,28 +17,26 @@ defaults:
     shell: bash
 
 env:
+  # `local` is the desktop env: it sets server: true, start_permanent and
+  # ~/.dojo in config/runtime.exs. Server releases stay on `prod`.
   MIX_ENV: local
   ELIXIR_VERSION: "1.20.5"
   OTP_VERSION: "29.1.2"
-  # OTP 29+ dropped 32-bit Windows ERTS; 28.5.0.2 is the last line with a
-  # win32 build. The x86 installer is compiled AND bundled on this OTP.
-  OTP_VERSION_WIN32: "28.5.0.2"
-  ZIG_VERSION: "0.15.2"
+  # OTP 29 dropped 32-bit Windows, so the x86 installer is compiled — and its
+  # ERTS bundled — on OTP 28. Eversince there is no cross-compile: the whole
+  # release is built natively on a 32-bit-OTP Windows runner.
+  OTP_VERSION_WIN32: "28.5.0.8"
+  TAURI_CLI_VERSION: "2.12.4"
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
   # ── CI first ────────────────────────────────────────────────────────────
   # A push has no PR event, so call the reusable CI workflow: red tests stop
-  # the version gate and the half-hour installers. Web already shipped from
-  # the PR into release (ci.yml deploy job). npm needs only green CI on this push.
+  # the version gate and the half-hour installers.
   ci:
     name: CI
     uses: ./.github/workflows/ci.yml
 
-  # ── Version gate ────────────────────────────────────────────────────────
-  # The version guard costs seconds; the builds cost half an hour. Ask the
-  # cheap question first, so a forgotten version bump fails before the fleet
-  # spins up. needs: ci — never cut a tag from a red suite.
   prepare:
     name: Version gate
     runs-on: ubuntu-latest
@@ -68,167 +66,101 @@ jobs:
             exit 1
           fi
 
-  # ── 32-bit Windows ──────────────────────────────────────────────────────
-  # Built in isolation on OTP 28.5.0.2 (see OTP_VERSION_WIN32). Burrito's
-  # default ERTS resolver fetches otp_win32_<host-OTP>.exe, so running this
-  # job on OTP 28 yields a consistent win32 ERTS + OTP-28 bytecode. The
-  # resulting installer is handed to the publish job as an artifact.
-  build_win32:
-    name: Build Windows 32-bit installer
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+      # The shell and the release are two version numbers in two files; a
+      # mismatch ships an app whose DMG says one thing and whose About says
+      # another (Tauri refuses to build, which is the loud failure we want).
+      - name: Shell version matches mix.exs
+        run: |
+          CARGO_VERSION=$(awk -F'"' '/^version = "/ {print $2; exit}' rel/app/src-tauri/Cargo.toml)
+          MIX_VERSION=$(awk -F'"' '/^ *version: *"/ {print $2; exit}' mix.exs)
+          test "$CARGO_VERSION" = "$MIX_VERSION" || {
+            echo "::error::rel/app/src-tauri/Cargo.toml is $CARGO_VERSION, mix.exs is $MIX_VERSION"
+            exit 1
+          }
+
+  # ── Desktop installers ──────────────────────────────────────────────────
+  # One native build per platform: `mix release` bundles the runner's own ERTS,
+  # so there is no download at wrap time and no cross-compiled NIF. Everything
+  # after the release — signing, DMG/NSIS layout, firewall rules — is Tauri.
+  desktop:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            otp: "29.1.2"
+            otp_arch: "64"
+            bundles: deb,appimage
+            redist: ""
+          - name: macos-arm64
+            os: macos-15
+            target: aarch64-apple-darwin
+            otp: "29.1.2"
+            otp_arch: "64"
+            bundles: app,dmg
+            redist: ""
+          - name: macos-x64
+            os: macos-15-intel
+            target: x86_64-apple-darwin
+            otp: "29.1.2"
+            otp_arch: "64"
+            bundles: app,dmg
+            redist: ""
+          - name: windows-x64
+            os: windows-2022
+            target: x86_64-pc-windows-msvc
+            otp: "29.1.2"
+            otp_arch: "64"
+            bundles: nsis
+            redist: "x64"
+          - name: windows-x86
+            os: windows-2022
+            target: i686-pc-windows-msvc
+            otp: "28.5.0.8"
+            otp_arch: "32"
+            bundles: nsis
+            redist: "x86"
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Cache Zig
-        id: zig-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.local/zig
-          key: zig-linux-x86_64-${{ env.ZIG_VERSION }}
-
-      - name: Install Zig
-        if: steps.zig-cache.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p ~/.local/zig
-          ZIG_URL=$(curl -fsSL --retry 3 --retry-delay 2 https://ziglang.org/download/index.json \
-            | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['${{ env.ZIG_VERSION }}']['x86_64-linux']['tarball'])")
-          echo "Downloading Zig from: $ZIG_URL"
-          curl -fSL --retry 3 --retry-delay 2 "$ZIG_URL" | tar -xJ --strip-components=1 -C ~/.local/zig
-          ~/.local/zig/zig version
-
-      - name: Add Zig to PATH
-        run: echo "$HOME/.local/zig" >> "$GITHUB_PATH"
-
-      - name: Setup Erlang & Elixir (OTP 28 for win32)
-        uses: erlef/setup-beam@v1
-        with:
-          otp-version: ${{ env.OTP_VERSION_WIN32 }}
-          elixir-version: ${{ env.ELIXIR_VERSION }}
-          version-type: strict
-
-      # ~/.hex holds the package tarballs, so a miss on deps/ still resolves
-      # offline-fast. Keyed per OTP: the two jobs must not share a build.
-      - name: Cache deps
-        uses: actions/cache@v4
-        with:
-          path: |
-            deps
-            ~/.hex
-          key: deps-${{ runner.os }}-otp${{ env.OTP_VERSION_WIN32 }}-${{ hashFiles('mix.lock') }}
-          restore-keys: deps-${{ runner.os }}-otp${{ env.OTP_VERSION_WIN32 }}-
-
-      # The sha suffix means every run saves a fresh entry and every run
-      # restores the nearest one — incremental compile without a key that
-      # has to guess which sources matter.
-      - name: Cache build
-        uses: actions/cache@v4
-        with:
-          path: _build/local
-          key: build-win32-${{ runner.os }}-otp${{ env.OTP_VERSION_WIN32 }}-${{ hashFiles('mix.lock') }}-${{ github.sha }}
-          restore-keys: |
-            build-win32-${{ runner.os }}-otp${{ env.OTP_VERSION_WIN32 }}-${{ hashFiles('mix.lock') }}-
-            build-win32-${{ runner.os }}-otp${{ env.OTP_VERSION_WIN32 }}-
-
-      # Burrito downloads an ERTS tarball per target and stores it by name.
-      # Cached, the wrap step stops pulling ~100MB from erlang.org each run.
-      - name: Cache Burrito ERTS
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/burrito_file_cache
-          key: burrito-erts-win32-otp${{ env.OTP_VERSION_WIN32 }}-${{ hashFiles('mix.lock') }}
-          restore-keys: burrito-erts-win32-otp${{ env.OTP_VERSION_WIN32 }}-
-
-      - name: Install system packages
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq nsis xz-utils
-
-      - name: Download VC++ Redistributable (x86)
-        run: |
-          curl -fSL --retry 3 --retry-delay 2 -o rel/packaging/resources/VC_redist.x86.exe \
-            "https://aka.ms/vs/17/release/vc_redist.x86.exe"
-          ls -lh rel/packaging/resources/VC_redist.x86.exe
-
-      - name: Install Elixir dependencies
-        run: |
-          mix local.hex --if-missing --force
-          mix local.rebar --if-missing --force
-          mix deps.get --only $MIX_ENV
-
-      - name: Compile
-        run: mix compile --warnings-as-errors
-
-      - name: Build assets
-        run: mix assets.deploy
-
-      - name: Build 32-bit Windows release
-        env:
-          BURRITO_WIN32: "1"
-        run: mix release
-
-      - name: Verify 32-bit installer
-        run: |
-          ls -lh burrito_out
-          # a glob, not `ls | head` — that pipe dies of SIGPIPE under pipefail
-          shopt -s nullglob
-          INSTALLERS=(burrito_out/PaperLandDojo-*-windows-x86-setup.exe)
-          test ${#INSTALLERS[@]} -gt 0 || { echo "::error::Missing Windows x86 (32-bit) installer"; exit 1; }
-          echo "Built: ${INSTALLERS[0]}"
-
-      - name: Upload 32-bit installer artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-x86-installer
-          path: burrito_out/PaperLandDojo-*-windows-x86-setup.exe
-          if-no-files-found: error
-          retention-days: 1
-          # installers are already compressed; re-zipping only burns time
-          compression-level: 0
-
-  # ── Everything else ─────────────────────────────────────────────────────
-  # Linux, both macOS targets, and 64-bit Windows on the current OTP. Runs
-  # beside build_win32 rather than after it — the two share no artifact, so
-  # serialising them only doubled the wall clock.
-  build_main:
-    name: Build Linux, macOS & Windows 64-bit
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    needs: prepare
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Cache Zig
-        id: zig-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.local/zig
-          key: zig-linux-x86_64-${{ env.ZIG_VERSION }}
-
-      - name: Install Zig
-        if: steps.zig-cache.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p ~/.local/zig
-          ZIG_URL=$(curl -fsSL --retry 3 --retry-delay 2 https://ziglang.org/download/index.json \
-            | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['${{ env.ZIG_VERSION }}']['x86_64-linux']['tarball'])")
-          echo "Downloading Zig from: $ZIG_URL"
-          curl -fSL --retry 3 --retry-delay 2 "$ZIG_URL" | tar -xJ --strip-components=1 -C ~/.local/zig
-          ~/.local/zig/zig version
-
-      - name: Add Zig to PATH
-        run: echo "$HOME/.local/zig" >> "$GITHUB_PATH"
 
       - name: Setup Erlang & Elixir
         uses: erlef/setup-beam@v1
         with:
-          otp-version: ${{ env.OTP_VERSION }}
+          otp-version: ${{ matrix.otp }}
           elixir-version: ${{ env.ELIXIR_VERSION }}
           version-type: strict
+          # Only meaningful on Windows; ignored elsewhere.
+          otp-architecture: ${{ matrix.otp_arch }}
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rel/app/src-tauri
+          key: ${{ matrix.target }}
+
+      - name: Cache Tauri CLI
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-tauri
+          key: cargo-tauri-${{ runner.os }}-${{ matrix.target }}-${{ env.TAURI_CLI_VERSION }}
+
+      - name: Install Tauri CLI
+        run: |
+          command -v cargo-tauri >/dev/null 2>&1 ||
+            cargo install tauri-cli --version "=$TAURI_CLI_VERSION" --locked
 
       - name: Cache deps
         uses: actions/cache@v4
@@ -236,35 +168,46 @@ jobs:
           path: |
             deps
             ~/.hex
-          key: deps-${{ runner.os }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('mix.lock') }}
-          restore-keys: deps-${{ runner.os }}-otp${{ env.OTP_VERSION }}-
+          key: deps-${{ matrix.name }}-${{ hashFiles('mix.lock') }}
+          restore-keys: deps-${{ matrix.name }}-
 
+      # The sha suffix means every run saves a fresh entry and every run
+      # restores the nearest one — incremental compile without a key that has
+      # to guess which sources matter.
       - name: Cache build
         uses: actions/cache@v4
         with:
           path: _build/local
-          key: build-local-${{ runner.os }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('mix.lock') }}-${{ github.sha }}
+          key: build-${{ matrix.name }}-${{ hashFiles('mix.lock') }}-${{ github.sha }}
           restore-keys: |
-            build-local-${{ runner.os }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('mix.lock') }}-
-            build-local-${{ runner.os }}-otp${{ env.OTP_VERSION }}-
+            build-${{ matrix.name }}-${{ hashFiles('mix.lock') }}-
+            build-${{ matrix.name }}-
 
-      - name: Cache Burrito ERTS
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/burrito_file_cache
-          key: burrito-erts-otp${{ env.OTP_VERSION }}-${{ hashFiles('mix.lock') }}
-          restore-keys: burrito-erts-otp${{ env.OTP_VERSION }}-
-
-      - name: Install system packages
+      - name: Install Linux packaging deps
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq nsis genisoimage xz-utils
+          sudo apt-get install -yq \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf xz-utils
 
-      - name: Download VC++ Redistributable (x64)
+      # MSVC dev shell: x86 needs the x86 toolchain for exqlite's NIF, x64 the
+      # amd64 one. cc_precompiler picks up the environment this exports.
+      - name: MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.target == 'i686-pc-windows-msvc' && 'x86' || 'amd64' }}
+
+      - name: Stage VC++ redistributable
+        if: matrix.redist != ''
+        working-directory: rel/app/src-tauri/windows
+        shell: bash
         run: |
-          curl -fSL --retry 3 --retry-delay 2 -o rel/packaging/resources/VC_redist.x64.exe \
-            "https://aka.ms/vs/17/release/vc_redist.x64.exe"
-          ls -lh rel/packaging/resources/VC_redist.x64.exe
+          mkdir -p vcredist
+          curl -fSL --retry 3 --retry-delay 2 -o "vcredist/VC_redist.${{ matrix.redist }}.exe" \
+            "https://aka.ms/vs/17/release/vc_redist.${{ matrix.redist }}.exe"
+          ls -lh vcredist
 
       - name: Install Elixir dependencies
         run: |
@@ -278,38 +221,164 @@ jobs:
       - name: Build assets
         run: mix assets.deploy
 
+      # The release is a Tauri resource (bundle.resources in tauri.conf.json).
+      # Building it here rather than in a beforeBuildCommand keeps the packaging
+      # step honest: if this half fails, no installer is produced.
       - name: Build release
-        run: mix release
-
-      - name: Rename Linux binary to its conventional name
         env:
-          VERSION: ${{ needs.prepare.outputs.version }}
+          # Ad-hoc until a Developer ID exists. Apple Silicon refuses to run an
+          # unsigned Mach-O, and Tauri does not sign nested binaries, so the
+          # release is signed here (with App.entitlements) and the bundle after.
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY || '-' }}
         run: |
-          cd burrito_out
-          [ -f dojo_linux ] && mv dojo_linux "dojo-${VERSION}-linux-x86_64"
-          echo "=== Built here ==="
-          ls -lh
+          mix release --overwrite --path rel/app/src-tauri/target/rel
+
+      # Windows installer facts: NSIS cannot glob a path component, so the ERTS
+      # directory name is baked in. `erts.nsh` is generated, never committed.
+      - name: Stamp Windows installer facts
+        if: runner.os == 'Windows'
+        run: |
+          ERTS_DIR=$(cd rel/app/src-tauri/target/rel && ls -d erts-* | head -1)
+          mkdir -p rel/app/src-tauri/windows
+          {
+            echo "; Generated by .github/workflows/release.yml — do not edit."
+            echo "!define DOJO_ERTS_DIR    \"${ERTS_DIR}\""
+            echo "!define DOJO_REDIST_ARCH \"${{ matrix.redist }}\""
+          } > rel/app/src-tauri/windows/erts.nsh
+          cat rel/app/src-tauri/windows/erts.nsh
+
+      - name: Check the cookie is gone
+        shell: bash
+        run: |
+          if [ -e rel/app/src-tauri/target/rel/releases/COOKIE ]; then
+            echo "::error::releases/COOKIE shipped — every install would share one Erlang cookie"
+            exit 1
+          fi
+
+      - name: Build installer
+        working-directory: rel/app/src-tauri
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY || '-' }}
+        run: |
+          cargo tauri build --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}"
+
+      - name: Collect artifacts
+        shell: bash
+        run: |
+          mkdir -p dist
+          BUNDLE="rel/app/src-tauri/target/${{ matrix.target }}/release/bundle"
+          find "$BUNDLE" -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' \) -exec cp {} dist/ \;
+          ls -lh dist
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: main-artifacts
+          name: desktop-${{ matrix.name }}
           path: |
-            burrito_out/dojo-*-linux-x86_64
-            burrito_out/PaperLandDojo-*-windows-x86_64-setup.exe
-            burrito_out/PaperLandDojo-*-macos-*.dmg
+            dist/*
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 2
           compression-level: 0
 
+  # ── Windows x86 smoke gate ──────────────────────────────────────────────
+  # 32-bit Windows is the one platform a hosted runner can exercise end to end
+  # (WOW64 runs the installer natively), and it is the one we cannot otherwise
+  # verify: no local 32-bit machine, no cross-compile to fall back on.
+  smoke-windows-x86:
+    name: Smoke 32-bit Windows
+    runs-on: windows-2022
+    timeout-minutes: 20
+    needs: [desktop]
+
+    steps:
+      - name: Download installer
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-windows-x86
+          path: installer
+
+      - name: Install silently
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem installer -Filter '*x86-setup.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'no x86 installer artifact' }
+          Write-Host "Installing $($exe.FullName)"
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exited $($p.ExitCode)" }
+
+      - name: Assert the payload is 32-bit
+        shell: pwsh
+        run: |
+          $root = 'C:\Program Files (x86)\PaperLand Dojo\rel'
+          if (-not (Test-Path $root)) { throw "release not installed at $root" }
+
+          function Get-PeMachine($path) {
+            $bytes = [IO.File]::ReadAllBytes($path)
+            $lfanew = [BitConverter]::ToInt32($bytes, 0x3C)
+            return [BitConverter]::ToUInt16($bytes, $lfanew + 4)
+          }
+
+          $binaries = @(
+            (Get-ChildItem "$root\erts-*\bin\erl.exe" | Select-Object -First 1).FullName,
+            (Get-ChildItem "$root\lib\exqlite-*\priv\sqlite3_nif.dll" | Select-Object -First 1).FullName
+          )
+
+          foreach ($binary in $binaries) {
+            if (-not $binary) { throw 'expected binary missing from the release' }
+            $machine = Get-PeMachine $binary
+            # 0x014c = i386, 0x8664 = x86_64
+            if ($machine -ne 0x014c) {
+              throw "$binary is not 32-bit (PE machine 0x$($machine.ToString('x4')))"
+            }
+            Write-Host "OK 32-bit: $binary"
+          }
+
+      - name: Assert the firewall rules exist
+        shell: pwsh
+        run: |
+          $rules = netsh advfirewall firewall show rule name="PaperLand Dojo ERTS - erl.exe" | Out-String
+          if ($rules -notmatch 'erl\.exe') { throw "ERTS firewall rule missing:`n$rules" }
+          Write-Host $rules
+
+      - name: Launch and wait for the endpoint
+        shell: pwsh
+        run: |
+          $exe = 'C:\Program Files (x86)\PaperLand Dojo\PaperLand Dojo.exe'
+          Start-Process -FilePath $exe
+          $deadline = (Get-Date).AddSeconds(90)
+          while ((Get-Date) -lt $deadline) {
+            try {
+              $r = Invoke-WebRequest -Uri 'http://127.0.0.1:4000/welcome' -UseBasicParsing -TimeoutSec 5
+              if ($r.StatusCode -eq 200) { Write-Host 'HTTP 200 — BEAM + NIF + WAL all up'; exit 0 }
+            } catch { Start-Sleep -Seconds 3 }
+          }
+          Write-Host '--- log ---'
+          Get-Content "$env:LOCALAPPDATA\com.paperland.dojo\logs\dojo.log" -ErrorAction SilentlyContinue | Select-Object -Last 80
+          throw 'Dojo never answered on http://127.0.0.1:4000/welcome'
+        continue-on-error: false
+
+      - name: Uninstall and assert cleanup
+        if: always()
+        shell: pwsh
+        run: |
+          Get-Process 'PaperLand Dojo', erl, epmd -ErrorAction SilentlyContinue | Stop-Process -Force
+          $uninstaller = 'C:\Program Files (x86)\PaperLand Dojo\uninstall.exe'
+          if (Test-Path $uninstaller) {
+            Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait
+          }
+          Start-Sleep -Seconds 5
+
+          if (Test-Path 'C:\Program Files (x86)\PaperLand Dojo') { throw 'install dir survived uninstall' }
+          $rules = netsh advfirewall firewall show rule name="PaperLand Dojo ERTS - erl.exe" | Out-String
+          if ($rules -match 'erl\.exe') { throw 'firewall rule survived uninstall' }
+          Write-Host 'Uninstall clean.'
+
   # ── Publish ─────────────────────────────────────────────────────────────
-  # No compiler here: gather the five artifacts, check they are all present,
-  # sign, tag, release. Minutes, not half an hour.
   publish:
     name: Publish release
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [prepare, build_win32, build_main]
+    needs: [prepare, desktop, smoke-windows-x86]
     permissions:
       contents: write
 
@@ -320,34 +389,41 @@ jobs:
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
-          path: burrito_out
+          path: dist
+          pattern: desktop-*
           merge-multiple: true
 
-      - name: Verify artifacts
+      - name: Verify the fleet is complete
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          ls -lh burrito_out
-          test -f "burrito_out/dojo-${VERSION}-linux-x86_64" || { echo "::error::Missing Linux binary"; exit 1; }
-          test -f "burrito_out/PaperLandDojo-${VERSION}-windows-x86_64-setup.exe" || { echo "::error::Missing Windows x86_64 installer"; exit 1; }
-          test -f "burrito_out/PaperLandDojo-${VERSION}-windows-x86-setup.exe" || { echo "::error::Missing Windows x86 (32-bit) installer"; exit 1; }
-          test -f "burrito_out/PaperLandDojo-${VERSION}-macos-x86_64.dmg" || { echo "::error::Missing macOS x86_64 DMG"; exit 1; }
-          test -f "burrito_out/PaperLandDojo-${VERSION}-macos-arm64.dmg" || { echo "::error::Missing macOS ARM64 DMG"; exit 1; }
-          echo "All artifacts verified."
+          ls -lh dist
+          expect() {
+            local pattern="$1" label="$2"
+            shopt -s nullglob
+            local found=(dist/$pattern)
+            test ${#found[@]} -gt 0 || { echo "::error::Missing $label (dist/$pattern)"; exit 1; }
+            echo "found $label: ${found[0]}"
+          }
 
-      - name: Sign Windows artifacts (optional)
+          expect '*x64-setup.exe'      "Windows x86_64 installer"
+          expect '*x86-setup.exe'      "Windows x86 (32-bit) installer"
+          expect '*arm64.dmg'          "macOS ARM64 DMG"
+          expect '*x64.dmg'            "macOS x86_64 DMG"
+          expect '*.deb'               "Linux .deb"
+          expect '*.AppImage'          "Linux AppImage"
+
+      # Optional Windows signing; skipped when the certificate is not present.
+      - name: Sign Windows installers (optional)
         if: ${{ vars.CODE_SIGNING_ENABLED == 'true' }}
         env:
           CODE_SIGN_CERT: ${{ secrets.CODE_SIGN_CERT }}
           CODE_SIGN_KEY: ${{ secrets.CODE_SIGN_KEY }}
-          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           sudo apt-get install -yq osslsigncode
           echo "$CODE_SIGN_CERT" | base64 -d > /tmp/cert.pem
           echo "$CODE_SIGN_KEY" | base64 -d > /tmp/key.pem
-          for LABEL in x86_64 x86; do
-            INSTALLER="burrito_out/PaperLandDojo-${VERSION}-windows-${LABEL}-setup.exe"
-            [ -f "$INSTALLER" ] || { echo "Skipping sign — $INSTALLER not found"; continue; }
+          for INSTALLER in dist/*setup.exe; do
             osslsigncode sign -certs /tmp/cert.pem -key /tmp/key.pem \
               -n "PaperLand Dojo" -t http://timestamp.digicert.com \
               -in "$INSTALLER" -out "${INSTALLER}.signed"
@@ -363,17 +439,9 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.prepare.outputs.version }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          gh release create "$TAG" \
-            --title "Dojo $TAG" \
-            --generate-notes \
-            "burrito_out/dojo-${VERSION}-linux-x86_64" \
-            "burrito_out/PaperLandDojo-${VERSION}-windows-x86_64-setup.exe" \
-            "burrito_out/PaperLandDojo-${VERSION}-windows-x86-setup.exe" \
-            "burrito_out/PaperLandDojo-${VERSION}-macos-x86_64.dmg" \
-            "burrito_out/PaperLandDojo-${VERSION}-macos-arm64.dmg"
+          gh release create "$TAG" --title "Dojo $TAG" --generate-notes dist/*
 
   npm:
     name: Publish PaperLang to npm
