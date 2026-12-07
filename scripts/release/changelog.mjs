@@ -369,37 +369,37 @@ const ASSET_MATCHERS = [
         order: 10,
         test: name => /x64[-_.]setup\.exe$/i.test(name),
         platform: 'Windows (64-bit)',
-        notes: 'Recommended for most Windows 10 / 11 PCs',
+        notes: 'For most Windows 10 & 11 machines',
     },
     {
         order: 20,
         test: name => /x86[-_.]setup\.exe$/i.test(name),
         platform: 'Windows (32-bit)',
-        notes: 'For older or 32-bit Windows PCs',
+        notes: 'For older 32-bit PCs — no machine left behind',
     },
     {
         order: 30,
         test: name => /(aarch64|arm64)\.dmg$/i.test(name),
         platform: 'macOS (Apple Silicon)',
-        notes: 'M1 / M2 / M3 / M4 Macs',
+        notes: 'M1, M2, M3, and M4 Macs',
     },
     {
         order: 40,
         test: name => /(x64|x86_64|intel)\.dmg$/i.test(name),
         platform: 'macOS (Intel)',
-        notes: 'Intel-based Macs',
+        notes: 'Intel Macs',
     },
     {
         order: 50,
         test: name => /\.deb$/i.test(name),
         platform: 'Linux (Debian / Ubuntu)',
-        notes: 'Ubuntu, Debian, Linux Mint',
+        notes: 'Ubuntu, Debian, Mint',
     },
     {
         order: 60,
         test: name => /\.AppImage$/i.test(name),
         platform: 'Linux (AppImage)',
-        notes: 'Portable — make executable and run',
+        notes: 'One file. Make executable and run.',
     },
 ]
 
@@ -506,15 +506,15 @@ export function renderReleaseNotes({
         if (installerAssets.some(a => /Windows/.test(a.platform))) {
             tips.push(
                 windowsSigned
-                    ? '- **Windows**: Run the `.exe` installer. It sets up the Visual C++ runtime and local-network firewall rules automatically.'
-                    : '- **Windows**: Run the `.exe` installer. If Windows SmartScreen asks for confirmation, select **More info → Run anyway**.'
+                    ? '- **Windows**: Double-click the `.exe`. It handles the Visual C++ runtime and local-network firewall rules on its own.'
+                    : '- **Windows**: Double-click the `.exe`. If SmartScreen hesitates — it distrusts strangers — click **More info → Run anyway**.'
             )
         }
         if (installerAssets.some(a => /macOS/.test(a.platform))) {
             tips.push(
                 macosNotarized
                     ? '- **macOS**: Open the `.dmg` and drag **PaperLand Dojo** into **Applications**.'
-                    : '- **macOS**: Open the `.dmg` and drag **PaperLand Dojo** into **Applications**. On first launch, if macOS says the app cannot be verified, open **System Settings → Privacy & Security** and click **Open Anyway**.'
+                    : '- **macOS**: Open the `.dmg` and drag **PaperLand Dojo** into **Applications**. Until Apple knows us by name, macOS may refuse on first launch: open **System Settings → Privacy & Security** and click **Open Anyway**.'
             )
         }
         if (installerAssets.some(a => /Linux/.test(a.platform))) {
@@ -523,12 +523,12 @@ export function renderReleaseNotes({
             const linuxSteps = []
             if (deb) linuxSteps.push(`\`sudo apt install ./${deb.name}\``)
             if (appImage) linuxSteps.push(`\`chmod +x ${appImage.name} && ./${appImage.name}\``)
-            tips.push(`- **Linux**: Install the Debian package with ${linuxSteps.join(' or run the AppImage with ')}.`)
+            tips.push(`- **Linux**: Install the package with ${linuxSteps.join(' or run the AppImage with ')}.`)
         }
         if (checksumAsset) {
             const sumUrl = `https://github.com/${repo}/releases/download/${tag}/SHA256SUMS.txt`
             tips.push(
-                `- **Checksums**: Verify your download with [\`SHA256SUMS.txt\`](${sumUrl}) (\`sha256sum -c SHA256SUMS.txt\` on Linux/Windows Git Bash, or \`shasum -a 256 -c SHA256SUMS.txt\` on macOS).`
+                `- **Checksums**: Verify your download against [\`SHA256SUMS.txt\`](${sumUrl}) (\`sha256sum -c SHA256SUMS.txt\` on Linux/Git Bash, or \`shasum -a 256 -c SHA256SUMS.txt\` on macOS).`
             )
         }
 

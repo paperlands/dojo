@@ -1,100 +1,100 @@
 # Changelog
 
-All notable changes to **PaperLand Dojo** are documented in this file.
+What changed in **PaperLand Dojo**, told plainly.
 
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+We follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html), and one house rule:
+say what happens when someone opens the page, not the name of the gear that turned it.
 
 <!--
   Contributors: add user-facing entries under [Unreleased] using the standard
-  Keep a Changelog categories: Added, Changed, Deprecated, Removed, Fixed, Security.
-  Write for teachers, students, and learners — describe what changed for them,
-  not internal refactors.
+  categories: Added, Changed, Deprecated, Removed, Fixed, Security.
+  Write short, clear sentences for teachers, students, and curious minds.
 
   Helpers:
-    node scripts/release/changelog.mjs draft                  # summarize commits since last tag
-    node scripts/release/changelog.mjs check                  # validate format & version lockstep
-    node scripts/release/changelog.mjs stamp X.Y.Z --sync-versions  # prepare a release
+    node scripts/release/changelog.mjs draft                        # summarize commits since last tag
+    node scripts/release/changelog.mjs check                        # validate format & version lockstep
+    node scripts/release/changelog.mjs stamp X.Y.Z --sync-versions  # stamp a release & sync versions
 -->
 
 ## [Unreleased]
 
 ### Added
 
-- Declarative laws, deductive relations, and live constraint solving in PaperLang, including `let` / `as` declarations, trajectory validation, observer-driven followers, and settlement-gated reveal timing (#36, #37).
-- Embeddable `@paperland/paperlang` host runtime package (`assets/js/host.js`) with standalone build and release verification tooling.
-- Native desktop shell built with Tauri v2 and ElixirKit featuring system tray controls, single-instance protection, and native file and browser opening across Windows, macOS, and Linux.
-- Automated 32-bit Windows WOW64 end-to-end installer smoke testing in CI.
+- **Laws that hold while you play**: state a geometric rule once (`let` / `as`) and pull any point. The figure obeys; impossible paths are refused before the drawing can lie (#36, #37).
+- **PaperLang without the Dojo**: embed a live canvas in any web page with `@paperland/paperlang`, no server required.
+- **A proper desktop home**: Dojo now lives as a native app on Windows, macOS, and Linux — one icon in your tray, one running copy at a time, and links that open where you expect.
 
 ### Changed
 
-- Replaced Burrito self-extracting executables with native per-OS OTP releases bundled inside Tauri installers for faster startup, no repeated extraction on launch, and cleaner Windows firewall rule management and uninstall.
-- Upgraded runtime toolchain to Erlang/OTP 29.1.2 and Elixir 1.20.5 (with native 32-bit Windows releases compiled on OTP 28.5.0.8) and updated core dependencies.
-- Overhauled Keep journal snapshots, numeric tower edge-case handling (`NaN`, `Infinity`, vector equality), and Partisan local-network clustering reliability.
+- **No more unpacking on the doorstep**: native installers replace the old self-extracting wrapper. Dojo opens faster, asks less of Windows Firewall, and leaves an empty room when uninstalled.
+- **Honest arithmetic at the edges**: `Infinity`, `NaN`, and vector equality now follow clear rules instead of surprising you mid-sketch. Even the impossible deserves good manners.
+- **Steadier journals and roaming rooms**: saved Keep snapshots survive reloads cleanly, and local classrooms find each other again when a laptop switches networks.
+- **Fresh foundations**: upgraded the runtime to Erlang/OTP 29.1.2 and Elixir 1.20.5, keeping OTP 28.5.0.8 on duty for 32-bit Windows.
 
 ### Removed
 
-- Removed Burrito packaging pipeline and unused legacy book renderer dependencies.
+- Retired the Burrito wrapper and a shelf of unused book-renderer code that had outlived its story.
 
 ## [0.5.0] - 2026-09-28
 
 ### Added
 
-- Keep journals with hash-chained snapshots, background worker persistence, and session replay support (#35).
-- River shell view, literate code fences, weaving engine, peer attention indicators, and runtime diagnostics (#35).
+- **Keep journals**: every turn of an exploration is saved as you work, so you can rewind and watch an idea arrive (#35).
+- **River & literate pages**: weave plain writing and live PaperLang blocks down one page, see where classmates are looking, and read clearer errors right where the argument broke (#35).
 
 ### Changed
 
-- Improved Helios canvas rendering and editor responsiveness (#35).
+- **Swifter canvas and editor**: Helios draws faster and the editor keeps pace with eager hands (#35).
 
 ## [0.4.2] - 2026-06-22
 
 ### Added
 
-- Malay (`ms`) localization alongside updated Arabic, English, Spanish, Korean, and Chinese translations (#32).
+- **Selamat datang**: Dojo now speaks Malay (`ms`), alongside refreshed Arabic, English, Spanish, Korean, and Chinese translations (#32).
 
 ### Changed
 
-- Improved logical ordering of time across collaborative sessions (#31).
+- **Time in its proper order**: shared sessions now agree on what happened before what — a small luxury, until you lose it (#31).
 
 ### Fixed
 
-- Patched 32-bit Windows installer builds and pinned OTP 28 for x86 targets (#30).
+- Patched 32-bit Windows builds and pinned them to OTP 28 so older school machines stay welcome (#30).
 
 ### Security
 
-- Upgraded Erlang/OTP to 29.0.2 for 64-bit builds.
+- Upgraded Erlang/OTP to 29.0.2 on 64-bit builds.
 
 ## [0.4.1] - 2026-06-14
 
 ### Fixed
 
-- Bundled missing web favicons in release assets.
+- Packed the missing favicons that had stayed behind on the dock.
 
 ## [0.4.0] - 2026-06-14
 
 ### Added
 
-- 32-bit Windows installer builds (OTP 28 target alongside OTP 29 for 64-bit Windows).
-- PaperLan local-network discovery and classroom collaboration (#26).
-- Concurrency and inertial frames engine (#27).
+- **32-bit Windows support**: a dedicated build for older classrooms and stubborn hardware.
+- **PaperLan**: classrooms on the same network find each other without a server or a manual (#26).
+- **Motion & moving frames**: run animations side by side and watch the world from a frame that is moving too (#27).
 
 ## [0.3.5] - 2026-04-20
 
 ### Added
 
-- Local hotspot mode, network diagnostics health reports, and mDNS peer discovery (#22, #24).
-- Startup splash wait screen and Windows installer prerequisites.
+- **Hotspot rooms & network diagnostics**: host a session from a laptop hotspot, discover peers over local mDNS, and inspect room health when the Wi-Fi grows moody (#22, #24).
+- **Startup splash & Windows prerequisites**: a calm greeting while Dojo wakes, and the runtime pieces Windows needs bundled along.
 
 ### Changed
 
-- Reworked notification-based peer pull mechanism and Partisan pubsub connection lifecycle management.
+- **Quieter, sturdier rooms**: peers ask for updates when notified and let go of vanished laptops cleanly.
 
 ## [0.2.1] - 2025-12-09
 
 ### Added
 
-- Initial tagged release of PaperLand Dojo.
+- First tagged release of PaperLand Dojo. The door opens.
 
 [unreleased]: https://github.com/paperlands/dojo/compare/v0.5.0...HEAD
 [0.5.0]: https://github.com/paperlands/dojo/compare/v0.4.2...v0.5.0
