@@ -2,9 +2,15 @@ name: Release
 
 on:
   push:
-    branches: [release]
-  # Dry run: build and smoke-test the whole matrix from any branch, without a
-  # tag or a release. The tag/release steps are gated on a push.
+    branches:
+      - release
+      # Spike branch. GitHub only offers `workflow_dispatch` once the trigger
+      # exists on the default branch (master), and master's copy of this file
+      # predates it — so the dry run rides a branch push instead.
+      # REMOVE this entry before merging into release.
+      - desktop/tauri-native
+  # Dry run from the default branch once this file lands there: builds and
+  # smoke-tests the whole matrix without a tag or a release.
   workflow_dispatch:
 concurrency:
   group: release
@@ -63,8 +69,9 @@ jobs:
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
           echo "Detected version: $VERSION"
 
-          # A dispatch is a dry run: the same version may already be tagged.
-          if [ "${{ github.event_name }}" = "push" ]; then
+          # Only a push to `release` may cut a tag. A dry run (branch push or
+          # a dispatch) reuses an already-tagged version on purpose.
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/release" ]; then
             if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null 2>&1; then
               echo "::error::Tag v$VERSION already exists. Bump the version in mix.exs before pushing to release."
               exit 1
@@ -445,13 +452,13 @@ jobs:
           rm -f /tmp/cert.pem /tmp/key.pem
 
       - name: Create git tag
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/release'
         run: |
           git tag "${{ needs.prepare.outputs.tag }}"
           git push origin "${{ needs.prepare.outputs.tag }}"
 
       - name: Create GitHub Release
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/release'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
@@ -461,7 +468,7 @@ jobs:
   npm:
     name: Publish PaperLang to npm
     needs: [ci]
-    if: vars.NPM_PUBLISH_ENABLED == 'true'
+    if: vars.NPM_PUBLISH_ENABLED == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/release'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

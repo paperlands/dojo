@@ -292,10 +292,13 @@ defmodule Dojo.MixProject do
   defp ad_hoc_sign(%Mix.Release{path: path} = release) do
     entitlements = release.options[:entitlements]
 
-    # The same walk Livebook/ElixirKit does: executable files that are Mach-O.
+    # The same walk Livebook/ElixirKit does, widened twice: `-perm -111` wants
+    # u+g+o execute, so a 0700 binary would be skipped; and a NIF can be 0644,
+    # so extension is a candidate too. `file` decides — this list may include
+    # non-Mach-O and costs nothing.
     script =
-      "find \"#{path}\" -perm -111 -type f -exec sh -c " <>
-        "'file \"$1\" | grep --silent Mach-O && echo \"$1\"' _ {} \\;"
+      "find \"#{path}\" -type f \\( -perm -u+x -o -name '*.so' -o -name '*.dylib' \\) " <>
+        "-exec sh -c 'file \"$1\" | grep --silent Mach-O && echo \"$1\"' _ {} \\;"
 
     {output, 0} = System.cmd("sh", ["-c", script])
 
