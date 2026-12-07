@@ -184,9 +184,23 @@ jobs:
           if (-not $setup) { throw 'no 0.6.0 installer produced' }
           $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "installer exited $($p.ExitCode)" }
-          $v = (Get-Item $env:APP_EXE).VersionInfo.FileVersion
-          Write-Host "installed version: $v"
-          if ($v -notlike '0.6.0*') { throw "expected 0.6.0, got $v" }
+
+          # The shell binary is named after the Cargo package, not productName.
+          $candidates = @('C:\Program Files\PaperLand Dojo', 'C:\Program Files (x86)\PaperLand Dojo')
+          $dir = $candidates | Where-Object { Test-Path "$_\rel" } | Select-Object -First 1
+          if (-not $dir) { throw "Dojo installed into none of: $($candidates -join ', ')" }
+          $exe = Get-ChildItem $dir -Filter *.exe |
+            Where-Object { $_.Name -notmatch '^(uninstall|VC_redist)' } |
+            Select-Object -First 1
+          if (-not $exe) { throw "no shell exe under $dir" }
+
+          "DOJO_INSTALL=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "APP_EXE=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+          $info = $exe.VersionInfo
+          $v = if ($info.FileVersion) { $info.FileVersion } else { $info.ProductVersion }
+          Write-Host "installed: $($exe.FullName) version $v"
+          if ($v -notlike '0.6.0*') { throw "expected 0.6.0, got '$v'" }
 
       # ── 0.6.1, signed with the same key ──────────────────────────────────
       - name: Bump to 0.6.1
@@ -269,7 +283,10 @@ jobs:
           $version = $null
           while ((Get-Date) -lt $deadline) {
             Start-Sleep -Seconds 5
-            try { $version = (Get-Item $env:APP_EXE).VersionInfo.FileVersion } catch { $version = $null }
+            try {
+              $info = (Get-Item $env:APP_EXE).VersionInfo
+              $version = if ($info.FileVersion) { $info.FileVersion } else { $info.ProductVersion }
+            } catch { $version = $null }
             Write-Host "version now: $version"
             if ($version -like '0.6.1*') { break }
           }
