@@ -1,0 +1,47 @@
+[package]
+name = "paperland-dojo"
+# Keep in lockstep with mix.exs — CI fails the build if they drift.
+version = "0.6.0"
+description = "PaperLand Dojo desktop shell"
+authors = ["PaperLand"]
+license = "AGPL-3.0-only"
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "dojo_desktop"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# `tray-icon` is not in tauri's default feature set on v2.
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-updater = "2"
+serde_json = "1"
+# OS randomness for the per-install distribution cookie.
+getrandom = "0.2"
+# Ships inside the Hex/git package; the shell and the BEAM must speak one
+# protocol, so the crate and the :elixirkit dep are pinned to the same commit.
+elixirkit = { path = "../../../deps/elixirkit/elixirkit_rs" }
+
+[target.'cfg(windows)'.dependencies]
+# Job objects (orphan-free BEAM) and the UAC capability probe. Kept to the two
+# features that are actually used.
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
+] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
