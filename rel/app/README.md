@@ -85,9 +85,10 @@ file key-wise or replaces `resources` wholesale.
   `notify` (default) · `auto` (unattended). `DOJO_UPDATER_ENDPOINT` overrides
   the feed, for mirrors and for the e2e job.
 
-  Deployment: the public key is committed in `tauri.conf.json`, the private key
-  belongs in the repo secrets as `TAURI_SIGNING_PRIVATE_KEY` (plus
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). When it is absent, CI builds ordinary
+  Deployment: the public key is committed in `tauri.conf.json`; the private key
+  and its passphrase belong in the repo secrets as
+  `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (the key
+  is passphrase-protected — an empty password will not decrypt it). When it is absent, CI builds ordinary
   installers and skips `latest.json` — nothing fails, the build is just not
   updatable. Losing the private key means no future updates for everyone who
   installed a signed build, so keep it in the password manager, not only in
