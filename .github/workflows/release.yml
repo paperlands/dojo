@@ -856,7 +856,9 @@ jobs:
 
   npm:
     name: Publish PaperLang to npm
-    needs: [ci]
+    # The version gate runs the changelog/version check, so a push with an
+    # unbumped version stops there instead of shipping the previous one again.
+    needs: [ci, prepare]
     if: vars.NPM_PUBLISH_ENABLED == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/release'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -900,6 +902,21 @@ jobs:
           test -n "$VERSION" || { echo "::error::Could not read version from mix.exs"; exit 1; }
           node scripts/release/verify-host.mjs dist/host "$VERSION" "$RELEASE_COMMIT"
 
+      # npm versions are immutable, so a re-run of an already-published version
+      # is a skip, not a failure. The check is tolerant because a package that
+      # has never been published has no version to find.
+      - name: Is this version already published?
+        id: published
+        run: |
+          VERSION=$(awk -F'"' '/^ *version: *"/ {print $2; exit}' mix.exs)
+          if npm view "@paperland/paperlang@$VERSION" version >/dev/null 2>&1; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::@paperland/paperlang@$VERSION is already on npm; skipping publication."
+          else
+            echo "yes=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish with trusted publishing
+        if: steps.published.outputs.yes != 'true'
         working-directory: dist/host
         run: npm publish --access public --provenance

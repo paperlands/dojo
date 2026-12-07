@@ -78,4 +78,5 @@ A production push to the =release= branch publishes after green CI. npm does not
 wait for desktop installers or a GitHub release. It checks the npm manifest
 against the app version from =mix.exs= and verifies the exact clean push commit,
 then publishes publicly with OIDC/provenance. No =NPM_TOKEN= is needed.
-Retry the failed npm job if necessary; npm versions are immutable.
+Retry the failed npm job if necessary: npm versions are immutable, so a version that
+already landed is skipped rather than published twice.
