@@ -144,14 +144,18 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           jq -r '.[].name' /tmp/matrix.json | sed 's/^/  target: /'
 
-      - name: Shell version matches mix.exs
+      # Keep mix.exs, Cargo.toml, tauri.conf.json, and CHANGELOG.md in lockstep.
+      # Dry runs warn if the target version is still under [Unreleased]; a real
+      # push to `release` requires a dated `## [X.Y.Z] - YYYY-MM-DD` section.
+      - name: Check version lockstep & CHANGELOG.md
+        env:
+          IS_RELEASE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/release' }}
         run: |
-          CARGO_VERSION=$(awk -F'"' '/^version = "/ {print $2; exit}' rel/app/src-tauri/Cargo.toml)
-          MIX_VERSION=$(awk -F'"' '/^ *version: *"/ {print $2; exit}' mix.exs)
-          test "$CARGO_VERSION" = "$MIX_VERSION" || {
-            echo "::error::rel/app/src-tauri/Cargo.toml is $CARGO_VERSION, mix.exs is $MIX_VERSION"
-            exit 1
-          }
+          if [ "$IS_RELEASE" = "true" ]; then
+            node scripts/release/changelog.mjs check --strict
+          else
+            node scripts/release/changelog.mjs check
+          fi
 
   # Assets are platform-independent bytes. The 32-bit Windows cell cannot build
   # them (no win32 tailwind binary), so they are produced once here and that
@@ -803,6 +807,45 @@ jobs:
           done
           rm -f /tmp/cert.pem /tmp/key.pem
 
+      # Hash after optional signing so SHA256SUMS.txt matches published bytes.
+      - name: Generate SHA-256 checksums
+        run: |
+          (cd dist && LC_ALL=C sha256sum -- * > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Render release notes
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          REPO: ${{ github.repository }}
+          IS_RELEASE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/release' }}
+          MACOS_NOTARIZED: ${{ vars.MACOS_NOTARIZED == 'true' }}
+          WINDOWS_SIGNED: ${{ vars.CODE_SIGNING_ENABLED == 'true' }}
+        run: |
+          ARGS=(
+            scripts/release/changelog.mjs render
+            --version "$VERSION"
+            --tag "$TAG"
+            --dist dist
+            --repo "$REPO"
+            --out /tmp/release-notes.md
+          )
+          if [ "$IS_RELEASE" != "true" ]; then
+            ARGS+=(--allow-unreleased)
+          fi
+          if [ "$MACOS_NOTARIZED" = "true" ]; then
+            ARGS+=(--macos-notarized)
+          fi
+          if [ "$WINDOWS_SIGNED" = "true" ]; then
+            ARGS+=(--windows-signed)
+          fi
+          node "${ARGS[@]}"
+          {
+            echo "## Release notes preview (\`PaperLand Dojo $TAG\`)"
+            echo ""
+            cat /tmp/release-notes.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Create git tag
         if: github.event_name == 'push' && github.ref == 'refs/heads/release'
         run: |
@@ -815,7 +858,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          gh release create "$TAG" --title "Dojo $TAG" --generate-notes dist/*
+          gh release create "$TAG" \
+            --title "PaperLand Dojo $TAG" \
+            --notes-file /tmp/release-notes.md \
+            dist/*
 
   npm:
     name: Publish PaperLang to npm
