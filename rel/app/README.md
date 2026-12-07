@@ -34,6 +34,11 @@ rel/app/tauri.sh dev              # mix phx.server + shell, no installer
 rel/app/tauri.sh build --bundles dmg
 ```
 
+In CI a full fleet is five runners; `DESKTOP_TARGETS` (repository variable, or
+the `targets` dispatch input) narrows it to a comma-separated list, e.g.
+`windows-x86`, which is how a single broken platform gets fixed without paying
+for the other four. Building a subset skips the publish step by design.
+
 ## Knobs that are load-bearing
 
 | Knob | Value | Why |

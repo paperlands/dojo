@@ -13,8 +13,10 @@ on:
   # smoke-tests the whole matrix without a tag or a release.
   workflow_dispatch:
 concurrency:
-  group: release
-  cancel-in-progress: false
+  # Per-ref, so a spike branch never queues behind a release.
+  group: release-${{ github.ref }}
+  # Iterating must replace the in-flight run; a release must never cancel one.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/release' }}
 
 permissions:
   contents: read
@@ -35,6 +37,11 @@ env:
   # release is built natively on a 32-bit-OTP Windows runner.
   OTP_VERSION_WIN32: "28.5.0.8"
   TAURI_CLI_VERSION: "2.12.4"
+  # Reproducible, cacheable, and quiet: no incremental artefacts on CI, retry
+  # the network, and keep ANSI out of the failure annotation.
+  CARGO_INCREMENTAL: "0"
+  CARGO_NET_RETRY: "10"
+  CARGO_TERM_COLOR: never
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
@@ -43,6 +50,10 @@ jobs:
   # the version gate and the half-hour installers.
   ci:
     name: CI
+    # A branch push or dry run goes straight to the matrix: ci.yml already runs
+    # the suite on every pull request, and 4 minutes of it is the difference
+    # between a 6-minute and a 10-minute iteration.
+    if: github.ref == 'refs/heads/release'
     uses: ./.github/workflows/ci.yml
 
   prepare:
@@ -50,9 +61,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     needs: [ci]
+    if: always() && (needs.ci.result == 'success' || needs.ci.result == 'skipped')
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      targets: ${{ steps.matrix.outputs.targets }}
 
     steps:
       - name: Checkout
@@ -81,6 +95,44 @@ jobs:
       # The shell and the release are two version numbers in two files; a
       # mismatch ships an app whose DMG says one thing and whose About says
       # another (Tauri refuses to build, which is the loud failure we want).
+      # One source of truth for the fleet, and a way to build a subset: a full
+      # run is five runners and ~20 minutes, which is the wrong loop when only
+      # one platform is broken. DESKTOP_TARGETS (repo variable, or the dispatch
+      # input) takes a comma-separated list of names, e.g. "windows-x86".
+      - name: Select targets
+        id: matrix
+        env:
+          # REMOVE the branch default before merging: while this branch is
+          # being fixed, only rebuild the cell that is broken.
+          WANT: ${{ github.event.inputs.targets || vars.DESKTOP_TARGETS || (github.ref == 'refs/heads/release' && 'all' || 'windows-x86') }}
+        run: |
+          cat > /tmp/all.json <<'JSON'
+          [
+            {"name":"linux-x64",  "os":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","otp":"29.1.2","otp_arch":"64","bundles":"deb,appimage","redist":"","msvc":"x64","assets":"download"},
+            {"name":"macos-arm64","os":"macos-15",    "target":"aarch64-apple-darwin",     "otp":"29.1.2","otp_arch":"64","bundles":"app,dmg","redist":"","msvc":"x64","assets":"download"},
+            {"name":"macos-x64",  "os":"macos-15-intel","target":"x86_64-apple-darwin",   "otp":"29.1.2","otp_arch":"64","bundles":"app,dmg","redist":"","msvc":"x64","assets":"download"},
+            {"name":"windows-x64","os":"windows-2022","target":"x86_64-pc-windows-msvc",  "otp":"29.1.2","otp_arch":"64","bundles":"nsis","redist":"x64","msvc":"x64","assets":"build"},
+            {"name":"windows-x86","os":"windows-2022","target":"i686-pc-windows-msvc",    "otp":"28.5.0.8","otp_arch":"32","bundles":"nsis","redist":"x86","msvc":"x86","assets":"download"}
+          ]
+          JSON
+
+          if [ -z "${WANT}" ] || [ "${WANT}" = "all" ]; then
+            jq -c . /tmp/all.json > /tmp/matrix.json
+          else
+            jq -c --arg want ",${WANT}," \
+              '[.[] | . as $t | select($want | contains("," + $t.name + ","))]' \
+              /tmp/all.json > /tmp/matrix.json
+          fi
+
+          COUNT=$(jq 'length' /tmp/matrix.json)
+          test "$COUNT" -gt 0 || { echo "::error::no target matched '${WANT}'"; exit 1; }
+
+          {
+            echo "matrix=$(cat /tmp/matrix.json)"
+            echo "targets=$(jq -r '[.[].name] | join(",")' /tmp/matrix.json)"
+          } >> "$GITHUB_OUTPUT"
+          jq -r '.[].name' /tmp/matrix.json | sed 's/^/  target: /'
+
       - name: Shell version matches mix.exs
         run: |
           CARGO_VERSION=$(awk -F'"' '/^version = "/ {print $2; exit}' rel/app/src-tauri/Cargo.toml)
@@ -118,8 +170,8 @@ jobs:
           path: |
             deps
             ~/.hex
-          key: deps-assets-${{ hashFiles('mix.lock') }}
-          restore-keys: deps-assets-
+          key: deps-${{ runner.os }}-${{ hashFiles('mix.lock') }}
+          restore-keys: deps-${{ runner.os }}-
 
       - name: Install Elixir dependencies
         run: |
@@ -130,7 +182,15 @@ jobs:
       - name: Compile
         run: mix compile
 
+      - name: Restore assets
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: priv/static
+          key: assets-${{ hashFiles('assets/**', 'mix.lock', 'config/*.exs') }}
+
       - name: Build assets
+        if: steps.cache.outputs.cache-hit != 'true'
         run: mix assets.deploy
 
       - name: Assets are present
@@ -152,60 +212,73 @@ jobs:
   desktop:
     name: Build ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 45
+    needs: [prepare, assets]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Erlang & Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{ env.OTP_VERSION }}
+          elixir-version: ${{ env.ELIXIR_VERSION }}
+          version-type: strict
+
+      - name: Cache deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            ~/.hex
+          key: deps-${{ runner.os }}-${{ hashFiles('mix.lock') }}
+          restore-keys: deps-${{ runner.os }}-
+
+      - name: Install Elixir dependencies
+        run: |
+          mix local.hex --if-missing --force
+          mix local.rebar --if-missing --force
+          mix deps.get --only $MIX_ENV
+
+      - name: Compile
+        run: mix compile
+
+      - name: Restore assets
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: priv/static
+          key: assets-${{ hashFiles('assets/**', 'mix.lock', 'config/*.exs') }}
+
+      - name: Build assets
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: mix assets.deploy
+
+      - name: Assets are present
+        shell: bash
+        run: test -f priv/static/cache_manifest.json
+
+      - name: Upload assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: assets-static
+          path: priv/static
+          if-no-files-found: error
+          retention-days: 2
+
+  # ── Desktop installers ──────────────────────────────────────────────────
+  # One native build per platform: `mix release` bundles the runner's own ERTS,
+  # so there is no download at wrap time and no cross-compiled NIF. Everything
+  # after the release — signing, DMG/NSIS layout, firewall rules — is Tauri.
+  desktop:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     needs: [prepare, assets]
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: linux-x64
-            os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            otp: "29.1.2"
-            otp_arch: "64"
-            bundles: deb,appimage
-            redist: ""
-            msvc: x64
-            assets: build
-          - name: macos-arm64
-            os: macos-15
-            target: aarch64-apple-darwin
-            otp: "29.1.2"
-            otp_arch: "64"
-            bundles: app,dmg
-            redist: ""
-            msvc: x64
-            assets: build
-          - name: macos-x64
-            os: macos-15-intel
-            target: x86_64-apple-darwin
-            otp: "29.1.2"
-            otp_arch: "64"
-            bundles: app,dmg
-            redist: ""
-            msvc: x64
-            assets: build
-          - name: windows-x64
-            os: windows-2022
-            target: x86_64-pc-windows-msvc
-            otp: "29.1.2"
-            otp_arch: "64"
-            bundles: nsis
-            redist: "x64"
-            msvc: x64
-            assets: build
-          - name: windows-x86
-            os: windows-2022
-            target: i686-pc-windows-msvc
-            otp: "28.5.0.8"
-            otp_arch: "32"
-            bundles: nsis
-            redist: "x86"
-            msvc: x86
-            # The tailwind package has no win32 binary, so `mix tailwind` raises
-            # "tailwind is not available for architecture: win32" under 32-bit
-            # OTP. Assets are platform-independent: build them once, download.
-            assets: download
+        include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
 
     steps:
       - name: Checkout
@@ -231,16 +304,18 @@ jobs:
           workspaces: rel/app/src-tauri
           key: ${{ matrix.target }}
 
-      - name: Cache Tauri CLI
-        uses: actions/cache@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
         with:
-          path: ~/.cargo/bin/cargo-tauri*
-          key: cargo-tauri-${{ runner.os }}-${{ matrix.target }}-${{ env.TAURI_CLI_VERSION }}
+          node-version: "24"
 
+      # The CLI is a prebuilt binary on npm; `cargo install tauri-cli` compiles
+      # ~400 crates on every fresh runner (~9 minutes per cell).
       - name: Install Tauri CLI
         run: |
-          command -v cargo-tauri >/dev/null 2>&1 ||
-            cargo install tauri-cli --version "=$TAURI_CLI_VERSION" --locked
+          npm install --global "@tauri-apps/cli@${TAURI_CLI_VERSION}" \
+            || npm install --global "@tauri-apps/cli@2"
+          tauri --version
 
       - name: Cache deps
         uses: actions/cache@v4
@@ -248,8 +323,8 @@ jobs:
           path: |
             deps
             ~/.hex
-          key: deps-${{ matrix.name }}-${{ hashFiles('mix.lock') }}
-          restore-keys: deps-${{ matrix.name }}-
+          key: deps-${{ runner.os }}-${{ hashFiles('mix.lock') }}
+          restore-keys: deps-${{ runner.os }}-
 
       # The sha suffix means every run saves a fresh entry and every run
       # restores the nearest one — incremental compile without a key that has
@@ -371,7 +446,7 @@ jobs:
           set -o pipefail
           log="${RUNNER_TEMP}/tauri-build.log"
 
-          if cargo tauri build --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}" 2>&1 | tee "$log"; then
+          if tauri build --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}" 2>&1 | tee "$log"; then
             exit 0
           fi
 
@@ -394,7 +469,7 @@ jobs:
           path: |
             dist/*
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 1
           compression-level: 0
 
   # ── Windows x86 smoke gate ──────────────────────────────────────────────
@@ -405,7 +480,8 @@ jobs:
     name: Smoke 32-bit Windows
     runs-on: windows-2022
     timeout-minutes: 20
-    needs: [desktop]
+    needs: [prepare, desktop]
+    if: success() && contains(needs.prepare.outputs.targets, 'windows-x86')
 
     steps:
       - name: Download installer
@@ -558,6 +634,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: [prepare, desktop, smoke-windows-x86]
+    # A subset build has no complete fleet to publish.
+    if: success() && needs.prepare.outputs.targets == 'linux-x64,macos-arm64,macos-x64,windows-x64,windows-x86'
     permissions:
       contents: write
 
