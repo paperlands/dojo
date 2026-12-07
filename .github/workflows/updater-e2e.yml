@@ -119,12 +119,20 @@ jobs:
       - name: Build 0.6.0
         shell: bash
         run: |
-          mix release --overwrite --path rel/app/src-tauri/target/rel
-          cd rel/app/src-tauri
-          ERTS_DIR=$(cd target/rel && ls -d erts-* | head -1)
-          mkdir -p windows
-          printf '!define DOJO_ERTS_DIR    "%s"\n!define DOJO_REDIST_ARCH "x64"\n' "$ERTS_DIR" > windows/erts.nsh
-          tauri build --target "$TARGET" --bundles nsis --config "$DOJO_E2E_CONF"
+          set -o pipefail
+          log="${RUNNER_TEMP}/build-a.log"
+          build() {
+            mix release --overwrite --path rel/app/src-tauri/target/rel
+            cd rel/app/src-tauri
+            ERTS_DIR=$(cd target/rel && ls -d erts-* | head -1)
+            mkdir -p windows
+            printf '!define DOJO_ERTS_DIR    "%s"\n!define DOJO_REDIST_ARCH "x64"\n' "$ERTS_DIR" > windows/erts.nsh
+            tauri build --target "$TARGET" --bundles nsis --config "$DOJO_E2E_CONF"
+          }
+          if build 2>&1 | tee "$log"; then exit 0; fi
+          summary=$(tail -n 60 "$log" | tr -d '\r' | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
+          echo "::error::0.6.0 build failed%0A${summary}"
+          exit 1
 
       - name: Install 0.6.0
         shell: pwsh
@@ -149,10 +157,18 @@ jobs:
       - name: Build 0.6.1 and sign it
         shell: bash
         run: |
-          mix release --overwrite --path rel/app/src-tauri/target/rel
-          cd rel/app/src-tauri
-          tauri build --target "$TARGET" --bundles nsis --config "$DOJO_E2E_CONF"
-          ls -l target/x86_64-pc-windows-msvc/release/bundle/nsis/
+          set -o pipefail
+          log="${RUNNER_TEMP}/build-b.log"
+          build() {
+            mix release --overwrite --path rel/app/src-tauri/target/rel
+            cd rel/app/src-tauri
+            tauri build --target "$TARGET" --bundles nsis --config "$DOJO_E2E_CONF"
+            ls -l "target/${TARGET}/release/bundle/nsis/"
+          }
+          if build 2>&1 | tee "$log"; then exit 0; fi
+          summary=$(tail -n 60 "$log" | tr -d '\r' | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
+          echo "::error::0.6.1 build failed%0A${summary}"
+          exit 1
 
       - name: Serve 0.6.1 as latest.json
         shell: bash
