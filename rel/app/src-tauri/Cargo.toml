@@ -1,0 +1,34 @@
+[package]
+name = "paperland-dojo"
+# Keep in lockstep with mix.exs — CI fails the build if they drift.
+version = "0.6.0"
+description = "PaperLand Dojo desktop shell"
+authors = ["PaperLand"]
+license = "AGPL-3.0-only"
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "dojo_desktop"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# `tray-icon` is not in tauri's default feature set on v2.
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-clipboard-manager = "2"
+serde_json = "1"
+# Ships inside the Hex/git package; the shell and the BEAM must speak one
+# protocol, so the crate and the :elixirkit dep are pinned to the same commit.
+elixirkit = { path = "../../../deps/elixirkit/elixirkit_rs" }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

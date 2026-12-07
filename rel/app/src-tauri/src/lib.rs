@@ -1,0 +1,308 @@
+//! The PaperLand Dojo desktop shell.
+//!
+//! Dojo's UI is a Phoenix app, so this shell deliberately has no webview window
+//! (`"windows": []` in tauri.conf.json). It is:
+//!
+//!   * a process supervisor — it starts the release and exits with it,
+//!   * a tray icon — status, Open, Copy LAN Address, View Logs, Quit,
+//!   * a single-instance guard — a second launch reopens the browser tab,
+//!   * the owner of the browser tab — the BEAM never opens it itself.
+//!
+//! The BEAM and this process talk over ElixirKit: one `tcp://127.0.0.1:<port>`
+//! channel whose port is handed to the release as `ELIXIRKIT_PUBSUB`. The BEAM
+//! publishes `{"event":"ready","local_url":…,"lan_url":…}` once Phoenix binds;
+//! `lib/dojo/desktop.ex` is the other half. When this process exits the socket
+//! closes, which triggers `on_exit: fn -> System.stop() end` in the supervision
+//! tree, so quitting still runs `Dojo.Application.prep_stop/1` (mDNS goodbye).
+
+use std::fs::File;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Manager, Wry};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+
+const TRAY_ID: &str = "dojo-tray";
+const TOPIC: &str = "dojo";
+/// `CREATE_NO_WINDOW`. `windows_subsystem = "windows"` hides this process's
+/// console, but `dojo.bat` runs through cmd.exe and would still flash one.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+struct Shell {
+    local_url: Mutex<Option<String>>,
+    lan_url: Mutex<Option<String>>,
+    menu: MenuState,
+    quitting: AtomicBool,
+}
+
+/// The tray's live state: what the user sees before Phoenix is up, and the two
+/// items that are meaningless until it is.
+struct MenuState {
+    status: MenuItem<Wry>,
+    open: MenuItem<Wry>,
+    copy_lan: MenuItem<Wry>,
+}
+
+pub fn run() {
+    let pubsub =
+        elixirkit::PubSub::listen("tcp://127.0.0.1:0").expect("bind the ElixirKit channel");
+    let pubsub_url = pubsub.url().to_string();
+
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            // A second launch means "show me Dojo", never "start a second BEAM".
+            open_dojo(app);
+        }))
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let menu = setup_tray(&handle)?;
+
+            app.manage(Shell {
+                local_url: Mutex::new(None),
+                lan_url: Mutex::new(None),
+                menu,
+                quitting: AtomicBool::new(false),
+            });
+
+            let landing = handle.clone();
+            pubsub.subscribe(TOPIC, move |message| {
+                if let Some((local, lan)) = parse_ready(message) {
+                    landed(&landing, local, lan);
+                }
+            });
+
+            let exiting = handle.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let status = run_beam(&exiting, &pubsub_url);
+                let state = exiting.state::<Shell>();
+
+                // The BEAM is the app: when it stops, the shell stops with it.
+                // A Quit we initiated is not a crash, so it gets no dialog.
+                if status != 0 && !state.quitting.load(Ordering::SeqCst) {
+                    show_exit_dialog(&exiting, status);
+                }
+
+                exiting.exit(status);
+            });
+
+            Ok(())
+        });
+
+    let app = builder
+        .build(tauri::generate_context!())
+        .expect("build the PaperLand Dojo shell");
+
+    app.run(|app_handle, event| {
+        // Dock click on macOS while already running: same as a second launch.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = event {
+            open_dojo(app_handle);
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        let _ = (app_handle, event);
+    });
+}
+
+// ── the BEAM ────────────────────────────────────────────────────────────────
+
+fn run_beam(app: &AppHandle, pubsub_url: &str) -> i32 {
+    let mut command = if cfg!(debug_assertions) {
+        // `cargo tauri dev`: run from source, as the elixirkit guide does.
+        let mut command = elixirkit::mix("phx.server", &[]);
+        command.current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."));
+        command
+    } else {
+        let Ok(resources) = app.path().resource_dir() else {
+            return 1;
+        };
+
+        elixirkit::release(resources.join("rel"), "dojo")
+    };
+
+    command.env("ELIXIRKIT_PUBSUB", pubsub_url);
+    // config/runtime.exs already honours PORT; the BEAM reports the URL back
+    // once it is actually bound, so this never has to be guessed twice.
+    command.env("PORT", pick_port().to_string());
+    // Nothing in the release reads stdin, and an inherited console handle is a
+    // way for a parent shell to hold the VM open.
+    command.stdin(Stdio::null());
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    if let Some(log) = open_log(app) {
+        if let Ok(copy) = log.try_clone() {
+            command.stdout(Stdio::from(copy)).stderr(Stdio::from(log));
+        }
+    }
+
+    match command.status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(_) => 1,
+    }
+}
+
+/// Prefer 4000, because the browser origin is `host:port`: cookies,
+/// localStorage and any bookmark a teacher wrote on the board survive a
+/// restart only if the port is stable. An OS-assigned port is the fallback for
+/// a machine where 4000 is already taken.
+fn pick_port() -> u16 {
+    if std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 4000)).is_ok() {
+        4000
+    } else {
+        std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .and_then(|listener| listener.local_addr())
+            .map(|address| address.port())
+            .unwrap_or(4000)
+    }
+}
+
+fn log_path(app: &AppHandle) -> Option<PathBuf> {
+    let dir = app.path().app_log_dir().ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join("dojo.log"))
+}
+
+fn open_log(app: &AppHandle) -> Option<File> {
+    File::create(log_path(app)?).ok()
+}
+
+// ── tray ────────────────────────────────────────────────────────────────────
+
+fn setup_tray(app: &AppHandle) -> tauri::Result<MenuState> {
+    // Disabled until there is a URL to show: the tray is the only feedback a
+    // user gets between double-click and the browser tab, and "Starting…" is
+    // better than an icon that appears to do nothing for three seconds.
+    let status = MenuItem::with_id(app, "status", "Starting PaperLand Dojo…", false, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Open PaperLand Dojo", false, None::<&str>)?;
+    let copy_lan = MenuItem::with_id(app, "copy-lan", "Copy LAN Address", false, None::<&str>)?;
+    let view_logs = MenuItem::with_id(app, "view-logs", "View Logs", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+
+    let menu = Menu::with_items(
+        app,
+        &[&status, &separator, &open, &copy_lan, &view_logs, &separator, &quit],
+    )?;
+
+    let mut tray = TrayIconBuilder::with_id(TRAY_ID)
+        .tooltip("PaperLand Dojo")
+        .menu(&menu)
+        // Left click opens the menu. Without this (and without an
+        // on_tray_icon_event handler) a left click does nothing at all, which
+        // reads as "the app is broken".
+        .show_menu_on_left_click(true)
+        .on_menu_event(move |app, event| match event.id.as_ref() {
+            "open" => open_dojo(app),
+            "copy-lan" => copy_lan_url(app),
+            "view-logs" => reveal_log(app),
+            "quit" => {
+                app.state::<Shell>().quitting.store(true, Ordering::SeqCst);
+                app.exit(0);
+            }
+            _ => {}
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+
+    tray.build(app)?;
+
+    Ok(MenuState { status, open, copy_lan })
+}
+
+fn open_dojo(app: &AppHandle) {
+    let url = app.state::<Shell>().local_url.lock().unwrap().clone();
+
+    if let Some(url) = url {
+        let _ = app.opener().open_url(url, None::<&str>);
+    }
+}
+
+fn copy_lan_url(app: &AppHandle) {
+    let url = app.state::<Shell>().lan_url.lock().unwrap().clone();
+
+    if let Some(url) = url {
+        let _ = app.clipboard().write_text(url);
+    }
+}
+
+fn reveal_log(app: &AppHandle) {
+    if let Some(path) = log_path(app) {
+        let shown = path.display().to_string();
+
+        if app.opener().open_path(path, None::<&str>).is_err() {
+            app.dialog().message(shown).title("Dojo logs").show(|_| {});
+        }
+    }
+}
+
+// ── messages from the BEAM ──────────────────────────────────────────────────
+
+/// `{"event":"ready","local_url":"http://127.0.0.1:4000/welcome","lan_url":null}`
+fn parse_ready(message: &[u8]) -> Option<(String, Option<String>)> {
+    let value: serde_json::Value = serde_json::from_slice(message).ok()?;
+
+    if value.get("event")?.as_str()? != "ready" {
+        return None;
+    }
+
+    let local = value.get("local_url")?.as_str()?.to_string();
+    let lan = value
+        .get("lan_url")
+        .and_then(|value| value.as_str())
+        .map(|url| url.to_string());
+
+    Some((local, lan))
+}
+
+/// Phoenix is bound. Fill the tray in, then open the tab — including when the
+/// click that started all this happened before this moment.
+fn landed(app: &AppHandle, local_url: String, lan_url: Option<String>) {
+    let state = app.state::<Shell>();
+
+    {
+        *state.local_url.lock().unwrap() = Some(local_url);
+        *state.lan_url.lock().unwrap() = lan_url.clone();
+    }
+
+    let _ = state.menu.open.set_enabled(true);
+    let _ = state.menu.copy_lan.set_enabled(lan_url.is_some());
+
+    let label = match &lan_url {
+        Some(url) => format!("Running · {url}"),
+        None => "Running · local only".to_string(),
+    };
+
+    let _ = state.menu.status.set_text(label);
+
+    open_dojo(app);
+}
+
+fn show_exit_dialog(app: &AppHandle, code: i32) {
+    let location = log_path(app)
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "the application log".to_string());
+
+    app.dialog()
+        .message(format!(
+            "PaperLand Dojo stopped (exit code {code}).\n\nLogs: {location}"
+        ))
+        .title("PaperLand Dojo")
+        .show(|_| {});
+}
