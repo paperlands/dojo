@@ -448,6 +448,24 @@ jobs:
           BUNDLE="rel/app/src-tauri/target/${{ matrix.target }}/release/bundle"
           find "$BUNDLE" -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.deb' \
             -o -name '*.AppImage' -o -name '*.sig' -o -name '*.app.tar.gz' \) -exec cp {} dist/ \;
+
+          # macOS names its updater bundle "`<product>.app.tar.gz`" — no version,
+          # no arch. Two macOS cells uploading into one merged artifact bucket
+          # would overwrite each other and the surviving file would belong to
+          # whichever finished last, so the arch goes into the name here.
+          case "${{ matrix.target }}" in
+            aarch64-apple-darwin) ARCH=aarch64 ;;
+            x86_64-apple-darwin)  ARCH=x64 ;;
+            *)                    ARCH="" ;;
+          esac
+
+          if [ -n "$ARCH" ]; then
+            for f in dist/*.app.tar.gz*; do
+              [ -e "$f" ] || continue
+              mv "$f" "dist/PaperLandDojo-${{ needs.prepare.outputs.version }}-macos-${ARCH}.app.tar.gz${f#*.app.tar.gz}"
+            done
+          fi
+
           ls -lh dist
 
       - name: Upload artifacts
@@ -691,6 +709,17 @@ jobs:
           pattern: desktop-*
           merge-multiple: true
 
+      # Release asset names become download URLs in latest.json, and a space in
+      # a URL is a bug waiting for the first client that does not escape it.
+      - name: Normalize artifact names
+        run: |
+          cd dist
+          for f in *; do
+            n=$(printf '%s' "$f" | tr ' ' '-' | sed -E 's/^PaperLand-Dojo_/PaperLandDojo-/; s/_/-/g')
+            if [ "$f" != "$n" ]; then mv "$f" "$n"; fi
+          done
+          ls -lh
+
       - name: Verify the fleet is complete
         run: |
           ls -lh dist
@@ -745,8 +774,8 @@ jobs:
 
           add windows-x86_64  '*x64-setup.exe'
           add windows-i686    '*x86-setup.exe'
-          add darwin-aarch64  '*aarch64.app.tar.gz'
-          add darwin-x86_64   '*x64.app.tar.gz'
+          add darwin-aarch64  '*macos-aarch64.app.tar.gz'
+          add darwin-x86_64   '*macos-x64.app.tar.gz'
           add linux-x86_64    '*.AppImage'
 
           jq -n --arg v "$VERSION" \
