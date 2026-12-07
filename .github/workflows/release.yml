@@ -544,6 +544,7 @@ jobs:
           Get-ChildItem "$installDir\rel" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $($_.Name)" }
 
           Write-Host "Launching $($exe.FullName)"
+          $launched = Get-Date
           $process = Start-Process -FilePath $exe.FullName -PassThru
 
           $status = $null
@@ -555,7 +556,7 @@ jobs:
               $status = $_.Exception.Response.StatusCode.value__
             }
             if ($status -eq 200) {
-              $seconds = [math]::Round(((Get-Date) - $launched).TotalSeconds, 1)
+              $seconds = if ($launched) { [math]::Round(((Get-Date) - $launched).TotalSeconds, 1) } else { -1 }
               # The number that decides whether a boot page is worth its keep.
               Write-Host "::notice title=Cold boot::$seconds s from launch to HTTP 200"
               exit 0
@@ -636,6 +637,7 @@ jobs:
               'PaperLand Dojo UI port', 'PaperLand Dojo Partisan ports',
               'PaperLand Dojo mDNS', 'PaperLand Dojo mDNS Out')) {
               $text = netsh advfirewall firewall show rule name="$name" verbose | Out-String
+              $LASTEXITCODE = 0   # netsh exits 1 for "no rules match"; that is the pass case here
               if ($text -notmatch 'No rules match') { $survivors += $name }
             }
             if ($survivors.Count -gt 0) { $problems += "firewall rules survived: $($survivors -join ', ')" }
@@ -647,6 +649,7 @@ jobs:
             }
 
             Write-Host 'Uninstall clean.'
+            exit 0
           } catch {
             $msg = "$($_.Exception.Message)"
             Write-Host "::error::uninstall check failed: $msg"
