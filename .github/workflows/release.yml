@@ -4,11 +4,6 @@ on:
   push:
     branches:
       - release
-      # Spike branch. GitHub only offers `workflow_dispatch` once the trigger
-      # exists on the default branch (master), and master's copy of this file
-      # predates it — so the dry run rides a branch push instead.
-      # REMOVE this entry before merging into release.
-      - desktop/tauri-native
   # Dry run from the default branch once this file lands there: builds and
   # smoke-tests the whole matrix without a tag or a release.
   workflow_dispatch:
@@ -103,9 +98,6 @@ jobs:
             fi
           fi
 
-      # The shell and the release are two version numbers in two files; a
-      # mismatch ships an app whose DMG says one thing and whose About says
-      # another (Tauri refuses to build, which is the loud failure we want).
       # One source of truth for the fleet, and a way to build a subset: a full
       # run is five runners and ~20 minutes, which is the wrong loop when only
       # one platform is broken. DESKTOP_TARGETS (repo variable, or the dispatch
@@ -113,9 +105,7 @@ jobs:
       - name: Select targets
         id: matrix
         env:
-          # REMOVE the branch default before merging: while this branch is
-          # being fixed, only rebuild the cell that is broken.
-          WANT: ${{ inputs.targets || vars.DESKTOP_TARGETS || (github.ref == 'refs/heads/release' && 'all' || 'windows-x86') }}
+          WANT: ${{ inputs.targets || vars.DESKTOP_TARGETS || 'all' }}
         run: |
           cat > /tmp/all.json <<JSON
           [
@@ -144,7 +134,8 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           jq -r '.[].name' /tmp/matrix.json | sed 's/^/  target: /'
 
-      # Keep mix.exs, Cargo.toml, tauri.conf.json, and CHANGELOG.md in lockstep.
+      # Keep mix.exs, Cargo.toml, tauri.conf.json, the npm manifest, and
+      # CHANGELOG.md in lockstep.
       # Dry runs warn if the target version is still under [Unreleased]; a real
       # push to `release` requires a dated `## [X.Y.Z] - YYYY-MM-DD` section.
       - name: Check version lockstep & CHANGELOG.md

@@ -199,7 +199,10 @@ export function parseChangelog(markdown) {
 }
 
 /**
- * Read version numbers from mix.exs, Cargo.toml, and tauri.conf.json.
+ * Read version numbers from mix.exs, Cargo.toml, tauri.conf.json, and the npm
+ * manifest at scripts/release/package.json. The npm manifest is not optional:
+ * it names the version `npm publish` ships, so drift there publishes the wrong
+ * artifact even when Dojo itself is correct.
  */
 export async function readManifestVersions(rootDir) {
     const versions = {}
@@ -231,11 +234,23 @@ export async function readManifestVersions(rootDir) {
         if (error.code !== 'ENOENT') throw error
     }
 
+    const npmPath = join(rootDir, 'scripts/release/package.json')
+    try {
+        const npmManifest = JSON.parse(await readFile(npmPath, 'utf8'))
+        if (typeof npmManifest.version !== 'string' || !npmManifest.version) {
+            throw new Error(`Could not read version from ${npmPath}`)
+        }
+        versions['scripts/release/package.json'] = npmManifest.version
+    } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+    }
+
     return versions
 }
 
 /**
- * Sync version numbers across mix.exs, Cargo.toml, and tauri.conf.json.
+ * Sync version numbers across mix.exs, Cargo.toml, tauri.conf.json, and the npm
+ * manifest scripts/release/package.json — everything a release publishes.
  */
 export async function syncManifestVersions(rootDir, version) {
     if (!isValidSemver(version)) {
@@ -275,6 +290,19 @@ export async function syncManifestVersions(rootDir, version) {
         }
         await writeFile(tauriPath, nextTauri, 'utf8')
         updated.push('rel/app/src-tauri/tauri.conf.json')
+    } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+    }
+
+    const npmPath = join(rootDir, 'scripts/release/package.json')
+    try {
+        const npmText = await readFile(npmPath, 'utf8')
+        const nextNpm = npmText.replace(/^(\s*"version"\s*:\s*")[^"]+(")/m, `$1${version}$2`)
+        if (nextNpm === npmText && !npmText.includes(`"version": "${version}"`)) {
+            throw new Error(`Failed to update version in ${npmPath}`)
+        }
+        await writeFile(npmPath, nextNpm, 'utf8')
+        updated.push('scripts/release/package.json')
     } catch (error) {
         if (error.code !== 'ENOENT') throw error
     }
@@ -732,7 +760,7 @@ function printUsage() {
 
 Commands:
   check   [--strict] [--version X.Y.Z] [--root DIR]
-          Verify version lockstep (mix.exs, Cargo.toml, tauri.conf.json) and CHANGELOG.md format.
+          Verify version lockstep (mix.exs, Cargo.toml, tauri.conf.json, npm manifest) and CHANGELOG.md format.
           With --strict, requires a dated "## [X.Y.Z] - YYYY-MM-DD" section.
 
   render  --version X.Y.Z [--tag vX.Y.Z] [--dist DIR] [--repo OWNER/REPO]
@@ -741,7 +769,7 @@ Commands:
 
   stamp   <X.Y.Z> [--date YYYY-MM-DD] [--repo OWNER/REPO] [--sync-versions] [--root DIR]
           Promote [Unreleased] into "## [X.Y.Z] - YYYY-MM-DD" and update comparison links.
-          With --sync-versions, also updates mix.exs, Cargo.toml, and tauri.conf.json.
+          With --sync-versions, also updates mix.exs, Cargo.toml, tauri.conf.json, and scripts/release/package.json.
 
   draft   [--since TAG] [--root DIR]
           Summarize commits since the latest git tag into Keep a Changelog draft bullets.`)

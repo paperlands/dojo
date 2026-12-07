@@ -271,7 +271,7 @@ describe('stamper, manifest sync, and commit drafter', () => {
         assert.ok(draft.includes('### Changed\n\n- Native per-OS release (`1234567`)'))
     })
 
-    test('CLI stamp --sync-versions updates CHANGELOG.md and all three manifests end-to-end', async () => {
+    test('CLI stamp --sync-versions updates CHANGELOG.md and all four manifests end-to-end', async () => {
         const dir = await mkdtemp(join(tmpdir(), 'dojo-changelog-test-'))
         try {
             await mkdir(join(dir, 'rel/app/src-tauri'), { recursive: true })
@@ -283,6 +283,12 @@ describe('stamper, manifest sync, and commit drafter', () => {
             )
             await writeFile(join(dir, 'rel/app/src-tauri/Cargo.toml'), '[package]\nname = "paperland-dojo"\nversion = "0.5.0"\n', 'utf8')
             await writeFile(join(dir, 'rel/app/src-tauri/tauri.conf.json'), '{\n  "productName": "PaperLand Dojo",\n  "version": "0.5.0"\n}\n', 'utf8')
+            await mkdir(join(dir, 'scripts/release'), { recursive: true })
+            await writeFile(
+                join(dir, 'scripts/release/package.json'),
+                '{\n  "name": "@paperland/paperlang",\n  "version": "0.5.0",\n  "type": "module"\n}\n',
+                'utf8'
+            )
 
             execFileSync(
                 process.execPath,
@@ -295,8 +301,8 @@ describe('stamper, manifest sync, and commit drafter', () => {
                 'mix.exs': '0.6.0',
                 'rel/app/src-tauri/Cargo.toml': '0.6.0',
                 'rel/app/src-tauri/tauri.conf.json': '0.6.0',
+                'scripts/release/package.json': '0.6.0',
             })
-
             // Strict check must now pass!
             const checkOut = execFileSync(
                 process.execPath,
@@ -308,6 +314,7 @@ describe('stamper, manifest sync, and commit drafter', () => {
             // Direct syncManifestVersions works independently too.
             await syncManifestVersions(dir, '0.6.1')
             assert.equal((await readManifestVersions(dir))['mix.exs'], '0.6.1')
+            assert.equal((await readManifestVersions(dir))['scripts/release/package.json'], '0.6.1')
         } finally {
             await rm(dir, { recursive: true, force: true })
         }

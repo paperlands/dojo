@@ -68,7 +68,7 @@ deploy workflow to babysit.
    ```sh
    node scripts/release/changelog.mjs draft
    ```
-2. Stamp the release date, update comparison links, and sync versions across `mix.exs`, `rel/app/src-tauri/Cargo.toml`, and `rel/app/src-tauri/tauri.conf.json` in one step:
+2. Stamp the release date, update comparison links, and sync versions across `mix.exs`, `rel/app/src-tauri/Cargo.toml`, `rel/app/src-tauri/tauri.conf.json`, and the npm manifest `scripts/release/package.json` in one step:
    ```sh
    node scripts/release/changelog.mjs stamp X.Y.Z --sync-versions
    node scripts/release/changelog.mjs check --strict

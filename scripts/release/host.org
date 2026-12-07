@@ -36,8 +36,11 @@ a content-addressed revision and is for local testing, never registry publicatio
 :MODULE: scripts/release/verify-host.mjs
 :END:
 
-=mix.exs= names the shared Dojo/PaperLang release. Keep the version in
-=scripts/release/package.json= aligned; each publication needs an unused version.
+=mix.exs= names the shared Dojo/PaperLang release. Every publication needs an
+unused version, so bump it in all four manifests at once — =mix.exs=,
+=rel/app/src-tauri/Cargo.toml=, =rel/app/src-tauri/tauri.conf.json= and
+=scripts/release/package.json= — with =node scripts/release/changelog.mjs stamp
+X.Y.Z --sync-versions=, which also stamps =CHANGELOG.md= and is checked in CI.
 
 ** First publication
 
