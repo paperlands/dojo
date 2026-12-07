@@ -90,6 +90,69 @@ jobs:
             exit 1
           }
 
+  # Assets are platform-independent bytes. The 32-bit Windows cell cannot build
+  # them (no win32 tailwind binary), so they are produced once here and that
+  # cell downloads them; the other four still run `mix assets.deploy`
+  # themselves, which keeps the esbuild bundle-boundary check running on the
+  # platforms that can actually externalize a dependency.
+  assets:
+    name: Build assets
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    needs: prepare
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Erlang & Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{ env.OTP_VERSION }}
+          elixir-version: ${{ env.ELIXIR_VERSION }}
+          version-type: strict
+
+      - name: Cache deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            ~/.hex
+          key: deps-assets-${{ hashFiles('mix.lock') }}
+          restore-keys: deps-assets-
+
+      - name: Install Elixir dependencies
+        run: |
+          mix local.hex --if-missing --force
+          mix local.rebar --if-missing --force
+          mix deps.get --only $MIX_ENV
+
+      - name: Compile
+        run: mix compile
+
+      - name: Build assets
+        if: matrix.assets == 'build'
+        run: mix assets.deploy
+
+      - name: Download assets
+        if: matrix.assets == 'download'
+        uses: actions/download-artifact@v4
+        with:
+          name: assets-static
+          path: priv/static
+
+      - name: Assets are present
+        shell: bash
+        run: test -f priv/static/cache_manifest.json
+
+      - name: Upload assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: assets-static
+          path: priv/static
+          if-no-files-found: error
+          retention-days: 2
+
   # ── Desktop installers ──────────────────────────────────────────────────
   # One native build per platform: `mix release` bundles the runner's own ERTS,
   # so there is no download at wrap time and no cross-compiled NIF. Everything
@@ -98,7 +161,7 @@ jobs:
     name: Build ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
-    needs: prepare
+    needs: [prepare, assets]
     strategy:
       fail-fast: false
       matrix:
@@ -110,6 +173,8 @@ jobs:
             otp_arch: "64"
             bundles: deb,appimage
             redist: ""
+            msvc: x64
+            assets: build
           - name: macos-arm64
             os: macos-15
             target: aarch64-apple-darwin
@@ -117,6 +182,8 @@ jobs:
             otp_arch: "64"
             bundles: app,dmg
             redist: ""
+            msvc: x64
+            assets: build
           - name: macos-x64
             os: macos-15-intel
             target: x86_64-apple-darwin
@@ -124,6 +191,8 @@ jobs:
             otp_arch: "64"
             bundles: app,dmg
             redist: ""
+            msvc: x64
+            assets: build
           - name: windows-x64
             os: windows-2022
             target: x86_64-pc-windows-msvc
@@ -131,6 +200,8 @@ jobs:
             otp_arch: "64"
             bundles: nsis
             redist: "x64"
+            msvc: x64
+            assets: build
           - name: windows-x86
             os: windows-2022
             target: i686-pc-windows-msvc
@@ -138,6 +209,11 @@ jobs:
             otp_arch: "32"
             bundles: nsis
             redist: "x86"
+            msvc: x86
+            # The tailwind package has no win32 binary, so `mix tailwind` raises
+            # "tailwind is not available for architecture: win32" under 32-bit
+            # OTP. Assets are platform-independent: build them once, download.
+            assets: download
 
     steps:
       - name: Checkout
@@ -231,7 +307,19 @@ jobs:
         run: mix compile --warnings-as-errors
 
       - name: Build assets
+        if: matrix.assets == 'build'
         run: mix assets.deploy
+
+      - name: Download assets
+        if: matrix.assets == 'download'
+        uses: actions/download-artifact@v4
+        with:
+          name: assets-static
+          path: priv/static
+
+      - name: Assets are present
+        shell: bash
+        run: test -f priv/static/cache_manifest.json
 
       # The release is a Tauri resource (bundle.resources in tauri.conf.json).
       # Building it here rather than in a beforeBuildCommand keeps the packaging
@@ -272,6 +360,20 @@ jobs:
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY || '-' }}
         run: |
+          # Git Bash puts /usr/bin first, and coreutils ships a `link.exe` that
+          # shadows the MSVC linker rustc wants: the build dies with
+          # "/usr/bin/link: extra operand ...". Put the MSVC toolchain in front.
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            VSWHERE="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+            VS="$("${VSWHERE}" -latest -products '*' \
+                  -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 \
+                  -property installationPath)"
+            MSVC_BIN="$(ls -d "$(cygpath -u "${VS}")/VC/Tools/MSVC/"*/bin/Hostx64/${{ matrix.msvc }} | tail -1)"
+            echo "MSVC linker dir: ${MSVC_BIN}"
+            ls "${MSVC_BIN}/link.exe"
+            export PATH="${MSVC_BIN}:${PATH}"
+          fi
+
           cargo tauri build --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}"
 
       - name: Collect artifacts
