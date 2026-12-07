@@ -1,4 +1,4 @@
-name: Release Tauri
+name: Self-update e2e
 
 # Proves the update path end to end on a real Windows machine, without a
 # published release and without the production signing key:
@@ -26,14 +26,14 @@ on:
     paths:
       - 'rel/app/**'
       - 'lib/dojo/desktop/**'
-      - '.github/workflows/release-tauri.yml'
+      - '.github/workflows/self-update.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-tauri-${{ github.ref }}
+  group: self-update-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
