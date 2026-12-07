@@ -55,10 +55,6 @@ jobs:
   # the version gate and the half-hour installers.
   ci:
     name: CI
-    # A branch push or dry run goes straight to the matrix: ci.yml already runs
-    # the suite on every pull request, and 4 minutes of it is the difference
-    # between a 6-minute and a 10-minute iteration.
-    if: github.ref == 'refs/heads/release'
     uses: ./.github/workflows/ci.yml
 
   prepare:
@@ -66,7 +62,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     needs: [ci]
-    if: always() && (needs.ci.result == 'success' || needs.ci.result == 'skipped')
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
