@@ -460,42 +460,82 @@ jobs:
       - name: Launch and wait for the endpoint
         shell: pwsh
         run: |
-          # The shell binary is named by mainBinaryName / the Cargo package, not
-          # by productName, so discover it rather than guessing.
           $installDir = 'C:\Program Files (x86)\PaperLand Dojo'
+          $log = "$env:LOCALAPPDATA\com.paperland.dojo\logs\dojo.log"
+
+          # Annotations are public, job logs are not: a failure carries its own
+          # evidence (process table + the shell's log tail).
+          function Fail($message) {
+            $tail = if (Test-Path $log) { (Get-Content $log -Tail 60) -join "`n" } else { "<no log>" }
+            $procs = (Get-Process paperland-dojo, erl, epmd -ErrorAction SilentlyContinue |
+                      ForEach-Object { "$($_.Name):$($_.Id)" }) -join ' '
+            $body = "$message%0Aprocs: $procs%0A--- $log ---%0A$tail"
+            $body = ($body -replace '%', '%25') -replace "`r", '' -replace "`n", '%0A'
+            Write-Host "::error::$body"
+            throw $message
+          }
+
           $exe = Get-ChildItem $installDir -Filter *.exe |
             Where-Object { $_.Name -notmatch '^(uninstall|VC_redist)' } |
             Select-Object -First 1
-          if (-not $exe) { throw "no shell exe under $installDir" }
+          if (-not $exe) { Fail "no shell exe under $installDir" }
+
+          Write-Host "install dir:"
+          Get-ChildItem $installDir | Select-Object -First 20 | ForEach-Object { Write-Host "  $($_.Mode) $($_.Name)" }
+          Write-Host "release dir:"
+          Get-ChildItem "$installDir\rel" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $($_.Name)" }
+
           Write-Host "Launching $($exe.FullName)"
-          Start-Process -FilePath $exe.FullName
-          $deadline = (Get-Date).AddSeconds(90)
-          while ((Get-Date) -lt $deadline) {
+          $process = Start-Process -FilePath $exe.FullName -PassThru
+
+          $status = $null
+          for ($i = 1; $i -le 40; $i++) {
+            Start-Sleep -Seconds 3
             try {
-              $r = Invoke-WebRequest -Uri 'http://127.0.0.1:4000/welcome' -UseBasicParsing -TimeoutSec 5
-              if ($r.StatusCode -eq 200) { Write-Host 'HTTP 200 — BEAM + NIF + WAL all up'; exit 0 }
-            } catch { Start-Sleep -Seconds 3 }
+              $status = (Invoke-WebRequest -Uri 'http://127.0.0.1:4000/welcome' -UseBasicParsing -TimeoutSec 5).StatusCode
+            } catch {
+              $status = $_.Exception.Response.StatusCode.value__
+            }
+            if ($status -eq 200) {
+              Write-Host "HTTP 200 after $($i * 3)s"
+              exit 0
+            }
+            if ($process.HasExited) {
+              Fail "the shell exited with code $($process.ExitCode) before the endpoint came up (last HTTP: $status)"
+            }
           }
-          Write-Host '--- log ---'
-          Get-Content "$env:LOCALAPPDATA\com.paperland.dojo\logs\dojo.log" -ErrorAction SilentlyContinue | Select-Object -Last 80
-          throw 'Dojo never answered on http://127.0.0.1:4000/welcome'
-        continue-on-error: false
+
+          Fail "Dojo never answered 200 on http://127.0.0.1:4000/welcome (last HTTP: $status)"
 
       - name: Uninstall and assert cleanup
         if: always()
         shell: pwsh
         run: |
-          Get-Process 'PaperLand Dojo', paperland-dojo, erl, epmd -ErrorAction SilentlyContinue |
-            Stop-Process -Force
+          Get-Process paperland-dojo, erl, epmd -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 3
+
           $uninstaller = 'C:\Program Files (x86)\PaperLand Dojo\uninstall.exe'
           if (Test-Path $uninstaller) {
-            Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait
+            $p = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+            Write-Host "uninstaller exit: $($p.ExitCode)"
+          } else {
+            Write-Host "no uninstaller found"
           }
-          Start-Sleep -Seconds 5
+          Start-Sleep -Seconds 8
 
-          if (Test-Path 'C:\Program Files (x86)\PaperLand Dojo') { throw 'install dir survived uninstall' }
+          $problems = @()
+          if (Test-Path 'C:\Program Files (x86)\PaperLand Dojo') {
+            $problems += "install dir survived: " + ((Get-ChildItem 'C:\Program Files (x86)\PaperLand Dojo' -Recurse -File |
+                          Select-Object -First 10 | ForEach-Object { $_.FullName }) -join ', ')
+          }
           $rules = netsh advfirewall firewall show rule name="PaperLand Dojo ERTS - erl.exe" | Out-String
-          if ($rules -match 'erl\.exe') { throw 'firewall rule survived uninstall' }
+          if ($rules -match 'erl\.exe') { $problems += 'firewall rule survived uninstall' }
+
+          if ($problems.Count -gt 0) {
+            $body = (($problems -join "`n") -replace '%', '%25') -replace "`n", '%0A'
+            Write-Host "::error::uninstall left things behind%0A$body"
+            throw ($problems -join '; ')
+          }
           Write-Host 'Uninstall clean.'
 
   # ── Publish ─────────────────────────────────────────────────────────────
