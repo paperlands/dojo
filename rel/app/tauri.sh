@@ -41,6 +41,34 @@ EOF
   echo "tauri.sh: windows/erts.nsh -> ${erts_dir} (${arch})"
 }
 
+# Tauri's build script validates every resource path, and an unmatched glob is a
+# hard error — so on Windows a `cargo tauri dev`/`build` fails with
+#
+#     glob pattern windows/vcredist/*.exe path not found
+#
+# unless the redistributable is staged. CI does this explicitly; do it here too so
+# a developer's first Windows build is not a puzzle.
+ensure_windows_resources() {
+  case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*) ;;
+    *) return 0 ;;
+  esac
+
+  mkdir -p "${release_path}"
+
+  local arch="${DOJO_REDIST_ARCH:-x64}"
+  local dest="${src_tauri}/windows/vcredist/VC_redist.${arch}.exe"
+
+  if [ ! -f "${dest}" ]; then
+    mkdir -p "$(dirname "${dest}")"
+    echo "tauri.sh: staging the VC++ redistributable (${arch})"
+    curl -fsSL --retry 3 --retry-delay 2 -o "${dest}" \
+      "https://aka.ms/vs/17/release/vc_redist.${arch}.exe"
+  fi
+}
+
+ensure_windows_resources
+
 command="${1:-build}"
 
 case "${command}" in
