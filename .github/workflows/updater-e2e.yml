@@ -17,8 +17,16 @@ name: Updater e2e
 # 32-bit cells are already covered by the release workflow's smoke gate.
 
 on:
-  push:
-    branches: [desktop/tauri-native]
+  # A PR into `release` that touches the shell, the desktop launcher or this
+  # file is exactly the change that can break self-update, so that is the gate.
+  # Dispatch it for anything else; a push to `release` is already covered by the
+  # PR that produced it, and the release workflow has its own smoke gate.
+  pull_request:
+    branches: [release]
+    paths:
+      - 'rel/app/**'
+      - 'lib/dojo/desktop/**'
+      - '.github/workflows/updater-e2e.yml'
   workflow_dispatch:
 
 permissions:

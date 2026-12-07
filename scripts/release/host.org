@@ -59,12 +59,20 @@ never belong in this repository or agent messages.
 
 ** Automatic publication
 
+Trust can only be configured on a package that already exists: npm offers the
+Trusted Publisher panel on a package's Settings page, and =@paperland/paperlang=
+is not on the registry until the manual publication above lands. So the first
+publication is always the manual one, and the order is: publish manually, add the
+trusted publisher, then set the gate.
+
 In npm's package Settings → Trusted Publisher, select GitHub Actions:
 organization =paperlands=, repository =dojo=, workflow =release.yml=, no environment,
 and allow direct =npm publish=. Then set GitHub Actions variable
 =NPM_PUBLISH_ENABLED=true=. Prefer requiring 2FA and disallowing stored tokens.
 Configure trust shortly before its first use; an unused configuration expires
 after two days. [[https://docs.npmjs.com/trusted-publishers/][Upstream setup requirements]].
+Until that variable is true the job is skipped, so a release push publishes the
+desktop installers and leaves npm untouched.
 
 A production push to the =release= branch publishes after green CI. npm does not
 wait for desktop installers or a GitHub release. It checks the npm manifest
