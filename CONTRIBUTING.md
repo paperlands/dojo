@@ -76,3 +76,10 @@ deploy workflow to babysit.
 3. Open a PR into `release` (CI enforces the strict changelog & version check) and merge.
 
 That path builds Linux (`.deb`, `.AppImage`), Windows (64-bit & 32-bit installers), and macOS (Apple Silicon & Intel `.dmg`) bundles, generates `SHA256SUMS.txt`, and publishes a GitHub Release rendered from `CHANGELOG.md` with a platform Downloads table. It rejects the push if the version tag already exists.
+
+Self-update has its own gate: `.github/workflows/release-tauri.yml` runs on a PR
+into `release` that touches `rel/app/**`, `lib/dojo/desktop/**` or the workflow
+itself. It builds and installs a real Windows build, bumps a second version signed
+with an ephemeral key, serves `latest.json` over loopback, and asserts the
+installed app updates itself and then serves. No repository secrets are needed.
+Dispatch it for anything else; it never tags or publishes.
