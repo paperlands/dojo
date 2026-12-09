@@ -50,7 +50,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Extract version from mix.exs
         id: version
@@ -81,11 +81,11 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Cache Zig
         id: zig-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.local/zig
           key: zig-linux-x86_64-${{ env.ZIG_VERSION }}
@@ -113,7 +113,7 @@ jobs:
       # ~/.hex holds the package tarballs, so a miss on deps/ still resolves
       # offline-fast. Keyed per OTP: the two jobs must not share a build.
       - name: Cache deps
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             deps
@@ -125,7 +125,7 @@ jobs:
       # restores the nearest one — incremental compile without a key that
       # has to guess which sources matter.
       - name: Cache build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: _build/local
           key: build-win32-${{ runner.os }}-otp${{ env.OTP_VERSION_WIN32 }}-${{ hashFiles('mix.lock') }}-${{ github.sha }}
@@ -136,7 +136,7 @@ jobs:
       # Burrito downloads an ERTS tarball per target and stores it by name.
       # Cached, the wrap step stops pulling ~100MB from erlang.org each run.
       - name: Cache Burrito ERTS
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/burrito_file_cache
           key: burrito-erts-win32-otp${{ env.OTP_VERSION_WIN32 }}-${{ hashFiles('mix.lock') }}
@@ -180,7 +180,7 @@ jobs:
           echo "Built: ${INSTALLERS[0]}"
 
       - name: Upload 32-bit installer artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-x86-installer
           path: burrito_out/PaperLandDojo-*-windows-x86-setup.exe
@@ -201,11 +201,11 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Cache Zig
         id: zig-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.local/zig
           key: zig-linux-x86_64-${{ env.ZIG_VERSION }}
@@ -231,7 +231,7 @@ jobs:
           version-type: strict
 
       - name: Cache deps
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             deps
@@ -240,7 +240,7 @@ jobs:
           restore-keys: deps-${{ runner.os }}-otp${{ env.OTP_VERSION }}-
 
       - name: Cache build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: _build/local
           key: build-local-${{ runner.os }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('mix.lock') }}-${{ github.sha }}
@@ -249,7 +249,7 @@ jobs:
             build-local-${{ runner.os }}-otp${{ env.OTP_VERSION }}-
 
       - name: Cache Burrito ERTS
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/burrito_file_cache
           key: burrito-erts-otp${{ env.OTP_VERSION }}-${{ hashFiles('mix.lock') }}
@@ -291,7 +291,7 @@ jobs:
           ls -lh
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: main-artifacts
           path: |
@@ -315,10 +315,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: burrito_out
           merge-multiple: true
@@ -389,13 +389,13 @@ jobs:
 
     steps:
       - name: Checkout release commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "24"
           registry-url: https://registry.npmjs.org

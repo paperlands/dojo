@@ -42,7 +42,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Erlang & Elixir
         uses: erlef/setup-beam@v1
@@ -52,7 +52,7 @@ jobs:
           version-type: strict
 
       - name: Cache deps
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             deps
@@ -61,7 +61,7 @@ jobs:
           restore-keys: deps-${{ runner.os }}-otp${{ env.OTP_VERSION }}-
 
       - name: Cache build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: _build/test
           key: build-test-${{ runner.os }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('mix.lock') }}-${{ github.sha }}
@@ -86,7 +86,7 @@ jobs:
       # UDP, which a hosted runner cannot offer. ClusterCase already documents
       # them as opt-in; run them on a machine with a LAN.
       - name: Setup Node for the keep reader roundtrip
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
 
@@ -106,13 +106,13 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Zero-npm for the suite itself: node:test only, no test framework to
       # install. The one install below is host build tooling, not a dependency
       # of the tests.
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
 
@@ -163,7 +163,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 1
 
