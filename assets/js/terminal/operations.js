@@ -6,6 +6,8 @@
 //   module are in CM5 {line, ch} form (for API compatibility with commands)
 //   but internally converted to/from offsets via posToOffset / offsetToPos.
 
+import { blockDelta } from "../turtling/parse.js"
+
 // ---------------------------------------------------------------------------
 // Position helpers
 // ---------------------------------------------------------------------------
@@ -22,15 +24,12 @@ const offsetToPos = (state, offset) => {
 // Structural indent — nesting depth from do/end pairs
 // ---------------------------------------------------------------------------
 
-// Scan lines 1..lineNumber counting do-terminated and end-starting lines.
+// Scan lines 1..lineNumber via the one blockDelta (id:gw-grammar).
 // Returns indent in spaces (depth * 2, matching PaperLang convention).
 const structuralIndent = (doc, lineNumber) => {
     let depth = 0;
     for (let ln = 1; ln <= lineNumber; ln++) {
-        const text = doc.line(ln).text.trim();
-        if (!text || text.startsWith('#')) continue;
-        if (/\bdo\s*$/.test(text)) depth++;
-        if (/^end\b/.test(text)) depth--;
+        depth += blockDelta(doc.line(ln).text);
     }
     return Math.max(0, depth) * 2;
 };
@@ -123,8 +122,23 @@ const commands = {
     // Command insertion — replace current line or append a new one.
     cmd: (view, { command: cmd, args = [], batch = true }, cm6) => {
         const { view: v, cursor, line, indent, structIndent } = getContext(view);
-        const argText    = formatArgs(args || []);
+        const argText    = formatArgs(args || [], cmd);
         const currentCmd = line.trim().split(" ")[0];
+
+        if (cmd === "let" && argText) {
+            const n = (currentCmd === cmd && batch) ? indent : structIndent;
+            if (currentCmd === cmd && batch) {
+                const range = transform(v,
+                    { from: { line: cursor.line, ch: 0 }, to: { line: cursor.line, ch: line.length } },
+                    padBlock(argText, n));
+                flash(v, range, cm6);
+            } else {
+                const range = transform(v, { from: { line: cursor.line, ch: line.length } },
+                    `\n${padBlock(argText, n)}`);
+                flash(v, { from: { line: cursor.line + 1, ch: 0 }, to: range.to }, cm6);
+            }
+            return;
+        }
 
         if (currentCmd === cmd && batch) {
             const newText = "".padEnd(indent) + cmd + argText;
@@ -154,7 +168,7 @@ const commands = {
         const { EditorSelection } = cm6;
         const state = v.state;
 
-        const argText = formatArgs(args) || " 1";
+        const argText = formatArgs(args, ctrl) || " 1";
 
         const hasSelection = selection.text.trim().length > 0;
         let lines = [];
@@ -230,9 +244,21 @@ const commands = {
 // ---------------------------------------------------------------------------
 
 // Pure string builder — args are already resolved values.
-// DOM lookup responsibility lives upstream in shell.js.
-const formatArgs = (args = []) =>
-    args.reduce((acc, arg) => arg ? `${acc} ${arg}` : acc, "");
+// `let` births the place, then the law — else the target is unknown. (id:laws-vision)
+const formatArgs = (args = [], cmd) => {
+    if (cmd === "let") {
+        const [name, attr, eq, num] = args;
+        if (name && attr && eq) {
+            const rest = num === 0 || (num !== undefined && num !== "") ? String(num) : "";
+            return `let ${name}\nlet ${name}.${attr}${eq}${rest}`;
+        }
+        return "";
+    }
+    return args.reduce((acc, arg) => arg ? `${acc} ${arg}` : acc, "");
+};
+
+const padBlock = (text, n) =>
+    text.split("\n").map((line) => "".padEnd(n) + line).join("\n");
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -248,4 +274,4 @@ const execute = (view, instruction, cm6) => {
     }
 };
 
-export { execute, commands, transform, flash, getContext, structuralIndent };
+export { execute, commands, transform, flash, getContext, structuralIndent, formatArgs };

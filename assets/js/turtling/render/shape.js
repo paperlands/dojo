@@ -1,18 +1,19 @@
-import * as THREE from '../../utils/three.core.min.js';
+import {
+    BufferGeometry,
+    DoubleSide,
+    Float32BufferAttribute,
+    FrontSide,
+    Mesh,
+    MeshBasicMaterial,
+    Vector3,
+} from '../../utils/three-entry.js'
 import earcut from '../../utils/earcut.js';
-
-// Engine primitives - reusable computation pools
-const TEMP_VEC3_A = new THREE.Vector3();
-const TEMP_VEC3_B = new THREE.Vector3();
-const TEMP_VEC3_C = new THREE.Vector3();
-const TEMP_PLANE = new THREE.Plane();
 
 /**
  * Core geometric utilities - zero-allocation where possible
  */
 
 class GeometryUtils {
-    static EPSILON = 1e-10;
     static MIN_AREA_THRESHOLD = 1e-10;
 
     /**
@@ -23,12 +24,12 @@ class GeometryUtils {
 
         // Find first 3 non-collinear vertices to define plane
         let planeSet = false;
-        let normal = new THREE.Vector3();
+        let normal = new Vector3();
         let planePoint = vertices[0];
 
         for (let i = 2; i < vertices.length && !planeSet; i++) {
-            const v1 = new THREE.Vector3().subVectors(vertices[1], vertices[0]);
-            const v2 = new THREE.Vector3().subVectors(vertices[i], vertices[0]);
+            const v1 = new Vector3().subVectors(vertices[1], vertices[0]);
+            const v2 = new Vector3().subVectors(vertices[i], vertices[0]);
             normal.crossVectors(v1, v2);
 
             if (normal.lengthSq() > this.MIN_AREA_THRESHOLD) {
@@ -41,29 +42,11 @@ class GeometryUtils {
 
         // Test all vertices against the plane
         for (const vertex of vertices) {
-            const distance = Math.abs(normal.dot(new THREE.Vector3().subVectors(vertex, planePoint)));
+            const distance = Math.abs(normal.dot(new Vector3().subVectors(vertex, planePoint)));
             if (distance > epsilon) return false;
         }
 
         return true;
-    }
-
-    /**
-     * Ensure polygon is properly closed
-     */
-    static ensureClosed(vertices) {
-        if (vertices.length < 3) return vertices;
-
-        const first = vertices[0];
-        const last = vertices[vertices.length - 1];
-        const distance = first.distanceTo(last);
-
-        if (distance > this.EPSILON) {
-            // Not closed, add closing vertex
-            return [...vertices, first.clone()];
-        }
-
-        return vertices;
     }
 
     /**
@@ -72,19 +55,10 @@ class GeometryUtils {
     static projectTo2D(vertices) {
         if (vertices.length < 3) return { coords: [], indices: [] };
 
-        // Calculate polygon normal
-        const normal = new THREE.Vector3();
-        for (let i = 0; i < vertices.length; i++) {
-            const current = vertices[i];
-            const next = vertices[(i + 1) % vertices.length];
-            normal.x += (current.y - next.y) * (current.z + next.z);
-            normal.y += (current.z - next.z) * (current.x + next.x);
-            normal.z += (current.x - next.x) * (current.y + next.y);
-        }
-        normal.normalize();
+        const normal = this.calculatePolygonNormal(vertices);
 
         // Choose best projection plane based on largest normal component
-        const absNormal = new THREE.Vector3(Math.abs(normal.x), Math.abs(normal.y), Math.abs(normal.z));
+        const absNormal = new Vector3(Math.abs(normal.x), Math.abs(normal.y), Math.abs(normal.z));
         let coords = [];
 
         if (absNormal.z >= absNormal.x && absNormal.z >= absNormal.y) {
@@ -108,24 +82,19 @@ class GeometryUtils {
         if (vertices.length < 3) return [];
         if (vertices.length === 3) return [0, 1, 2];
 
-        // Ensure polygon is closed
-        const closedVertices = this.ensureClosed(vertices);
-
-        // Remove duplicate closing vertex for triangulation
-        const triangulationVertices = closedVertices.slice(0, -1);
-
-        if (triangulationVertices.length < 3) return [];
+        // Earcut closes the ring by topology; no endpoint is "close enough" to discard.
+        // Its indices refer to the same vertices the builder uploads. (id:nav-numerics)
 
         try {
             // Project to 2D
-            const { coords } = this.projectTo2D(triangulationVertices);
+            const { coords } = this.projectTo2D(vertices);
 
             // using earcut package for robust triangulation
             return earcut(coords);
 
         } catch (error) {
-            console.warn('Triangulation failed, using fallback:', error);
-            return this.improvedFanTriangulation(triangulationVertices);
+            console.warn('Triangulation failed:', error);
+            return [];
         }
     }
 
@@ -140,7 +109,7 @@ class GeometryUtils {
      * Calculate polygon normal using Newell's method
      */
     static calculatePolygonNormal(vertices) {
-        const normal = new THREE.Vector3();
+        const normal = new Vector3();
         const n = vertices.length;
 
         for (let i = 0; i < n; i++) {
@@ -206,24 +175,10 @@ class GeometryBuilder {
         this.normalBuffer.length = 0;
     }
 
-    addPolygon(vertices, options = {}) {
+    addPolygon(vertices) {
         if (vertices.length < 3) return;
-
-        const {
-            autoClose = true,
-
-            forceTriangulation = false
-        } = options;
-
         const startIndex = this.vertexBuffer.length / 3;
-
-        // Ensure proper closure if requested
-        const processedVertices = autoClose ?
-            GeometryUtils.ensureClosed(vertices) : vertices;
-
-        // Choose triangulation method
-        let indices;
-            indices = GeometryUtils.triangulatePolygon(processedVertices);
+        const indices = GeometryUtils.triangulatePolygon(vertices);
 
 
         if (indices.length === 0) {
@@ -232,13 +187,13 @@ class GeometryBuilder {
         }
 
         // Add vertices
-        for (const vertex of processedVertices) {
+        for (const vertex of vertices) {
             this.vertexBuffer.push(vertex.x, vertex.y, vertex.z);
         }
 
         // Calculate and add normals
-        const normal = GeometryUtils.calculatePolygonNormal(processedVertices);
-        for (let i = 0; i < processedVertices.length; i++) {
+        const normal = GeometryUtils.calculatePolygonNormal(vertices);
+        for (let i = 0; i < vertices.length; i++) {
             this.normalBuffer.push(normal.x, normal.y, normal.z);
         }
 
@@ -252,12 +207,12 @@ class GeometryBuilder {
 
     // Create final geometry
     createGeometry() {
-        const geometry = new THREE.BufferGeometry();
+        const geometry = new BufferGeometry();
 
         geometry.setAttribute('position',
-            new THREE.Float32BufferAttribute(this.vertexBuffer, 3));
+            new Float32BufferAttribute(this.vertexBuffer, 3));
         geometry.setAttribute('normal',
-            new THREE.Float32BufferAttribute(this.normalBuffer, 3));
+            new Float32BufferAttribute(this.normalBuffer, 3));
         geometry.setIndex(this.indexBuffer);
 
         return geometry;
@@ -266,9 +221,9 @@ class GeometryBuilder {
     buildGeometry() {
         if (this.vertexBuffer.length === 0) return null;
 
-        const geometry = new THREE.BufferGeometry();
-        geometry.setAttribute('position', new THREE.Float32BufferAttribute(this.vertexBuffer, 3));
-        geometry.setAttribute('normal', new THREE.Float32BufferAttribute(this.normalBuffer, 3));
+        const geometry = new BufferGeometry();
+        geometry.setAttribute('position', new Float32BufferAttribute(this.vertexBuffer, 3));
+        geometry.setAttribute('normal', new Float32BufferAttribute(this.normalBuffer, 3));
         geometry.setIndex(this.indexBuffer);
         geometry.computeBoundingSphere();
 
@@ -284,7 +239,7 @@ class MaterialSystem {
         const materialProps = {
             color: options.color || 0x4a90e2,
             wireframe: options.wireframe || false,
-            side: true ? THREE.DoubleSide : THREE.FrontSide,
+            side: true ? DoubleSide : FrontSide,
             transparent: options.transparent || false,
             opacity: options.opacity || 1.0,
             depthTest: true,
@@ -298,7 +253,7 @@ class MaterialSystem {
             materialProps.polygonOffsetUnits = layerSettings.polygonOffset.units;
         }
 
-        return new THREE.MeshBasicMaterial(materialProps);
+        return new MeshBasicMaterial(materialProps);
     }
 }
 
@@ -350,9 +305,14 @@ export default class Shape {
             return null;
         }
 
+        // This boundary uploads float32 coordinates; do not coerce absence or upload infinity.
+        if (vertices.some(v => !v || ![v.x, v.y, v.z].every(c => Number.isFinite(c) && Number.isFinite(Math.fround(c))))) {
+            return null;
+        }
+
         // Convert to Vector3 if needed
         const processedVertices = vertices.map(v =>
-            v instanceof THREE.Vector3 ? v : new THREE.Vector3(v.x, v.y, v.z)
+            v instanceof Vector3 ? v : new Vector3(v.x, v.y, v.z)
         );
 
         // Validate polygon planarity
@@ -375,7 +335,7 @@ export default class Shape {
 
         // Create material with layer-specific settings
         const material = MaterialSystem.createMaterial(options, layerSettings);
-        const mesh = new THREE.Mesh(geometry, material);
+        const mesh = new Mesh(geometry, material);
 
         // Apply render order for sorting
         if (this.layerMethod === 'renderOrder' || this.layerMethod === 'polygonOffset') {

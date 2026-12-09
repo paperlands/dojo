@@ -15,6 +15,10 @@ import { createStorage } from "./terminal/storage.js"
 import * as buffers from "./terminal/buffers.js"
 import * as editorView from "./terminal/view.js"
 import { buildExtensions, reapplyCompartments } from "./terminal/extensions.js"
+import { revealAmbient } from "./nerve/reveal.js"
+import { defaultAttend } from "./editor/plang-mode.js"
+import { get } from "./hooks/shell/term-cell.js"
+import { temporal } from "./utils/temporal.js"
 
 const DEFAULT_OPTIONS = { theme: 'abbott', mode: 'plang' };
 
@@ -47,9 +51,15 @@ const DEFAULT_OPTIONS = { theme: 'abbott', mode: 'plang' };
 export const createTerminal = (element, cm6, options = {}) => {
     const opts = { ...DEFAULT_OPTIONS, ...options };
     const names = createNameGen();
+    // Name and buffer id only. A work is the first keep's name, not a draw.
+    const mints = opts.mints ?? {
+        name: names,
+        id: idGen,
+    };
 
     const bridge = bridged("terminal");
     const selectionBridge = bridged("terminal.selection");
+    const sourceBridge = bridged("terminal.source");
 
     // --- State atom ---
     // Single mutable reference. Transitions via pure functions from buffers.js.
@@ -64,10 +74,13 @@ export const createTerminal = (element, cm6, options = {}) => {
         projectedId: null,    // id the editor currently displays (view concern, not model selection)
         extensions: null,     // shared extension array
         compartments: null,   // { theme, lang, merge } — Compartment handles
-        autosaveTimer: null,
         mergeOriginals: new Map(),  // addr → latest outershell content (for lazy merge updates)
         mergeActive: false,           // true while outershell mode is active
         drafting: false,              // outer review surface: editing a draft in place
+        // River standing on a keep/draft: show foreign text without writing the
+        // head buffer. Losing the head on refresh is fatal.
+        projecting: false,
+        projectedBase: null,
     };
 
     let shell = null;         // CM6 EditorView — inherently mutable
@@ -81,18 +94,106 @@ export const createTerminal = (element, cm6, options = {}) => {
         store.save(buffers.serialize(state.collection));
     };
 
+    // Seat after a typing break — the pending quiet is the only unsaved state.
+    const autosave = temporal.quiet(saveToStorage, 500);
+
     // Write-through keeps the collection current on every transaction, so
     // persisting on tab hide / page unload needs no live capture.
     const onVisibilityChange = () => {
-        if (document.visibilityState === 'hidden') saveToStorage();
+        if (document.visibilityState === 'hidden') {
+            autosave.cancel();
+            saveToStorage();
+        }
     };
 
-    const onBeforeUnload = () => saveToStorage();
+    const onBeforeUnload = () => {
+        autosave.cancel();
+        saveToStorage();
+    };
+    // A CLAIM IS A PUBLICATION, SO AN UNCHANGED SOURCE IS NOT NEWS (nav-core-sill).
+    // A fresh object per publish made every reader's `===` compare publications:
+    // a redundant announce read as a source change and unseated the sill's hold.
+    // Same {place, addr, buffer_id, text, name} → the standing claim, unpublished.
+    let standingClaim = null;
+    const sourceClaim = (id, content, buffer_id = id) => {
+        const name = id ? state.collection?.items.get(id)?.name ?? null : null;
+        const held = standingClaim;
+        if (held && held.place === "coreshell" && held.addr === id && held.buffer_id === buffer_id &&
+            held.text === content && held.name === name) return held;
+        const claim = { place: "coreshell", addr: id, name, text: content, buffer_id };
+        standingClaim = claim;
+        sourceBridge.pub(claim);
+        return claim;
+    };
+
+    // A publication's TICKET. A deferred payload carries the ticket it was
+    // queued at; if a newer publication has already gone out (a buffer switch
+    // publishes immediately), the deferred one is stale and must be dropped —
+    // otherwise the rAF can deliver an older buffer AFTER the newer selection.
+    let pubSeq = 0;
+    let published = 0;
+
+    // DISPATCH IS SERIALISED. bridge.pub() dispatches a CustomEvent synchronously,
+    // so a subscriber that publishes (a buffer switch, a metadata announce) would
+    // otherwise deliver its event INSIDE ours — and the next subscriber would see
+    // [B, A]. The ticket makes the producer's order monotone; this queue makes
+    // DELIVERY monotone. Nested publications are queued, never dropped, and
+    // drained by the outermost call in the order their tickets were taken.
+    const pubQueue = [];
+    let dispatching = false;
+    const publishNow = (payload) => {
+        published = ++pubSeq;
+        pubQueue.push(payload);
+        if (dispatching) return payload;
+        dispatching = true;
+        try {
+            while (pubQueue.length) bridge.pub(pubQueue.shift());
+        } finally {
+            // A throwing subscriber must not wedge the flag or strand payloads.
+            dispatching = false;
+            pubQueue.length = 0;
+        }
+        return payload;
+    };
 
     const triggerBridge = () => {
         const buffer = buffers.currentBuffer(state.collection);
-        if (!buffer) return;
-        bridge.pub({ id: buffer.id, name: buffer.name, content: buffer.content });
+        if (!buffer) return null;
+        const claim = sourceClaim(buffer.id, buffer.content);
+        const payload = { id: buffer.id, name: buffer.name, content: buffer.content, claim };
+        publishNow(payload);
+        return payload;
+    };
+
+    const announceMetadata = (id = state.collection?.currentId) => {
+        const buffer = id ? state.collection?.items.get(id) : buffers.currentBuffer(state.collection);
+        if (!buffer) return null;
+        const payload = { id: buffer.id, name: buffer.name, content: buffer.content, metadata: true };
+        return publishNow(payload);
+    };
+
+    // Bridge after paint — the glyph paints first, the live walk follows next
+    // frame (seamless writing). Newest content wins; a dropped final frame is a
+    // dropped render, never lost content — the authority above already moved.
+    // Falls back to sync when no rAF (node:test).
+    let paintPending = null;
+    let paintRaf = 0;
+    const flushPaint = () => {
+        paintRaf = 0;
+        const pending = paintPending;
+        paintPending = null;
+        // A newer publication already went out — this payload is stale. Dropping
+        // it is always safe: the collection (authority) already holds the newer
+        // content, and every consumer reads it through the newest event.
+        if (!pending || pending.seq <= published) return;
+        const { id, content, claim } = pending;
+        const name = id ? state.collection.items.get(id)?.name : null;
+        publishNow({ id, name, content, claim });
+    };
+    const publishAfterPaint = (id, content, claim) => {
+        paintPending = { id, content, claim, seq: ++pubSeq };
+        if (typeof requestAnimationFrame !== 'function') return flushPaint();
+        if (!paintRaf) paintRaf = requestAnimationFrame(flushPaint);
     };
 
     // Composite key for merge originals — addr alone isn't unique when remote user has multiple tabs
@@ -130,7 +231,30 @@ export const createTerminal = (element, cm6, options = {}) => {
         return doc;
     };
 
-    const doSelectBuffer = (id, { offset } = {}) => {
+    // Write keep source into a standing buffer + the live editor when it is
+    // that buffer. origin (optional) refreshes lineage for a landed peer fork.
+    const landContent = (id, content, origin = undefined, base_id = undefined) => {
+        if (!state.collection?.items.has(id) || typeof content !== 'string') return;
+        state.collection = buffers.updateContent(state.collection, id, content);
+        state.collection = buffers.setBaseId(state.collection, id, base_id);
+        if (origin !== undefined) {
+            const items = new Map(state.collection.items);
+            const buf = items.get(id);
+            items.set(id, { ...buf, origin });
+            state.collection = { items, currentId: state.collection.currentId };
+        }
+        state.docs.set(id, createDoc(content));
+        state.projecting = false;
+        if (shell && state.projectedId === id && editorView.getContent(shell) !== content) {
+            editorView.setContent(shell, content);
+        }
+        autosave();
+        triggerBridge();
+    };
+
+    // announce:false selects without publishing — construction has no audience
+    // yet, and the mount speaks the first breath itself (term.triggerBridge).
+    const doSelectBuffer = (id, { offset, announce = true } = {}) => {
         if (!state.collection.items.has(id)) throw new Error(`Buffer '${id}' not found`);
 
         // Projection happens only when the displayed buffer changes.
@@ -144,6 +268,8 @@ export const createTerminal = (element, cm6, options = {}) => {
         state.collection = buffers.selectCurrent(state.collection, id);
 
         if (switching) {
+            state.projecting = false;
+            state.projectedBase = null;
             editorView.swapState(shell, docFor(id));
             state.projectedId = id;
             reapplyCompartments(shell, state.compartments, cm6, opts.theme, themes);
@@ -169,17 +295,19 @@ export const createTerminal = (element, cm6, options = {}) => {
             shell.dispatch({ effects: state.compartments.merge.reconfigure([]) });
         }
 
-        // 4. Cursor: explicit offset always wins; entering a buffer starts at
-        // the end; re-selecting the current buffer leaves the cursor alone.
+        // 4. Cursor: explicit offset always wins; entering a buffer lands on
+        // its last attended point, or — never attended — the shape default;
+        // re-selecting the current buffer leaves the cursor alone.
         if (offset != null) {
             editorView.cursorTo(shell, cm6, offset);
         } else if (switching) {
-            editorView.cursorToEnd(shell, cm6);
+            const target = selectedBuffer.attend ?? defaultAttend(shell.state.doc);
+            if (target != null) editorView.cursorTo(shell, cm6, target);
         }
         shell.focus();
 
         // 5. Effects (each independent)
-        triggerBridge();
+        if (announce) triggerBridge();
         tabs?.selectTab(id);
 
         return selectedBuffer;
@@ -191,11 +319,36 @@ export const createTerminal = (element, cm6, options = {}) => {
         // Bridges — exposed for shell.js subscription
         bridge,
         selectionBridge,
+        sourceBridge,
 
         // shell getter — shell.js listeners need the EditorView directly
         get shell() { return shell; },
 
         currentBufferId() { return state.collection?.currentId; },
+
+        // The origin keep this tab is of — null until the first put.
+        currentWorkId() {
+            if (!state.collection) return null;
+            return buffers.currentBuffer(state.collection)?.work_id ?? null;
+        },
+
+        currentBaseId() {
+            return state.projecting ? state.projectedBase : buffers.currentBuffer(state.collection)?.base_id ?? null;
+        },
+
+        // Only the captured buffer/base may advance after an asynchronous mint.
+        adoptBase(base_id, buffer_id, from) {
+            const held = state.collection?.items.get(buffer_id);
+            if (!held || (from !== undefined && (held.base_id ?? null) !== from)) return null;
+            state.collection = buffers.setBaseId(state.collection, buffer_id, base_id);
+            saveToStorage();
+            return buffer_id;
+        },
+        /** Peer-fork lineage on the standing tab — root + name for signature_of. */
+        currentOrigin() {
+            if (!state.collection) return null;
+            return buffers.currentBuffer(state.collection)?.origin ?? null;
+        },
 
         currentBufferName() {
             const id = state.collection?.currentId;
@@ -205,32 +358,49 @@ export const createTerminal = (element, cm6, options = {}) => {
         getBufferInfo(id) {
             const buffer = state.collection?.items.get(id);
             if (!buffer) return null;
-            return { name: buffer.name, content: buffer.content };
+            return { name: buffer.name, content: buffer.content, origin: buffer.origin ?? null };
         },
 
         setTabActive(id) { tabs?.setActive(id) },
         clearTabActive(id) { tabs?.clearActive(id) },
         clearAllTabActive() { tabs?.clearAllActive() },
 
-        inner() {
+        // `onDoc` is the ACTUAL transaction, synchronous from the update listener: the
+        // moment the document identity changes, before any publish and before a drive
+        // can act on what the old document chose. Descriptive only — never a dispatch.
+        inner({ onLineNumber, gutterMark, onDoc = null } = {}) {
             const { extensions, compartments } = buildExtensions(cm6, {
+                onLineNumber,
+                gutterMark,
                 onDocChange: (content) => {
-                    // 1. Write-through: the displayed buffer's content lands in
-                    // the collection on every change — the single content
-                    // writer, keyed by the surface the edit landed on.
+                    onDoc?.(content)
                     const id = state.projectedId;
-                    if (id) {
-                        state.collection = buffers.updateContent(state.collection, id, content);
+                    // Projecting a keep/draft: the canvas still breathes, but
+                    // the head buffer is not the surface under the fingers.
+                    if (!state.projecting) {
+                        // 1. Write-through: the displayed buffer's content lands
+                        // in the collection — the single content writer.
+                        if (id) {
+                            state.collection = buffers.updateContent(state.collection, id, content);
+                        }
+                        // 2. Autosave after quiet. destroy() and the page
+                        // listeners flush; the pending quiet is the only
+                        // unsaved state there is.
+                        autosave();
                     }
-                    // 2. Autosave (scheduled effect)
-                    clearTimeout(state.autosaveTimer);
-                    state.autosaveTimer = setTimeout(saveToStorage, 500);
-                    // 3. Bridge (event effect) — capture identity at publish time
-                    const name = id ? state.collection.items.get(id)?.name : null;
-                    bridge.pub({ id, name, content });
+                    // 3. Bridge after paint — glyph first; the live walk next
+                    // frame. A dropped final frame is a dropped render, never
+                    // lost content (the authority above already moved).
+                    const claim = id
+                        ? sourceClaim(id, content, state.projecting ? null : id)
+                        : null;
+                    publishAfterPaint(id, content, claim);
                 },
                 onSelectionChange: (selection) => {
                     selectionBridge.pub(selection);
+                    if (state.projectedId) {
+                        state.collection = buffers.updateAttend(state.collection, state.projectedId, selection.main.head);
+                    }
                 },
                 onSwitchNext: () => {
                     const id = buffers.nextId(state.collection);
@@ -243,6 +413,7 @@ export const createTerminal = (element, cm6, options = {}) => {
                 onToggleComment: (view) => {
                     editorView.toggleComment(view);
                 },
+                onLitLink: (name) => revealAmbient(name),
             });
 
             state.extensions = extensions;
@@ -260,8 +431,9 @@ export const createTerminal = (element, cm6, options = {}) => {
 
             const stored = store.load();
             state.collection = stored
-                ? buffers.loadCollection(stored, names, idGen)
-                : buffers.createCollection(names, idGen);
+                ? buffers.loadCollection(stored, mints)
+                : buffers.createCollection(mints);
+            // work_id is the origin keep, once kept. A blank tab has none.
 
             // Create EditorState per buffer and populate tab UI
             for (const [id, buffer] of state.collection.items) {
@@ -269,10 +441,15 @@ export const createTerminal = (element, cm6, options = {}) => {
                 tabs.addTab(id, buffer.name);
             }
 
-            // Select initial buffer
-            doSelectBuffer(state.collection.currentId);
+            // Select initial buffer — SILENT. Building a surface is not news:
+            // the mount is still wiring its organs, and a subscriber that fires
+            // here reads a half-built room. The mount announces birth when it
+            // is whole.
+            doSelectBuffer(state.collection.currentId, { announce: false });
+            saveToStorage();
 
-            // Persist on tab hide / page unload — timer-based autosave alone is unreliable
+            // Persist on tab hide / page unload — timer-based autosave alone is unreliable.
+            // Fence pending (lvdx-6) tracks unfenced edits for leave guards.
             document.addEventListener('visibilitychange', onVisibilityChange);
             window.addEventListener('beforeunload', onBeforeUnload);
 
@@ -283,6 +460,7 @@ export const createTerminal = (element, cm6, options = {}) => {
             // Publish draft edits so the hook can run them live as an ambient.
             const { extensions, compartments } = buildExtensions(cm6, {
                 onDocChange: (content) => bridge.pub({ content }),
+                onLitLink: (name) => revealAmbient(name),
             });
 
             // Read-only lives in its own compartment so the review surface can
@@ -317,11 +495,10 @@ export const createTerminal = (element, cm6, options = {}) => {
             if (!shell || state.drafting) return;
             const friendSource = editorView.getContent(shell);
 
-            // Lineage-aware seed: read your existing fork of this code from the
-            // inner terminal (owner of the buffer collection). Falls back to the
-            // friend's code when you have no fork yet.
-            const inner = document.getElementById('your-buffer')?.__terminal;
-            const forkContent = inner?.forkContent?.(addr, buffer_id) ?? null;
+            // Lineage-aware seed: my own fork of this code, read from the
+            // coreshell (owner of the buffer collection). Falls back to the
+            // friend's code when I have no fork yet.
+            const forkContent = get("coreshell")?.forkContent?.(addr, buffer_id) ?? null;
             const draft = forkContent ?? friendSource;
 
             state.drafting = true;
@@ -393,8 +570,38 @@ export const createTerminal = (element, cm6, options = {}) => {
             return editorView.getContent(shell);
         },
 
-        setValue(content) {
+        /**
+         * @param {string} content
+         * @param {{ project?: boolean, base_id?: string | null }} [opts] - project: show without writing the head buffer
+         */
+        setValue(content, { project = false, base_id = null } = {}) {
+            state.projecting = !!project;
+            state.projectedBase = project ? base_id : null;
             editorView.setContent(shell, content);
+        },
+
+        /** Authored head content (collection), never the projected keep/draft text. */
+        headContent() {
+            const id = state.collection?.currentId;
+            if (!id) return null;
+            return state.collection.items.get(id)?.content ?? null;
+        },
+
+        /** Force the head buffer to this text (heals a clobber after reload). */
+        pinHead(content) {
+            if (typeof content !== "string" || !state.collection) return;
+            const id = state.collection.currentId;
+            if (!id) return;
+            landContent(id, content);
+            // The one thing landContent's projection guard refuses: the heal
+            // forces the surface even when another buffer is projected.
+            if (shell && editorView.getContent(shell) !== content) {
+                editorView.setContent(shell, content);
+            }
+        },
+
+        projecting() {
+            return state.projecting;
         },
 
         setOption(option, value) {
@@ -416,15 +623,37 @@ export const createTerminal = (element, cm6, options = {}) => {
             }
         },
 
-        createBuffer(name = '', content = '', origin = null) {
-            const bufferName = name || names();
+        createBuffer(name = '', content = '', origin = null, work_id = null, base_id = null) {
+            const bufferName = name || mints.name();
+            // Blank tab = new river, no work until the first keep.
+            // A caller passing work_id rejoins an origin.
             const { collection, id } = buffers.addBuffer(
-                state.collection, { name: bufferName, content, origin }, names, idGen
+                state.collection, { name: bufferName, content, origin, work_id, base_id }, mints
             );
             state.collection = collection;
             state.docs.set(id, createDoc(content));
             tabs.addTab(id, bufferName);
             doSelectBuffer(id);
+            saveToStorage();
+            return id;
+        },
+
+        // Stash the origin keep the journal already named.
+        // The completion belongs to the buffer captured at ask time — never to
+        // whichever tab is current when the await resolves.
+        adoptWork(work_id, buffer_id = null, expectedFrom = undefined) {
+            if (!work_id || !state.collection) return null;
+            const id = buffer_id ?? state.collection.currentId;
+            if (!id) return null;
+            if (expectedFrom !== undefined) {
+                const buffer = state.collection.items.get(id);
+                if (!buffer || (buffer.work_id ?? null) !== (expectedFrom ?? null)) return null;
+            }
+            const next = buffers.setWorkId(state.collection, id, work_id);
+            if (next === state.collection) return id;
+            state.collection = next;
+            saveToStorage();
+            announceMetadata(id);
             return id;
         },
 
@@ -435,6 +664,35 @@ export const createTerminal = (element, cm6, options = {}) => {
             return null;
         },
 
+        // Fork-from-keep rejoins the origin: a buffer already
+        // new hand on it. Never creates without source — a fork with nothing
+        // to fork is a find (id:la-fork).
+        // land: a link open (id:la-fork-pull) writes the keep's source into
+        // the standing buffer so HEAD/pin actually appears — a plain rejoin
+        // only selects (drafts and outer forks keep their hand).
+        forkKeep({ work_id, source, name, land = false, base_id, choices }) {
+            if (!work_id || !state.collection) return null;
+            for (const [id, buffer] of state.collection.items) {
+                if (buffer.work_id === work_id) {
+                    doSelectBuffer(id);
+                    const currentChoices = buffer.origin?.choices ?? null
+                    const nextChoices = choices !== undefined ? choices : currentChoices
+                    const choicesChanged = JSON.stringify(nextChoices ?? null) !== JSON.stringify(currentChoices ?? null)
+                    if (land && typeof source === 'string' &&
+                        (buffer.content !== source || (base_id !== undefined && buffer.base_id !== base_id) || choicesChanged)) {
+                        // Source and its offered choices land together; a deliberate land never
+                        // keeps an old capsule beside a new source. (id:laws-construction-input)
+                        const origin = { ...(buffer.origin ?? {}), source }
+                        if (choices !== undefined) origin.choices = choices
+                        landContent(id, source, origin, base_id);
+                    }
+                    return id;
+                }
+            }
+            if (typeof source !== 'string') return null;
+            return terminal.createBuffer(name || '', source, choices !== undefined ? { choices } : null, work_id, base_id);
+        },
+
         // Current content of your fork along a lineage, if you have one.
         // Read by the outer review surface to seed a draft (cross-terminal).
         forkContent(addr, buffer_id) {
@@ -443,24 +701,64 @@ export const createTerminal = (element, cm6, options = {}) => {
             return id ? state.collection.items.get(id).content : null;
         },
 
-        forkBuffer({ source, name, addr, buffer_id, time, offset }) {
-            if (!source || !addr) return;
-            state.mergeActive = true;
+        // Fork only makes a buffer with lineage. The merge (git-style) view is
+        // outershell compare mode — resumeMerge / clearMerge own mergeActive.
+        // A plain fork or ?fork= link must not light the diff (id:la-fork).
+        // Same find-without-source law as forkKeep (id:kb-source-absence): a
+        // tombstone still finds; it never creates.
+        forkBuffer({ source, name, root, addr, buffer_id, time, offset, land = false, base_id, choices }) {
+            if (!addr || !state.collection) return null;
 
             const selectFork = (id) => doSelectBuffer(id, { offset });
+            const hasSource = typeof source === 'string';
+            // Peer root rides for signature_of on the first keep (id:kc-sign).
+            const withRoot = (o) => {
+                const withChoices = choices !== undefined ? { ...o, choices } : o;
+                return typeof root === 'string' && root ? { ...withChoices, root } : withChoices;
+            };
 
             const existing = this.findFork(addr, buffer_id);
             if (existing) {
+                // Find-only (tombstone): select the river, change nothing.
+                if (!hasSource) {
+                    selectFork(existing);
+                    return existing;
+                }
+
                 const existingBuffer = state.collection.items.get(existing);
+
+                // A link open lands the keep: show HEAD/pin even when a draft
+                // already stands on this lineage (id:la-fork-pull).
+                if (land) {
+                    const origin = withRoot({
+                        addr,
+                        buffer_id,
+                        source,
+                        time,
+                        name: name ?? existingBuffer.origin?.name,
+                        root: existingBuffer.origin?.root,
+                    });
+                    landContent(existing, source, origin, base_id);
+                    selectFork(existing);
+                    return existing;
+                }
 
                 // Remote user iterated on the same tab — create new merge tab
                 if (existingBuffer.origin?.source !== source) {
                     const forkContent = existingBuffer.content;
 
                     const bufferName = name ? `${name}'s fork (merge)` : 'fork (merge)';
-                    const origin = { addr, buffer_id, source, time, name };
+                    const origin = withRoot({
+                        addr,
+                        buffer_id,
+                        source,
+                        time,
+                        name,
+                        root: existingBuffer.origin?.root,
+                    });
+                    // Peer fork is a new river — no work until the first keep.
                     const { collection, id } = buffers.addBuffer(
-                        state.collection, { name: bufferName, content: forkContent, origin }, names, idGen
+                        state.collection, { name: bufferName, content: forkContent, origin, base_id: existingBuffer.base_id ?? null }, mints
                     );
                     state.collection = collection;
                     state.docs.set(id, createDoc(forkContent));
@@ -474,10 +772,12 @@ export const createTerminal = (element, cm6, options = {}) => {
                 return existing;
             }
 
+            if (!hasSource) return null;
+
             const bufferName = name ? `${name}'s fork` : 'fork';
-            const origin = { addr, buffer_id, source, time, name };
+            const origin = withRoot({ addr, buffer_id, source, time, name });
             const { collection, id } = buffers.addBuffer(
-                state.collection, { name: bufferName, content: source, origin }, names, idGen
+                state.collection, { name: bufferName, content: source, origin, base_id }, mints
             );
             state.collection = collection;
             state.docs.set(id, createDoc(source));
@@ -578,15 +878,20 @@ export const createTerminal = (element, cm6, options = {}) => {
             // focus movement. Publish so render/ambient subscribers track the name.
             state.collection = buffers.renameBuffer(state.collection, id, newName);
             saveToStorage();
-            if (id === state.collection.currentId) triggerBridge();
+            if (id === state.collection.currentId) announceMetadata(id);
         },
 
         triggerBridge,
 
         destroy() {
+            // A destroyed terminal must not publish from a frame that was
+            // already queued: cancel the frame and drop its payload.
+            if (paintRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(paintRaf);
+            paintRaf = 0;
+            paintPending = null;
             document.removeEventListener('visibilitychange', onVisibilityChange);
             window.removeEventListener('beforeunload', onBeforeUnload);
-            clearTimeout(state.autosaveTimer);
+            autosave.cancel();
             saveToStorage();
             editorView.destroy(shell, element);
         },

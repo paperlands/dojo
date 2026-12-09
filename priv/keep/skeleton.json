@@ -1,0 +1,30 @@
+[
+  {
+    "field": "root",
+    "type": "string",
+    "means": "whose journal — the hand (device root)"
+  },
+  {
+    "field": "kind",
+    "type": "string",
+    "means": "what sort of keep, such as a snap"
+  },
+  {
+    "field": "ts.t",
+    "type": "nonneg_int",
+    "max": 9007199254740991,
+    "means": "when the author wrote it, in milliseconds"
+  },
+  {
+    "field": "ts.n",
+    "type": "nonneg_int",
+    "max": 9007199254740991,
+    "means": "tiebreak when two share a millisecond"
+  },
+  {
+    "field": "v",
+    "type": "int>=1",
+    "max": 9007199254740991,
+    "means": "how to read this keep if the shape later grows"
+  }
+]

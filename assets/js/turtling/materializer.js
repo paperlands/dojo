@@ -1,136 +1,101 @@
 // Materializer — converts TurtleEvents into THREE.js scene objects.
 // Consumes executor events directly (tuple positions, clean field names).
-// Material cache (spec A3): one LineMaterial per (color, thickness) key.
+// Material cache (spec A3): one LineMaterial per (color, thickness) key —
+// owned by the stage via createMaterialCache (render/line/material-cache.js).
 
-import * as THREE from '../utils/three.core.min.js'
+import {
+    BufferGeometry,
+    Float32BufferAttribute,
+    GridHelper,
+    Group,
+    Mesh,
+    MeshBasicMaterial,
+    Vector3,
+} from '../utils/three-entry.js'
+import { followPosition } from './view.js'
 import { ColorConverter } from '../utils/color.js'
-import { Text } from '../utils/threetext.js'
-import { Line2 } from './render/line/Line2.js'
-import { LineMaterial } from './render/line/LineMaterial.js'
-import { LineGeometry } from './render/line/LineGeometry.js'
+// troika is imported by the browser entry (render/index.js) and injected as a
+// factory; this module stays importable without the vendored bundle so the
+// compositor can be held by `node --test`. (id:label-reuse, compositor_stage_test)
+import { createLabelPool } from './render/label-pool.js'
+import { Line2 } from '../utils/three-addons/lines/Line2.js'
+import { LineGeometry } from '../utils/three-addons/lines/LineGeometry.js'
 import { GrowLine } from './render/line/GrowLine.js'
 
-// --- Material cache (spec A3) ---
-// Keyed by (color, thickness). Typical program uses 1-5 unique combinations.
-// Reuse eliminates duplicate GPU uniform buffers and reduces WebGL state switches.
-const materialCache = new Map()
+// Re-export so callers that already import materializer keep one door.
+export { createMaterialCache } from './render/line/material-cache.js'
 
-// Read-only introspection for the profiler overlay (non-behavioral).
-export function materialCacheSize() {
-    return materialCache.size
-}
+const LABEL_FONT = '/fonts/paperLang.ttf'
 
-// Dispose every cached material and empty the cache. Called on turtle.reset()/
-// compositor.dispose() — the cache is module-global and otherwise lives for the
-// whole page, so without this it leaks one LineMaterial (+ GPU uniform buffers)
-// per unique (color, thickness) for the session's lifetime.
-export function clearMaterialCache() {
-    for (const mat of materialCache.values()) mat.dispose()
-    materialCache.clear()
-}
-
-// Keep cached LineMaterials' resolution uniform in sync with the canvas — line
-// width is screen-space, so a stale resolution renders lines at the wrong width
-// after a window resize.
-export function updateMaterialResolution(width, height) {
-    for (const mat of materialCache.values()) mat.resolution?.set(width, height)
-}
-
-function getOrCreateMaterial(color, thickness) {
-    const key = `${color || 0xe77808}:${thickness || 2}`
-    let mat = materialCache.get(key)
-    if (!mat) {
-        mat = new LineMaterial({
-            color: color || 0xe77808,
-            linewidth: thickness || 2,
-            vertexColors: false,
-            dashed: false,
-        })
-        mat.resolution.set(window.innerWidth, window.innerHeight)
-        // Tag so layer teardown disposes per-mesh geometry but NOT this shared,
-        // cache-owned material (disposing it would corrupt every other mesh that
-        // shares the key). The cache owns disposal via clearMaterialCache().
-        mat._cached = true
-        materialCache.set(key, mat)
+// A layer's label pool, wired to the vendored troika Text. The compositor owns
+// one per layer and never imports the troika bundle itself. (id:label-reuse)
+export function createLabels(group, opts = {}) {
+    if (typeof opts.createText !== "function") {
+        throw new TypeError("createLabels: opts.createText is required (the stage owns the Text constructor)")
     }
-    return mat
+    return createLabelPool(group, { createText: opts.createText, font: opts.font ?? LABEL_FONT })
+}
+
+// WHAT THE RENDERER DRAWS — one row per kind, so the vocabulary is a LIST a reader (and
+// a witness) can see, not a switch body. A kind absent here is deliberately not drawn:
+// `error`, `beat`, `notice`, `clear` and the temporal markers are the compositor's or
+// the scheduler's business, and the compositor's own drain says so. Adding a drawn kind
+// is an edit HERE. (See test/js/notation/event_vocabulary_test.mjs.)
+// A row takes (event, groups, ctx, frame) and answers nothing.
+export const MATERIALIZERS = {
+    pathmark: (event, groups, ctx) => materializePathMark(event, groups, ctx),
+    path: (event, groups, ctx) => materializePath(event, groups.pathGroup, ctx.shapist, undefined, ctx.materials),
+    head: (event, _groups, ctx) => materializeHead(event, ctx),
+    vector: (event, _groups, ctx) => materializeVector(event, _groups, ctx),
+    view: (event, _groups, ctx) => materializeView(event, ctx),
+    label: (event, _groups, ctx) => materializeLabel(event, ctx),
+    grid: (event, groups) => materializeGrid(event, groups.gridGroup),
+    // A temporal marker: the scheduler advances the clock and the compositor takes the
+    // beat. Drawing nothing is the row's whole content.
+    wait: () => {},
 }
 
 // Materialize a single event into the scene.
-// groups = { pathGroup, gridGroup, glyphGroup }
-// ctx    = { shapist, head, camera, controls }
-export function materialize(event, groups, ctx) {
-    switch (event.type) {
-
-    case "path":
-        materializePath(event, groups.pathGroup, ctx.shapist)
-        break
-
-    case "head":
-        materializeHead(event, ctx)
-        break
-
-    case "view":
-        materializeView(event, ctx)
-        break
-
-    case "label":
-        materializeLabel(event, groups.glyphGroup, ctx)
-        break
-
-    case "grid":
-        materializeGrid(event, groups.gridGroup)
-        break
-
-    case "clear":
-        clearGroups(groups, ctx.head)
-        break
-
-    case "wait":
-        // Wait events are temporal markers — handled by the scheduler/compositor,
-        // not the materializer. Head snapshot for wait is emitted separately.
-        break
-    }
-}
-
-// Materialize all events from a drained executor (batch mode).
-// For programs without waits — direct pipe, zero intermediate allocation.
-export function materializeAll(events, groups, ctx) {
-    for (const event of events) {
-        materialize(event, groups, ctx)
-    }
+// groups = { pathGroup, gridGroup }
+// ctx    = { materials, shapist, labels, head, camera, controls, requestRender }
+export function materialize(event, groups, ctx, frame = null) {
+    MATERIALIZERS[event.type]?.(event, groups, ctx, frame)
 }
 
 // --- Internal materializers ---
 
-function materializePath(event, pathGroup, shapist, sourceId) {
+// ONE polyline construction, shared by deposited ink and a declared mark: the scene
+// object for a run of world points is built here and nowhere else.
+function polyline(points, material) {
+    const positions = new Float32Array(points.length * 3)
+    for (let i = 0; i < points.length; i++) {
+        positions[i * 3] = points[i][0]
+        positions[i * 3 + 1] = points[i][1]
+        positions[i * 3 + 2] = points[i][2]
+    }
+    const geometry = new LineGeometry()
+    geometry.setPositions(positions)
+    const mesh = new Line2(geometry, material)
+    mesh.computeLineDistances()
+    return mesh
+}
+
+function materializePath(event, pathGroup, shapist, sourceId, materials) {
     try {
         if (!event.points || event.points.length === 0) return
 
-        const positions = new Float32Array(event.points.length * 3)
-        for (let i = 0; i < event.points.length; i++) {
-            const p = event.points[i]
-            positions[i * 3] = p[0]
-            positions[i * 3 + 1] = p[1]
-            positions[i * 3 + 2] = p[2]
-        }
-
-        const geometry = new LineGeometry()
-        geometry.setPositions(positions)
-
-        const material = getOrCreateMaterial(event.color, event.thickness)
-        const mesh = new Line2(geometry, material)
+        const mesh = polyline(event.points, materials.get(event.color, event.thickness))
         // Source attribution for reclaim when a target layer outlives the depositor.
         if (sourceId !== undefined) mesh._sourceId = sourceId
-        mesh.computeLineDistances()
         pathGroup.add(mesh)
 
         if (event.filled && shapist) {
             const polyPoints = event.points.map(p => ({ x: p[0], y: p[1], z: p[2] }))
-            shapist.addPolygon(polyPoints, {
+            const fill = shapist.addPolygon(polyPoints, {
                 color: event.color,
                 forceTriangulation: true
             })
+            if (fill && sourceId !== undefined) fill._sourceId = sourceId
         }
     } catch (error) {
         console.warn('Error drawing path:', error)
@@ -138,25 +103,10 @@ function materializePath(event, pathGroup, shapist, sourceId) {
 }
 
 // --- Trail consolidation (draw-call collapse) ---
-//
-// `wait` breaks the stroke every temporal boundary, so an animated
-// `loop do fw 1 wait end` emits one path event per tick. Naively that is one
-// Line2 mesh per event → tens of thousands of meshes/draw-calls for a long
-// animation (the dominant cost on complex programs). But consecutive flushes of
-// a continuous pen-down trail share an endpoint, so they form ONE polyline.
-//
-// We accumulate contiguous path events into a single GROWING fat-line per source
-// (GrowLine): the new segments are appended to a persistent dynamic buffer rather
-// than rebuilt each frame. A discontinuity (new stroke-run id) closes the current
-// run — its mesh stays in the layer — and starts a new one. Filled polygons remain
-// standalone. (spec id:ft-d8-append-geometry)
-//
-// A layer is multi-tenant: its own pen plus any frame-targeted children that deposit
-// ink into it (`as child target do`). Each depositor's run is keyed by
-// `event.sourceId`, so sources never clobber each other and each grows independently.
-// Trail state (`layer.trails`, a Map<sourceKey, run>) is owned by the caller
-// (compositor), reset on clear. A run = { runId, source, line: GrowLine }.
-// (spec id:ft-d2-per-source-trails)
+// Contiguous path events accumulate into one growing per-source polyline
+// (GrowLine) instead of a mesh per event; a new stroke-run id closes the run
+// and starts fresh. Keyed by event.sourceId so multi-tenant layers never
+// clobber. id:ft-d8-append-geometry, id:ft-d2-per-source-trails
 
 // The layer's own pen (untagged events) shares one slot; deposited ink is keyed
 // by its source frame id.
@@ -164,16 +114,19 @@ const SELF_SOURCE = 'self'
 
 // Start a fresh growable run for `source` and add its mesh to the layer. The mesh
 // is tagged with its source so a target layer that OUTLIVES the source (the
-// world/root layer) can reclaim this ink on rerun. (spec id:ft-d2 — GC)
-function newRun(event, source, layer) {
-    const line = new GrowLine(getOrCreateMaterial(event.color, event.thickness))
+// world/root layer) can reclaim this ink on rerun. Ink materials are
+// vertex-coloured (id:child-ink); mono get() stays for filled/one-shot paths.
+// (spec id:ft-d2 — GC)
+function newRun(event, source, layer, materials) {
+    const line = new GrowLine(materials.getInk(event.thickness))
     line.mesh._sourceId = source
     layer.group.add(line.mesh)
     return { runId: event.runId, source, line }
 }
 
 // Append a path event into its source's run in layer.trails. Returns the layer.
-export function accumulateTrail(event, layer) {
+// materials — the stage-owned cache (spec A3); required for path strokes.
+export function accumulateTrail(event, layer, materials) {
     if (!event.points || event.points.length === 0) return layer
 
     const source = event.sourceId != null ? event.sourceId : SELF_SOURCE
@@ -182,22 +135,21 @@ export function accumulateTrail(event, layer) {
     if (event.filled) {
         const open = layer.trails.get(source)
         if (open) { open.line.sync(); layer.trails.delete(source) }
-        materializePath(event, layer.group, layer.shapist, source)
+        materializePath(event, layer.group, layer.shapist, source, materials)
         return layer
     }
 
-    // One contiguity rule for every pen — own and projected alike: a path event
-    // continues the source's open run iff it carries the same stroke-run id, which
-    // the scheduler assigned from the source's local geometry + style.
-    // (spec id:ft-d7-deposit-runid). GrowLine.append joins from the run's last
-    // endpoint, so the shared start point is skipped automatically.
+    // A path event continues its source's open run iff it carries the same
+    // stroke-run id (scheduler: thickness + join; colour is ink). Batching does
+    // not change the geometry of a deposit after projection into the carrier.
+    // id:ft-d7-deposit-runid, id:child-ink
     let tr = layer.trails.get(source)
     if (!(tr && tr.runId === event.runId)) {
         if (tr) tr.line.sync()        // close the prior run; its mesh stays in the group
-        tr = newRun(event, source, layer)
+        tr = newRun(event, source, layer, materials)
         layer.trails.set(source, tr)
     }
-    tr.line.append(event.points)
+    tr.line.append(event.points, ColorConverter.toRGBArray(event.color))
     return layer
 }
 
@@ -210,41 +162,156 @@ export function flushTrail(layer) {
 function materializeHead(event, ctx) {
     const pos = event.position
 
-    if (ctx.camera) {
+    // A camera is only followed when there is something to follow THROUGH. `controls`
+    // may be absent (no stage controls, a targetless stub, a headless rehearsal), and a
+    // missing target must cost the follow, never the whole compositor pass — this threw
+    // `can't access property "x", … is undefined` out of `advance`, froze the figure and
+    // left one console line. (Fixed 2026-10-02; reproduced: a targetless controls +
+    // `desire: 'track'`.)
+    const eye = ctx.camera?.position ?? null
+    const target = ctx.controls?.target ?? null
+    if (ctx.camera && eye && target) {
         switch (ctx.camera.desire) {
         case 'track': {
-            const deltaMovement = new THREE.Vector3(pos[0], pos[1], pos[2])
-            deltaMovement.sub(ctx.head.position())
-            ctx.camera.position.add(deltaMovement)
-            ctx.controls.target.set(pos[0], pos[1], pos[2])
+            // Follow off the target, not the head mesh — the head respawns on
+            // every re-eval, which walked the camera per edit. (view.js followPosition)
+            const next = followPosition([eye.x, eye.y, eye.z], [target.x, target.y, target.z], pos)
+            eye.set(next[0], next[1], next[2])
+            target.set(pos[0], pos[1], pos[2])
             break
         }
         case 'pan':
-            ctx.controls.target.set(pos[0], pos[1], pos[2])
+            target.set(pos[0], pos[1], pos[2])
             break
         }
     }
 
     if (event.headSize) {
-        // Frame-targeted heads get no heading here — the compositor orients them by
-        // world velocity (Head.orientToWorld), since their local heading cancels the
-        // rotating layer group. Normal heads show their heading. (spec id:ft-d5-head)
-        const rotation = ctx.frame && ctx.frame.targetFrame ? null : event.rotation
-        ctx.head.show()
-        ctx.head.update(pos, rotation, event.color, event.headSize)
+        // Heading is layer-local (projectHead folds frame targeting in).
+        // An empty place has no head until its body emits a visible pose.
+        // Headless rendering must still leave the rest of the pass intact.
+        ctx.head?.show?.()
+        ctx.head?.update?.(pos, event.rotation, event.color, event.headSize)
     } else {
-        ctx.head.hide()
+        ctx.head?.hide?.()
     }
 }
 
-// Materialize a `view` event — the camera codomain of Output (sibling of
-// materializeHead). A Lens emits no turtle mesh and does NOT drive the camera
-// here: the eye is an ordinary ambient whose pose reframes the world at the model
-// layer (compositor.updateGroupPositions premultiplies non-eye layers by E⁻¹), so
-// the live orbit camera renders as effective camera E·C. All this leaf does is
-// keep the eye invisible and carry the E2 `fov` lens param. The eye's pose is read
-// live in the compositor from frameWorldTransform; nothing is set on the camera
-// pose here (no controls fight). (specs/eye-ambient.org id:eye-lens-primitive, id:eye-coordinates)
+// A VECTOR is an object, not deposited ink: a straight line from the frame it was
+// declared in to the point it reaches, with an ARROWHEAD at the tip. Keyed, so an
+// update REPLACES the line — the vector is what it is now. (id:notation-coordinate-vector)
+const ARROW_SEGMENTS = 12
+const ARROW_RADIUS = 0.45
+const _up = new Vector3(0, 1, 0)
+const _dir = new Vector3()
+
+// A unit cone, tip at +y — built by hand like the head's own geometry, because the
+// three entry's export list is deliberate. (id:notation-coordinate-vector)
+function arrowGeometry() {
+    const positions = []
+    for (let i = 0; i < ARROW_SEGMENTS; i++) {
+        const a = (i / ARROW_SEGMENTS) * Math.PI * 2
+        const b = ((i + 1) / ARROW_SEGMENTS) * Math.PI * 2
+        positions.push(0, 0.5, 0,
+            ARROW_RADIUS * Math.cos(a), -0.5, ARROW_RADIUS * Math.sin(a),
+            ARROW_RADIUS * Math.cos(b), -0.5, ARROW_RADIUS * Math.sin(b))
+    }
+    const geometry = new BufferGeometry()
+    geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+    return geometry
+}
+
+// The arrowhead sits at the tip and points along the segment. The compositor scales it
+// per frame, exactly as it scales a head, so its on-screen size is invariant.
+function placeArrow(head, from, to) {
+    if (!head) return
+    const dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2]
+    const len = Math.hypot(dx, dy, dz)
+    head.visible = len > 1e-9
+    if (!head.visible) return
+    head.position.set(to[0], to[1], to[2])
+    head.quaternion.setFromUnitVectors(_up, _dir.set(dx / len, dy / len, dz / len))
+}
+
+// Current state, keyed by the binding. Replaced whole. One polyline per run.
+// (D055, id:path-accepted-places)
+function materializePathMark(event, groups, ctx) {
+    const store = ctx.paths
+    if (!store || !event.key) return
+    // A run of one place has no segment to draw; it is still part of the mark, so the
+    // entry exists and a later replacement can grow it.
+    const runs = (event.runs ?? []).filter((run) => Array.isArray(run) && run.length > 1)
+    let entry = store.get(event.key)
+    if (!entry) {
+        entry = { lines: [], event }
+        store.set(event.key, entry)
+    }
+    const material = ctx.materials?.get(event.color, event.thickness)
+    for (let i = 0; i < runs.length; i++) {
+        const fresh = polyline(runs[i], material)
+        const prior = entry.lines[i]
+        if (prior) {
+            // The shape is current state: swap its geometry, keep its place in the layer.
+            const stale = prior.geometry
+            prior.geometry = fresh.geometry
+            prior.material = fresh.material ?? prior.material
+            stale?.dispose?.()
+        } else {
+            groups.pathGroup?.add?.(fresh)
+            entry.lines.push(fresh)
+        }
+    }
+    for (const stale of entry.lines.slice(runs.length)) {
+        groups.pathGroup?.remove?.(stale)
+        stale.traverse?.(disposeMarkMesh)
+    }
+    entry.lines.length = runs.length
+    entry.event = event
+    ctx.requestRender?.()
+}
+
+// Geometry only: a mark's material belongs to the stage's cache, not to the mark.
+function disposeMarkMesh(object) {
+    object.geometry?.dispose?.()
+}
+function materializeVector(event, groups, ctx) {
+    const store = ctx.vectors
+    if (!store || !event.from || !event.to) return
+    const geometry = new LineGeometry()
+    geometry.setPositions(new Float32Array([...event.from, ...event.to]))
+    let entry = store.get(event.name)
+    if (!entry) {
+        const line = new Line2(geometry, ctx.materials?.get(event.color, event.thickness))
+        line.computeLineDistances()
+        groups.pathGroup?.add?.(line)
+        const head = new Group()
+        const cone = new Mesh(arrowGeometry(), new MeshBasicMaterial({ color: event.color }))
+        cone.position.y = -0.5          // the cone's tip lands on the group's origin
+        head.add(cone)
+        groups.pathGroup?.add?.(head)
+        entry = { line, head, cone, event }
+        store.set(event.name, entry)
+    } else {
+        const stale = entry.line.geometry
+        entry.line.geometry = geometry
+        entry.line.computeLineDistances()
+        stale?.dispose?.()
+        // The vector is what it is now — ink too, never a first-paint freeze.
+        entry.line.material = ctx.materials?.get(event.color, event.thickness) ?? entry.line.material
+        entry.cone?.material?.color?.set?.(event.color)
+        entry.event = event
+    }
+    placeArrow(entry.head, event.from, event.to)
+    // The NAME is not deposited ink and not layer geometry: a declared object's
+    // identifying name is screen-space, drawn by the overlay beside the pin's own
+    // (id:laws-decl-interface). The entry keeps the event so the overlay can project
+    // the tip; the arrow stays world geometry. (id:notation-coordinate-vector)
+    ctx.requestRender?.()
+}
+
+// A Lens emits no mesh and never drives the camera — pose reframing happens at
+// the model layer (compositor E⁻¹ premultiply). This leaf only hides the eye
+// and carries the E2 fov param. id:eye-lens-primitive, id:eye-coordinates
 function materializeView(event, ctx) {
     // An eye is never a visible turtle.
     ctx.head?.hide?.()
@@ -258,35 +325,19 @@ function materializeView(event, ctx) {
     }
 }
 
-function materializeLabel(event, glyphGroup, ctx) {
+// A label is a write into the layer's pool, never a fresh Text: a rebuilt Text
+// is blank until its async sync lands, so a label/erase cycle would blink at
+// every transition. Reuse keeps the built geometry. (id:label-reuse)
+function materializeLabel(event, ctx) {
     try {
-        const newText = new Text()
-        glyphGroup.add(newText)
-
-        newText.text = event.text
-        newText.fontSize = event.textSize
-        newText.textAlign = 'center'
-        newText.anchorX = 'center'
-        newText.anchorY = '45%'
-        newText.font = '/fonts/paperLang.ttf'
-        newText.position.x = event.position[0]
-        newText.position.y = event.position[1]
-        newText.position.z = event.position[2]
-        newText.quaternion.copy(event.rotation)
-        newText.color = event.color
-        // sync() builds glyph geometry off-thread (and fetches the font on first
-        // load). The completion callback wakes the render-on-demand loop, which
-        // has usually idled out by the time the text is ready — without it a
-        // freshly-built label never gets a frame to draw into.
-        newText.sync(() => ctx?.requestRender?.())
-        glyphGroup.elements.push(newText)
+        ctx.labels?.write(event, ctx.requestRender)
     } catch (error) {
         console.warn('Error writing text:', error)
     }
 }
 
 function materializeGrid(event, gridGroup) {
-    const gridHelper = new THREE.GridHelper(
+    const gridHelper = new GridHelper(
         event.size,
         event.divisions,
         event.color,
@@ -295,19 +346,4 @@ function materializeGrid(event, gridGroup) {
     gridHelper.position.set(event.position[0], event.position[1], event.position[2])
     gridHelper.quaternion.copy(event.rotation)
     gridGroup.add(gridHelper)
-}
-
-function clearGroups(groups, head) {
-    // Remove drawn content from pathGroup but preserve the head mesh.
-    // hd (hide) is the intentional way to hide the head — erase should not.
-    const headGroup = head?.turtleGroup
-    for (const child of [...groups.pathGroup.children]) {
-        if (child !== headGroup) groups.pathGroup.remove(child)
-    }
-    groups.gridGroup.clear()
-    if (groups.glyphGroup.elements) {
-        groups.glyphGroup.elements.forEach(text => text.dispose())
-        groups.glyphGroup.elements = []
-    }
-    groups.glyphGroup.clear()
 }
