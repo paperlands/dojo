@@ -18,6 +18,14 @@ defmodule Dojo.Application do
         # TaskSupervisor must start before PubSub — the Partisan PubSub handler
         # dispatches local delivery via TaskSupervisor.start_child
         {Task.Supervisor, name: Dojo.TaskSupervisor},
+        # Desktop shell bridge (Tauri). `:ignore` on a server release: there is
+        # no shell to talk to. `on_exit` stops the VM when the shell goes away,
+        # which is what lets prep_stop/1 send the mDNS TTL=0 goodbye.
+        {ElixirKit.PubSub,
+         connect: System.get_env("ELIXIRKIT_PUBSUB") || :ignore, on_exit: fn -> System.stop() end},
+        # The shell's inbox: subscribed to the same ElixirKit topic the desktop
+        # bridge publishes on. `:ignore` on a server release.
+        Dojo.Desktop.Shell,
         %{
           id: Dojo.PubSub.Supervisor,
           type: :supervisor,
