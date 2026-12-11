@@ -1,3 +1,3 @@
 # Paired constellation tip. Hooks restamp on commit; hand: specs_sync.sh --record
 branch=feels/challenging
-sha=b772cd91151f20c31714431d03a4b00ac7fdfdec
+sha=4ec1357eaa894df4fad962ccd0280a0777cc8c29
