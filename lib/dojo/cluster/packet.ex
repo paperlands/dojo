@@ -29,10 +29,6 @@ defmodule Dojo.Cluster.MDNS.Packet do
       +--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
   """
 
-  ##############################################################################
-  # DNS type / class constants
-  ##############################################################################
-
   @type_a 1
   @type_ptr 12
   @type_txt 16
@@ -42,19 +38,11 @@ defmodule Dojo.Cluster.MDNS.Packet do
   @type_any 255
 
   @class_in 1
-  # Cache-flush bit for our own records (RFC 6762 §11.3)
   @class_flush 0x8001
-  # QU (unicast-response) bit for questions (RFC 6762 §5.4)
   @class_qu 0x8001
 
-  # mDNS query flags: QR=0, Opcode=0, RD=0
   @flags_query 0x0000
-  # mDNS response flags: QR=1, AA=1
   @flags_response 0x8400
-
-  ##############################################################################
-  # Public API
-  ##############################################################################
 
   @doc """
   Build an mDNS PTR query packet for `service_fqdn` (e.g. `"_erlang._tcp.local"`).
@@ -83,16 +71,11 @@ defmodule Dojo.Cluster.MDNS.Packet do
       )
 
     <<
-      # ID  — always 0 for mDNS
       0::16,
       @flags_query::16,
-      # QDCOUNT
       1::16,
-      # ANCOUNT
       ancount::16,
-      # NSCOUNT
       0::16,
-      # ARCOUNT
       0::16,
       qname::binary,
       @type_ptr::16,
@@ -149,16 +132,14 @@ defmodule Dojo.Cluster.MDNS.Packet do
           :inet.port_number()
         ) :: binary()
   def announcement(service_fqdn, own_name_str, ip, ttl, port) do
-    # own_name_str is already "admin@<uuid>" — use it directly
     instance_lbl = String.replace(own_name_str, ~r/[@\-]/, "-")
     instance_fqdn = "#{instance_lbl}.#{service_fqdn}"
-    # Use only the basename part for the A record host
     host_local = (own_name_str |> String.split("@") |> hd()) <> ".local"
 
     ptr_rr = rr(service_fqdn, @type_ptr, @class_in, ttl, encode_name(instance_fqdn))
     srv_rdata = <<0::16, 0::16, port::16, encode_name(host_local)::binary>>
     srv_rr = rr(instance_fqdn, @type_srv, @class_flush, ttl, srv_rdata)
-    # 3. TXT: node identity + port
+
     txt_rr =
       rr(
         instance_fqdn,
@@ -176,13 +157,9 @@ defmodule Dojo.Cluster.MDNS.Packet do
     <<
       0::16,
       @flags_response::16,
-      # QDCOUNT = 0
       0::16,
-      # ANCOUNT = 4  (PTR + SRV + TXT + A)
       4::16,
-      # NSCOUNT
       0::16,
-      # ARCOUNT
       0::16,
       ptr_rr::binary,
       srv_rr::binary,
@@ -227,10 +204,6 @@ defmodule Dojo.Cluster.MDNS.Packet do
 
   def decode(_), do: {:error, :not_binary}
 
-  ##############################################################################
-  # Decoder internals
-  ##############################################################################
-
   defp decode!(
          <<
            _id::16,
@@ -258,10 +231,6 @@ defmodule Dojo.Cluster.MDNS.Packet do
 
   defp decode!(_), do: throw(:bad_header)
 
-  # ---------------------------------------------------------------------------
-  # Question section — skip over (we only care about answers/additional)
-  # ---------------------------------------------------------------------------
-
   defp skip_questions(_pkt, data, 0), do: {[], data}
 
   defp skip_questions(pkt, data, n) do
@@ -269,10 +238,6 @@ defmodule Dojo.Cluster.MDNS.Packet do
     <<_type::16, _class::16, r2::binary>> = rest
     skip_questions(pkt, r2, n - 1)
   end
-
-  # ---------------------------------------------------------------------------
-  # Resource record decoder
-  # ---------------------------------------------------------------------------
 
   defp decode_rrs(_pkt, data, 0), do: {[], data}
 
@@ -291,7 +256,6 @@ defmodule Dojo.Cluster.MDNS.Packet do
     rr = %{
       name: name,
       type: type,
-      # strip cache-flush bit from class, preserve as boolean
       class: class &&& 0x7FFF,
       cache_flush: (class &&& 0x8000) != 0,
       ttl: ttl,
@@ -301,10 +265,6 @@ defmodule Dojo.Cluster.MDNS.Packet do
     {more, rest3} = decode_rrs(pkt, rest2, n - 1)
     {[rr | more], rest3}
   end
-
-  # ---------------------------------------------------------------------------
-  # RDATA decoders
-  # ---------------------------------------------------------------------------
 
   defp decode_rdata(@type_ptr, pkt, rdata) do
     {pointed, _} = read_name(pkt, rdata)
@@ -344,10 +304,6 @@ defmodule Dojo.Cluster.MDNS.Packet do
 
   defp decode_rdata(_type, _pkt, rdata), do: {:unknown, rdata}
 
-  # ---------------------------------------------------------------------------
-  # TXT RDATA: sequence of length-prefixed strings, each "key=value"
-  # ---------------------------------------------------------------------------
-
   defp parse_txt(<<>>, acc), do: Enum.reverse(acc)
 
   defp parse_txt(<<len::8, str::binary-size(len), rest::binary>>, acc) do
@@ -360,16 +316,7 @@ defmodule Dojo.Cluster.MDNS.Packet do
     parse_txt(rest, [entry | acc])
   end
 
-  # truncated — return what we have
   defp parse_txt(_, acc), do: Enum.reverse(acc)
-
-  ##############################################################################
-  # DNS name reader — RFC 1035 §4.1.4 pointer compression
-  #
-  # Labels:       <<len(< 64), label_bytes...>>
-  # Pointer:      <<0b11::2, offset::14>>  → jump to offset in full packet
-  # End of name:  <<0>>
-  ##############################################################################
 
   @doc false
   def read_name(full_pkt, data), do: read_labels(full_pkt, data, [])
@@ -384,9 +331,7 @@ defmodule Dojo.Cluster.MDNS.Packet do
     read_labels(pkt, remaining, [label | acc])
   end
 
-  # Compression pointer: 2 high bits = 11
   defp read_labels(pkt, <<0b11::2, ptr::14, caller_rest::binary>>, acc) do
-    # Jump into the original packet at `ptr`; ignore the rest from that path
     target = :binary.part(pkt, ptr, byte_size(pkt) - ptr)
     {suffix, _} = read_labels(pkt, target, [])
 
@@ -398,20 +343,13 @@ defmodule Dojo.Cluster.MDNS.Packet do
         _ -> Enum.join(prefix_parts, ".") <> if(suffix == "", do: "", else: "." <> suffix)
       end
 
-    # Return with the original `caller_rest` — 2 bytes consumed for the pointer
     {full, caller_rest}
   end
 
-  # Safety: unrecognised label length — return what we have
   defp read_labels(_pkt, rest, acc) do
     {acc |> Enum.reverse() |> Enum.join("."), rest}
   end
 
-  ##############################################################################
-  # DNS encoder helpers
-  ##############################################################################
-
-  # Single resource record
   defp rr(name, type, class, ttl, rdata) do
     rdlen = byte_size(rdata)
     <<encode_name(name)::binary, type::16, class::16, ttl::32, rdlen::16, rdata::binary>>
@@ -434,7 +372,6 @@ defmodule Dojo.Cluster.MDNS.Packet do
     IO.iodata_to_binary(parts ++ [<<0>>])
   end
 
-  # TXT RDATA: list of {key, value} → length-prefixed "key=value" strings
   defp encode_txt(pairs) do
     IO.iodata_to_binary(
       Enum.map(pairs, fn {k, v} ->
@@ -444,6 +381,5 @@ defmodule Dojo.Cluster.MDNS.Packet do
     )
   end
 
-  # A record RDATA: 4-byte IPv4 address
   defp encode_a({a, b, c, d}), do: <<a, b, c, d>>
 end

@@ -1,4 +1,5 @@
 import {
+	InstancedBufferAttribute,
 	InstancedInterleavedBuffer,
 	InterleavedBufferAttribute,
 	DynamicDrawUsage
@@ -6,42 +7,25 @@ import {
 import { LineSegmentsGeometry } from '../../../utils/three-addons/lines/LineSegmentsGeometry.js';
 import { Line2 } from '../../../utils/three-addons/lines/Line2.js';
 
-// GrowLine — a fat-line polyline that GROWS by appending segments to a
-// pre-allocated dynamic instanced buffer, instead of rebuilding the whole geometry
-// each frame.
-//
-// A trail of N points = N-1 fat-line segments, each an instance of 6 floats
-// (start.xyz, end.xyz) in an InstancedInterleavedBuffer, plus 6 floats of
-// instance colour (rgb rgb) so one mesh can carry many hues — child ink:
-// colour lives in the ink, not in stroke identity (spec id:child-ink,
-// id:ft-d8-append-geometry).
-//
-// O(Δ) per frame. On capacity exhaust the Float32Arrays double; a *new*
-// LineSegmentsGeometry is bound and the old one disposed. Rebinding instance
-// buffers onto the same geometry leaves the WebGL VAO pointing at the old
-// 512-slot buffer — live trails then stop drawing past the first double
-// (~count 512). Three.js also refuses in-place array growth on an uploaded
-// InterleavedBuffer (size mismatch throws). (id:ft-d8-append-geometry)
-
 const INITIAL_SEGMENTS = 512;
 const DEFAULT_RGB = [1, 1, 1];
 
 export class GrowLine {
 	constructor(material) {
-		this._cap = INITIAL_SEGMENTS;   // capacity in segments
-		this._segs = 0;                 // segments written
-		this._synced = 0;               // segments uploaded to the GPU
-		this._rgb = DEFAULT_RGB;        // last ink colour [r,g,b] in 0..1
+		this._cap = INITIAL_SEGMENTS;
+		this._segs = 0;
+		this._synced = 0;
+		this._rgb = DEFAULT_RGB;
 
 		this._array = new Float32Array(this._cap * 6);
 		this._colors = new Float32Array(this._cap * 6);
+		this._tags = new Float32Array(this._cap);
 		this.geometry = new LineSegmentsGeometry();
 		this._bind();
 		this.geometry.instanceCount = 0;
 
 		this.mesh = new Line2(this.geometry, material);
-		// The trail spans the canvas and is solid (no dashes): no per-frame frustum
-		// bbox, no line-distance recompute. Both were O(N)/frame on the old path.
+
 		this.mesh.frustumCulled = false;
 	}
 
@@ -55,12 +39,12 @@ export class GrowLine {
 		this._cbuf.setUsage(DynamicDrawUsage);
 		this.geometry.setAttribute('instanceColorStart', new InterleavedBufferAttribute(this._cbuf, 3, 0));
 		this.geometry.setAttribute('instanceColorEnd', new InterleavedBufferAttribute(this._cbuf, 3, 3));
+
+		this._tbuf = new InstancedBufferAttribute(this._tags, 1);
+		this._tbuf.setUsage(DynamicDrawUsage);
+		this.geometry.setAttribute('instanceTag', this._tbuf);
 	}
 
-	// Grow to fit `segs` segments: double capacity, copy positions + colours,
-	// fresh geometry + mesh rebind so the VAO tracks the new instance buffers.
-	// (Same-geometry setAttribute left the GPU drawing the old buffer — trails
-	// went dark after the first double. Live: slinky ~count 550.)
 	_grow(segs) {
 		while (this._cap < segs) this._cap *= 2;
 		const grown = new Float32Array(this._cap * 6);
@@ -69,19 +53,21 @@ export class GrowLine {
 		const grownC = new Float32Array(this._cap * 6);
 		grownC.set(this._colors.subarray(0, this._segs * 6));
 		this._colors = grownC;
+		const grownT = new Float32Array(this._cap);
+		grownT.set(this._tags.subarray(0, this._segs));
+		this._tags = grownT;
 
+		// Fresh geometry avoids stale WebGL VAO bindings on buffer resize.
 		const old = this.geometry;
 		this.geometry = new LineSegmentsGeometry();
 		this._bind();
 		this.geometry.instanceCount = this._segs;
 		this.mesh.geometry = this.geometry;
 		old.dispose();
-		this._synced = 0;   // re-upload everything into the fresh buffers
+		this._synced = 0;
 	}
 
-	// Batch segments, not geometry: each append starts at its own first point.
-	// `rgb` applies to both ends of each new segment.
-	append(points, rgb) {
+	append(points, rgb, tags = null) {
 		if (!points || points.length === 0) return;
 		if (rgb) this._rgb = rgb;
 		const need = this._segs + (points.length - 1);
@@ -89,6 +75,7 @@ export class GrowLine {
 
 		const a = this._array;
 		const c = this._colors;
+		const t = this._tags;
 		const [r, g, b] = this._rgb;
 		let from = points[0];
 		for (let i = 1; i < points.length; i++) {
@@ -98,13 +85,12 @@ export class GrowLine {
 			a[o + 3] = p[0]; a[o + 4] = p[1]; a[o + 5] = p[2];
 			c[o] = r; c[o + 1] = g; c[o + 2] = b;
 			c[o + 3] = r; c[o + 4] = g; c[o + 5] = b;
+			t[this._segs] = tags ? (tags[i - 1] ?? tags[0] ?? 0) : 0;
 			this._segs++;
 			from = p;
 		}
 	}
 
-	// Push the newly-appended segments to the GPU. Called once per frame; a no-op
-	// when nothing was appended.
 	sync() {
 		if (this._segs === this._synced) return;
 		this.geometry.instanceCount = this._segs;
@@ -112,12 +98,15 @@ export class GrowLine {
 		const rangeCount = (this._segs - this._synced) * 6;
 		this._ibuf.clearUpdateRanges();
 		this._cbuf.clearUpdateRanges();
+		this._tbuf.clearUpdateRanges();
 		if (this._synced > 0) {
 			this._ibuf.addUpdateRange(rangeStart, rangeCount);
 			this._cbuf.addUpdateRange(rangeStart, rangeCount);
+			this._tbuf.addUpdateRange(this._synced, this._segs - this._synced);
 		}
 		this._ibuf.needsUpdate = true;
 		this._cbuf.needsUpdate = true;
+		this._tbuf.needsUpdate = true;
 		this._synced = this._segs;
 	}
 

@@ -1,8 +1,3 @@
-// What the seat may SHOW, derived from facts. Never whether it will succeed.
-// (id:outer-sill) Permission is the grant's and the stage's (dial.js::offers);
-// this names the one verb painted, so the hand always asks for what it saw.
-
-// The phase NAMES the seat even when it cannot act. (id:nav-core-sill)
 const NAMES = {
     running: 'Pause',
     paused: 'Play',
@@ -17,9 +12,6 @@ const PLAY = {
     fault: { method: 'replay', permission: 'replay' },
 }
 
-// An absent fact is not a permission. Fail closed, always. (id:outer-sill)
-// The offer carries the play's incarnation: a verb of the same name from a
-// different play is not the verb the hand saw. (id:outer-sill-lifetime)
 function offer(r, permission, method, verb) {
     if (!r?.can || r.can[permission] !== true) return null
     if (typeof r[method] !== 'function') return null
@@ -30,15 +22,44 @@ export function controlsOf(reading) {
     if (!reading) return { toggle: null, restart: null, name: NAMES.running }
     const phase = reading.phase
     const plan = PLAY[phase] ?? PLAY.fault
+    const name = NAMES[phase] ?? NAMES.fault
+    const frozenPlay = phase === 'paused' && reading.authority === 'frozen' &&
+        reading.can?.resume !== true && reading.can?.replay === true && typeof reading.rewind === 'function'
+    const toggle = frozenPlay
+        ? offer(reading, 'replay', 'rewind', name)
+        : offer(reading, plan.permission, plan.method, name)
+    const restartMethod = typeof reading.rewind === 'function' ? 'rewind' : 'replay'
     return {
-        toggle: offer(reading, plan.permission, plan.method, NAMES[phase] ?? NAMES.fault),
-        restart: offer(reading, 'replay', 'replay', 'Restart from beginning'),
-        name: NAMES[phase] ?? NAMES.fault,
+        toggle,
+        restart: offer(reading, 'replay', restartMethod, 'Restart from beginning'),
+        name,
     }
 }
 
-// Unpainted is not unpromised: `undefined` must always write. `null` on both
-// sides is the same steady offer — two painted nothings are not a change.
+export function moonControlsOf(reading) {
+    const comparing = reading?.moon?.comparing === true
+    const dirty = reading?.dirty === true || comparing
+    const count = reading?.moon?.count ?? 0
+    const hasBaseline = reading?.baseline != null
+    const hasMoon = count > 0 || comparing || hasBaseline
+    const hoverMs = Number.isFinite(reading?.moon?.hoverMs) ? reading.moon.hoverMs : null
+    const paused = reading?.phase === 'paused'
+    const mayRevert = paused && dirty && typeof reading?.revert === 'function'
+    const mayClear = paused && !dirty && hasMoon && typeof reading?.clearBaseline === 'function'
+    return {
+        comparing,
+        dirty,
+        hasMoon,
+        hoverMs,
+        revert: mayRevert
+            ? { verb: 'Revert to baseline', method: 'revert', key: reading.key ?? null }
+            : null,
+        clearReference: mayClear
+            ? { verb: 'Clear reference', method: 'clearBaseline', key: reading.key ?? null }
+            : null,
+    }
+}
+
 export function sameVerb(a, b) {
     if (a === undefined || b === undefined) return false
     if (a == null || b == null) return a == null && b == null

@@ -121,14 +121,14 @@ function grab(start, end) {
     return river.slice(s, e)
 }
 const handlers = [
-    grab("    function setDraft(next) {", "\n    // ── refold"),
-    grab("    function reseat() {", "    /** The door's page"),
+    grab("    function setDraft(next) {", "    async function refold("),
+    grab("    function reseat() {", "    async function readGhostPage("),
     grab("    function onCenter(where) {", "    function onSettle(where) {"),
-    grab("    function onSettle(where) {", "    /** setValue:"),
-    grab("    function hold(text, project, base_id = null) {", "    /** Editor holds"),
-    grab("    function projectStanding() {", "    /** Fill source"),
+    grab("    function onSettle(where) {", "    function hold("),
+    grab("    function hold(text, project, base_id = null) {", "    function projectStanding() {"),
+    grab("    function projectStanding() {", "    async function stand(id) {"),
     grab("    async function stand(id) {", "    function seatFor(id) {"),
-    grab("    function drift() {", "    // ── the gesture"),
+    grab("    function drift() {", "    function discardDraft() {"),
 ].join("\n")
 
 const KEEP = "kept-source"

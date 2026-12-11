@@ -450,10 +450,10 @@ describe("limit commands", () => {
 
 describe("COMMANDS map", () => {
     const expected = [
-        "fw", "forward", "fd", "rt", "right", "lt", "left", "yaw", "pitch", "dive", "roll",
+        "fw", "forward", "fd", "arc", "rt", "right", "lt", "left", "yaw", "pitch", "dive", "roll",
         "show", "hide", "hd", "jmp", "jump", "bold", "grid",
         "goto", "faceto", "jmpto", "jumpto", "label", "erase", "home",
-        "fill", "wait", "limitRecurse", "limitCommand",
+        "fill", "wait", "speed", "turnSpeed", "turnspeed", "limitRecurse", "limitCommand",
         "limitMessage", "beColour", "color", "colour"
     ]
 
@@ -469,8 +469,8 @@ describe("COMMANDS map", () => {
         }
     })
 
-    test("matches expected command count (34)", () => {
-        assert.equal(COMMANDS.size, 34)
+    test("matches expected command count (38)", () => {
+        assert.equal(COMMANDS.size, 38)
     })
 })
 

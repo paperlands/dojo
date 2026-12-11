@@ -1,0 +1,31 @@
+# Recursive Lissajous Reflections — coupled 3:2 and 5:4 harmonic curves.
+hide
+
+def lissajous ax ay fx fy phase steps do
+  jmpto (ax * sin(phase), 0)
+  loop steps do
+    let t = 360 * (count + 1) / steps
+    let px = ax * sin(fx * t + phase)
+    let py = ay * sin(fy * t)
+    goto (px, py)
+  end
+end
+
+# Secondary 5:4 harmonic reflection (0.2 rad ≈ 11.46 deg)
+beColour F5C77A
+bold 0.7
+lissajous 260 135 5 4 11.46 360
+
+# Primary 3:2 curve (0.4 rad ≈ 22.92 deg)
+beColour FF9933
+bold 1.15
+lissajous 280 150 3 2 22.92 360
+
+# Origin pin
+beColour FFF6E5
+bold 1.2
+jmpto (4, 0)
+loop 24 do
+  let a = 360 * (count + 1) / 24
+  goto (4 * cos(a), 4 * sin(a))
+end

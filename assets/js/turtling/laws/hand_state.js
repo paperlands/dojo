@@ -1,6 +1,4 @@
-// Sparse inputs belong to scoped slots; baselines belong to this run's frames.
-// Neither a retained action nor a baseline grants publication rights. (id:laws-hand-action)
-import { SE3 } from "../se3.js"
+import { SE3, SO3 } from "../se3.js"
 import { toLocalPose, toWorldPose, toLocalPoint, toWorldPoint } from "../localize.js"
 import { freePoint } from "./batch.js"
 import { pointQuery } from "./authored.js"
@@ -8,20 +6,15 @@ import { lawContext } from "./candidate.js"
 import { meetAll, nearest } from "./meet.js"
 import { actionBetween, interpretAction, copyAction } from "./action.js"
 
-// Accepted state is classified EXACTLY, like an installation: a published 1e-11 edit is
-// not a reset, not a no-op, and not identity. (id:laws-hand-action-state)
 const identicalPosition = (a, b) => a.length === b.length && a.every((v, i) => v === b[i])
 const bodyless = frame => frame.isPlace === true && frame.generator == null && frame.actorState == null
 
 export function createHandState(registry, world) {
-    const actions = new Map()   // session-local choices; a present null is an identity MASK
-    const offered = new Map()   // a held record's choices; never session intent
-    let root = null                                      // discovered from the first slot; stable per world
+    const actions = new Map()
+    const offered = new Map()
+    let root = null
     const slots = new WeakMap()
-    // Partial ordinary-route reader: every nested edge must be the parent's real child,
-    // and the top edge is the frame's actual registration key (the display name may differ).
-    // An installation seat is deliberately not a child, so it yields no slot — never a
-    // coincidental alias. (id:laws-hand-action-state)
+
     const slotOf = frame => {
         if (slots.has(frame)) return slots.get(frame)
         const path = []
@@ -39,15 +32,12 @@ export function createHandState(registry, world) {
         return slot
     }
     const within = (key, scope) => key === scope || key.startsWith(`${scope.slice(0, -1)},`)
-    // Local presence wins, including a null mask; absence inherits the held offer.
+
     const effective = (slot) => actions.has(slot) ? actions.get(slot) : offered.get(slot)
-    // A slot's path is [top registration key, nested names...]. Nested children are keyed
-    // by name (seatPlace/spawn); only the top level has a key apart from the display name.
-    // Drop only what a SETTLED, HEALTHY parent proves absent; a failed or running run is
-    // not evidence, and participation is not liveness. (id:laws-hand-action-state)
+
     const shouldPrune = ([key, ...names]) => {
         let node = root?.children.get(key)
-        if (!node) return true                     // the seat itself is gone; forget() clears it
+        if (!node) return true
         for (const name of names) {
             const next = node.children.get(name)
             if (!next) return node.done === true && node.error == null && node.unresolved == null
@@ -61,18 +51,14 @@ export function createHandState(registry, world) {
     }
     const home = frame => frame.handBase ?? frame.transform.deref()
 
-    // A candidate is only a hand destination when it is bodyless and its pose already
-    // speaks the supported convention. Slot probing stays inside that gate. (id:laws-hand-action-state)
     const eligible = entry => bodyless(entry.frame) && !(entry.stated && entry.ref !== 'world')
 
     function prepare(poses, laws) {
         if (!actions.size && !offered.size) return poses
-        // No ELIGIBLE candidate carries a retained input: the source path is unchanged,
-        // with no override map and no chart crossing. (id:laws-hand-action-state)
+
         const slots = poses.map(entry => eligible(entry) ? slotOf(entry.frame) : null)
         if (!slots.some((slot) => slot !== null && effective(slot) != null)) return poses
-        // One sampled placement per entry; a stated-world pose crosses once and the same
-        // unadjusted value feeds the override map and the output. (id:laws-hand-action-state)
+
         const sampled = poses.map((entry) => {
             const placement = world.transform(entry.frame)
             const pose = entry.stated && entry.ref === 'world' ? toLocalPose(placement, entry.pose) : entry.pose
@@ -91,11 +77,12 @@ export function createHandState(registry, world) {
             const placed = projected?.ok
                 ? { rotation: pose.rotation, position: toLocalPoint(placement, projected.at) }
                 : pose
-            // The SAME evaluator that chose the pose reports what it actually did.
+
             const handOutcome = {
                 kind: action.kind,
                 interpreted: wish?.ok === true,
                 projected: projected?.ok === true,
+                dormant: projected?.ok !== true,
                 reason: wish?.ok ? (projected?.ok ? null : 'unrealized') : (wish?.reason ?? 'locus'),
             }
             return entry.stated
@@ -108,15 +95,13 @@ export function createHandState(registry, world) {
         get size() { return actions.size + offered.size },
         home,
         prepare,
-        // Source proposals choose from their unadjusted baseline, not yesterday's projection.
-        // The producer, not the target slot, decides which reference it reads.
+
         selectionWorld(frame) {
             if (!frame?.handBase || !bodyless(frame)) return world
             return { ...world, read: (f, overrides) => world.read(f,
                 f === frame && !overrides?.has(f) ? new Map([...(overrides ?? []), [f, frame.handBase]]) : overrides) }
         },
-        // A frame that still carries retained input. It claims nothing about whether that input
-        // can be expressed in the field the point now stands in. (id:laws-hand-action-state)
+
         hasInput(frame) {
             if (!frame || (!actions.size && !offered.size) || !bodyless(frame) || !frame.handBase) return false
             const slot = slotOf(frame)
@@ -128,11 +113,9 @@ export function createHandState(registry, world) {
             if (slot === null || effective(slot) == null) return
             const [entry] = prepare([{ frame, pose: frame.transform.deref() }], [])
             frame.handBase = entry.handBase
-            frame.transform.swap(() => entry.pose)
+            frame.transform.swap(() => ({ rotation: SO3.canonical(entry.pose.rotation), position: entry.pose.position }))
         },
-        // Prepare while the old geometry is still available; install only after the gate.
-        // Reset is REQUEST intent, not coordinate equality: a clamped point can equal its
-        // baseline without anyone asking to clear. (id:laws-hand-action, laws-hand-action-state)
+
         acceptance(request, verdict, laws) {
             const { frame, reset = false } = request
             if (!freePoint(frame) || !frame.address) return null
@@ -143,16 +126,13 @@ export function createHandState(registry, world) {
             const overrides = new Map([[frame, verdict.pose], ...verdict.component.map(e => [e.frame, e.pose])])
             const locus = locusOf(frame, laws, overrides)
             const accepted = toWorldPoint(placement, verdict.pose.position)
-            // A changed gesture back to the source baseline is a REAL local choice, not
-            // reset intent and not a representation failure. It masks inheritance.
+
             const identity = !reset && locus != null && identicalPosition(basis.position, accepted)
             const action = reset || !locus || identity ? null : actionBetween(locus, basis.position, accepted, basis)
             const slot = slotOf(frame)
-            // An unsupported route cannot key an input: the accepted move still publishes,
-            // and the plan supplies the one reason. A null slot never touches the map.
+
             if (slot === null) return action && !reset ? { retention: "unsupported-route" } : null
-            // Reset and an exact identity both leave a MASK: deleting would reveal an
-            // inherited offer. A missing locus is not authored identity. (id:laws-construction-input)
+
             if (!action && !reset && !identity && !frame.handBase) return null
             return {
                 install: () => {
@@ -177,8 +157,7 @@ export function createHandState(registry, world) {
             for (const key of actions.keys()) if (within(key, scope)) actions.delete(key)
             for (const key of offered.keys()) if (within(key, scope)) offered.delete(key)
         },
-        // A held record offers choices for ONE seat scope. Validate the whole offer
-        // before replacing anything: a bad record admits nothing. (id:laws-construction-input)
+
         offerAt(key, inputs) {
             if (typeof key !== "string" || !key || !Array.isArray(inputs)) return false
             const scope = JSON.stringify([key])
@@ -202,15 +181,13 @@ export function createHandState(registry, world) {
             const scope = slotOf(frame)
             if (scope === null) return false
             const key = JSON.parse(scope)[0]
-            // A nested frame is not a seat: its path prefix must not be re-rooted at the top.
+
             return root?.children.get(key) === frame ? this.offerAt(key, inputs) : false
         },
-        // Flatten effective choices for ONE seat (or an explicit slot scope). Masks and
-        // absence are omitted; local overrides win and a foreign seat is not sampled.
-        // (id:laws-construction-input)
+
         choices(scope = null) {
             if (!actions.size && !offered.size) return []
-            // A string scope is an already-resolved JSON slot; a frame is typed.
+
             const keyScope = typeof scope === "string" ? scope : scope ? slotOf(scope) : null
             const prefix = keyScope ? JSON.parse(keyScope).length : 1
             if (scope && keyScope === null) return []
@@ -226,8 +203,7 @@ export function createHandState(registry, world) {
             }
             return out
         },
-        // LOCAL overrides only, including null identity masks. This is what capture
-        // merges over a held offer; it never reads the offered layer. (id:laws-construction-input)
+
         localChoices(scope = null) {
             if (!actions.size) return []
             const keyScope = typeof scope === "string" ? scope : scope ? slotOf(scope) : null
@@ -244,13 +220,11 @@ export function createHandState(registry, world) {
             }
             return out
         },
-        // A retained slot names a path, not a frame: resolve THAT path in the live tree.
-        // Scope filters first, so an untouched seat makes no foreign scene walk; filtering
-        // the retained keys themselves still costs their count. (id:laws-hand-action-state)
+
         prune(scope = null) {
             if (!actions.size || !root) return
             const keyScope = scope ? slotOf(scope) : null
-            if (scope && keyScope === null) return   // unkeyable scope owns no retained path
+            if (scope && keyScope === null) return
             for (const [key] of actions) {
                 if (keyScope && !within(key, keyScope)) continue
                 if (shouldPrune(JSON.parse(key))) actions.delete(key)

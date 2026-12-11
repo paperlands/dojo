@@ -1,0 +1,65 @@
+# Twin-frame Archimedes trammel — Configuration Space (left, origin 0,0) coupled
+# live on one D011 clock with its Pythagorean Constraint Manifold (right, origin 260,0):
+#   y_A^2 + x_B^2 = L^2  (L = 120).
+# Live vector marks (rI, rP, legY, phaseR) ride the continuous 60fps playhead
+# (syncDisplayAt), while committed-knot figures (bar, normA, normB) anchor each knot.
+def seg ax ay bx by do
+  hide
+  jmpto ax ay
+  goto bx by
+end
+
+# Faint reference rails (left) and Pythagorean phase axes (right, centered at x = 260)
+beColour slategray
+seg -20 0 135 0
+seg 0 -125 0 125
+seg 145 0 385 0
+seg 260 -15 260 135
+
+# Physical trammel in Configuration Space (L = 120)
+jmpto 0 0
+let A
+jmpto 120 0
+let B
+let A.x = 0
+let A.z = 0
+let B.y = 0
+let B.z = 0
+let distance(A, B) = 120
+
+# Derived knot witnesses: ellipse point P, instantaneous center I, manifold point Q
+jmpto 0 0
+let P = (A.x + 3/8*(B.x - A.x), A.y + 3/8*(B.y - A.y), 0)
+let I = (B.x, A.y, 0)
+let Q = (260 + A.y, B.x, 0)
+
+# Live 60fps playhead vector marks — left configuration space (from 0,0)
+jmpto 0 0
+beColour gold
+let rP = [A.x + 3/8*(B.x - A.x), A.y + 3/8*(B.y - A.y), 0]
+beColour steelblue
+let rI = [B.x, A.y, 0]
+
+# Live 60fps playhead vector marks — right Pythagorean manifold (from 260,0)
+jmpto 260 0
+beColour steelblue
+let legY = [A.y, 0, 0]
+beColour gold
+let phaseR = [A.y, B.x, 0]
+
+# Committed-knot bar & ICR normal construction
+jmpto 0 0
+beColour lightgray
+let bar = seg A.x A.y B.x B.y
+beColour steelblue
+let normA = seg A.x A.y I.x I.y
+let normB = seg B.x B.y I.x I.y
+hide
+
+as A do
+  speed 85
+  beColour tomato
+  goto 0 105 0
+  goto 0 -105 0
+  goto 0 0 0
+end

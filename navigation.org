@@ -118,8 +118,8 @@ projection (=async_cache_put=). Briefly diverged as WIP; reconciled by =1d19ad4=
 :PATH: lib/dojo/gate.ex
 :END:
 Decision 002: presence doubles as metadata transport. Tracker key is
-Law: =reg_key = "#{topic}:#{root}"= ([[file:specs/weave/keep-carve.org][keep-carve]]
-=kc-repro=). Door still keys =topic:author_id= until the occupancy cut.
+=reg_key = "#{topic}:#{root}"= (keep-cut II; [[file:specs/weave/keep-carve.org][keep-carve]]
+=kc-repro=), seated from the browser journal via =seatHand=.
 
 ** persistence — nebulex cache as primary store
 :PROPERTIES:
@@ -420,7 +420,7 @@ No schema, no changeset. Name is derived ([[id:keep-kernel]]).
 :PATH: lib/dojo/keep.ex
 :END:
 Pre-cut: =receive= still binds. Law is =put= then =share= then hang ([[id:keep-cut]] IV).
-Door still takes =author_id= until phase II. LiveView event ="keep"=.
+Keep path takes no person key (keep-cut II); =:author_id= defaults to =root=. LiveView event ="keep"=.
 
 ** keep referents — what a keep points at
 :PROPERTIES:
@@ -436,6 +436,26 @@ keep without a picture is a row, and =face= is the named absence. One
 ceiling for both plus the message: =@max_text= / =@max_image= → =why:
 :too_big=. LiveView door: =shell_live= event ="keep"=. Read: =GET
 /keeps/:id/image= · =image_of/1=.
+
+** keep card & unfurl — dynamic Resvg preview plate and OG head
+:PROPERTIES:
+:ID: nav-keep-card
+:KEYWORDS: keep card unfurl og image twitter preview resvg svg png paperland velvet fontdb cache local
+:PATH: lib/dojo_web/keep_card.ex
+:END:
+Shared keeps unfurl from the shell's own dead-render head ([[id:la-fork-pull]]):
+=Dojo.Keep.card/1= folds title, author (=letters=), honest fork lineage
+(=nil | :fork | {:fork, peer}=), day and strict 13-byte IHDR PNG size without
+touching =keeps.clan=; =DojoWeb.KeepAddress= owns hex64 validation, canonical
+shell paths and proxy-safe origin; =DojoWeb.KeepMeta= emits bounded OG/Twitter
+tags pointing at content-fingerprinted =GET /keeps/:id/card.png?v=<8hex>=
+(=1200×630=). =DojoWeb.KeepCard= (=palette.ex=, =text.ex=, =layout.ex=,
+=svg.ex=, =server.ex=) composes PaperLand's borderless Velvet + Rising Sun Gate
+plate (deduplicated =<use href="#fig"/>=) and rasterizes via =:resvg= NIF with a
+warm bundled-font =fontdb=, O1–O4 =:protected= ETS FIFO cache (=max_entries= +
+=max_bytes=), and bounded single-flight queue. =:resvg= is gated out of =:local=
+Burrito builds (=only: [:dev, :test, :prod]=); fallbacks serve =/keeps/:id/image=
+or =no-cache= raw PNG.
 
 ** keep by-target — one index, three doors
 :PROPERTIES:
@@ -604,7 +624,7 @@ process laws (head vs fork); chrome projects *one* open seat: class
 =at-open=, attribute =data-seat= for draft-only surfaces (drop, parent
 word). One open atom (=open(which)=); =is-ready= / =is-keeping= light
 =.river-open= without dual data-key selectors. Organs: =river/keeps.js=,
-=river/fold.js=, =river/mode.js=, =river/chrome.js=, =river/memory.js=
+=river/fold.js=, =river/compare.js=, =river/mode.js=, =river/chrome.js=, =river/memory.js=
 (work heads+drafts), =river/light.js=, =river/atoms.js=, =river/paint.js=,
 =river/wheel.js=, =utils/clipboard.js=, =kernel/motion.js=
 ([[id:nav-kernel-motion]] — landing + flare). A refused keep restores the
@@ -652,6 +672,33 @@ The landed exact keep supplies =base_id=; a missing-source find never changes it
 The keeper captures that base as =prev= before the picture await.
 Source guard cross-door tests: =test/js/terminal/terminal_test.mjs= ("fork link")
 — missing never creates or overwrites; find-only preserves drafts; empty is valid.
+
+** first splash — direct keep entry, then live drawing
+:PROPERTIES:
+:ID: nav-keep-first-splash
+:KEYWORDS: keep shared URL initial preview SSR PNG first paint cold boot source received admitted first-live-draw recorder video lazy asset
+:PATH: lib/dojo_web/live/shell_live.html.heex
+:END:
+The dead mount's card lookup gives both the unfurl and =#keep-entry-preview=.
+=DojoWeb.KeepArrival= owns SSR markup and =assets/css/keep-arrival.css= paints it.
+=assets/js/hooks/shell/arrival.js= owns the phase clock; =keep-preview.js= binds
+it to the selected keep's owned draw receipt. Native disclosure still dismisses
+without JavaScript. Clearing glides only to the exact visible kept seat;
+otherwise it fades in place. Contract: [[id:keep-arrival-threshold]].
+=assets/js/turtling/draw-witness.js= witnesses submissions from the admitted
+play. Measure =keep-preview= (Element Timing) separately from
+=keep:source-received= → =keep:admitted= → =keep:first-live-draw=.
+Still capture is local to the recorder; only video loads the digested =video.js=.
+Browser witness (requires Chromium and the Playwright tools installed):
+#+begin_src sh
+MIX_ENV=test MIX_TEST_PARTITION=_keep_entry_browser DOJO_CHECK_VIDEO=1 \
+  mix do ecto.create --quiet + ecto.migrate --quiet + verify.assets + tailwind dojo --minify + \
+  run --no-start scripts/verify/keep_entry_browser.exs
+#+end_src
+
+Study: =design/enlivening/index.html= · [[id:shell-enlivening-study]]. It shares
+=priv/static/images/paperland-sun.svg=, the ray poses, and the phase driver with
+production. Bare-room and chrome experiments remain in the study.
 
 * CLUSTERING — discovery, transport, roaming
 :PROPERTIES:
@@ -747,6 +794,52 @@ against its own absence: the rescue at =partisan_adapter.ex::lookup= and
 :PATH: lib/dojo_web/live/shell_live.ex
 :END:
 From a JS =pushEvent= name, jump with =C-c d e= or grep =handle_event("name"=.
+State transitions live in the pure core modules under =lib/dojo_web/live/layout/=:
+=OuterShell= (selector & snapshots), [[id:nav-seat][Seat]] (room occupancy lease),
+[[id:nav-follow-lane][FollowLane]] (single owned read lane), and
+[[id:nav-room-census][RoomCensus]] (hands, weather ledger, lamps, viewport).
+
+** seat — room occupancy and Table lease state machine
+:PROPERTIES:
+:ID: nav-seat
+:KEYWORDS: seat seatHand join_disciples syncShell pending_keep class clan lurker normalize_name enter_clan declare_root set_name table_up table_down park_keep
+:PATH: lib/dojo_web/live/layout/seat.ex::def declare_root
+:MODULE: lib/dojo_web/live/layout/seat.ex test/dojo_web/live/layout/seat_test.exs
+:END:
+Pure zero-I/O state machine for a =ShellLive= process's room =Table= lease.
+LiveView processes die with their WebSocket transport; reconnect restores the
+lease via one causal chain: =reconnected()= -> =seatHand= -> =Seat= join ->
+=syncShell= -> client =hatchTurtle=. Blank names normalize to =nil= in
+=DojoWeb.Session= so lurkers never join a =Table=. Transitions return
+={seat, effects}= interpreted by =ShellLive.step_seat/2=.
+
+** follow lane — one owned peer-read state machine
+:PROPERTIES:
+:ID: nav-follow-lane
+:KEYWORDS: follow_lane follow_read follow_gen follow_code retry backoff coalesce again demand retire bump
+:PATH: lib/dojo_web/live/layout/follow_lane.ex::def demand
+:MODULE: lib/dojo_web/live/layout/follow_lane.ex test/dojo_web/live/layout/follow_lane_test.exs
+:END:
+Pure zero-I/O state machine for the single owned peer-read lane (=gen= + =slot=).
+At most one async =:follow_code= read OR one backoff timer exists at any moment;
+extra hatch demands coalesce into one =again= bit. Transitions return
+={lane, effects}= interpreted by =ShellLive.step_follow/2=.
+
+** room census — hands, weather semilattice, lamps, viewport
+:PROPERTIES:
+:ID: nav-room-census
+:KEYWORDS: room_census disciples lanterns lamps visible_disciples weather put_hand drop_hand put_weather merge_lamps viewport settle_weather pulled_weather mark_settled
+:PATH: lib/dojo_web/live/layout/room_census.ex::def settle_weather
+:MODULE: lib/dojo_web/live/layout/room_census.ex test/dojo_web/live/layout/room_census_test.exs
+:END:
+Pure join-semilattice projections for the room strip: =put_hand/3= retains
+non-Tracker =:meta= across =Gate.change= (presence owns =:root= natively);
+=drop_hand/3= fences leaves by =phx_ref=; =put_weather/4= joins hatch weather
+monotonically; =settle_weather/3=, =mark_settled/3=, and =pulled_weather/3=
+track visible thumbnail debt as a level ledger keyed by ={phx_ref, time}= so
+one =:pull_weather= lane settles every owed hand without overwriting bursts;
+=merge_lamps/2= and =without_root/2= deduplicate and self-filter durable lamps
+by =root= ordered desc by ={at, id}=.
 
 ** outer shell layout — zones around the editor
 :PROPERTIES:
@@ -893,7 +986,7 @@ half/full carry, identical-pair control; no motion promotion or perceptual succe
 :PROPERTIES:
 :ID: nav-dojo-kairos
 :KEYWORDS: kairos opening Paperman character design screenplay storyboard animatic offline rig Grok Imagine effort strain gait Goldberg Genie Takahata Tanabe Kaguya Kon compositing contact release
-:LATEST: [[id:dojo-kairos-inner-fire]] — expressive calligraphic performance; prior blocking is technical evidence, not an approved movement master.
+:LATEST: [[id:dojo-kairos-duet-phrase]] — two-actor gait and weight transfer study; builds on [[id:dojo-kairos-inner-fire]], not an approved movement master.
 :PATH: design/readme/dojo/kairos/TREATMENT.org
 :END:
 [[id:dojo-kairos-treatment]] — proposed eighteen-second act: resisted pull, listening,
@@ -918,6 +1011,7 @@ reject/QA, source-coordinate pins, video timestamps, local autosave and JSON exp
 [[id:dojo-kairos-sprite-pipeline][Image-edit sprite pipeline]] — [[id:dojo-kairos-sprite-contact-01][first contact key]] uses the accepted sheet plus a skeleton-only staging guide;
 [[id:dojo-kairos-sprite-sequence-01][Complete composition study]] — 12 drawings / six seconds, native mathematical partner,
 master + neighbour + guide edits, followed by supervisor end-to-end adversarial review.
+[[id:dojo-kairos-imagine-flourish][Flourish audition]] — =design/readme/dojo/kairos/imagine/motion/FLOURISH.org=; [[id:dojo-kairos-flourish-take-01][first video via the Grok CLI and existing Tigris setup]]; reviewed, not a motion master.
 [[id:dojo-kairos-imagine-take-02-rejected][Take 02 rejection]] and native rig notes are historical evidence, not approved inputs.
 The final subject is the native mathematical figure coming alive, not the stone placeholders.
 =design/readme/dojo/kairos/storyboard.svg= is original rough staging, not approved anatomy
@@ -996,6 +1090,9 @@ under the pointer · lawful to hold (=hitAt/3=) — so the cursor never promises
 the press would refuse. The DOM layer asks once per move: =grabbing= while a hand is
 held (capture keeps it true off-canvas), =grab= where a press would take one,
 =default= everywhere else — never a blanket cursor on the whole glass.
+=requestMotion= returns committed world positions (before · requested · landed)
+and only followers whose positions changed. =gestureCue= names unanswered hands
+without implying a contradiction. Fence: =test/js/laws/{gesture,handle,pin}_test.mjs=.
 Cheap by construction: the draw's own read pass publishes =_pinCandidates= (frame +
 the drawn CLIENT point), so the cursor skips the point-state projection and the
 =candidates()= rebuild entirely; a press still reads the exact list. The style write
@@ -1006,9 +1103,22 @@ cursor is honest about the grab point, not the drawn one.
 ** deck — card components
 :PROPERTIES:
 :ID: nav-deck
-:KEYWORDS: deck cards command control flip
+:KEYWORDS: deck cards command control flip forms.json data-deck-mode selection
 :PATH: lib/dojo_web/components/deck.ex
+:PATH: priv/lang/forms.json
 :END:
+Card anatomy is the deck; a parameter's grammar is =assets/css/deck.css= (A ·
+ink & hairline) — [[id:nav-field-width]].
+=@primitives= and =@law_attrs= compile from =priv/lang/forms.json=
+([[id:nav-lang-forms]]) so Deck seeds, names, and shapes stay single-source with
+JS autocomplete, ghosts, and scrubbing. A primitive's arguments are a *line*: a
+keyword list of wells, or a tagged shape (=let= is ={:law, vals}=) when the line
+carries syntax worth drawing. The view switches on the shape, never on the
+command's name — the table says what a line is, the view only knows how to draw
+one. =#commanddeck[data-deck-mode="command" | "control"]= switches Command vs
+Control cards purely from selection state (=hooks/shell/core.js=). A well's name
+is a DOM id (=cmdparam-<command>-<arg>=) and its position is the command's wire
+order, so renaming or reordering one changes what the deck writes.
 
 ** play rig — drive the live shell headlessly (CDP)
 :PROPERTIES:
@@ -1042,11 +1152,14 @@ First executable slice (candidate): =assets/js/turtling/geometry.js::spanCrossin
 =tests= in =test/js/laws/path_crossing_test.mjs=, specimen in =scripts/play/rungs/path-crossing.plang=.
 [[id:path-usecase-crossing-review][Review]] — bounded trace retention, keyed guide marks, and guarded straight steps.
 =loop until touch(guide.path)= is exercised by =test/js/laws/touch_step_test.mjs= and
-=scripts/play/rungs/touch-stop.plang=. A loop's head is a count, a fact, or nothing at
-all — =loop 10=, =loop until touch(<path>)=, =loop= — so there is ONE repetition; the
+=scripts/play/rungs/touch-stop.plang=. A loop's head is always named — =loop 10=,
+=loop forever=, =loop until <fact>=, =loop when <fact>= — so there is ONE repetition; the
 body's own =stop= closes it too. Entry reads a retained screen; accepted contact ends
 the loop. An unbounded loop requires a finite slice and a usable breath cadence.
-=loop until x == 10= shares the =when= condition reader and checks before each body.
+=loop until x == 10= and =loop when x != 10= share the =when= condition reader and ask
+before the first body and before each next one: =until= stops on a true fact, =when=
+runs while it holds. Bare =loop do= is a parse error — infinitude is never implied;
+=loop forever= says it, and an event has no place in a head (it belongs in the body).
 [[id:touch-route-consolidation][Route consolidation]] — command travel provenance, one proposal chart, overlap entry, and one admission/close.
 [[id:touch-pose-prefix][Pose-prefix witness]] — arc versus chord, independent radius certification, and accepted-route output.
 [[id:path-sufficiency][Sufficiency test]]: feed the intersection and accepted trace into another construction or walk.
@@ -1157,7 +1270,7 @@ together. (id:notation-coordinate-vector, D055)
 :KEYWORDS: viewReframe viewMapping reframe eye twist viewOffset project unproject facing rayAt depth latitude paper disk DRAG_SLOP slop HIT_RADIUS CLIENT_SPACE birthLocal requestedPose eligibility
 :PATH: assets/js/turtling/laws/handle.js::viewMapping
 :END:
-The compositor owns the effective eye/manual reframe =viewReframe=; the stage
+The compositor owns the effective eye/manual reframe =viewReframe= at the current playhead; the stage
 owns =project=/=unproject=/=facing=; =viewMapping= folds them, so a drawn mark
 and the gesture's ray, plane and facing share one frame. A still press is a click.
 The frozen camera plane through the anchor is the base every locus moves on; how a
@@ -1260,6 +1373,9 @@ name text is an index, not an end-of-walk existence requirement. [[id:laws-order
 [[id:laws-build-p1a-verdict]] · [[id:laws-build-p1b-verdict]] · [[id:laws-build-p1c-verdict]] · [[id:laws-build-p1d-verdict]]. A read of a
 declared-but-unreached local name is a located =Use before introduction=. Fence:
 =declaration_test.mjs= ordered-birth tests.
+A bare reseat of a free joint can reuse =programFollowing= through =followOffer=;
+=birth= checks the whole candidate before =settleAttempt= publishes it, or leaves the prefix intact.
+See =test/js/laws/attempt_test.mjs= for the interpolated ten-link recipe and pinned control.
 
 ** one acquisition — a name finds the same being wherever it is written
 :PROPERTIES:
@@ -1386,6 +1502,10 @@ laws. Holding two foci gives an ellipsoid; the plane cuts it into an ellipse.
 :KEYWORDS: span sum length budget distance independent bars
 :PATH: test/js/laws/shared_length_test.mjs
 :END:
+=length(A,B)= lowers to the same single-span law as =distance(A,B)=; the printer
+keeps the spelling. A satisfied fixed span gets a neutral guide; refusal gets red. Both and the
+read-only perimeter challenge are
+witnessed in =test/js/laws/span_law_test.mjs=.
 =length(F,P,G)= and =distance(F,P) + distance(P,G)= bind the same two spans.
 The independent-tip reach splits any correction by least squared displacement;
 the hand gives the grabbed tip priority. =scripts/play/rungs/shared-length.plang=
@@ -1403,6 +1523,10 @@ budget with fixed foci draws the attempted spans in red until repair.
 keyed ink, not a theorem gate. Fence: cross corners, then freeze one midpoint
 at the same initial pose and repeat the drag. [[id:laws-midpoint-proof-play]].
 Mendel's controls: [[file:probe/proof-substitution-mendel/RESULTS.org::proof-substitution-mendel-results][premise retirement, coincident substitutes and unsettled cuts]].
+The [[file:scripts/play/challenges/README.org][Varignon challenge]] puts genuine,
+frozen, and translated constructions through the same moves. =captureCut= /
+=measureAtCut= measure without repairing; =laws/affine_proof.js= checks exact
+cancellation without a world reader and refutes only on exact submitted coordinates. Fence: =test/js/laws/varignon_challenge_test.mjs=.
 
 ** affine recipes — an equality has no output slot
 :PROPERTIES:
@@ -1784,7 +1908,7 @@ The tree orders placement; it does not require a homogeneous conjunction. A foll
 radial accepted-bond offer if ready originals hold, else existing =pointQuery/meet/nearest=
 views condition it. Future adjustable POSITION reads defer; stable PLACEMENT reads do not.
 =nearestChild= answers one finite point or null; the fold owns collection assembly.
-=scheduler.js::poseReference= interprets own/parent placement versus named live heads once
+=motion_cert.js::poseReference= interprets own/parent placement versus named live heads once
 for both =expressPose= and =statePose=; world requests keep their identity fast path.
 =laws/program_following.js::programFollowing= stages one own-pose map for trials, views and
 final edits; it is POLICY over the kernel, not part of the verdict layer. =candidate.js::
@@ -1828,8 +1952,8 @@ current program expansion ceilings and ordinary hand contracts are standing regr
 :PROPERTIES:
 :ID: nav-law-certify-final
 :KEYWORDS: certifyFinal normalizeDeclared entriesRef motionValidate host ceiling declared convention request.ref one invocation final candidate structural validity certifyEdits isMotionDestination settlement hand program ordering
-:PATH: assets/js/turtling/scheduler.js::certifyFinal
-:PATH: assets/js/turtling/scheduler.js::refuseMalformedProposal
+:PATH: assets/js/turtling/motion_cert.js::certifyFinal
+:PATH: assets/js/turtling/motion_cert.js::refuseMalformedProposal
 :END:
 The move step refuses a malformed proposed pose BEFORE any arithmetic
 (=refuseMalformedProposal=, same =SE3.isValid= authority as the effective check: a missing
@@ -1902,10 +2026,10 @@ refactor moves symbols between modules. Fences =laws/candidate.js= and
 :PROPERTIES:
 :ID: nav-law-f2-membership
 :KEYWORDS: free relations F2 admission membership motionValidate componentOf scope subset outsider ceiling publisher responder
-:PATH: assets/js/turtling/scheduler.js::certifyRights
+:PATH: assets/js/turtling/motion_cert.js::certifyRights
 :END:
 Historical encounter-specific membership ceiling, NOT a universal movement permission.
-Current =scheduler.js::certifyRights= sees the complete candidate; the actor regression allows
+Current =motion_cert.js::certifyRights= sees the complete candidate; the actor regression allows
 the writer alone and proves an expanded follower cannot escape that ceiling. Connectivity,
 addressability and publication rights remain different questions. [[id:laws-free-relations-actor-campaign]].
 
@@ -2107,15 +2231,31 @@ balanced and held-context initializers differ lawfully. Poisoned legacy mirrors
 cannot change truth; malformed terms refuse and the original gate judges candidates.
 [[id:laws-relationship-operational-boundary]] · [[id:laws-distance-term-normalization]].
 
+** frame retirement — seat death versus run replacement
+:PROPERTIES:
+:ID: nav-frame-retirement
+:KEYWORDS: frame teardown retirement run replacement channel watch flow installation readout producer D057
+:PATH: assets/js/turtling/scheduler.js::retireFrames
+:END:
+=retireFrames= follows named children and installed occupants, not receivers, even
+through settled frames. =replaceChildRun= keeps the seat and its incoming drivers;
+=releaseRunReadouts= revokes the old run's own marks before a waiting replacement
+can draw. Witnesses: =test/js/laws/frame_retirement_test.mjs=.
+=frame.js::ownedFrames= also supplies =subtreeHealthy= for terminal-pose admission;
+a settled installation may still fault or truncate.
+[[id:frame-lifecycle-retirement]].
+
 ** derived values — commit-driven readout
 :PROPERTIES:
 :ID: nav-live-readout
-:KEYWORDS: readout derived live label recompute early cutoff source-owned readouts dependency order cycle acyclic readsink produces graph neighbours SCC iterative stack-safe topology-cache reachability oracle probe observational dependsOnFrame refusal validity recovery
+:KEYWORDS: readout derived live label recompute early cutoff source-owned readouts dependency order cycle acyclic readsink produces graph neighbours SCC iterative stack-safe topology-cache reachability oracle probe observational dependsOnFrame refusal validity recovery sample displayMarks projectable
 :PATH: assets/js/turtling/laws/readout.js::createReadouts
 :END:
 Source-owned derived values with kind-aware equality and release on rewire/removal.
 =register= replaces computation, =drives= and producer associations; =retire= removes one
 driver. Scalar dependencies are fresh within a publication; keyed builds remain deferred.
+=sample= projects pure scalars and vector marks (=projectable=) at the playhead without
+mutating causal state or swallowing notifications; =displayMarks= enumerates live vectors.
 Node and preflight-root reads share =reading=. =readsink= reports frame references;
 =produces= closes frame-mediated cycles. =dependsOnFrame= refuses target-dependent
 replacement before commitment and restores what it touches.
@@ -2126,7 +2266,7 @@ Proposed read-owned waiting/capture boundary: [[id:laws-readiness-contract]] (dr
 shipped); blocked is not NOTHING, and incomplete capture grants no build permission.
 Vetting: [[id:laws-readiness-vetting]]; =probe/readiness-review/contract.mjs= keeps
 current-behavior characterizations, not green acceptance of the proposed extension.
-Fences: =readout_test.mjs=, =readout_dependency_test.mjs=, =readout_contract_test.mjs=.
+Fences: =readout_test.mjs=, =readout_dependency_test.mjs=, =readout_contract_test.mjs=, =readout_causal_fence_test.mjs=.
 =neighbours= is the shared derived edge view for SCC diagnosis and target reachability;
 The SCC and the target-reachability walk are iterative, so a deep graph cannot overflow the
 call stack; membership on the compute path is a Set, not a scan. Discovery and the
@@ -2250,6 +2390,24 @@ The walker owns command order, preemption and stroke state. Its reusable centers
   Value-effect rows do not mutate scope; point and position share =lawEffect=.
   =declareValue= marks local values after delivery; =spawnEvent= supplies one
   inheritance snapshot for ambient and figure bodies.
+- =assets/js/turtling/flow.js=: =KINDS= dispatch table (=linear=, =screw=, =curve=),
+  =createLinearFlow=, =createScrewFlow= (exact body-twist $SE(3)$ exponential),
+  =shortestArcTwist=, =createCurveFlow=, =createCoupledFlow=, =flowPositionAt=,
+  =flowRotationAt=, =flowPoseAt=, =flowVelocityAt=, =flowVelocity=,
+  =flowAngularVelocityAt=, =flowStateAt=, =flowPolyline=, =splitFlow=, and
+  =splitCoupledFlow=; superdense =Jump(t, n)= + interval & coupled multi-body flow
+  algebra wired through =commands.js= (=speed=, =turnSpeed=, =arc=), =executor.js=,
+  =scheduler.js= (=EFFECTS.flow=, pre-visit atomic group close, =launchFlow=,
+  =kinematicsOf= returning =null= outside flight, =splitFlow=, =cutEpochAt= with
+  coupled-cohort =executionDepends= and producer-owned remainder continuation in
+  =executor.js=), =materializer.js= (=syncLiveTip= curved polylines), and
+  =compositor.js= (ephemeral =inFlight= live tip over append-only =GrowLine=).
+  Fences: =test/js/turtling/flow_worlds_test.mjs=,
+  =test/js/turtling/flow_general_test.mjs=,
+  =test/js/turtling/screw_pacing_test.mjs=,
+  =test/js/turtling/epoch_cut_hand_test.mjs=,
+  =test/js/turtling/epoch_remainder_test.mjs=,
+  =test/js/laws/gesture_capture_test.mjs=.
 Birth/scope semantics are unchanged. Fences: =test/js/runtime/declaration_reading_test.mjs=,
 =test/js/runtime/expression_centers_test.mjs= and =test/js/laws/reactive_randomness_test.mjs=.
 
@@ -2416,6 +2574,110 @@ not a global capture listener. Node admission/lifetime controls plus the packed
 Build/publish: [[file:scripts/release/host.org][release runbook]].
 Implementation invariants: [[file:specs/turtle/host-runtime.org][host runtime]] (D030).
 =host.js::createWorld= owns the lifecycle; =turtling/run.js= owns completion.
+Accepted lesson evidence: [[file:specs/turtle/accepted-trace.org][cut, cursor, pin]].
+=trace_evidence.js::readAcceptedOccurrences(root)= links a consumed =fw= argument
+site/value to one retained continuous segment, only for opt-in instant direct walks
+(=traceOccurrences= plus =traceGeometry=). =resolveOccurrenceSegment= requires the
+exact root and its reading. Occurrence quota drops are not trace overflow, and
+accepted walk evidence is not rendered ink. Fence: =test/js/challenge/fw_occurrence_test.mjs=.
+Browser dogfood: [[file:probe/visit-browse/README.org][Which visit drew this?]]
+links a picked stroke to a recorded source excerpt, not an editor inlay.
+=test/js/challenge/walk_region.mjs::selectWalkRegion= projects admitted line
+regions onto sealed accepted-walk segments (leaf span only, no call ancestry;
+refuses =executionTruncated= runs). The caller binds the exact source and
+incarnation. Fence: =test/js/challenge/walk_region_test.mjs=.
+=assets/js/turtling/walk_diff.js= separates 3D collinear walk coverage diffs
+(=diffWalkCoverage=) from full 3D quaternion/triad terminal pose diffs
+(=diffTerminalPose=, =readTerminalPose=, treating =q= and =-q= as equal,
+exposing =rollOnly=, and refusing faulted/truncated subtrees). Fence:
+=test/js/challenge/walk_diff_test.mjs=.
+=assets/js/turtling/cue_ledger.js::createSeatCueObserver= reads the admitted source
+at a live seat and walks its owned frames (children and installations). Content
+stamps include the run incarnation; spatial stamps use the change-only scheduler
+revision and the playhead when a placement is moving. Ledger geometry is written
+in the deposit's chart and lifted through the same layer basis as native ink.
+=walk-cursor.js= resolves selections into pure line intent. Both shells use
+=hooks/shell/core-play-cues.js::createPlayCues=: Lamp stands dormant when empty
+and follows the same source across Replay and hand changes; only local edits arm
+Change Flash and it compares coverage and terminal pose at settle.
+=turtling/play_cue_paint.js= (=makeLiveWalkLampCue=, =makeChangeFlashCue=) over
+=turtling/cue_primitives.js= (=kindleEnvelope=/=exhaleEnvelope=/=pulseEnvelope=,
+=makeStrokeLayer=/=makeHeadLayer=/=makeAnchorLayer=/=makeTurnLayer=, tones
+='hearth'=/='ghost'=/='continuation'=/='peer'=)
+pairs N-tenant GPU stroke brushing (=turtling/turtle.js::_prepareGpuCues=,
+=turtling/render/line/cue-material.js= with per-cue =sunRgb= tint,
+=GrowLine= =instanceTag=, =compositor.js::prepareCueScene= private =cueScene=
+rendered after =recorder.captureFrame()= and =stage.hatch()=) with GPU screen-space
+guide rendering (=turtling/render/line/cue-guide-material.js=, unified WebGL1-safe
+8-attrib/8-varying instanced shader + 3-method paint sink through
+=compositor.js::prepareGuideScene= private =guideScene=, lazy 2D fallback for
+=fullTurn= / WebGL1 cap, and same-admission =snapshotForExhale= lazy =readSegments=)
+through =turtling/turtle.js::setCue= (zero idle RAF once
+settled). Live Lamp paint defaults to =readCuePalette= when the canvas supplies no
+palette. Admission is one seam for all four cue kinds —
+=turtling/cue_surface.js=: =createSolve= (one view+overlay memo, =unstable= when a
+live head scale owns the solve), =admitStrokes= (1.5px floor, so a sub-pixel
+ghost never becomes a 4.2px blob), =admitPoints= (screen-cell quota, newest owns
+a crowded cell) — used by =makeStrokeLayer=/=makeGlideLayer=, =makeHeadLayer= and
+=makeTurnLayer= alike. Turn guides pack through =admitPoints= before
+=projectTurnGuide=, so nearby guides share a representative until zoom separates
+them. Per-kind *form* (bands, contour, =radiusForTurnCount=) stays per kind;
+*policy* (project, admit, memo) lives in the surface. The ledger keeps ordered
+travel geometry (=collectGlides= over a 4096 ring) and never samples it —
+=Turtle._drawCues= prepares
+=view_snapshot.js::pointProjector= once when the frame needs points.
+Composition authority: =selection.coveredLines= is the only one and it elects
+ink, travel *and* turns (=turnMask = glideMask = matchMask=). Addressing a block
+header and addressing the same lines as a range therefore compose identically,
+and a loop header lights the turn legs inside it whether or not the block drew
+ink; legibility of a repeated leg is =admitPoints=' screen-cell job, not the
+mask's. The query reports evidence only — a head and a turn guide may sit on one
+point, and =cue_primitives.js::filterMovementHeads= alone decides which mark
+carries the pose (one authority, not two). The bloom belongs to the arrival: a
+guide that receives the arrival draws the pool at arrival weight and is exempt
+from crowd admission, every other guide annotates without one. Arrival heads are per selection *run*
+(=walk-cursor.js::resolveSelection.runs=, a run being the maximal contiguous
+union of selected lines, in the =signature=): a chain end the walk passes
+through is a knot and earns nothing, a run boundary or a =REBASE_BIT= chart jump
+is a real stop and earns one. So =loop 360 do jmp / fw= reads as one arrival at
+the loop's terminal pose, not 720 knots, and no cap or sampler bounds the count
+([[id:play-cues-parity-guide-budget][ruling]]). Chain identity is per ledger — no
+cross-frame causal order is invented. Reasoning: [[id:play-cues-composition][cue
+composition]]. Fences:
+=test/js/turtling/cue_surface_test.mjs=,
+=test/js/shell/core_play_cues_test.mjs= (control-structure composition, closure
+travel), =test/js/shell/cue_ledger_test.mjs= (knot/run/rebase).
+Turn hotpaths: [[id:turn-lamp-hotpaths-reading][browser + ledger A/B readings]];
+=test/js/profile/cue_op_plan.mjs= ([[id:chrome-lab-op-plan][Tier-0 op-plan recorder]])
+measures Canvas2D op counts, style buckets, gradients, caps, coverage, repeated-path
+strokes, projections, and layout hashes in Node; =test/js/profile/guide_parity.mjs=
+captures DPR 1 & 2 hardware pixel diffs (2D vs GPU).
+Root-cause grades and falsifiers: [[file:specs/turtle/play-cues-performance-roots.org][play-cue performance roots]].
+The turn-hotpaths browser instrument is composted: it asserted prod source shape and
+rewrote it in flight, so it rotted the moment the optimization landed. Its readings
+survive in [[id:turn-lamp-hotpaths-reading][turn_hotpaths.org]]; the ledger A/B is re-derived by
+=test/js/profile/cue_op_plan.mjs=.
+For actual Canvas/WebGL frames, A/A noise-floor controls, falsifier ablations, and post-GC replay,
+use =test/js/profile/orbit_profile.mjs= with =test/js/profile/orbit_trace_report.py=
+(shared CDP core =test/js/profile/cdp_profiles.mjs= across =orbit_profile.mjs=, =gc_profile.mjs=,
+and =hotpaths.mjs=). [[id:chrome-lab-orbit][Chrome lab commands and evidence]].
+Fences: =test/js/turtling/seat_cues_test.mjs=,
+=test/js/shell/cue_ledger_test.mjs=, =test/js/shell/walk_cursor_test.mjs=,
+=test/js/shell/core_play_cues_test.mjs=, =test/js/shell/play_cue_paint_test.mjs=,
+=test/js/shell/play_cue_paint_op_plan_test.mjs=, =test/js/shell/lamp_exhale_deferral_test.mjs=,
+=test/js/turtling/cue_scene_tenancy_test.mjs=, =test/js/turtling/ghost_hover_cache_test.mjs=,
+=test/js/seams/profile_trace_test.mjs=, =test/js/render/cue_layer_test.mjs=,
+and =test/js/shell/scene_playback_test.mjs=.
+=assets/js/turtling/scheduler.js::readAcceptedPoseCut= captures committed poses, scope extent,
+and readiness. =trace_evidence.js= installs path batches by frame and run owner;
+its =commitSeq= orders delivery, not the pose cut's =motionRevision=. Both use scheduler
+embedding coordinates without certifying a joint capture. =geometry.js::spanOccurrence=
+classifies lesson visits before rounding; PaperLang keeps =spanCrossing='s tolerance.
+=assets/js/challenge/first_three_visits.js= measures exact ray parameters (not rounded marks)
+for gaps, ratios and order; =pinCard= binds a reading to its actual accepted cut.
+=assets/js/challenge/verdict.js= shares row conjunction, numeric policy and step balance;
+=midpoint.js= searches the triple domain on demand. Fences: =test/js/challenge/=
+and =test/js/laws/retained_rederive_matrix_test.mjs= (preference vs accepted picture).
 Package version: =scripts/release/package.json=. =release.yml::npm= publishes on
 production push after green CI, with the app version but no desktop-build dependency.
 =/paperlang/0.6= and =/paperlang/latest= live in =PaperLangController=.
@@ -2429,8 +2691,32 @@ Lab admission seam: =Turtle= → =createScheduler=; adversarial findings:
 Walk challenge witnesses: [[id:challenge-walk-expressiveness]] — a page reads
 =interaction.read(['host'], 'path')= as runs; checks, tolerances and mirror policy
 stay outside the host. Run =node --test probe/challenge-expressiveness/host_walk.mjs=.
+[[id:live-challenge-contract][Live challenge companion]]: plan/capture/ticket contracts, grouped findings, and bundled schema.
+[[file:probe/challenge-expressiveness/ray_session_test.mjs][Ray session probe]]: delayed replies, offered vs selected cuts, and pinning the displayed reading.
+[[file:probe/challenge-expressiveness/corner_eye_test.mjs][Coil-eye probe]]: accepted corner picks, ruler and compass constructions, and checks on unused corners.
+[[file:probe/challenge-expressiveness/sourced_places_straightedge_test.mjs][Straightedge transfer]]: one exact line instrument over turns and occupied stroke crossings, with independent midpoint checks.
+[[file:probe/challenge-expressiveness/compass_circle_test.mjs][Three-point compass]]: exact cyclicity over the same sourced places; a fourth place tests incidence, not whole-walk roundness.
+[[file:probe/challenge-expressiveness/orbit_atlas_test.mjs][Ratio atlas]]: exact ideal site order and period under a rational turn, checked separately against accepted walks and delivered seam labels.
+[[file:probe/challenge-expressiveness/emergent_attachment_test.mjs][Emergent attachment]]: a PaperLang pennant built from an occupied crossing, with separate pin, named-stroke and bound-square lifetimes.
+[[file:probe/challenge-expressiveness/hearth_director_test.mjs][Hearth director]]: replay-gated paw prints and a closing-chord shadow from the same accepted walk and selected ring.
+[[id:live-challenge-tooling-priors][Tooling priors]]: Babylonian LSP, moldable examples, Prolog ports, runtime monitors and pinned witnesses.
 [[id:challenge-round-forms][Round forms]] tests one fitted band against full and partial turns,
 and contrasts the accepted walk with the literal step/turn AST pattern.
+
+** closed-loop control — what a chase costs
+:PROPERTIES:
+:ID: nav-closed-loop-control
+:KEYWORDS: chase pursuit faceto fw speed wait instant tempo installation owned read re-derivation lag gain stride
+:PATH: probe/closed-loop-control/RESULTS.org::closed-loop-control
+:MODULE: probe/closed-loop-control/control.mjs
+:END:
+=node probe/closed-loop-control/control.mjs= — eight readings through the real scheduler.
+=fw= is atomic, so distance is not time and =speed= is the pacing knob; a loop that re-aims each
+beat does chase, with the lag law =stride·(1−k)/k=; a named figure over a foreign pose is
+re-derived (=runIncarnation= 2, 3) while the same
+figure over supplied receivers is not — the ownership of the read decides. An UNOWNED facet read
+also costs the world a step, so top-level walkers alternate at half tempo while the same arithmetic
+over supplied receivers runs free. Open defect: [[id:closed-loop-control-read-ownership]].
 
 ** host embedding — figure values, effective view and playback lifetimes
 :PROPERTIES:
@@ -2931,22 +3217,29 @@ delivery would re-charge on every replay.
 ** findReferenceFrame — resolve a frame target by name
 :PROPERTIES:
 :ID: nav-find-reference-frame
-:KEYWORDS: findReferenceFrame targetFrame resolve binding ambient name sibling ancestor
-:PATH: assets/js/turtling/scheduler.js::findReferenceFrame
+:KEYWORDS: findReferenceFrame targetFrame resolve binding ambient name sibling ancestor frame_tree worldTransform inkWorldTransform basisAt allDone
+:PATH: assets/js/turtling/frame_tree.js::findReferenceFrame
 :END:
-Ambient name resolve used by the pump when a figure targets another frame's
-channel. Exported with the binding surface.
+Ambient name resolve and pure frame-tree / SE(3) pose projections live in
+=assets/js/turtling/frame_tree.js= (re-exported by =scheduler.js= for compatibility).
+Cycle-free leaf companions: =assets/js/turtling/provenance.js= (16-bit provenance
+table), =assets/js/turtling/vec3.js= (shared 3D vector & quaternion rotation), and
+=assets/js/turtling/motion_cert.js= (motion reply interpretation, pose reference
+conversion, and final candidate certification).
 
 ** withSlice — drive the pump inside a closed deadline
 :PROPERTIES:
 :ID: nav-with-slice
-:KEYWORDS: withSlice sliceFor deadline outOfTime pacer drive pump unpaced
+:KEYWORDS: withSlice sliceFor deadline outOfTime pacer drive pump unpaced withDrivePermit driveBlocked
 :PATH: assets/js/turtling/scheduler.js::withSlice
 :END:
 =sliceFor(ms)= arms an open-ended deadline (tests that want to hold one open).
 =withSlice(ms, drive)= is the safe door: arms, runs =drive()=, clears in
 =finally=. Outside a slice the pump is unpaced; a forgotten arm reads as "no
 time" and every frame parks on its first breath.
+=withDrivePermit(fn)= (=assets/js/turtling/scheduler.js::withDrivePermit=) opens a
+scoped synchronous drive permit while =held= remains =true= uninterrupted (for
+leased seeks without flickering hold authority).
 
 ** wireRun — shared birth wiring for a child generator
 :PROPERTIES:
@@ -2964,7 +3257,182 @@ them is a bug that shows up a whole run later.
 :KEYWORDS: eye camera ambient reframe orbit roll lens view E inverse
 :PATH: assets/js/turtling/view.js
 :END:
-SE(3) math in =assets/js/turtling/se3.js=.
+SE(3) math in =assets/js/turtling/se3.js= (=SE3=, =SO3.canonical=, =SO3.eq=; stored $SO(3)$
+poses canonicalize at write sites while =Versor= computation stays signed $SU(2)$).
+Rotational & dynamical foundation inquiry: =specs/compiler/rotational-dynamical-foundation.org=;
+Mendelian lab: =probe/rotational-dynamics/README.org=.
+Before Cut 3: [[id:physis-marked-wrench][the marked wrench and one arrow]]. [[id:probe-rotor-marked-end][B9]] finds a visible contrast;
+B8 separates the retained suffix from the restarted control.
+Detached clearing plate (not a held-runtime Physis aperture): [[id:probe-marked-wrench-plate][probe/marked-wrench/]] (=node probe/marked-wrench/serve.mjs --verify=).
+
+** physis clearing — rotor systems, carriers, live interventions, Poinsot lens
+:PROPERTIES:
+:ID: nav-physis-clearing
+:KEYWORDS: physis clearing dynamics rotor port hamiltonian gravity anisotropy carrier ghost_ledger ghost_cue epoch hand_ghost moonlight cue_pick cue_primitives play_cue_paint peer tone potential voice removeGroup flow pureSampler suspendOwner peekReading validateReadingBasis admitIntervention ghost hand-hold previous-walk Poinsot lens poinsotPull separatrix D063 RIGID_ROTOR_MODEL poseOwnedExternally thoth
+:MODULE: dynamics.js, carrier.js, epoch.js, ghost_ledger.js, ghost_cue.js, hand_ghost.js, moonlight.js, cue_pick.js, cue_primitives.js, play_cue_paint.js, physis_lens.js, flow.js, frame_tree.js, motion_cert.js, provenance.js, vec3.js, scheduler.js, turtle.js
+:PATH: assets/js/turtling/dynamics.js
+:END:
+Realizes [[id:physis-clearing][specs/compiler/physis-clearing.org]] across six uncomplected layers:
+- =assets/js/turtling/dynamics.js= — pure =Knot=, =System= (=createRigidRotorSystem= + additive =createGravityPort= / =createAnisotropyPort=, shared =potentialOf= / =torqueOf=), Cayley-Spherical-Midpoint =Epoch= with whole-model =witness.charges=, =restrict()=, =knots()=, declared interventions (=createInertiaIntervention=, =createPortsIntervention=, =createImpulseIntervention=, =applyIntervention=, three-arm =compareIntervention=), and pure =RIGID_ROTOR_MODEL= (no flow import). Fence: =test/js/turtling/dynamics_test.mjs=.
+- =assets/js/turtling/epoch.js= — pure kinematic/temporal =Epoch= algebra (=bakeFlowSamples=, =staticPointEpoch=, =polylineEpoch=, =flowEpoch=, =sampledPoseEpoch=, =flowHistoryEpoch=, =isQuat=); sits directly above =frame_tree.js= with zero =scheduler=/=laws=/=ghost_ledger= imports, shared by =scheduler.js::archiveFlowSegment=, =hand_ghost.js=, and detached trial evaluators. Fence: =test/js/turtling/flow_history_test.mjs=.
+- =assets/js/turtling/flow.js= & =scheduler.js= — general flow flags (=pureSampler=, =suspendOwner=), =createEpochFlow= (ms/sec boundary), =readFlowState= permitting frozen =Versor= + =sampleKind=, non-mutating =peekReading(frame, t)=, and =validateReadingBasis(basis)= (WeakMap-backed, zero live handles). Fence: =test/js/turtling/physis_peek_test.mjs=.
+- =assets/js/turtling/ghost_ledger.js= — zero-import pure runtime =createGhostLedger()= (=add=, =has=, =size=, =revision=, =watch=, =sample=, =sampleSpan=, =prune=, =dismiss=, =freeze=, =clear=, =range=, =byGroup=, =hasGroup=, =removeGroup=, =retireSubjects=) with declarative =voice= (='past' | 'hold' | 'potential' | 'peer'=), =group=, =tint=, =pick= (='scrub' | 'accept' | 'inspect' | null=), and =meta=; wired as =scheduler.ghosts= without entering =registry=. Fence: =test/js/turtling/ghost_ledger_test.mjs=.
+- =assets/js/turtling/carrier.js= — zero-import pure runtime =createCarrierStore({ host, ghosts, defaultModel })= wired via =carrierHost= as =scheduler.carriers= (=bind=, =unbind=, =has=, =admitIntervention=, =witness=): explicit model composition (=model.toFlow=), fixed-chunk D011 unfolding, single =poseOwnedExternally= guard on live write doors (=flowEffect=, =requestMotion=, =offerChoices=), and O3 retirement. Fence: =test/js/turtling/physis_carrier_test.mjs=.
+- To separate a physical edit from a numerical schedule difference at a held rotor cut: =node --test --test-name-pattern='fork attribution' test/js/turtling/physis_carrier_test.mjs= compares momentum and orientation on the live and ghost arms.
+- =assets/js/turtling/cue_primitives.js=, =ghost_cue.js=, =hand_ghost.js=, =play_cue_paint.js= & =turtle.js= — reusable cue envelopes/sinks/layers live directly in =cue_primitives.js= (zero shims), including calm diaphanous =tone: 'peer'= (zero bloom on paper, GPU =gpuCueSink= parity) alongside Thoth =tone: 'ghost'= (Hairline & Dust) and =tone: 'continuation'=; =ghost_cue.js= (=makeGhostCue=, =buildGhostGeometry=, =buildBeadGeometry=, =pickRibbonTime=) partitions geometry per group for independent kindle/exhale envelopes, decouples hover-bead projection from group geometry via =cue_surface.js::createSolve=, paints ='potential'= / ='peer'= / ='past'= / ='hold'= voices, and supports voice-filtered ribbon picking; =hand_ghost.js= (=captureHandHoldGhosts=, =endHandHoldGhosts=, =capturePreviousWalkSpecs=, =collectFlowContinuations=) composes ='hand-hold'= and ='previous-walk'= moonlight comparisons over =epoch.js=. Live instrument: =probe/thoth-hand/serve.mjs= (=--verify=). Fences: =test/js/turtling/ghost_cue_test.mjs=, =test/js/turtling/ghost_hover_cache_test.mjs=, =test/js/shell/play_cue_paint_test.mjs=, =test/js/turtling/turtle_lifecycle_test.mjs=.
+- =assets/js/turtling/physis_lens.js= — read-only =projectPoinsot(epoch)= (knots-only polhode on $S^2$, refuses forced/zero-momentum), =poinsotSeparatrix=, and D063 private candidate proposer =poinsotPull= (B11 thresholds + scalar/2D/off-sphere refusals). Fence: =test/js/turtling/physis_lens_test.mjs=.
+
+** detached continuation evaluator — basis-tagged counterfactual Epochs
+:PROPERTIES:
+:ID: nav-detached-eval
+:KEYWORDS: detached continuation evaluator counterfactual epoch basis digest focus tail proposal random refusal
+:MODULE: detached_eval.js, epoch.js, walk_cursor.js, scheduler.js, executor.js
+:PATH: assets/js/turtling/detached_eval.js
+:PATH: assets/js/turtling/walk_cursor.js
+:PATH: test/js/turtling/detached_eval_test.mjs
+:END:
+=evaluateCandidate(source, opts)= evaluates a full candidate document (with optional =focus: { line, endLine }= tail isolation sharing =walk_cursor.js= AST coverage + =epoch.js::contiguousRuns= geometry assembly, and pull-only =witness: true | { lines, maxSightings }= capture) or an explicit-basis tail (=env: { pose, vars, functions, penDown }=) inside a fresh =metaRoot()= scheduler, advancing event-driven across =wait= and paced =speed= flows and tearing down in =finally=. Imports strictly within =assets/js/turtling/*= (never host/world/laws/shell/wall-clock), traps =random= lazily on both =mathEvaluator.constants.random= and =execOpts.random=, refuses =shout=/truncation/overflow honestly, and returns frozen ={ status, basis, extent, epochs, terminalPose, witness }= with a 64-bit content-addressed =basis.digest= (=null= when =allowRandom: true=). [[id:debugger-comparison-basis][Basis]] · [[id:debugger-trial-at-age][Trial at age]].
+
+** ghost lease — exact-ID leased ghost group lifecycle
+:PROPERTIES:
+:ID: nav-ghost-lease
+:KEYWORDS: ghost lease group residency scheduler swap peer proposal witness re-entrancy
+:MODULE: ghost_lease.js, peer-cues.js, proposal-field-bind.js, witness-field-bind.js
+:PATH: assets/js/turtling/ghost_lease.js
+:PATH: test/js/turtling/ghost_lease_test.mjs
+:END:
+=createGhostLease(turtle, group)= owns a single named ghost group across a potentially-swapping =turtle.scheduler=: =publish(sig, specs)= claims a monotonic =op= token, checks exact returned ghost IDs + group count (=isResident()=), skips ledger churn when resident, clears the recorded old scheduler before publishing to the current scheduler, rolls back partial batch failures without clobbering a superseding owner, and rechecks =alive && op === token && live === entry= around every ledger mutation so re-entrant =publish=/=clear=/=dispose= calls inside synchronous watchers win cleanly without leaking ghosts. Shared by =peer-cues.js=, =proposal-field-bind.js=, and =witness-field-bind.js=. [[id:clearing-foundation][Clearing foundation]].
+
+** proposal field — provisional counterfactual across CM6 ghost text and 3D potential ghosts
+:PROPERTIES:
+:ID: nav-proposal-field
+:KEYWORDS: proposal field counterfactual ghost text potential accept kindle exhale stale Tab Escape peer fork splice clearing
+:MODULE: proposal-field.js, proposal-ghost-text.js, proposal-splice.js, proposal-field-bind.js, clearing.js, inner.js, outer.js, extensions.js
+:PATH: assets/js/editor/proposal-field.js
+:PATH: assets/js/editor/proposal-ghost-text.js
+:PATH: assets/js/editor/proposal-splice.js
+:PATH: assets/js/hooks/shell/proposal-field-bind.js
+:PATH: assets/js/hooks/shell/clearing.js
+:PATH: test/js/editor/proposal_field_test.mjs
+:PATH: test/js/editor/proposal_splice_test.mjs
+:PATH: test/js/shell/proposal_field_bind_test.mjs
+:END:
+Pure frozen state machine =proposal-field.js= (=initialProposalField=, =stepProposal=, =projectProposalView=) owns one provisional counterfactual (=idle | proposed | stale=) with sticky first-cause =staleReason=, retirement priority on =peerAddr=/=drafting=/=bufferId= change even when stale (and immediate ephemeral retirement for =kind: 'completion'= on any context change so live autocomplete never flashes stale), pure view projection (={ ghosts, ghostText }=), and one-shot actions (=commitEdit= on kindle, =exhaled= on exhale). =proposal-ghost-text.js= renders inline CM6 =WidgetType= ghost text + =Decoration.mark= replacement ranges (and grounded counterfactual witness summaries or live completion readouts stripped on stale). =proposal-splice.js= (=extractPeerSnippet=, =buildPeerProposal=) splices peer selections/lines into candidate Coreshell docs with exact =focus= line bounds. =proposal-field-bind.js= (=createProposalField=) bridges =evaluateCandidate= (with literate-meadow =sightingEpoch= fallback for =kind: 'completion'=), CM6 ghost text, and =createGhostLease= (=voice: 'potential'=, =pick: null= — canvas pointing never mutates code; commits happen only via explicit =kindle= / =Tab=, with ="as of <digest>"= on stale), fencing synchronous =refresh()= re-entrancy via =syncing= and syncing views strictly before firing =onCommitEdit=/=onExhaled=; coordinated alongside completion and the witness lens by =clearing.js= (=createClearing=, =resolveClearingEscapeOwner=) in =inner.js= (=worldFaces.proposal=, =worldFaces.completion=) with =onBeforeSwitch=/=onAfterSwitch= buffer hygiene in =terminal.js= and =outer.js= maintaining =peerAddr=/=drafting= retirement context (overloaded =Alt-Enter= chord culled). [[id:clearing-foundation][Clearing foundation]].
+
+** paperlang forms — single canonical lexicon across Deck, autocomplete, ghosts, scrubbing, and mode
+:PROPERTIES:
+:ID: nav-lang-forms
+:KEYWORDS: forms forms.json lexicon canonical deck command control wrap openSlotAt branchSlotAt blockHeaderJumpAt pickMatchingParam scrubSpecForCommand seeds variadic branching
+:MODULE: priv/lang/forms.json, forms.js, deck.ex, operations.js, vocabulary.js, pointer_field.js, numeric-scrubber.js, plang-mode.js
+:PATH: priv/lang/forms.json
+:PATH: assets/js/turtling/forms.js
+:PATH: test/js/turtling/forms_test.mjs
+:END:
+Single canonical JSON lexicon (=priv/lang/forms.json=) compiled into =deck.ex= (=@primitives=, =@law_attrs=; filtering =deck: false= optional/variadic slots so Deck cards stay canonical) and imported into =assets/js/turtling/forms.js= (=FORMS=, =FORM_LIST=, =formOf=, =previewTextOf=, =insertionOf=, =openSlotAt=, =branchSlotAt=, =blockHeaderJumpAt=, =pickMatchingParam=, =applyControlWrap=, =scrubSpecForCommand=). Eliminates drifted defaults and phantom command tables across Command/Control Deck, inline autocomplete, Ghost Offer, numeric scrubber, and CodeMirror syntax mode. [[id:nav-deck][Deck]] · [[id:clearing-foundation][Clearing foundation]].
+
+** vocabulary & completion — preview-autofilled tabstops, nested expression composition, branching widgets, and live readouts
+:PROPERTIES:
+:ID: nav-vocabulary-completion
+:KEYWORDS: autocomplete completion vocabulary iconic palette branch chips optional invitation snippet tabstops nested composition ghost preview readout witness mafs facets Tab Enter Backspace Escape clearing waldorf
+:MODULE: forms.js, vocabulary.js, completion-field.js, clearing.js, proposal-field.js, proposal-ghost-text.js, proposal-field-bind.js, commands.js, inner.js, terminal.js, theme.js
+:PATH: assets/js/turtling/vocabulary.js
+:PATH: assets/js/editor/completion-field.js
+:PATH: test/js/turtling/vocabulary_test.mjs
+:PATH: test/js/editor/completion_field_test.mjs
+:PATH: test/js/shell/clearing_completion_test.mjs
+:END:
+What is previewed is what gets inserted: non-branching commands, non-branching blocks, user =def=/=fn= calls, and math/color builtins (=fw 50=, =arc 50 90=, =def name do\n  \nend=, =sin(30)=, =mod(10, 3)=, =mix(coral, indigo, 0.5)=) autofill their previewed arguments via =cm6.snippetCompletion= with ordered tabstops so arity, shape, and live 3D canvas feedback stay immediately visible; =completion-field.js= maintains an outer-snippet stop stack (=parseSnippetStops= + =update.changes.mapPos=) so nested expression composition (=arc [50] 90= → =arc sin(mod([10], 3)) 90=) preserves outer tabstops across =Tab=, while =Backspace= deleting a single-slot snippet to an empty required slot (=fw [50]= → =fw |=) clears the snippet and wakes spatial ghosts / ray audition, and =Enter= during an active snippet commits the whole line (or jumps into a block body). Branching forms stay open for discovery widgets: =color |= yields via =shouldYield= to the Slot Instrument seam ([[id:nav-color-ink-tray][Color Ink & Ink Tray]]), while =let |=, =loop | do=, and =when | do= open compact horizontal chip strips (=cm-completion-branch=, =ArrowLeft=/=ArrowRight= navigable, with law/condition chips autofilling previewed tabstops). Freehand open slots (=fw |=, =goto |=, =arc |=) keep stateless inline Ghost Offers (=clearing.js= + =pointer_field.js::solveSlotGhost=, precedence Engaged Being > Ghost Pointer > Semantic-Affinity Enclosing =def= Param > Doc Rhythm > Canonical Deck Seed, with pointer arming =⌖= gated to live =canvas=-zone pointers), optional invitations (=def petal| do= → = size=, =as sky| do= → = A=, =when 'hi'| do= → = msg=, =let A|= → =.distance = 50=) render softly (=cm-proposal-ghost-optional=), and freehand =do=-terminated headers (=forms.js::blockOpenAt=) pair =\n  \nend= or jump into the body. Inline completion readouts (=⟨→ 0.5⟩=) render on standalone end-of-line slots and stay suppressed mid-composition (=fw 100 * s=, =fw sin(m)=) where the 3D canvas cue shows the composed result. Pure headless =vocabulary.js= (=classifyCursor=, =collectDocScope= with =enclosingParams=, =buildCompletions= including inline =fn= params, =buildBranchCompletions=, =spliceCompletionCandidate=) derives canonical forms single-source from =forms.js= (=priv/lang/forms.json=). [[id:clearing-foundation][Clearing foundation]].
+
+** color ink, tactile slot instruments & the ink tray — OKLCH paint-box, translucent 3D ink, and live audition
+:PROPERTIES:
+:ID: nav-color-ink-tray
+:KEYWORDS: color ink oklch oklab mix rgb rgba hsl hsla paint-box translucent alpha slot-instrument ink-tray stir harmony hue-ring loupe inline drop prism clearing
+:MODULE: color_ink.js, slot-instrument.js, ink-tray.js, parse.js, mafs/tower.js, mafs/parse.js, mafs/evaluate.js, expressions.js, commands.js, utils/color.js, scheduler.js, materializer.js, render/line/material-cache.js, render/label-pool.js, render/head.js, clearing.js, completion-field.js, theme.js
+:PATH: assets/js/turtling/color_ink.js
+:PATH: assets/js/editor/slot-instrument.js
+:PATH: assets/js/editor/ink-tray.js
+:PATH: test/js/turtling/color_ink_test.mjs
+:PATH: test/js/editor/ink_tray_test.mjs
+:END:
+Single canonical pure-JS color engine =color_ink.js= (=INK_FAMILIES=, =PAINT_BOX=, =NAMED_INK_HEX=, =parseColor=, =colorAlpha=, =colorToThreeHex=, =mixOklab=, =srgbToOklch=, =oklchToSrgb=, =nearestInkName=, =formatColorVoice=) shared across parser, evaluator, runtime, Three.js renderer, and editor UI: curated 25-pigment paint-box + =random= + =invisible= + all 148 standard CSS colors (resolved identically in CSS and WebGL via =utils/color.js::ColorConverter=), strictly =0..255= RGB / =0..1= alpha / =0..1= scalar hue, first-class =mafs= color builtins (=rgb=, =rgba=, =hsl=, =hsla=, =oklch=, =oklcha=, =mix= using shortest-arc OKLCH for chromatic pairs and OKLab for achromatic pairs), quote-aware =#= comment stripping in =parse.js=, named pigment fallback strictly after locals and world beings in =expressions.js= + =mafs/evaluate.js=, and translucent 3D ink (=alpha < 1= splits =scheduler.js::tagRun= into =${thickness}@${alpha}= runs with =transparent: true, depthWrite: false= in =material-cache.js= while opaque rainbows preserve one single-mesh run). =slot-instrument.js= (=createInstrumentSession=, =createSlotInstrumentHost=) separates Tactile Slot Instruments (=showTooltip= + inline =Decoration= widgets, live =addToHistory: false= audition, =pointerleave= exhale to pinned baseline, single-step undo commit, =Esc= revert sitting below =hand-grab= and above =completion= in =clearing.js::resolveClearingEscapeOwner=) from Text Vocabulary (=completion-field.js=). =ink-tray.js= (=matchColorSite=, =scanColorTokens=, =createInkTrayModel=, =createInkTrayInstrument=) mounts the Ink Tray on =color |= and clickable inline =.cm-ink-drop= / =.cm-ink-prism= glyphs. =assets/css/inkstone.css= holds the three surfaces: the document's inks above 25 mineral pots, a hue sundial around a Lightness × Chroma sea, and two pots joined by the chord =mix(a, b, t)=. The wash reveals the room's ground; the touching bands share its dilution. Enter or Tab keeps the word at the foot. [[id:nav-vocabulary-completion][Vocabulary & completion]] · [[id:clearing-foundation][Clearing foundation]].
+The clearing's tooltip layer mounts under the document body, clear of the editor pane's overflow and backdrop filter. CodeMirror fits the tray around the source slot; when height runs short, the instrument face scrolls and the word and surface switch stay at the foot.
+A small corner marks the source slot; the tray shades away from it above or below, without an enclosing rule. The corner is the river's fixed meridian: a blank slot auditions without minting an inline drop, which only takes its seat when the ink is kept. Inks in the work sit first. Exhaling a well returns the word, drawing, and the one lit rim together.
+
+** ambient beings, host plugs & reactive spatial ghosts — scheduler.ambients, turtle.plug, and pointer plug
+:PROPERTIES:
+:ID: nav-pointer-ambient
+:KEYWORDS: ambient being plug turtle.plug scheduler.ambients pointer spatial ghost solveSlotGhost eye plane facingPlane touchPlane rhythm engaged hand inheritance Tab Enter clearing
+:MODULE: ambient_beings.js, plugs/pointer_plug.js, pointer_field.js, forms.js, frame_tree.js, scheduler.js, executor.js, numerics.js, detached_eval.js, turtle.js, clearing.js, inner.js, vocabulary.js, proposal-field.js
+:PATH: assets/js/turtling/ambient_beings.js
+:PATH: assets/js/turtling/plugs/pointer_plug.js
+:PATH: assets/js/turtling/pointer_field.js
+:PATH: test/js/turtling/ambient_beings_test.mjs
+:PATH: test/js/turtling/pointer_plug_test.mjs
+:PATH: test/js/turtling/pointer_field_test.mjs
+:END:
+Two generic extensibility seams with zero =pointer= hardcoding across core runtime/renderer modules: (1) =ambient_beings.js= (=createAmbientStore=, =formatAmbientSnapshot=) mounted as =scheduler.ambients= — any named ambient being (=pointer=, =beacon=, =stylus=, =clock=, etc.) resolves through encapsulated store methods (=observe=, =delegateOf=, =forEachPresent=) via =frame_tree.js::resolveReserved=, evaluates to =false= when absent (=when <name> do= / =as <name> do= skip quietly in =executor.js= / =numerics.js=), spawns non-mutating inertial children on =as <name> do ... end= (unless declarative =spawn: false=), inherits properties via cycle-safe =delegate= forwarding, exposes custom plugged =facets=/=facetMeta=/=readout= (with narrow ={ extra, delegate, args, mayAddress }= facet context) to both =scheduler.js= and =vocabulary.js=, keeps pure serializable data in =detached_eval.js= basis + hashes =facetNames= into digests, and incurs zero tree/spatial revision churn when unobserved; (2) =turtle.js::plug(factory)= exposes a narrow frozen host facade (=canvas=, =arena=, =view=, =scheduler=, =onScheduler=, =mountAmbient=, =hasAmbientWatchers=, =activePose=, =beings=, =handFocus=, =requestRender=) plus =ambientsSnapshot()=, =spatialAmbient()=, and =onAmbientChange(fn)=. =plugs/pointer_plug.js= (=createPointerPlug=) is a self-contained plug mounted in =hooks/shell/inner.js= that stores only coordinates on idle =pointermove= (zero reflows/walks), coalesces active updates to 1x per rAF when observed or watched, lazily resolves on demand via =sync()=, projects onto the active eye-perpendicular plane (=laws/handle.js::facingPlane= + =touchPlane=), engages hovered hands (=pointer.engaged=), and feeds =pointer_field.js= (=resolvePointerPose=, =extractRhythm=, =solveSpatialGhost=, =solveSlotGhost=) for sub-millisecond analytic inline + 3D moonlight ghosts in =clearing.js= (=kind: 'spatial'= ephemeral proposals with strict precedence Engaged Being > Ghost Pointer > Doc Rhythm > Canonical Deck Seed from =forms.js=, demand-gated =onAmbientChange= watch, ambient-keyed witness cache, quantized scalar dedupe, =Tab= in-place commit, =Enter= commit-and-advance, and =Escape= exhale). [[id:clearing-foundation][Clearing foundation]].
+
+** witness clearing — pull-only recursion/variable ladder and bidirectional Drawing↔Code inspection
+:PROPERTIES:
+:ID: nav-witness-clearing
+:KEYWORDS: witness clearing ladder of abstraction learnable programming recursion depth callStack vars omittedVars sighting lens bidirectional pickScreenPoint
+:MODULE: witness.js, witness-field.js, witness-lens.js, witness-field-bind.js, clearing.js, executor.js, scheduler.js, detached_eval.js
+:PATH: assets/js/turtling/witness.js
+:PATH: assets/js/editor/witness-field.js
+:PATH: assets/js/editor/witness-lens.js
+:PATH: assets/js/hooks/shell/witness-field-bind.js
+:PATH: test/js/turtling/witness_test.mjs
+:PATH: test/js/editor/witness_field_test.mjs
+:PATH: test/js/shell/witness_field_bind_test.mjs
+:END:
+Pull-only execution witness engine =witness.js= (=createWitnessCollector=, =sightingsAtLine=, =summarizeLine=, =nearestSighting=, =nearestSightingProjected=, =sightingEpoch=, =formatSightingLabel=) records frozen exit-time sightings (world =[position, endPosition]=, =callDepth=, =callStack=, per-frame =loopPath=, sanitized =vars= plus honest =omittedVars= separate from sighting-cap =truncated=, =displaced=) from zero-cost =witnessObserver= hooks in =executor.js=/=scheduler.js= via =detached_eval.js=. Pure frozen reducer =witness-field.js= (=initialWitnessField=, =stepWitness=, =projectWitnessView=) validates positive safe lines, keeps sticky first-cause =staleReason=, projects ={ highlight, lens }= with capture completeness (=truncated=, =omittedCount=), and accepts run-qualified =pickMatches= cohorts alongside world/projected tie-cycling while emitting only one-shot =revealLine=. =witness-lens.js= (=createWitnessLens=) is a pure CM6 decoration sink (hidden =Alt-i=, =Alt-]=, =Alt-[= chords culled) surfacing ="no captured visits"=, =+N omitted=, and =cap= honestly and stripping live values on stale or digest mismatch. =witness-field-bind.js= (=createWitnessField=, =selectMatches=) leases a non-pickable =voice: 'hold', pick: null= 3D highlight via =createGhostLease= with line-sentinel =revealLine= re-entrancy protection; =clearing.js= coordinates owned-gesture-first focus-scoped Escape arbitration (=hand-grab=, then outside-editor =editor-input= / =moonlight=, then =proposal > witness=), repairs residency via =refresh()= on =onMoonChange=, and runs a single =nearestSightingProjected= pass per canvas click on =cue_pick.js= (=voice: 'witness'=) so active witness inspection works with zero ghosts and inspects overlapping pixels without mutating code. [[id:clearing-foundation][Clearing foundation]] · [[id:integral-clearing][Integral clearing]].
+
+** trial reading, whole-walk slot audition & occurrence watch — detached counterfactuals and lineage transport
+:PROPERTIES:
+:ID: nav-trial-reading-audition
+:KEYWORDS: trial_reading runTrial readWholeWalk compareWholeWalks createOccurrenceQuestion transportOccurrenceQuestion readOccurrence compareOccurrences createRayCrossingQuestion readRayCrossings readNthRayCrossing compareRayCrossings slot-audition solveRayOnOccurrencePose makeAuditionCue rayAtClient occurrence-watch literal lever
+:MODULE: trial_reading.js, slot-audition.js, occurrence-watch.js, cue_ledger.js, detached_eval.js, pointer_field.js, play_cue_paint.js, turtle.js, core-play-cues.js, clearing.js, inner.js, probe/math-lab/lab.mjs
+:PATH: assets/js/turtling/trial_reading.js
+:PATH: assets/js/hooks/shell/slot-audition.js
+:PATH: assets/js/hooks/shell/occurrence-watch.js
+:PATH: test/js/turtling/trial_reading_test.mjs
+:PATH: test/js/turtling/ray_crossing_test.mjs
+:PATH: test/js/shell/slot_audition_test.mjs
+:PATH: test/js/shell/occurrence_watch_test.mjs
+:PATH: probe/math-lab/lab.mjs
+:END:
+Pure turtling-only counterfactual algebra =trial_reading.js= (=captureConditions=, =createSourceSnapshot=, =applyCheckedSplice=, =runTrial=, =readWholeWalk= with =walkLength=/=displacement=, =compareWholeWalks=, =createOccurrenceQuestion=, =argumentRangeForQuestion=, =transportOccurrenceQuestion=, =readOccurrence=, =compareOccurrences=, plus generic ray-crossing readings =createRayCrossingQuestion=, =readRayCrossings=, =readNthRayCrossing=, =compareRayCrossings= with 3D plane basis, vertex/touch/along/behind classification, =differences=/=ratios=/=distinctPlaces=/=sideChanged=, and honest =not-observed= vs =not-observed-yet= boundaries) separates detached execution from question-domain reading and diffing with owned snapshot/edit/conditions branding, whole-subtree cue reads (=cue_ledger.js= =selection.whole === true= + =detached_eval.js::WHOLE_INTENT=), entry SE3 statement sightings (=executor.js= + =witness.js::freezeRotation=), temporary parse-error =pending= lineage transport for root-loop occurrences, and explicit overflow/incompleteness honesty. Generic experimentalist bench =probe/math-lab/lab.mjs= dogfoods these readings across spiral, circle, arc, star, ripple, and retracing discovery classes without evaluator changes. =slot-audition.js= (=createSlotAudition=) requires direct canvas =pointermove= to enter ray audition via =turtle.js::rayAtClient= (delegating to interactive =_view().rayAt=), then attaches =window= =pointermove=/=pointerdown= tracking once visible so sweeping over overlays (editor, deck, sill) stays live and retires cleanly on external click, intersects rays against the held occurrence's local turn plane in =pointer_field.js::solveRayOnOccurrencePose= (continuous 0.1-degree precision without 5-degree quantization), coalesces per rAF with monotonic =rafTicket=/=generation= isolation, paints whole counterfactual walks + ash diff + pivot anchor via =play_cue_paint.js::makeAuditionCue= on =slot-audition=, suppresses matching-buffer =core-walk-lamp= via =core-play-cues.js::isLampSuppressed= while active, and commits once through checked =Tab=/=Enter= validation in =clearing.js=. =occurrence-watch.js= (=createOccurrenceWatch=, exposed as shell controller API =clearing.faces.watch= — not yet bound to browser pointer gestures) holds an unambiguous drawn-ink root occurrence independent of =WitnessField=, transports lineage across single CM6 =ChangeSet= edits forwarded from =inner.js::onDoc=, and auditions bare syntactic =let= numeric RHS ranges through detached checked splices with explicit generation tokens, Escape restore, and single-edit commit. [[id:clearing-foundation][Clearing foundation]] · [[id:nav-witness-clearing][Witness clearing]].
+
+** clearing-touch probe — tactile direct-manipulation UX playground
+:PROPERTIES:
+:ID: nav-clearing-touch-probe
+:KEYWORDS: clearing touch probe learnable programming core sampler flattened time sparkline direct manipulation number sculpt variation moonlight
+:MODULE: probe/clearing-touch/serve.mjs, probe/clearing-touch/touch.mjs, probe/clearing-touch/index.html, probe/clearing-touch/README.org
+:PATH: probe/clearing-touch/serve.mjs
+:PATH: probe/clearing-touch/touch.mjs
+:PATH: probe/clearing-touch/index.html
+:PATH: probe/clearing-touch/README.org
+:END:
+Live browser UX instrument over the real =Turtle= renderer, =detached_eval.js=, =witness.js=, =ghost_lease.js=, and =numeric-scrubber.js= to iterate on modeless direct-manipulation clearing surfaces without hidden chords: hover-to-feel canvas callouts, Morphic Core Sampler stratum fan for overlapping segments, flattened-time visit strip with variable sparkline, live drag-to-sculpt numeric tokens with moonlight baseline, and explicit Keep/Release variation previews. Run =node probe/clearing-touch/serve.mjs= (default port =4151=) or headless Chromium E2E =node probe/clearing-touch/serve.mjs --verify=. [[id:clearing-foundation][Clearing foundation]].
+
+** moonlight — pause comparison staging, cut-spec cache, and hold-edge reconciliation
+:PROPERTIES:
+:ID: nav-moonlight
+:KEYWORDS: moonlight pauseStage pauseCutSpecs admitPauseComparison revertPauseComparison dismissMoonlight freezeMoonlight reconcileEdge handFocus
+:MODULE: moonlight.js, turtle.js
+:PATH: assets/js/turtling/moonlight.js
+:END:
+=createMoonlight(host)= owns Pause-comparison staging (=recordHandRelease=, =admitPauseComparison=, =revertPauseComparison=, =prunePauseStage=), timestamp-guarded cut-spec caching (=rememberPauseSpecs= / =cachedPauseSpecs=), hold-edge reconciliation (=reconcileEdge=), baseline range (=baselineRange=), and freeze/dismiss/clear lifecycle; =Turtle= delegates through crisp one-liners and guards Escape against text/editor focus via layered =assets/js/utils/focus.js::isTextTarget= (library default) and =assets/js/editor/focus.js::isEditingTarget= (wired in =inner.js=). Fence: =test/js/turtling/moonlight_test.mjs=.
+
+** cue pick — ordered canvas ghost hit-test stack
+:PROPERTIES:
+:ID: nav-cue-pick
+:KEYWORDS: cue_pick cuePick PICK_ORDER setGhostPickHandler setMoonScrubHandler witness potential peer past hover pointerDown scrub
+:MODULE: cue_pick.js, turtle.js
+:PATH: assets/js/turtling/cue_pick.js
+:END:
+Zero-import =createCuePick(host)= mediates canvas pointer hover/click/drag across ghost voices and side-effect-free custom =pick(pt, radius, event)= sources in strict priority =Thoth Hand (yield) > witness (inspect when active) > potential (accept) > peer (inspect) > past (scrub)= via =setHandler(voice, handler, opts)= and =setMoonScrubHandler(fn, opts)=, preserving drag ownership through up/cancel without mid-drag reranking. Fence: =test/js/turtling/cue_pick_test.mjs=. [[id:clearing-foundation][Clearing foundation]].
+
 
 ** camera gestures — zoom flies through, two fingers mean one thing
 :PROPERTIES:
@@ -3117,14 +3585,32 @@ fenced. The receiver's own run/slot ownership remains the open seam (id:being-fa
 ** declared behaviour causal center — revision is not a paint opportunity
 :PROPERTIES:
 :ID: nav-declared-behaviour-causal-center
-:MODULE: scheduler.js, laws/readout.js, compositor.js
-:KEYWORDS: hunting causal logical frontier pending demand own motion receiver context revision clock hand starvation feedback
+:MODULE: scheduler.js, flow.js, laws/readout.js, compositor.js, materializer.js
+:KEYWORDS: hunting causal logical frontier pending demand own motion receiver context revision clock hand starvation feedback withPlayhead causalRecompute syncDisplayAt sample playhead projection ScrewFlow CurveFlow CoupledFlow launchFlow kinematicsOf prepareCoupledPacedFlow paced-spine paced-trammel paced-touch paced-pursuit
 :PATH: specs/compiler/declared-behaviour-causal-center.org
 :END:
 [[id:declared-behaviour-causal-center]] reopens the revision's causal center with frozen
 paired contrasts: authored trajectory invariance, demanded-versus-attached lifetime,
 nested receiver authority and same-instant renewal. Scratch clock substitution is a
 counterfactual, not a production fix; builds must be tested at their causal service cut.
+[[id:declared-behaviour-causal-readouts-landed]] closes [[id:declared-behaviour-cadence-readouts]]:
+causal recomputation runs strictly on committed knots, while =readouts.sample= and
+=scheduler.syncDisplayAt= project pure scalars and vector marks at the playhead without
+mutating causal state.
+[[id:declared-behaviour-hygiene-and-general-flows]] lands the event-provenance revision clock
+(=_causalCut=/=_demandCut=/=_releasing=), committed-by-default read polarity (=withPlayhead=
+at explicit observation doors), the generalized interval/coupled flow algebra
+(=ScrewFlow=, =CurveFlow=, =CoupledFlow=, =launchFlow=, =kinematicsOf=), coupled-law
+=speed= (=scheduler.js::prepareCoupledPacedFlow=, gliding constraint-manifold followers in
+lockstep with paced drivers), and unified straight travel (=commands.js::place=: =jmp=/=jmpto=
+compose with =fw=/=goto=, =speed=, and =touch= as stateless pen-up segments).
+Exemplars: =scripts/play/rungs/paced-spine.plang=, =paced-trammel.plang=,
+=twin-trammel.plang=, =paced-touch.plang=, =paced-pursuit.plang=,
+=paced-turns.plang=, =paced-helix.plang=.
+Fences: =test/js/turtling/readout_causal_fence_test.mjs= (9 fences),
+=test/js/turtling/flow_general_test.mjs= (20 fences),
+=test/js/turtling/screw_pacing_test.mjs= (14 fences), and
+=node probe/causal-readout-cadence.mjs= (green across 100/16/1000 ms reveal cadences).
 
 ** declared behaviour revision — question changes, accepted history remains
 :PROPERTIES:
@@ -3416,29 +3902,47 @@ unknown name mounts nothing. Peers, not nesting ([[id:lex-unmarked]]).
 ** field width — the browser measures, nothing else may
 :PROPERTIES:
 :ID: nav-field-width
-:KEYWORDS: field width field-sizing content autosize tab name cmdparam deck hydration jump resize second authority
+:KEYWORDS: field width field-sizing content autosize tab name cmdparam deck well hairline caret hydration jump resize second authority
+:PATH: assets/css/deck.css
 :PATH: lib/dojo_web/components/deck.ex
 :PATH: assets/js/terminal/tabber.js
 :END:
-A text field's width is =field-sizing: content= plus =min-w=/=max-w= clamps
-(=min-w-[1ch]= on a tab name, =max-w-[8ch]= on a deck parameter, =w-[8ch]= on
-the law dropdown). Measured widths — inline =style= or JS — are a SECOND
-authority, and a second authority was the jump: the server painted each
-parameter at its =max-w=, then =.AutoCh= re-sized it to its placeholder after
-paint, while =Tabber.resizeInput= used =n + 0.5ch= and the tab's inline
-handlers used =n + 1ch= and =n= in turn. All four are gone; a tab now sizes
-nothing. The cost is honest: Firefox stable (152) ignores the property and
-shows a clamped fixed box — no growth, but no jump either. Pinned by
+A text field's width is =field-sizing: content= plus clamps (=min-w-[1ch]= on
+a tab name, =1ch=–=12ch= on a deck parameter, =1ch= on the law picker).
+Measured widths — inline =style= or JS — are a SECOND authority, and a second
+authority was the jump: the server painted each parameter at its =max-w=, then
+=.AutoCh= re-sized it to its placeholder after paint, while
+=Tabber.resizeInput= used =n + 0.5ch= and the tab's inline handlers used
+=n + 1ch= and =n= in turn. All four are gone; a tab now sizes nothing. The cost
+is honest: Firefox stable (152) ignores the property and shows a clamped fixed
+box — no growth, but no jump either. Pinned by
 =test/dojo_web/components/deck_test.exs=, which fails if a measured width
 comes back.
-Half a =ch= of =pr=[0.5ch]= keeps the caret off the ceiling: content sizing
-counts text, not the cursor behind it.
-Floors are fingers, not glyphs: =min-w-6= (24px, WCAG 2.5.8) on every
-parameter and on both rename fields — content sizing gives growth, the floor
-gives a child something to hit. Width only, never height: an input centres its
-line box, so =min-h= lands between the digits and the =border-b-2= rule, and
-the rule is the affordance — it must stay under the writing. =.well_class=
-already carries the persistent =bg-base-200/50=, so nothing else is needed.
+Deck parameters wear A · ink & hairline (=design/deck/variants.html=, wired in
+=assets/css/deck.css=): no resting box, one 1px rule under the glyphs the field
+actually holds — dotted where the glyph is a choice, with a caret in an 11px
+lane that stays in flow so the =50= after it never sits beside a void. The 26px
+tap target is the bleed mirrored by an equal negative =margin=, so a child's
+finger costs the line nothing; the =.deck-well= span owns ::before (wash) and
+::after (rule), the control owns only the ink. Height is never floored — a
+=min-h= lands between the digits and the rule. The well is
+=inline-flex=, never =inline=: an inline box resolves its absolute children
+against a fragment, and the rule then measures the bleed instead of the glyphs.
+Argument rows carry =row-gap= equal to the two vertical bleeds, so a wrapped
+line's invisible target cannot take the click above it.
+Two levers, =--well-air= and =--well-bleed=, carry the geometry; the dot's
+margin is derived from the bleed, because a dot must give back what the wells
+reach past it. A finger is not a cursor: =@media (any-pointer: coarse)= moves
+both — the bleed to =(24px - 1ch) / 2=, so a one-glyph field is a 24x26 target
+(WCAG 2.5.8), and the air with it, or a law fuses and a wrapped row overlaps. On
+a mouse the block cannot match: the rendered deck is pixel-identical without it.
+All of it is measured on the live shell by =scripts/verify/deck_well.mjs=:
+no shear, no overlap, a glyph-wide rule, quiet focus, a speaking empty field,
+wrapped rows apart, 24x26 for a finger.
+Half a =ch= of =pr=[0.5ch]= keeps the caret off the ceiling on tab names:
+content sizing counts text, not the cursor behind it. Rename fields keep
+=min-w-6= (24px, WCAG 2.5.8) — content sizing gives growth, the floor gives a
+child something to hit.
 
 ** shell lifecycle — the boot seam law
 :PROPERTIES:
@@ -3459,6 +3963,21 @@ arena. [[id:shell-installation][Contract and priors]] · =test/js/shell/lifecycl
 World lends =bind({mount, addr, selected}) → {read, release}|null=. Outer
 reconciles the subject and port, not the DOM label; an old release cannot end
 a successor's hold. [[id:shell-playback-binding][Contract]] · =test/js/shell/{inner,outer}_mount_test.mjs=.
+
+** Peer cursor — one light, one meaning
+:PROPERTIES:
+:ID: nav-peer-cursor-voice
+:KEYWORDS: peer cursor attention voice tone lamp ghost pick inspect group epoch still contiguous
+:PATH: assets/js/hooks/shell/peer-cues.js
+:PATH: test/js/shell/peer_cues_test.mjs
+:END:
+The peer's gaze is a *place*, never a when: a still =voice: 'peer'= ribbon in one
+=peer:<addr>= group, coalesced only across contiguous travel so a pen-up =jmp= is never
+bridged into a chord, and a truncated walk falls back to an honest point instead of a
+partial polyline. The warm lamp carries the voice (=tone= is part of its signature), so
+one light never means two things and an exhale keeps the voice it died with.
+=peerGhostSpecs= is pure; the lifecycle around it is not.
+[[id:shell-playback-binding][Binding]] · [[id:play-cues-composition][Cue composition]].
 
 ** Scene playback — one admission for Core and Outer
 :PROPERTIES:
@@ -3490,6 +4009,56 @@ the same shape — =test/js/shell/outer_shell_payload_test.mjs=,
 :PATH: assets/js/hooks/shell/core.js
 :END:
 
+** numeric scrubber — DaVinci inline drag on numbers and bound variables
+:PROPERTIES:
+:ID: nav-numeric-scrubber
+:KEYWORDS: numeric scrubber davinci inline drag operand variable binding magnet ghost candidate cue command context precision shift fine alt coarse escape undo
+:MODULE: numeric-scrubber.js, number-scrub-extension.js, clearing.js
+:PATH: assets/js/editor/numeric-scrubber.js::export function findScrubTargetAt
+:PATH: assets/js/editor/number-scrub-extension.js::export function createNumberScrubExtension
+:END:
+DaVinci Resolve-style inline horizontal drag scrubbing on any numeric operand
+(=fw 50=, =sin(30)=, =mod(9, 3)=, =size * 0.72=, =let x = -12.5=) or in-scope
+=let=-bound variable (=rt angle=, =fw size * 0.72=). =findScrubTargetAt= delegates
+to =findNumericOperandAt= for literals and otherwise resolves the nearest enclosing
+=let <name> = <numeric-literal>= while respecting block closure and shadowing.
+=createDeltaScrubSession= resolves direct command specs through
+=forms.js::scrubSpecForCommand= ([[id:nav-lang-forms]]) or literal decimal precision,
+adds a =12px= magnetic anchor detent on return across the starting value (bypassed
+under =Shift= fine mode), and supports unbounded incremental stepping (=Shift= =0.1x=,
+=Alt= =10x=). =createNumberScrubExtension= (mounted in =clearing.js=) keeps the
+document untouched mid-drag — showing the live value via =Decoration.replace= /
+=Decoration.widget= inline widgets while =clearing.js= coalesces =onScrubChange=
+to one animation frame and previews the detached candidate walk via
+=evaluateCandidate= + =makeProposalCue= on =turtle.setCue("number-scrub", cue)=
+over the intact live drawing. =Escape= drops the ghost with zero doc edits;
+=pointerup= commits once (=userEvent: "input.scrub"=).
+Fence: =test/js/editor/numeric_scrubber_test.mjs=.
+
+** selection control wrap — Control Deck wrap mode inside completion-field
+:PROPERTIES:
+:ID: nav-control-tooltip
+:KEYWORDS: control tooltip completion selection wrap loop def as when deck helios sun cue highlight escape preview
+:MODULE: completion-field.js, clearing.js, theme.js
+:PATH: assets/js/editor/completion-field.js::export function selectionWrapEligibility
+:PATH: assets/js/editor/completion-field.js::export function headerSeedSelection
+:END:
+Selection-triggered =wrap= mode of =createCompletionField= (no separate tooltip
+surface). When a non-empty =ROLE.code= selection settles (after =pointerup= on
+mouse drags, or on keyboard =selectionSet= outside active snippets),
+=scheduleSelectionWrap= calls =cm6.startCompletion(view)= via microtask and
+=source= returns the canonical Control Deck wrappers (=loop=, =def=, =as=, =when=
+from [[id:nav-lang-forms]] with =filter: false= and =cm-completion-branch
+cm-completion-wrap=). Unnavigated =Enter= closes and passes through; arrows
+cycle and audition canvas-only (=ghostText: null=); =Tab=, navigated =Enter=, or
+click wraps via =applyControlWrap=, selects the editable header seed
+(=headerSeedSelection=), and remembers =dismissedWrapSig= (also set on =Escape=
+via =close(view, { dismissWrap: true })=). Editor selection highlights in
+=theme.js= share =--helios-sun= with the canvas walk-lamp cue.
+Fence: =test/js/editor/completion_field_test.mjs=.
+
+
+
 ** cm6 vendoring — build-time npm, runtime zero-npm
 :PROPERTIES:
 :ID: nav-cm6-vendor
@@ -3516,13 +4085,13 @@ Prose: [[file:assets/js/utils/VENDOR.org][VENDOR.org]] =::vendor-three=.
 ** three fat-line addons — r185, one rewrite
 :PROPERTIES:
 :ID: nav-three-lines
-:KEYWORDS: Line2 LineMaterial LineSegments2 LineGeometry fat-line three-addons GrowLine materialCache createMaterialCache
+:KEYWORDS: Line2 LineMaterial LineSegments2 LineGeometry fat-line three-addons GrowLine materialCache createMaterialCache cueMaterial createCueMaterial cueGuideMaterial createGuideLayer
 :PATH: assets/js/utils/three-addons/lines/
 :END:
 Pristine r185 =examples/jsm/lines/*= under =utils/three-addons/lines/=. One
 rewrite (=from 'three'= → =three.module.min.js=); sibling =../lines/= intact.
 Upgrade: =scripts/vendor/vendor-three-lines.sh=. Dojo-owned on top: =GrowLine.js= +
-=material-cache.js= (=turtling/render/line/=). Prose: [[file:assets/js/utils/VENDOR.org][VENDOR.org]]
+=material-cache.js= + =cue-material.js= + =cue-guide-material.js= (=turtling/render/line/=). Prose: [[file:assets/js/utils/VENDOR.org][VENDOR.org]]
 =::vendor-line-addons=.
 
 ** kernel cell — registry-of-one
@@ -3546,11 +4115,27 @@ The breath every half-adopted list reimplemented. Atom is a value over it.
 ** kernel arena — one lifetime, no individual free
 :PROPERTIES:
 :ID: nav-kernel-arena
-:KEYWORDS: kernel arena createArena LIFO child destroy clear on timer zombie mount
+:KEYWORDS: kernel arena createArena LIFO child destroy clear on timer raf self-retire zombie mount pass take current epoch fence
 :PATH: assets/js/kernel/arena.js::export function createArena
 :END:
 APR/region law: LIFO cleanups, nested children die first, register-after-destroy
-throws. =test/js/kernel/kernel_test.mjs=.
+throws. =timer()= and =raf()= self-retire in O(1) on fire; early =child.destroy()=
+detaches from parent. =arena.pass()= allocates a lifetime-bound commit fence
+(={ take, current }= returning =alive && n === seq= predicates): lifetime owns
+effects; pass owns commits. =test/js/kernel/kernel_test.mjs=.
+
+** kernel hook — arena-owned LiveView hook wrapper
+:PROPERTIES:
+:ID: nav-kernel-hook
+:KEYWORDS: kernel hook makeHook arena mounted updated disconnected reconnected destroyed on handleEvent removeHandleEvent
+:PATH: assets/js/kernel/hook.js::export function makeHook
+:END:
+Wraps a Phoenix LiveView hook with one =createArena()= lifetime: =mounted(arena)=
+registers every DOM listener, observer, timer, and =this.on(event, fn)=
+(=handleEvent= + =removeHandleEvent=) onto =arena=; =updated=, =disconnected=,
+and =reconnected= guard on =arena.alive=; =destroyed= calls =arena.destroy()=
+with no hand-written teardown inverse. Used by =Box=, =DiscipleWindow=,
+=ConnectionDot=, =NerveHook=, and =makeShellHook=.
 
 ** kernel attach — a claim that outlives no occupant
 :PROPERTIES:
@@ -4126,11 +4711,12 @@ keeps only the intents it last painted. Shell (=hooks/shell/inner.js=) owns
 eligibility and the replay recipe. Runtime (=turtling/playback.js=) owns elapsed,
 completion and fault, plus the scoped hold.
 *Existence is asked, never pushed*: =paint()= derives the one seat from standing
-state — the authored root of the current buffer, alone, and any frame of that
-play has waited. No =track()=/=clear()= call sites, so a redundant source publish
-or a green hold cannot unseat it. A claim is a publication, not an identity:
-=terminal.js= republishes only when the source actually changed. The authority
-edge sets the owner and revokes, THEN paints, and publishes last.
+state — the document root of the current buffer. The dial depicts a subtree with
+elapsed time or an admitted paced move, or a play with a chosen breakpoint. A
+=speed= setting alone is not timed work. No =track()=/=clear()= call sites, so a
+redundant source publish or a green hold cannot unseat it. A claim is a publication,
+not an identity: =terminal.js= republishes only when the source actually changed.
+The authority edge sets the owner and revokes, THEN paints, and publishes last.
 A hold is a LEASE, not a remembered click: the compositor stores the exact play
 incarnation (frame id + run) and re-asks its witness at each drive and at each
 top-level seat edge (=root._onSeatChange=) — a new sibling, a replacement, an
@@ -4151,30 +4737,92 @@ Helios. A timed, solitary authored seat may hold or restart; seek is not wired.
 The shell template's =.shell-bottom= grid owns placement for the bottom-left
 instrument stack and the centered disciple strip. On narrow screens the strip
 takes its own row only when open and populated; no instrument needs its height.
-Helios lights the glyph, not its count. Sill's tip shares the running amber,
-cools on pause, and settles to pale gold at completion. An enabled Restart
-echoes the finish gold; a disabled one stays dim. The quicker rewind pulse
-acknowledges an accepted command. Reduced motion keeps the colour without a pulse.
+Helios lights the glyph, not its count. The sill's FACE is one annular contour
+(=assets/js/nerve/ring.js=): open while a play stands, closed once it ends, and
+one light that walks its rim. The open band is a LOADED BRUSH — wettest where the
+head stands, dried thinner behind it — so the silhouette is a function of the
+head and is written only when the head moves; the ink's gradient and the corona's
+mask both read that one contour. Edge and light share the running amber, cool on
+pause, and settle to the acknowledgement gold at completion. The WINDER is a verb,
+not a phase: it stands in the room's own shadow (=--sill-cold=, the ground's hue and
+not a dimmed lamp) while a play has the light, takes the sun's own orange once the day
+ends and a restart is what the hand wants, dims further when it cannot act, and wears
+gold only for the beat — a press landed is an event, never a standing state. Bone is
+then the moon's alone. The READING keeps its voice down while it is the subject: caption
+value while a play runs (9:1 on the dark ground), full ink the instant it holds, ends or
+stops, because stillness is when a number becomes a fact. Paper does not recede — its
+full ink is 4.7:1, so nothing is left to spend. Reduced motion keeps the colour without
+a pulse.
 A real compositor hold freezes both glyph and time. The settled clock is ASKED
 too: =scheduler.end= is stamped at the =done= edge (the tick that walked), because
 =lastTickTime= goes on advancing through idle and camera frames — =paint()= keeps
 no memory of it. Once the run has no more work, terminal frame errors paint the
 dial with the Nerve wound ink; notices do not.
-The arc and readout share =--sill-axis=; compact visual spacing leaves the
-44px hit targets intact.
+The ring is centred on =--sill-axis= and the count above it and the readout beside it
+share =--sill-reading= (=--sill-axis= + 26px), so the instrument reads as three columns:
+the waiting verb, the light, the facts. The readout stands on the ring's equator, so
+the face and the time read as one mark; compact visual spacing leaves the 44px
+hit targets intact. Playback phase is a client-owned class: LiveView merges
+=data-*= attributes even on an ignored host. Contours are static states: phase
+changes rewrite the band and corona mask. The head turns inside both via
+compositor transitions (=300ms linear=, gliding to zenith on
+finish) — zero perpetual keyframes and zero per-frame geometry.
 Painting references and rationale: =design/sill/README.org=.
 Live pass: =node scripts/verify/sill_browser.mjs=.
-Debugger study: [[id:debugger-priors][A debugger for a living drawing]]. The [[id:debugger-priors-worktree][stop and hand-motion witnesses]]
+Debugger study: [[id:debugger-page-stays][The page stays; the question changes]]. The [[id:debugger-priors-worktree][stop and hand-motion witnesses]]
 separate selection, evidence, and control. [[id:debugger-play-interplay][Pause × Hand × Catch × Replay]]
 compares continuation with a fresh play seeded by the same Hand adjustment;
 the [[file:probe/source-catch/README.org][source catch probe]] distinguishes a match from a settled stop.
+[[id:debugger-trial-at-age][Trial at the same elapsed time]] asks a different run a
+question without disturbing the held drawing. Browser lab; the Core modal is parked.
+=probe/trial.mjs::trialStraightWalk= samples the detached native
+=speed= / =fw= literal specimen at a declared age. The pause-trial lab owns
+its live lease and draft publication; the trial returns only tip and finish geometry.
+Fences: =test/js/runtime/straight_walk_trial_test.mjs= and =probe/pause-trial/serve.mjs --verify=.
+[[id:debugger-comparison-basis][Name the reading before comparing]]. [[file:probe/cut-instant/instant_probe.mjs][Cut instant]] separates the committed pose,
+uncut sample, identity-start trial and live cut. A cut reports its own landed instant without moving the observer.
+[[id:probe-phase-peek-locality][Phase peek and remainder locality]] checks the detached read and the unrelated curve's unbroken wave and read basis.
+[[id:probe-whyline-retention][Whyline retention]] checks what can survive to explain a move; exit 0
+would mean no absence predicate fired, not that a receipt was built.
 The [[id:sill-live-experiment][live experiment]] and [[file:probe/sill-command-edges/README.org][native command bench]] test what Continue preserves and what a refused Restart must leave alone.
 [[id:outer-sill][Two Sills, one stage]] specifies the Outer mount, draft grant, and place-scoped teardown.
 =onBeat= is post-pass observation, not a stop.
 Live shell: click a line number to toggle the breakpoint · [[id:debugger-first-live-catch][catch, touch, continue]].
 Control: =assets/js/turtling/catch.js::createPlayCatch=;
 [[file:assets/js/editor/catch-mark.js][the number and line]] reflect the catch without owning it.
+Opt-in =inspectPlace= on an internal catch captures one committed place at the
+pre-node scheduler edge. =read().preNode= is historical data, not the hold lease
+or a world snapshot; channel credit can delay its delivery, not its sample.
+Fence: =test/js/runtime/catch_test.mjs=.
 Browser fence: =node scripts/verify/source_catch_browser.mjs=.
+
+** sill rail — paused sundial scrubber geometry
+:PROPERTIES:
+:ID: nav-sill-rail
+:KEYWORDS: sill rail sundial scrubber konark open future ghost pin baseline hover paused
+:PATH: assets/js/nerve/sill-rail.js::export function railLayout
+:END:
+Pure open-ended linear Konark sundial rail layout for =assets/js/nerve/sill.js=.
+Unfurls to the right of the 130×44 dock only while paused, scaling its right-fading
+open horizon to =max(tMs, pinMs, endMs, baselineEndMs) * 1.25= (2s floor) and locking
+the scale during pointer drags. Renders a distinct ghost pin tick when edits shorten
+=endMs < pinMs=, a baseline span hairline, and ignites to solar amber on catch.
+Fence: =test/js/nerve/sill_rail_test.mjs=, =test/js/nerve/sill_host_test.mjs=.
+
+** session clock — unified pause, baseline, and scrub cursor
+:PROPERTIES:
+:ID: nav-session-clock
+:KEYWORDS: session clock pause pinMs endMs authority frozen lease baseline moonlight diff scrub
+:PATH: assets/js/hooks/shell/session-clock.js::export function createSessionClock
+:END:
+Single session-level time cursor owned by =assets/js/hooks/shell/dial.js= that
+separates pause stance and =pinMs= from single-incarnation compositor leases.
+Anchors one baseline per pause (moonlight + CM6 pause diff via =terminal.js::setPauseDiff=),
+exhales moonlight on clean Play or Rewind, keeps baseline on dirty Play, and guards
+scrubbing against Thoth Hand pin grabs. =scheduler.end= is completion; =playOf().naturalEndMs=
+(derived from monotonic =frame.lastEventAt= across =stepFrame= and =commitFlowKnot=) is
+duration — never read =scheduler.end= for walk length.
+Fence: =test/js/shell/session_clock_test.mjs=, =test/js/shell/dial_test.mjs=, =test/js/runtime/scrub_test.mjs=.
 
 ** terminal buffers — tabs, writethrough
 :PROPERTIES:
@@ -4358,6 +5006,7 @@ first cell on first light). The degree ladder is one pure transition
 :KEYWORDS: papertiger tiger companion mood stance mascot clippy pounce coil slink prowl halo intent resting question gaze leap undraw draw ink gesture playground meadow atelier carve seed grok imagine potrace normalize archetype bestiary ladder skeleton anima image_edit image_gen image_to_video reference_to_video ZDR upload_url journey experiment lineage score
 :PATH: scripts/bestiary/cli.mjs
 :END:
+Cub identity and motion: [[file:design/readme/dojo/kairos/sprites/cub.html][ensō → Mirth]] reuses the Life-Breath =enliven.mp4= and =play.mp4= studies. The old Emerging contour is a fire study, not the cub's design.
 Active morphology study: [[file:scripts/bestiary/papertiger/_ladder/inner_fire/ARC.org][inner fire]] — elder face-ring → gathered tiger → spring → catch → return; explicit image 2.0 quality and video 1.5 timed pins. Review page: =scripts/bestiary/papertiger/_ladder/inner_fire/index.html=.
 The generated ground (=papertiger/core/=, =_carve/=, =_skeleton/=, =_ladder/=,
 =dreams/=) is local art, not release source: it is git-ignored, and a clone
@@ -4441,6 +5090,12 @@ the held tree instead of handing the turtle a bare string — D023) and
 evicted in =removeAmbient=). Pinned by =test/js/document/green_tree_test.mjs=
 (adversarial equivalence sweep + identity properties) and the law-level
 pin in =weave_page_test.mjs=.
+Whole command argument ranges: =parse.js::argumentRange(ast, call, index)= reads
+raw UTF-16 offsets from that parse revision, not the adopted node's live line.
+=trace_evidence.js::sourceAdmission= freezes ranged argument sites for the admitted
+run. Meadow projections keep document offsets only for their own units.
+Split or thawed source can execute without a ranged site. Fence:
+=test/js/document/argument_range_test.mjs=.
 
 ** world cell — the one query seam
 :PROPERTIES:
@@ -4649,3 +5304,29 @@ report book (one self-contained HTML); =--pdf= typesets the same walk — newest
 hand first, pandoc + XeTeX — from =keepbook.mjs --json=, one walk and two faces
 ([[file:scripts/ops/keepbook-pdf.mjs][keepbook-pdf.mjs]]). Runbook: read a clan,
 extract images, restore — [[file:scripts/ops/prodkeep.org][scripts/ops/prodkeep.org]] =ops-prodkeep=.
+
+** shell wire — single Elixir↔JS protocol table
+:PROPERTIES:
+:ID: nav-shell-wire
+:KEYWORDS: wire schema shell_live push_event handle_event dispatchPhx outerSelect forkBuffer offline reconnect contract
+:PATH: priv/shell/wire.json
+:END:
+One-screen table of every Shell LiveView / DOM =phx:= event: direction
+(=s->c=, =c->s=, =hybrid=, =dom=), reply flag, offline posture (=local=,
+=reconcile=, =best-effort=), and =seeOuterShell.keys= (consumed directly by
+=OuterShell.payload_keys/0= and JS =OUTER_SHELL_KEYS=). Cross-language drift
+checked by =test/dojo_web/live/shell_wire_test.exs= and
+=test/js/shell/wire_contract_test.mjs=.
+
+** keep mint verdict — pure branch table for hand minting
+:PROPERTIES:
+:ID: nav-keep-mint-verdict
+:KEYWORDS: keep mint verdict registerKeeper decideHand decideNewHand decideOrigin decideSnapshot originRoot mintErrorMessage inner river
+:PATH: assets/js/keep/mint-verdict.js::export function decideHand
+:END:
+Pure value-returning verdict table extracted from =registerKeeper= (=hooks/shell/inner.js=)
+and shared with =pageRootOf= (=hooks/shell/river.js=): =originRoot=, =decideHand=,
+=decideNewHand=, =decideOrigin=, =decideSnapshot=, =mintErrorMessage=.
+=test/js/keep/mint_verdict_test.mjs=.
+
+

@@ -3,8 +3,6 @@ import { asKind, kindOf } from '../mafs/tower.js'
 const snapshot = value => Array.isArray(value)
     ? asKind(value.map(snapshot), kindOf(value)) : value
 
-// Context is sampled at definition; live inputs get fresh intrinsic samples when
-// their question changes. Capture never draws. (id:laws-reactive-randomness)
 export function reactiveReading(initial, evaluate) {
     let samples = snapshot(initial.reads.samples)
     const context = new Map()

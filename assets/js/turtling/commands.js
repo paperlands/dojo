@@ -1,89 +1,93 @@
-// Pure command functions — no side effects, no this-binding.
-// CommandFn = (ctx, ...args) => Delta
-// ctx   = { transform: SE3, style }
-// Delta = { transform?, travel?, style?, stroke?, point?, effects?, limits? }
-//
-// pose / stroke+point / effects.
-// Point consumers use world geometry; body-relative motion keeps its explicit reference.
-// (id:world-coordinate-phase-2)
-
 import { Versor } from "./mafs/versors.js"
 import { SE3, AXIS_X, AXIS_Y, AXIS_Z } from "./se3.js"
 import { conditionOf, demand, measure, format, FINITE } from "./numerics.js"
 import { directionBetween } from "./laws/vec3.js"
+import { screwPosition, screwRotation } from "./flow.js"
+import { kindOf } from "./mafs/tower.js"
+import { rgbToCss } from "./color_ink.js"
 
-// A command may not propose an invalid pose. The RESULTING pose is admitted, not
-// assumed: a step whose arithmetic overflowed is NOT TAKEN, so a non-finite
-// coordinate never becomes state, ink or an event. The command is dropped, never the
-// figure, and the preceding valid walk stands. A finite step can still overflow, so
-// admission at the argument is not enough. (phase 1: valid resulting state)
-//
-// The same rule guards whatever else will become geometry — a size, a thickness, a
-// duration. A value that cannot be drawn is not drawn.
-// A SCALAR's condition is the numerics surface's, not this file's. (conditionOf)
+const DEG_TO_RAD = Math.PI / 180
 const admitted = (v) => conditionOf(v) === FINITE
 const resultMeasure = (ctx, value, expr) => admitted(value) ? value : measure(value, { as: ctx.as, expr })
-// A resulting POSE's validity is SE3.isValid's — the one authority the scheduler already
-// names at admission. The command carries the accepted rotation, so only a position's
-// arithmetic can newly break it. This guard never repairs and never re-decides the fact;
-// it NAMES the refused value for the author. (phase 1: valid resulting state)
-// (phase 1: valid resulting state)
+
 const refuseBadPose = (ctx, pose, expr) => {
     if (SE3.isValid({ rotation: ctx.transform.rotation, position: pose })) return
     resultMeasure(ctx, pose.find((v) => !admitted(v)), expr)
 }
 
-// --- Movement commands ---
-
 function fw(ctx, distance = 0) {
-    return relativeTravel(ctx, distance, "segment", "fw position")
+    return relativeTravel(ctx, distance, true, "fw position")
 }
 
-function relativeTravel(ctx, distance, travel, expr) {
+function relativeTravel(ctx, distance, ink, expr) {
     const t = ctx.transform
     const [dx, dy, dz] = t.rotation.rotateVec(distance, 0, 0)
     const position = [t.position[0] + dx, t.position[1] + dy, t.position[2] + dz]
-    const proposal = place(ctx, position, travel, expr)
+    const proposal = place(ctx, position, ink, expr)
     proposal.transform.rotation = t.rotation
     return proposal
 }
 
-// Travel describes the proposal, not the ink. A pen-up step still sweeps a segment.
-// The endpoint is expressed in the same chart as the input pose. (id:touch-generative-centers)
-function place(ctx, position, travel, expr = "position") {
+function place(ctx, position, ink = true, expr = "position") {
     refuseBadPose(ctx, position, expr)
     const transform = { position }
-    if (travel === "segment" && ctx.style.down) {
-        return { transform, travel, stroke: "extend", point: position }
+    if (ink && ctx.style.down) {
+        return { transform, travel: "segment", stroke: "extend", point: position }
     }
-    return { transform, travel, stroke: "break" }
+    return { transform, travel: "segment", stroke: "break" }
 }
 
-function goTo(ctx, target) { return place(ctx, target, "segment") }
+function goTo(ctx, target) { return place(ctx, target, true) }
 
-function jmpto(ctx, target) { return place(ctx, target, "jump") }
+function jmpto(ctx, target) { return place(ctx, target, false) }
 
 function jmp(ctx, distance = 0) {
-    return relativeTravel(ctx, distance, "jump", "jmp position")
+    return relativeTravel(ctx, distance, false, "jmp position")
 }
 
-// --- Rotation commands ---
+function arc(ctx, distance = 0, yawAngle = 0, pitchAngle = 0, rollAngle = 0) {
+    const t = ctx.transform
+    const omegaRad = [rollAngle * DEG_TO_RAD, pitchAngle * DEG_TO_RAD, yawAngle * DEG_TO_RAD]
+    const vDisp = [distance, 0, 0]
+    const q1 = screwPosition(t.position, t.rotation, omegaRad, vDisp, 1)
+    refuseBadPose(ctx, q1, "arc position")
+    const r1 = screwRotation(t.rotation, omegaRad, 1)
+    const angleDeg = Math.hypot(rollAngle, pitchAngle, yawAngle)
+    const segments = angleDeg > 1e-9 ? Math.max(24, Math.min(256, Math.ceil(angleDeg / 7.5))) : 1
+    const screw = { omegaRad, vDisp, distance: Math.abs(distance), angleDeg, segments }
+    const transform = { rotation: r1, position: q1 }
+    if (distance === 0) {
+        return { transform, screw, turn: { omegaRad, angleDeg } }
+    }
+    if (ctx.style.down) {
+        const points = []
+        for (let i = 1; i < segments; i++) {
+            points.push(screwPosition(t.position, t.rotation, omegaRad, vDisp, i / segments))
+        }
+        points.push(q1)
+        return { transform, travel: "screw", screw, stroke: "extend", point: q1, points }
+    }
+    return { transform, travel: "screw", screw, stroke: "break" }
+}
 
 function yaw(ctx, angle = 0) {
     return {
-        transform: SE3.rotateLocal(ctx.transform, AXIS_Z, angle)
+        transform: SE3.rotateLocal(ctx.transform, AXIS_Z, angle),
+        turn: { axis: AXIS_Z, angle },
     }
 }
 
 function pitch(ctx, angle = 0) {
     return {
-        transform: SE3.rotateLocal(ctx.transform, AXIS_Y, angle)
+        transform: SE3.rotateLocal(ctx.transform, AXIS_Y, angle),
+        turn: { axis: AXIS_Y, angle },
     }
 }
 
 function roll(ctx, angle = 0) {
     return {
-        transform: SE3.rotateLocal(ctx.transform, AXIS_X, angle)
+        transform: SE3.rotateLocal(ctx.transform, AXIS_X, angle),
+        turn: { axis: AXIS_X, angle },
     }
 }
 
@@ -95,18 +99,12 @@ function left(ctx, angle = 0) {
     return yaw(ctx, angle)
 }
 
-// --- Absolute orientation ---
-
 function faceto(ctx, target) {
-    // Aim at a world point; home remains an explicit own-reference operation.
+
     const pos = ctx.transform.position
-    // The displacement is admitted BEFORE it is asked: a step whose arithmetic
-    // overflowed is not taken, and the author is told. (phase 1: valid resulting state)
+
     refuseBadPose(ctx, [target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]], "faceto direction")
-    // Then the question is the kernel's, judged on the displacement alone: where the
-    // figure stands is not a policy, so a resolvable separation aims at every placement
-    // and the same figure keeps its bearing in every frame. null is exactly the
-    // coincident pair — there is nothing to aim at, and no bearing is invented. (P1)
+
     const dir = directionBetween(pos, target)
     if (dir === null) return {}
     const yawAngle = Math.atan2(dir[1], dir[0]) * (180 / Math.PI)
@@ -116,13 +114,9 @@ function faceto(ctx, target) {
     const pitchRotation = Versor.fromAxisAngle(AXIS_Y, pitchAngle)
     const rotation = yawRotation.multiply(pitchRotation)
 
-    return { transform: { rotation } }
+    return { transform: { rotation }, turn: { shortestArc: true } }
 }
 
-// --- Event-producing commands ---
-
-// A vector or text has no condition of its own; the display gate still owes the
-// author a notice when a component is non-finite. The first such component speaks.
 const nonFiniteIn = (value) => {
     if (Array.isArray(value)) {
         for (const component of value) {
@@ -136,11 +130,9 @@ const nonFiniteIn = (value) => {
 
 function label(ctx, text = ".", size = 1) {
     const pos = ctx.transform.position
-    // One home for how big a name prints: the style. (id:notation-coordinate-vector)
+
     const textSize = resultMeasure(ctx, size * (ctx.style.label ?? 5), "label size")
-    // A value lowered into text is DISPLAY: it rounds for the eye, and a non-number is
-    // NAMED rather than printed as a numeral — with the author told, since a label is
-    // how a figure speaks. (ruling 5)
+
     const stray = nonFiniteIn(text)
     const shown = demand(stray ?? text, { as: "display", expr: "label" })
     const printing = {
@@ -186,7 +178,7 @@ function fill(ctx) {
 function wait(ctx, duration = 1) {
     const milliseconds = resultMeasure(ctx, duration * 1000, "wait duration")
     return {
-        // Flush current path before temporal boundary
+
         stroke: "break",
         effects: [{
             type: "wait",
@@ -199,7 +191,6 @@ function wait(ctx, duration = 1) {
     }
 }
 
-// Language yield — voluntary give-up-turn (coop multitasking). Instant completes.
 function yieldCmd(ctx) {
     return {
         effects: [{
@@ -210,18 +201,33 @@ function yieldCmd(ctx) {
     }
 }
 
-// --- Style commands ---
-
 function bold(ctx, x = 1) {
     return { style: { thickness: resultMeasure(ctx, x * 2, "bold thickness") } }
+}
+
+function speed(ctx, rate = Infinity) {
+    if (rate === Infinity) return { style: { speed: Infinity } }
+    const value = resultMeasure(ctx, rate, "speed")
+    if (!(value > 0)) throw new Error(`speed: rate must be positive (got ${value})`)
+    return { style: { speed: value } }
+}
+
+function turnSpeed(ctx, rate = Infinity) {
+    if (rate === Infinity) return { style: { turnSpeed: Infinity } }
+    const value = resultMeasure(ctx, rate, "turnSpeed")
+    if (!(value > 0)) throw new Error(`turnSpeed: rate must be positive (got ${value})`)
+    return { style: { turnSpeed: value } }
 }
 
 function beColour(ctx, color = "silver") {
     let resolved = color
     if (color === "invisible") resolved = "#00000000"
-    if (conditionOf(color) === FINITE) resolved = `hsla(${~~(360 * color)}, 70%,  72%)`
-    if (color === "random") resolved = `hsla(${~~(360 * (ctx.random ?? Math.random)())}, 70%,  72%)`
-    if (/^([0-9a-f]{3}){1,2}$/i.test(color)) resolved = "#" + color
+    else if (conditionOf(color) === FINITE) resolved = `hsla(${~~(360 * color)}, 70%,  72%)`
+    else if (color === "random") resolved = `hsla(${~~(360 * (ctx.random ?? Math.random)())}, 70%,  72%)`
+    else if (Array.isArray(color) && kindOf(color) !== "point" && (color.length === 3 || color.length === 4)) {
+        resolved = rgbToCss(color[0], color[1], color[2], color.length === 4 ? color[3] : 1)
+    }
+    else if (typeof color === "string" && /^([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(color)) resolved = "#" + color
     return {
         style: { color: resolved },
         stroke: "break"
@@ -237,17 +243,13 @@ function hide(ctx) {
 }
 
 function home(ctx) {
-    // Home is the default pose, not the origin with the heading still banked:
-    // position back to the birth frame's origin and the facing back to right
-    // (+x). One way back — the same principle as the camera's recenter.
+
     return {
         transform: { rotation: SE3.identity().rotation, position: [0, 0, 0] },
         travel: "jump",
-        stroke: "break"
+        stroke: "break",
     }
 }
-
-// --- Limit commands ---
 
 function limitRecurse(ctx, limit = 361) {
     return { limits: { maxRecurseDepth: limit + 1 } }
@@ -263,18 +265,6 @@ function limitMessage(ctx, limit = 8192) {
     }
 }
 
-// --- Command table ---
-// ONE source: a spec per callable — its implementation, every name it answers to,
-// and its HOLES (the contract for "how many expressions this place contains, and of
-// what kind"). `COMMANDS` (name → implementation) and `contractOf` (name → spec) are
-// two views of this one list, so a name, an arity, and a hole kind cannot disagree,
-// and a surplus argument is refused — never silently dropped. (id:gw-grammar)
-//
-// Hole kinds: "word" a name costume; "measure" any scalar reading; "finite" a finite number.
-// A spec is ONE per callable, shared across every alias. A trailing options object
-// carries the callable's consumer contract — a coordinate target, or `display: true`
-// (a bound being reads as its location) — so an alias inherits it with no second name
-// list. (id:world-coordinate-phase-2)
 const def = (fn, names, ...holes) => {
     const opts = holes.length && typeof holes[holes.length - 1] === 'object' ? holes.pop() : null
     return { fn, names, holes: Object.freeze(holes), ...(opts ?? {}) }
@@ -282,6 +272,7 @@ const def = (fn, names, ...holes) => {
 
 const SPECS = [
     def(fw, ["fw", "forward", "fd"], "finite"),
+    def(arc, ["arc"], "finite", "finite", "finite", "finite"),
     def(right, ["rt", "right"], "finite"),
     def(left, ["lt", "left"], "finite"),
     def(yaw, ["yaw"], "finite"),
@@ -300,33 +291,35 @@ const SPECS = [
     def(home, ["home"]),
     def(fill, ["fill"]),
     def(wait, ["wait"], "finite"),
+    def(speed, ["speed"], "measure"),
+    def(turnSpeed, ["turnSpeed", "turnspeed"], "measure"),
     def(yieldCmd, ["yield"]),
     def(limitRecurse, ["limitRecurse"], "measure"),
     def(limitCommand, ["limitCommand"], "measure"),
     def(limitMessage, ["limitMessage"], "measure"),
     def(beColour, ["beColour", "color", "colour"], "word"),
-    def(null, ["shout"], "word", "measure"),   // a directive the executor answers itself
-    def(null, ["stop"]),                          // a directive the executor answers itself
+    def(null, ["shout"], "word", "measure"),
+    def(null, ["stop"]),
 ]
+export const COMMAND_SPECS = Object.freeze(SPECS)
 
 export const COMMANDS = new Map()
-export const CONTRACTS = new Map()
+const CONTRACTS = new Map()
 for (const spec of SPECS) {
     for (const name of spec.names) {
-        if (spec.fn) COMMANDS.set(name, spec.fn)   // a directive (fn: null) owns holes, not an implementation
+        if (spec.fn) COMMANDS.set(name, spec.fn)
         CONTRACTS.set(name, spec)
     }
 }
 export const contractOf = (name) => CONTRACTS.get(name)
 
-
-// Default style — used by executor to initialize context
 export const DEFAULT_STYLE = Object.freeze({
     down: true,
     color: "silver",
-    // How big a NAME prints, in the head's own units. Display policy lives with the
-    // style, not with the walk that happens to want a label. (id:notation-coordinate-vector)
+
     label: 5,
     thickness: 2,
-    showTurtle: 10
+    showTurtle: 10,
+    speed: Infinity,
+    turnSpeed: Infinity,
 })

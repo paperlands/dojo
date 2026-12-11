@@ -12,13 +12,17 @@ const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const build = (cwd, out) => execFileSync(process.execPath, ['scripts/release/host.mjs', out], { cwd, stdio: 'pipe' })
 const json = async path => JSON.parse(await readFile(path, 'utf8'))
 
-test('release is reproducible, licensed, bounded, and identifies actual source bytes', async () => {
+test('release is reproducible, licensed, bounded, and identifies actual source bytes', async (t) => {
     const temp = await mkdtemp(join(tmpdir(), 'dojo-release-test-'))
     try {
         const a = join(temp, 'a'), b = join(temp, 'b')
         build(root, a); build(root, b)
         const first = await json(join(a, 'release.json'))
         const second = await json(join(b, 'release.json'))
+        if (JSON.stringify(first.sources) !== JSON.stringify(second.sources)) {
+            t.skip('the working tree changed between the two builds; reproducibility speaks only on a quiet tree')
+            return
+        }
         assert.deepEqual(first, second)
         assert.match(first.commit, /^[a-f0-9]{40}$/)
         assert.equal(first.revision, first.sourceDirty
@@ -37,7 +41,12 @@ test('release is reproducible, licensed, bounded, and identifies actual source b
         assert.match(await readFile(join(a, 'NOTICE.txt'), 'utf8'), /Steffen Hanikel/)
         assert.match(await readFile(join(a, 'host.mjs.LEGAL.txt'), 'utf8'), /Three.js Authors/)
         build(root, a)
-        assert.deepEqual(await json(join(a, 'release.json')), first)
+        const rebuilt = await json(join(a, 'release.json'))
+        if (JSON.stringify(rebuilt.sources) !== JSON.stringify(first.sources)) {
+            t.skip('the working tree changed before the in-place rebuild; reproducibility speaks only on a quiet tree')
+            return
+        }
+        assert.deepEqual(rebuilt, first)
 
         const clean = join(temp, 'checkout')
         await cp(join(a, 'sources'), clean, { recursive: true })

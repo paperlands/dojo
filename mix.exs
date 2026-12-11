@@ -77,7 +77,10 @@ defmodule Dojo.MixProject do
       # every module it recompiles, and the Gate's tracker calls the adapter by
       # atom every 3s. Deps are never purged — see vendor/phx_pubsub_partisan.
       {:phx_pubsub_partisan, path: "vendor/phx_pubsub_partisan"},
-      {:recon, "~> 2.5"}
+      {:recon, "~> 2.5"},
+      # Dynamic OG preview card rasterizer; gated out of :local Burrito builds
+      # so 32-bit/cross desktop installers never pull Rustler NIFs.
+      {:resvg, "~> 0.6.0", only: [:dev, :test, :prod]}
     ]
   end
 
@@ -157,7 +160,8 @@ defmodule Dojo.MixProject do
       "assets.build": [
         "press.codex",
         "tailwind dojo",
-        "esbuild dojo"
+        "esbuild dojo",
+        "esbuild dojo_video"
       ],
       "assets.deploy": [
         "press.codex",
@@ -200,9 +204,19 @@ defmodule Dojo.MixProject do
     File.mkdir_p!(out)
 
     # The configured --outdir loses to this one (esbuild: last wins).
-    Mix.Task.run("esbuild", ["dojo", "--minify", "--outdir=#{out}", "--metafile=#{meta}"])
+    outputs =
+      Enum.reduce(~w(dojo dojo_video), %{}, fn profile, outputs ->
+        Mix.Task.run("esbuild", [profile, "--minify", "--outdir=#{out}", "--metafile=#{meta}"])
+        built = meta |> File.read!() |> Jason.decode!() |> Map.fetch!("outputs")
+        Map.merge(outputs, built)
+      end)
 
-    outputs = meta |> File.read!() |> Jason.decode!() |> Map.fetch!("outputs")
+    if Enum.any?(outputs, fn {_entry, info} ->
+         info["entryPoint"] == "js/app.js" and
+           Map.has_key?(info["inputs"], "js/utils/mediabunny.min.mjs")
+       end) do
+      Mix.raise("verify.assets: the app bundle includes the on-demand video encoder")
+    end
 
     externals =
       for {_entry, info} <- outputs,

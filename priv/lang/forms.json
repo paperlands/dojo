@@ -1,0 +1,419 @@
+{
+  "version": 1,
+  "law_attrs": ["distance", "x", "y", "z", "tilt", "bearing"],
+  "forms": [
+    {
+      "id": "fw",
+      "role": "command",
+      "deck": true,
+      "core": true,
+      "section": "Move",
+      "icon": "fw",
+      "gloss": "Move Forward",
+      "slots": [
+        { "name": "length", "kind": "length", "seed": 50 }
+      ]
+    },
+    {
+      "id": "rt",
+      "role": "command",
+      "deck": true,
+      "core": true,
+      "section": "Turn",
+      "icon": "rt",
+      "gloss": "Face Right",
+      "slots": [
+        { "name": "angle", "kind": "angle", "seed": 30 }
+      ]
+    },
+    {
+      "id": "lt",
+      "role": "command",
+      "deck": true,
+      "core": true,
+      "section": "Turn",
+      "icon": "lt",
+      "gloss": "Face Left",
+      "slots": [
+        { "name": "angle", "kind": "angle", "seed": 30 }
+      ]
+    },
+    {
+      "id": "jmp",
+      "role": "command",
+      "deck": true,
+      "core": true,
+      "section": "Move",
+      "icon": "jmp",
+      "gloss": "Jump Forward",
+      "slots": [
+        { "name": "length", "kind": "length", "seed": 50 }
+      ]
+    },
+    {
+      "id": "wait",
+      "role": "command",
+      "deck": true,
+      "section": "Control",
+      "icon": "wait",
+      "gloss": "Wait a While",
+      "slots": [
+        { "name": "time", "kind": "duration", "seed": 1 }
+      ]
+    },
+    {
+      "id": "label",
+      "role": "command",
+      "deck": true,
+      "core": true,
+      "section": "Style",
+      "icon": "label",
+      "gloss": "Write Something",
+      "slots": [
+        { "name": "text", "kind": "text", "seed": "'Hello'", "i18n": true },
+        { "name": "size", "kind": "size", "seed": 10 }
+      ]
+    },
+    {
+      "id": "dive",
+      "role": "command",
+      "deck": true,
+      "core": true,
+      "section": "Turn",
+      "icon": "dive",
+      "gloss": "Dive Into Page",
+      "slots": [
+        { "name": "angle", "kind": "angle", "seed": 45 }
+      ]
+    },
+    {
+      "id": "goto",
+      "role": "command",
+      "deck": true,
+      "core": true,
+      "section": "Move",
+      "icon": "goto",
+      "gloss": "Move to Point",
+      "slots": [
+        { "name": "→", "kind": "length", "seed": 0 },
+        { "name": "↑", "kind": "length", "seed": 0 }
+      ]
+    },
+    {
+      "id": "jmpto",
+      "role": "command",
+      "deck": true,
+      "section": "Move",
+      "icon": "jmpto",
+      "gloss": "Jump to Point",
+      "slots": [
+        { "name": "→", "kind": "length", "seed": 0 },
+        { "name": "↑", "kind": "length", "seed": 0 }
+      ]
+    },
+    {
+      "id": "shout",
+      "role": "command",
+      "deck": true,
+      "section": "Control",
+      "icon": "shout",
+      "gloss": "Shout a Message",
+      "slots": [
+        { "name": "message", "kind": "word", "seed": "hello" },
+        { "name": "data", "kind": "scalar", "seed": 100 }
+      ]
+    },
+    {
+      "id": "grid",
+      "role": "command",
+      "deck": true,
+      "section": "Style",
+      "icon": "grid",
+      "gloss": "Create a Grid",
+      "slots": [
+        { "name": "size", "kind": "length", "seed": 100 },
+        { "name": "unit", "kind": "size", "seed": 10 }
+      ]
+    },
+    {
+      "id": "roll",
+      "role": "command",
+      "deck": true,
+      "section": "Turn",
+      "icon": "roll",
+      "gloss": "Tilt Right",
+      "slots": [
+        { "name": "angle", "kind": "angle", "seed": 45 }
+      ]
+    },
+    {
+      "id": "faceto",
+      "role": "command",
+      "deck": true,
+      "section": "Move",
+      "icon": "faceto",
+      "gloss": "Face a Point",
+      "slots": [
+        { "name": "→", "kind": "length", "seed": 0 },
+        { "name": "↑", "kind": "length", "seed": 0 }
+      ]
+    },
+    {
+      "id": "fn",
+      "role": "command",
+      "deck": true,
+      "section": "Control",
+      "icon": "fn",
+      "gloss": "Make a Function",
+      "slots": [
+        { "name": "shape", "kind": "signature", "seed": "avg[x,y]" },
+        { "name": "output", "kind": "expr", "seed": "[x+y]/2" }
+      ]
+    },
+    {
+      "id": "let",
+      "role": "command",
+      "deck": true,
+      "branching": true,
+      "shape": "law",
+      "section": "Control",
+      "icon": "let",
+      "gloss": "Give a Law",
+      "slots": [
+        { "name": "name", "kind": "name", "seed": "A" },
+        { "name": "attr", "kind": "law_attr", "seed": "distance" },
+        { "name": "eq", "kind": "op", "seed": "=" },
+        { "name": "number", "kind": "length", "seed": 50 }
+      ]
+    },
+    {
+      "id": "color",
+      "role": "command",
+      "deck": true,
+      "core": true,
+      "branching": true,
+      "section": "Style",
+      "icon": "color",
+      "gloss": "Change Color to",
+      "slots": [
+        { "name": "color", "kind": "color", "seed": "'red'" }
+      ]
+    },
+    {
+      "id": "hide",
+      "role": "command",
+      "deck": true,
+      "section": "Style",
+      "icon": "hide",
+      "gloss": "Hide your Head",
+      "slots": []
+    },
+    {
+      "id": "show",
+      "role": "command",
+      "deck": true,
+      "section": "Style",
+      "icon": "show",
+      "gloss": "Show your Head",
+      "slots": [
+        { "name": "size", "kind": "size", "seed": 10 }
+      ]
+    },
+    {
+      "id": "erase",
+      "role": "command",
+      "deck": true,
+      "section": "Style",
+      "icon": "erase",
+      "gloss": "Wipe Everything",
+      "slots": []
+    },
+    {
+      "id": "loop",
+      "role": "control",
+      "deck": true,
+      "core": true,
+      "branching": true,
+      "section": "Control",
+      "icon": "loop",
+      "gloss": "Repeat Commands",
+      "wrap": { "open": "do", "close": "end" },
+      "slots": [
+        { "name": "times", "kind": "count", "seed": 5 }
+      ]
+    },
+    {
+      "id": "def",
+      "role": "control",
+      "deck": true,
+      "section": "Control",
+      "icon": "def",
+      "gloss": "Name your Command",
+      "wrap": { "open": "do", "close": "end", "callTail": true },
+      "slots": [
+        { "name": "name", "kind": "name", "seed": "name" },
+        { "name": "param", "kind": "param", "seed": "size", "optional": true, "deck": false, "variadic": ["size", "angle", "n", "step"] }
+      ]
+    },
+    {
+      "id": "as",
+      "role": "control",
+      "deck": true,
+      "section": "Control",
+      "icon": "as",
+      "gloss": "Summon Assistant",
+      "wrap": { "open": "do", "close": "end" },
+      "slots": [
+        { "name": "name", "kind": "name", "seed": "name" },
+        { "name": "target", "kind": "target", "seed": "?", "optional": true }
+      ]
+    },
+    {
+      "id": "when",
+      "role": "control",
+      "deck": true,
+      "branching": true,
+      "section": "Control",
+      "icon": "when",
+      "gloss": "Do this if",
+      "wrap": { "open": "do", "close": "end" },
+      "slots": [
+        { "name": "condition", "kind": "expr", "seed": "2>1" },
+        { "name": "data", "kind": "expr", "seed": "?", "optional": true, "whenEvent": true }
+      ]
+    },
+    {
+      "id": "arc",
+      "role": "command",
+      "deck": false,
+      "section": "Move",
+      "gloss": "Curve in an Arc",
+      "slots": [
+        { "name": "length", "kind": "length", "seed": 50 },
+        { "name": "angle", "kind": "angle", "seed": 90 }
+      ]
+    },
+    {
+      "id": "yaw",
+      "role": "command",
+      "deck": false,
+      "section": "Turn",
+      "gloss": "Turn Around Vertical",
+      "slots": [
+        { "name": "angle", "kind": "angle", "seed": 45 }
+      ]
+    },
+    {
+      "id": "home",
+      "role": "command",
+      "deck": false,
+      "section": "Move",
+      "gloss": "Return Home",
+      "slots": []
+    },
+    {
+      "id": "bold",
+      "role": "command",
+      "deck": false,
+      "section": "Style",
+      "gloss": "Thicken Ink",
+      "slots": [
+        { "name": "size", "kind": "size", "seed": 4 }
+      ]
+    },
+    {
+      "id": "fill",
+      "role": "command",
+      "deck": false,
+      "section": "Style",
+      "gloss": "Fill a Shape",
+      "slots": []
+    },
+    {
+      "id": "speed",
+      "role": "command",
+      "deck": false,
+      "section": "Control",
+      "gloss": "Set Travel Speed",
+      "slots": [
+        { "name": "rate", "kind": "speed", "seed": 60 }
+      ]
+    },
+    {
+      "id": "turnSpeed",
+      "role": "command",
+      "deck": false,
+      "section": "Control",
+      "gloss": "Set Turn Speed",
+      "slots": [
+        { "name": "rate", "kind": "angle", "seed": 90 }
+      ]
+    },
+    {
+      "id": "yield",
+      "role": "command",
+      "deck": false,
+      "section": "Control",
+      "gloss": "Yield a Picture",
+      "slots": []
+    },
+    {
+      "id": "limitRecurse",
+      "role": "command",
+      "deck": false,
+      "section": "Control",
+      "gloss": "Limit Recursion",
+      "slots": [
+        { "name": "limit", "kind": "count", "seed": 64 }
+      ]
+    },
+    {
+      "id": "limitCommand",
+      "role": "command",
+      "deck": false,
+      "section": "Control",
+      "gloss": "Limit Commands",
+      "slots": [
+        { "name": "limit", "kind": "count", "seed": 1000 }
+      ]
+    },
+    {
+      "id": "limitMessage",
+      "role": "command",
+      "deck": false,
+      "section": "Control",
+      "gloss": "Limit Mailbox",
+      "slots": [
+        { "name": "limit", "kind": "count", "seed": 64 }
+      ]
+    },
+    {
+      "id": "stop",
+      "role": "command",
+      "deck": false,
+      "section": "Control",
+      "gloss": "Close a Loop",
+      "slots": []
+    },
+    {
+      "id": "for",
+      "role": "control",
+      "deck": false,
+      "section": "Control",
+      "icon": "loop",
+      "gloss": "Count a Block",
+      "wrap": { "open": "do", "close": "end" },
+      "slots": [
+        { "name": "times", "kind": "count", "seed": 5 }
+      ]
+    },
+    {
+      "id": "end",
+      "role": "keyword",
+      "deck": false,
+      "section": "Control",
+      "gloss": "Close a Block",
+      "slots": []
+    }
+  ]
+}

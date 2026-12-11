@@ -26,7 +26,7 @@ end
 label after`
 
 const stateOf = (frame) => frame.batch ?? frame.actorState
-const traceOf = (frame) => stateOf(frame)?.trace ?? []
+const traceOf = (frame) => stateOf(frame)?.traceBuilder?.materializeRuns() ?? []
 // The HOST walk's own output: a world may also contain the turtle that walked the
 // screen, and its ink is not the walk under test.
 const labelsIn = (ink) => (ink.get('host') ?? []).filter((e) => e.type === 'label').map((e) => e.text)
@@ -146,6 +146,73 @@ label after`)
     assert.deepEqual(labelsIn(run.ink), ['after'], 'the body never ran; the caller continued')
 })
 
+test('when touch reads contact at entry, and the extent lives only on the screen', () => {
+    const run = play(`let guide = path((0, 0, 0), (10, 0, 0))
+loop when touch(guide.path) do
+  fw 6
+  rt 90
+  fw 6
+end
+label after`)
+    assert.deepEqual(run.errors, [])
+    near(run.pose(), [6, 0, 0], 'the leaving step is cut where it starts')
+    assert.deepEqual(strokesIn(run.ink).map((e) => e.points), [[[0, 0, 0], [6, 0, 0]]],
+        'one stroke along the guide, none across it')
+    assert.deepEqual(labelsIn(run.ink), ['after'])
+
+    const off = play(`let guide = path((5, -5, 0), (5, 5, 0))
+loop when touch(guide.path) do
+  fw 4
+end
+label after`)
+    assert.deepEqual(off.errors, [])
+    near(off.pose(), [0, 0, 0], 'no contact at entry buys no iteration at all')
+    assert.deepEqual(strokesIn(off.ink), [], 'and no ink')
+    assert.deepEqual(labelsIn(off.ink), ['after'], 'the caller continues')
+})
+
+test('when touch stops on the far end of the screen, not past it', () => {
+    const run = play(`let guide = path((0, 0, 0), (10, 0, 0))
+loop when touch(guide.path) do
+  fw 4
+end
+label after`)
+    assert.deepEqual(run.errors, [])
+    near(run.pose(), [10, 0, 0], 'the last step lands on the tip')
+    assert.deepEqual(strokesIn(run.ink).map((e) => e.points),
+        [[[0, 0, 0], [4, 0, 0]], [[4, 0, 0], [8, 0, 0]], [[8, 0, 0], [10, 0, 0]]])
+    assert.deepEqual(labelsIn(run.ink), ['after'])
+})
+
+test('when touch refuses a step that leaves without meeting the screen again', () => {
+    // 1e-4 off the chord is enough: the step's last contact is its own start, so the
+    // extent closes in place rather than drawing most of the step and apologising.
+    const run = play(`let guide = path((0, 0, 0), (10, 0, 0))
+loop when touch(guide.path) do
+  rt 0.001
+  fw 10
+end
+label after`)
+    assert.deepEqual(run.errors, [])
+    near(run.pose(), [0, 0, 0], 'no travel')
+    assert.deepEqual(strokesIn(run.ink), [], 'not one pixel off the screen')
+    assert.deepEqual(labelsIn(run.ink), ['after'])
+})
+
+test('when touch re-reads contact per extent, so a closed extent is not re-entered', () => {
+    const run = play(`let guide = path((0, 0, 0), (10, 0, 0))
+loop 3 do
+  loop when touch(guide.path) do
+    fw 4
+  end
+  label round
+end`)
+    assert.deepEqual(run.errors, [])
+    near(run.pose(), [10, 0, 0], 'the first extent reaches the tip')
+    assert.deepEqual(labelsIn(run.ink), ['round', 'round', 'round'], 'the caller loop still runs three times')
+    assert.equal(strokesIn(run.ink).length, 3, 'the later rounds find no contact and buy no iteration')
+})
+
 test('a malformed header is a located failure with no body effects', () => {
     for (const header of ['notpath', 'guide.position']) {
         const run = play(`let notpath = 5
@@ -192,15 +259,23 @@ test('a turn inside the guard changes heading, then a pen-up relative step meets
     assert.deepEqual(labelsIn(run.ink), ['after'])
 })
 
-test('jumps do not inherit a straight route from their endpoints', () => {
-    for (const jump of ['jmp 10', 'jmpto 10 0 0']) {
-        const run = play(until(`  ${jump}
+test('jmp and jmpto compose with fw/goto as inkless straight steps, while home remains a discrete reset', () => {
+    for (const step of ['jmp 10', 'jmpto 10 0 0']) {
+        const run = play(until(`  ${step}
   label suffix`))
-        assert.match(run.errors[0], /not a represented straight step/)
-        assert.deepEqual(run.pose(), [0, 0, 0])
+        assert.deepEqual(run.errors, [])
+        near(run.pose(), [3.25, 0, 0], `${step} meets screen inklessly`)
         assert.deepEqual(strokesIn(run.ink), [])
-        assert.deepEqual(labelsIn(run.ink), [])
+        assert.deepEqual(labelsIn(run.ink), ['after'])
     }
+
+    const origin = { rotation: SE3.identity().rotation, position: [10, 0, 0] }
+    const reset = play(until(`  home
+  label suffix`), { origin })
+    assert.match(reset.errors[0], /not a represented straight step/)
+    assert.deepEqual(reset.pose(), [10, 0, 0])
+    assert.deepEqual(strokesIn(reset.ink), [])
+    assert.deepEqual(labelsIn(reset.ink), [])
 })
 
 test('a refusal is never a hit, and never a loop', () => {
@@ -444,10 +519,12 @@ test('until reads a condition or one balanced swept touch, before any body is co
         ['until guide.path', 'loop until guide.path do'],
         ['until touch(guide.path)', 'loop until touch(guide.path) do'],
         ['until touch (guide.path)', 'loop until touch(guide.path) do'],
+        ['when touch(guide.path)', 'loop when touch(guide.path) do'],
+        ['when touch (guide.path)', 'loop when touch(guide.path) do'],
         // The expression keeps the author's spelling, exactly as `when`/`let` do.
         ['until touch(path((3,0,0),(4,0,0)))', 'loop until touch(path((3,0,0),(4,0,0))) do'],
-        // No head at all is the unbounded loop, closed by the body's own `stop`.
-        ['', 'loop do'],
+        // No count at all is spelled, never implied: `forever`, closed by the body's own `stop`.
+        ['forever', 'loop forever do'],
     ]) {
         const ast = parseProgram(SRC(head))
         assert.deepEqual(collectErrors(ast), [], `${head} must parse`)
@@ -463,7 +540,15 @@ test('until reads a condition or one balanced swept touch, before any body is co
         ['until x ==', /a condition after 'until'/],
         ['until', /a condition after 'until'/],
         ['until touch()', /one balanced touch/],
+        ['when touch(guide.path) rubbish', /one balanced touch/],
+        ['when touch(guide.path, other.path)', /one balanced touch/],
+        ['when touch()', /one balanced touch/],
+        ['when touch(guide.path', /'do' to open 'loop'/],
         ['until touch(guide.path', /'do' to open 'loop'/],
+        // A head is always named. Bare `loop do` is refused, never read as infinity.
+        ['', /'forever'/],
+        ['when', /a condition after 'when'/],
+        ["when 'beat'", /an event belongs in the body/],
     ]) {
         const ast = parseProgram(SRC(head))
         const errors = collectErrors(ast)
@@ -485,11 +570,12 @@ loop until x==10 do
 end
 rt 90
 fw 100`
-    const manual = source.replace('loop until x==10 do', `loop do
+    const composed = source.replace('loop until x==10 do', `loop forever do
   when x==10 do
     stop
   end`)
-    for (const text of [source, manual]) {
+    const headed = source.replace('loop until x==10 do', `loop when x != 10 do`)
+    for (const text of [source, composed, headed]) {
         const run = play(text)
         assert.deepEqual(run.errors, [])
         assert.equal(run.scheduler.done, true)

@@ -1,11 +1,3 @@
-// Copy text: plain strings use the immediate clipboard/textarea path.
-// Prepared promises start a native write in the gesture (id:la-copy-lifetime);
-// after that write is issued there is no fallback.
-
-/**
- * @param {string|Promise<string>} text plain text or a late-bound prepared text
- * @returns {Promise<boolean>} true when the clipboard took it
- */
 export async function copyText(text) {
     if (text && typeof text.then === "function") return copyPrepared(text)
 
@@ -15,13 +7,11 @@ export async function copyText(text) {
             return true
         }
     } catch {
-        /* the old way is the fallback, not an error */
+
     }
     return byTextarea(text)
 }
 
-// The write must start inside the gesture. Unsupported prepared backends refuse
-// explicitly; there is no textarea fallback after the activation window.
 async function copyPrepared(text) {
     let prepared
     try {
@@ -32,7 +22,7 @@ async function copyPrepared(text) {
     } catch {
         return false
     }
-    // Observe a later not-live/stale rejection even when no native consumer exists.
+
     void prepared.catch(() => {})
 
     if (typeof globalThis.ClipboardItem !== "function" ||
@@ -60,7 +50,7 @@ function byTextarea(text) {
     try {
         took = document.execCommand("copy")
     } catch {
-        /* nothing left to try */
+
     }
     ta.remove()
     return took

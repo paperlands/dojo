@@ -4,6 +4,7 @@ import { test, describe } from "node:test"
 import assert from "node:assert/strict"
 
 import { makeShellHook } from "../../../assets/js/hooks/shell/lifecycle.js"
+import { mountFirstSplash, STIRRING_CADENCE } from "../../../assets/js/hooks/shell/arrival.js"
 
 const tick = () => new Promise((resolve) => setImmediate(resolve))
 
@@ -48,6 +49,58 @@ function makeSurface(events) {
     }
     return { surface, record }
 }
+
+function splashElement() {
+    return {
+        dataset: { phase: 'stillness' },
+        ownerDocument: { hidden: false, defaultView: { matchMedia: () => ({ matches: false }) } },
+        isConnected: true,
+        remove() { this.isConnected = false },
+    }
+}
+
+test('bare splash waits for the editor installation, not a server event or a draw', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const splash = splashElement()
+    const boot = deferred()
+    const { surface, record } = makeSurface(['writeShell'])
+    const hook = makeHook(makeShellHook({
+        boot: () => boot.promise,
+        surfaces: { coreshell: surface },
+        firstSplash: (_, arena) => mountFirstSplash(splash, arena),
+    }), 'coreshell')
+    t.after(() => hook.destroyed())
+    hook.mounted()
+    hook.fire('writeShell', { command: 'fd' })
+    t.mock.timers.tick(5000)
+    assert.equal(splash.dataset.phase, 'assembly')
+    assert.deepEqual(record.seen, [])
+
+    boot.resolve({})
+    await tick()
+    assert.deepEqual(record.seen, [['birth', null], ['writeShell', { command: 'fd' }]])
+    assert.equal(splash.dataset.phase, 'kindle')
+    t.mock.timers.tick(STIRRING_CADENCE.kindle)
+    assert.equal(splash.dataset.phase, 'clearing')
+    t.mock.timers.tick(STIRRING_CADENCE.clearing)
+    assert.equal(splash.isConnected, false)
+    hook.reconnected()
+    assert.equal(splash.dataset.phase, 'living')
+})
+
+test('an installation that stands down releases the splash without claiming Kindle', async () => {
+    const splash = splashElement()
+    const { surface } = makeSurface([])
+    const hook = makeHook(makeShellHook({
+        boot: async () => null,
+        surfaces: { coreshell: surface },
+        firstSplash: (_, arena) => mountFirstSplash(splash, arena),
+    }), 'coreshell')
+    hook.mounted()
+    await tick()
+    assert.equal(splash.isConnected, false)
+    assert.equal(splash.dataset.phase, 'assembly')
+})
 
 describe("boot seam: events riding the mount patch are never lost", () => {
     test("registers every declared event synchronously, before boot resolves", () => {
@@ -488,5 +541,61 @@ describe("installation as one revocable lifetime", () => {
         stale("stale")
         hook.fire("event", "successor")
         assert.deepEqual(seen, ["destroy", "successor"])
+    })
+
+    test("reconnected() during boot replays after birth and queued event drain", async () => {
+        const seen = []
+        const boot = deferred()
+        const hook = makeHook(makeShellHook({
+            boot: () => boot.promise,
+            surfaces: { outershell: {
+                events: ["event"],
+                mount(ctx) {
+                    return {
+                        arena: ctx.arena.child(),
+                        birth() { seen.push("birth") },
+                        reconnected() { seen.push("reconnected") },
+                        events: { event(v) { seen.push(`event:${v}`) } },
+                    }
+                },
+            } },
+        }))
+
+        hook.mounted()
+        hook.fire("event", "queued")
+        hook.reconnected()
+        assert.deepEqual(seen, [])
+
+        boot.resolve({})
+        await tick()
+        assert.deepEqual(seen, ["birth", "event:queued", "reconnected"])
+
+        hook.reconnected()
+        assert.deepEqual(seen, ["birth", "event:queued", "reconnected", "reconnected"])
+    })
+
+    test("reconnected() during boot is dropped if destroyed before boot resolves", async () => {
+        let reconnected = 0
+        const boot = deferred()
+        const hook = makeHook(makeShellHook({
+            boot: () => boot.promise,
+            surfaces: { outershell: {
+                events: [],
+                mount(ctx) {
+                    return {
+                        arena: ctx.arena.child(),
+                        reconnected() { reconnected++ },
+                        events: {},
+                    }
+                },
+            } },
+        }))
+
+        hook.mounted()
+        hook.reconnected()
+        hook.destroyed()
+        boot.resolve({})
+        await tick()
+        assert.equal(reconnected, 0)
     })
 })

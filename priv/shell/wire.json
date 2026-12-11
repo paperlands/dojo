@@ -1,0 +1,228 @@
+{
+  "events": {
+    "seeOuterShell": {
+      "dir": "hybrid",
+      "offline": "local",
+      "required": ["addr"],
+      "keys": [
+        "state",
+        "path",
+        "commands",
+        "attend",
+        "diagnostics",
+        "source",
+        "time",
+        "buffer_id",
+        "work_id",
+        "base_id",
+        "choices",
+        "addr",
+        "origin_name",
+        "root",
+        "view",
+        "draft_live"
+      ]
+    },
+    "outerIntent": {
+      "dir": "hybrid",
+      "offline": "local",
+      "required": ["addr", "view", "draft_live", "follow_peer"],
+      "optional": ["name", "root"]
+    },
+    "outerClose": {
+      "dir": "hybrid",
+      "offline": "local",
+      "optional": ["local"]
+    },
+    "writeShell": {
+      "dir": "hybrid",
+      "offline": "local",
+      "optional": ["command", "control", "expression", "law", "args"]
+    },
+    "syncShell": {
+      "dir": "s->c",
+      "offline": "reconcile",
+      "reconcile": {
+        "by": "assets/js/hooks/shell/inner.js",
+        "via": "announceCurrent.sync",
+        "edge": "syncShell",
+        "note": "Table lease acquired after remount or crash; client re-hatches its current claim."
+      }
+    },
+    "outerAttend": {
+      "dir": "s->c",
+      "offline": "best-effort",
+      "required": ["addr", "attend"]
+    },
+    "outerLive": {
+      "dir": "s->c",
+      "offline": "best-effort",
+      "required": ["live"]
+    },
+    "peerKeep": {
+      "dir": "s->c",
+      "offline": "best-effort",
+      "required": ["addr", "root", "work", "id"],
+      "optional": ["name"]
+    },
+    "nerveIncoming": {
+      "dir": "s->c",
+      "offline": "best-effort",
+      "required": ["kind"],
+      "optional": ["source", "msg", "payload", "target", "ts", "ref"]
+    },
+    "seatHand": {
+      "dir": "c->s",
+      "offline": "reconcile",
+      "required": ["root"],
+      "reconcile": {
+        "by": "assets/js/hooks/shell/inner.js",
+        "via": "seatHand",
+        "edge": "reconnected"
+      }
+    },
+    "changeName": {
+      "dir": "c->s",
+      "offline": "best-effort",
+      "required": ["value"]
+    },
+    "hatchTurtle": {
+      "dir": "c->s",
+      "offline": "reconcile",
+      "required": ["state"],
+      "optional": [
+        "path",
+        "commands",
+        "attend",
+        "diagnostics",
+        "source",
+        "choices",
+        "buffer_id",
+        "work_id",
+        "base_id"
+      ],
+      "reconcile": {
+        "by": "assets/js/hooks/shell/inner.js",
+        "via": "announceCurrent.sync",
+        "edge": "syncShell"
+      }
+    },
+    "restoreShell": {
+      "dir": "c->s",
+      "reply": true,
+      "offline": "reconcile",
+      "required": ["addr"],
+      "optional": ["view", "draft_live", "follow_peer", "name", "root"],
+      "reconcile": {
+        "by": "assets/js/hooks/shell/outer.js",
+        "via": "restoreShell",
+        "edge": "reconnected"
+      }
+    },
+    "seeTurtle": {
+      "dir": "c->s",
+      "offline": "best-effort",
+      "optional": ["addr"]
+    },
+    "seeWeave": {
+      "dir": "c->s",
+      "reply": true,
+      "offline": "local",
+      "required": ["addr", "name", "source"],
+      "optional": ["commands", "diagnostics", "ts"]
+    },
+    "closeTurtle": {
+      "dir": "c->s",
+      "reply": true,
+      "offline": "reconcile",
+      "reconcile": {
+        "by": "assets/js/hooks/shell/outer.js",
+        "via": "recovery.restore",
+        "edge": "reconnected",
+        "note": "Closed outer state is the fresh LiveView default; reconnected omits restoreShell when closed."
+      }
+    },
+    "outerDraft": {
+      "dir": "c->s",
+      "offline": "reconcile",
+      "required": ["addr"],
+      "reconcile": {
+        "by": "assets/js/hooks/shell/outer.js",
+        "via": "recovery.restore",
+        "edge": "reconnected",
+        "note": "Draft view is restored inside the restoreShell payload on reconnect."
+      }
+    },
+    "seeDisciples": {
+      "dir": "c->s",
+      "offline": "reconcile",
+      "required": ["visible_disciples"],
+      "reconcile": {
+        "by": "assets/js/hooks/disciplewindow.js",
+        "via": "seeDisciples",
+        "edge": "reconnected"
+      }
+    },
+    "nerveGlobal": {
+      "dir": "c->s",
+      "offline": "best-effort",
+      "required": ["target", "body"],
+      "optional": ["ts"]
+    },
+    "keep": {
+      "dir": "c->s",
+      "reply": true,
+      "offline": "reconcile",
+      "required": ["id", "message", "proof"],
+      "optional": ["current", "source", "image"],
+      "reconcile": {
+        "by": "assets/js/hooks/shell/inner.js",
+        "via": "wire.reconnected",
+        "edge": "reconnected"
+      }
+    },
+    "outerSelect": {
+      "dir": "dom",
+      "offline": "local",
+      "required": ["addr"],
+      "optional": ["view", "draft_live", "follow_peer", "name"]
+    },
+    "relayCamera": {
+      "dir": "dom",
+      "offline": "local",
+      "required": ["command"]
+    },
+    "selfkeepCanvas": {
+      "dir": "dom",
+      "offline": "local",
+      "optional": ["title"]
+    },
+    "outerkeepCanvas": {
+      "dir": "dom",
+      "offline": "local",
+      "optional": ["title"]
+    },
+    "opBuffer": {
+      "dir": "dom",
+      "offline": "local",
+      "required": ["op"],
+      "optional": ["target"]
+    },
+    "forkBuffer": {
+      "dir": "dom",
+      "offline": "local",
+      "optional": [
+        "source",
+        "name",
+        "root",
+        "addr",
+        "buffer_id",
+        "time",
+        "offset",
+        "land",
+        "base_id",
+        "choices"
+      ]
+    }
+  }
+}

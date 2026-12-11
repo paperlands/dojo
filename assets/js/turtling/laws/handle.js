@@ -1,34 +1,15 @@
-// One visible handle: a declared place you can touch. (id:laws-decl-handle)
-//
-// Screen → the frozen view plane → the actor's birth coordinates → requestMotion.
-// Only accepted geometry is drawn: this never moves the actor itself, it submits
-// a request and reports what came back.
-//
-// Pure — plain numbers and SE3. The browser side supplies the ray and the
-// projection; nothing here touches DOM or THREE, so the mapping is testable.
-// How a curved locus spends the pointer is hand.js; the verb it answers with is
-// outcome.js; the numbers a play tunes are feel.js.
 import { SE3 } from "../se3.js"
 import { finite3 } from "./vec3.js"
 import { exposed } from "./batch.js"
 import { OUTCOME } from "./outcome.js"
 import { HIT_RADIUS } from "./feel.js"
 
-// The drag plane is the camera's plane through the point at pointer-down —
-// parallel to the image plane: its normal is the camera's viewing direction, not
-// the point's line of sight. Frozen until release. (id:laws-decl-anchor)
 export function facingPlane(point, facing) {
     return { origin: [...point], normal: [...facing] }
 }
 
-// A ray that grazes the plane would "touch" it kilometres away. Refusing only an
-// exactly parallel ray is not enough, so the guard is an angle — |cos θ| below
-// this is not a touch, however far the intersection would land. The comparison is
-// normalized by BOTH lengths, so scaling a ray cannot change its meaning; a
-// zero-length direction or normal has no angle and is refused.
 export const GRAZE = 1e-3
 
-// Ray ∩ plane. Null when the ray grazes, is degenerate, or the plane is behind.
 export function touchPlane(ray, plane) {
     const [ox, oy, oz] = ray.origin
     const [dx, dy, dz] = ray.direction
@@ -44,34 +25,20 @@ export function touchPlane(ray, plane) {
     return [ox + dx * t, oy + dy * t, oz + dz * t]
 }
 
-
-
-// A world point in the place's birth coordinates — the same frame the actor's
-// accepted pose lives in, so the request needs no second meaning of "where".
 export function birthLocal(worldPoint, worldTransform) {
     const there = { rotation: SE3.identity().rotation, position: [...worldPoint] }
     return [...SE3.compose(SE3.invert(worldTransform), there).position]
 }
 
-// A pointer moves position, not orientation: a positional truth does not
-// constrain heading, so the accepted rotation rides through. (id:laws-decl-anchor)
 export function requestedPose(accepted, localPoint) {
     return { rotation: accepted.rotation, position: [...localPoint] }
 }
 
-// A drag anchors its frozen plane at the accepted world position, so the pose
-// must be KNOWN: malformed geometry cannot anchor a plane. No planar domain —
-// a point off its birth plane is still a point. (id:laws-decl-plane)
 export function knownPose(accepted) {
     const position = accepted?.position
     return finite3(position)
 }
 
-// The one query the affordance and the hit test share. Participation alone is
-// not eligibility: a retained frame can be detached from the play while its old
-// parent still holds the declaration set, so liveness is asked separately and
-// first. The gesture must release capture on a false answer — not merely print
-// an outcome while still holding the pointer. (id:laws-decl-exposure)
 export function eligibility({ frame, registered, accepted }) {
     if (!frame || !registered) return { ok: false, reason: OUTCOME.obsolete }
     if (!exposed(frame)) return { ok: false, reason: OUTCOME.unresolved }
@@ -79,21 +46,24 @@ export function eligibility({ frame, registered, accepted }) {
     return { ok: true, reason: null }
 }
 
-// The screen space the seam shares, by name: client/CSS pixels, viewport origin —
-// what a pointer carries and a projection returns. One name because the projection
-// and the layer over it must agree. (id:laws-decl-interface)
 export const CLIENT_SPACE = 'client'
 
-// The one world↔screen mapping: the compositor's reframe (eye and hand) folded
-// with the stage's camera. `reframe` maps world → the scene the camera draws;
-// null is identity. project applies it forward; ray and facing apply its inverse,
-// so the drag plane and the pointer ray share one frame. (id:laws-decl-interface)
 export function viewMapping(reframe, stage) {
     const toWorld = reframe ? SE3.invert(reframe) : null
+    let cachedRect
+    const readRect = () => {
+        if (cachedRect === undefined && stage.contentRect) cachedRect = stage.contentRect()
+        return cachedRect
+    }
     return {
-        project: (world) => stage.project(reframe ? SE3.apply(reframe, world) : world),
+        project: (world) => {
+            const target = reframe ? SE3.apply(reframe, world) : world
+            const rect = readRect()
+            return rect !== undefined ? stage.project(target, rect) : stage.project(target)
+        },
         rayAt: (x, y) => {
-            const ray = stage.unproject(x, y)
+            const rect = readRect()
+            const ray = rect !== undefined ? stage.unproject(x, y, rect) : stage.unproject(x, y)
             if (!ray || !toWorld) return ray
             const d = toWorld.rotation.rotateVec(ray.direction[0], ray.direction[1], ray.direction[2])
             return { origin: SE3.apply(toWorld, ray.origin), direction: d }
@@ -111,8 +81,6 @@ export function viewMapping(reframe, stage) {
     }
 }
 
-// Screen-space hit test against the handle's projected point.
 export function hitTest(pointer, projected, radius = HIT_RADIUS) {
     return Math.hypot(pointer.x - projected.x, pointer.y - projected.y) <= radius
 }
-

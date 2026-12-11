@@ -1,0 +1,20 @@
+# Cut 2 rung: smooth rotational pacing via turnSpeed + linear speed.
+# Shows visible heading turn on rt/lt/faceto plus a full 360-degree spinor turn.
+let Origin
+speed 110
+turnSpeed 180
+show 14
+beColour gold
+fw 90
+rt 90
+beColour coral
+fw 90
+lt 120
+beColour skyblue
+fw 90
+# Full 360-degree spin in place (SU(2) winding preserved, smooth 2-second turn)
+yaw 360
+# Shortest-arc faceto back toward (0, 0)
+faceto Origin
+beColour limegreen
+fw 70

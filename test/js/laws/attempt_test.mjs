@@ -195,6 +195,95 @@ test("contract: a birth conflict holds the being and its declaring frame", () =>
     assert.ok(holds(A) > 0 && holds(host) > 0, "the being and its declarer are held")
 })
 
+test("a link recipe can reseat a free joint and extend the same chain", () => {
+    const scheduler = buildWorld({ breathEvery: 0 })
+    const source = `def link head tail length do
+  let head
+  let tail
+  let distance(tail,head)= length
+end
+loop 10 do
+ link "head[count]" "head[count+1]" 200
+end`
+    const host = scheduler.hotSwapChild("host", fork("host", source))
+    drive(scheduler)
+    assert.equal(host.error, null)
+    assert.equal(host.unresolved ?? null, null)
+    assert.equal(host.children.size, 11)
+    const laws = scheduler.laws.active()
+    assert.equal(laws.length, 10)
+    for (let i = 0; i < 10; i++) {
+        const a = host.children.get(`head${i}`), b = host.children.get(`head${i + 1}`)
+        assert.ok(laws.some(({ feature, endpoints }) =>
+            feature === "distance" && endpoints.includes(a.id) && endpoints.includes(b.id)))
+        assert.ok(Math.abs(Math.hypot(...world(a).map((x, j) => x - world(b)[j])) - 200) < 1e-6)
+    }
+})
+
+test("a reseat publishes the joint and its free followers in one configuration", () => {
+    const scheduler = buildWorld({ breathEvery: 0 })
+    const source = `let A
+jmp 5
+let B
+jmp 5
+let C
+let distance(A,B)=5
+let distance(B,C)=5
+jmp -12
+wait 1
+let C`
+    const host = scheduler.hotSwapChild("host", fork("host", source))
+    scheduler.tick(0)
+    const points = ["A", "B", "C"].map(name => host.children.get(name))
+    assert.deepEqual(points.map(world), [[0, 0, 0], [5, 0, 0], [10, 0, 0]])
+    const revision = scheduler.motionRevision
+    const seen = []
+    scheduler.onAcceptedChange(() => seen.push(points.map(world)))
+    scheduler.tick(1000)
+    assert.equal(host.error, null)
+    assert.equal(scheduler.motionRevision, revision + 1)
+    const accepted = [[-2, 0, 0], [3, 0, 0], [-2, 0, 0]]
+    assert.ok(seen.length > 0)
+    for (const observed of seen) assert.deepEqual(observed, accepted)
+    assert.deepEqual(points.map(world), accepted)
+    assert.deepEqual(points.slice(0, 2).map(point => point.birthPose.position), [[0, 0, 0], [5, 0, 0]])
+    assert.deepEqual(points[2].birthPose.position, points[2].transform.deref().position)
+})
+
+test("a reseat cannot carry a pinned neighbor or publish a partial move", () => {
+    const scheduler = buildWorld({ breathEvery: 0 })
+    const source = 'let A=(-100,0)\nlet B\nlet distance(A,B)=200\nwait 1\nlet B'
+    const host = scheduler.hotSwapChild("host", fork("host", source))
+    scheduler.tick(0)
+    const points = ["A", "B"].map(name => host.children.get(name))
+    const revision = scheduler.motionRevision
+    const before = points.map(world)
+    scheduler.tick(1000)
+    assert.equal(host.error?.kind, "obstructed")
+    assert.equal(host.error?.span?.line, 5)
+    assert.equal(scheduler.motionRevision, revision)
+    assert.deepEqual(points.map(world), before)
+    assert.equal(scheduler.laws.count(), 2)
+    assert.equal(last(scheduler).residual, -100)
+    assert.deepEqual(last(scheduler).candidate.map(entry => entry.frame), [points[1].id])
+})
+
+test("a carried candidate still owes the reseated joint's other laws", () => {
+    const scheduler = buildWorld({ breathEvery: 0 })
+    const source = 'let A\njmp 5\nlet B\nlet distance(A,B)=5\nlet B.x=5\njmp -8\nwait 1\nlet B'
+    const host = scheduler.hotSwapChild("host", fork("host", source))
+    scheduler.tick(0)
+    const points = ["A", "B"].map(name => host.children.get(name))
+    const before = points.map(world)
+    const revision = scheduler.motionRevision
+    scheduler.tick(1000)
+    assert.equal(host.error?.kind, "obstructed")
+    assert.match(host.error.message, /coordinate at line 5/)
+    assert.deepEqual(last(scheduler).candidate.map(entry => entry.frame), [points[1].id, points[0].id])
+    assert.equal(scheduler.motionRevision, revision)
+    assert.deepEqual(points.map(world), before)
+})
+
 // Release — the user's defect: the attempt owns a sibling outside the repaired scope.
 test("release: repairing the faulted scope frees its sibling members", () => {
     const scheduler = buildWorld({})

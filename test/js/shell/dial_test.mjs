@@ -9,18 +9,24 @@ import assert from "node:assert/strict"
 
 import { createCompositor } from "../../../assets/js/turtling/compositor.js"
 import { SE3 } from "../../../assets/js/turtling/se3.js"
+import { Group, Vector3 } from "../../../assets/js/utils/three-entry.js"
+import { createFocus } from "../../../assets/js/turtling/focus.js"
+import { createMaterialCache } from "../../../assets/js/turtling/render/line/material-cache.js"
 import { buildWorld, fork } from "../laws/harness.mjs"
 import { holdsPlay } from "../../../assets/js/turtling/playback.js"
 import { createDial } from "../../../assets/js/hooks/shell/dial.js"
 
 const stage = () => ({
-    scene: {}, camera: {}, materials: new Map(),
+    scene: new Group(), camera: { position: new Vector3(0, 0, 1000) }, materials: createMaterialCache(),
     requestRender() {}, viewOffset: () => SE3.identity(),
 })
 
 function rig(source = "fw 10\nwait 1\nfw 5") {
     const scheduler = buildWorld()
-    const compositor = createCompositor(scheduler, stage(), { focus: { kindled: null } })
+    const compositor = createCompositor(scheduler, stage(), {
+        focus: createFocus(scheduler),
+        createText() { throw Error("fixture has no labels") },
+    })
     const turtle = { scheduler, compositor }
     scheduler.root._onSeatChange = () => compositor.verifyHold()
     scheduler.hotSwapChild("A", fork("A", source))
@@ -208,5 +214,304 @@ describe("teardown closes the controller", () => {
         assert.equal(r.scheduler.held, false)
         assert.equal(dial.read(), null, "no new controls after teardown")
         assert.equal(painted.resume(), false)
+    })
+})
+
+// A paused edit is not an ordinary replacement: the surface that owns the pause
+// keeps its instant, while every other replacement still drops the hold.
+describe("a paused local edit keeps its instant and its lease", () => {
+    const walk = "loop 8 do\n  wait 0.1\n  fw 1\nend\nwait 1\nfw 1"
+    const edit = "loop 8 do\n  wait 0.1\n  fw 1\nend\nwait 1\nfw 2"
+
+    function paused(walker = walk, to = 1400) {
+        const r = rig(walker)
+        r.compositor.seekTo(to)
+        return { r, ...dialFor(r) }
+    }
+
+    test("the lease holder asks for its own instant and re-seats there", () => {
+        const { r, dial } = paused()
+        const painted = dial.read()
+        assert.equal(painted.ms, 1400, "the walk is paused at t*")
+        assert.equal(painted.pause(), true)
+        const before = r.scheduler.root.children.get("A")
+
+        let asked = null
+        dial.holdAcross("A", holdAt => {
+            asked = holdAt
+            r.compositor.beginPlay()
+            r.scheduler.hotSwapChild("A", fork("A", edit))
+            r.compositor.seekTo(holdAt.atMs)
+        })
+
+        assert.deepEqual(asked, { atMs: 1400, keepMoon: false }, "the pause anchored its moonlight once; a rebuild must not freeze a ghost of a ghost")
+        const after = dial.read()
+        assert.equal(after.ms, 1400, "the new play arrived at t*, not at the origin")
+        assert.equal(after.phase, "paused", "the edit never runs away")
+        assert.equal(r.scheduler.held, true, "the lease was re-taken on the new incarnation")
+        assert.notEqual(r.scheduler.root.children.get("A"), before)
+    })
+
+    test("a surface without the lease passes null and leaves replacement alone", () => {
+        const r = rig(walk)
+        const { dial } = dialFor(r)
+        let asked = "unset"
+        dial.holdAcross("A", holdAt => { asked = holdAt })
+        assert.equal(asked, null, "no lease, no time travel")
+
+        const painted = dial.read()
+        assert.equal(painted.pause(), true)
+        r.scheduler.hotSwapChild("A", fork("A", "fw 1\nwait 1"))
+        assert.equal(r.scheduler.held, false, "an ordinary replacement never inherits the pause")
+    })
+
+    test("a finished edit is not trapped in pause", () => {
+        const { r, dial } = paused()
+        assert.equal(dial.read().pause(), true)
+        dial.holdAcross("A", ({ atMs }) => {
+            r.compositor.beginPlay()
+            r.scheduler.hotSwapChild("A", fork("A", "fw 1"))
+            r.compositor.seekTo(atMs)
+        })
+        const frozen = dial.read()
+        assert.equal(frozen.phase, "paused", "the shortened walk keeps the pause stance")
+        assert.equal(frozen.authority, "frozen", "a done walk cannot be held, so it rests")
+        assert.equal(frozen.pinMs, 1400, "the pin is intent and survives the shorter walk")
+        assert.notEqual(frozen.endMs, null, "a completed walk knows where it rests")
+        assert.equal(frozen.canScrub, true, "a frozen frame is still a scrubbable comparison")
+        assert.equal(r.scheduler.held, false, "a finished play is left running free")
+    })
+
+    test("a shortened walk rests frozen and a grown walk re-takes the pin", () => {
+        const r = rig()
+        const { dial } = dialFor(r)
+        r.compositor.seekTo(800)
+        assert.equal(dial.read().pause(), true)
+
+        dial.holdAcross("A", ({ atMs }) => {
+            r.compositor.beginPlay()
+            r.scheduler.hotSwapChild("A", fork("A", "wait 0.1"))
+            r.compositor.seekTo(atMs)
+        })
+
+        const frozen = dial.read()
+        assert.equal(frozen.phase, "paused")
+        assert.equal(frozen.authority, "frozen", "a done walk cannot be held")
+        assert.equal(frozen.pinMs, 800, "a shortened walk cannot un-forget the pin")
+        assert.equal(frozen.endMs, 100, "the frame reports the walk's natural end, not the seek that landed here")
+        assert.equal(frozen.tMs, 100, "the frame clamps to the end it actually has")
+
+        let asked = null
+        dial.holdAcross("A", (holdAt) => {
+            asked = holdAt
+            r.compositor.beginPlay()
+            r.scheduler.hotSwapChild("A", fork("A", "fw 10\nwait 1\nfw 5"))
+            r.compositor.seekTo(holdAt.atMs)
+        })
+
+        assert.equal(asked.atMs, 800, "the rebuild returns to the pin, not to the shortened end")
+        const grown = dial.read()
+        assert.equal(grown.phase, "paused")
+        assert.equal(grown.authority, "lease", "the walk outgrew the pin and is held there again")
+        assert.equal(grown.ms, 800)
+    })
+})
+
+describe("the paused comparison has one lifetime", () => {
+    const comparison = (r, over = {}) => {
+        const seen = []
+        let doc = "fw 10\nwait 1\nfw 5"
+        const { dial, state } = dialFor(r, {
+            docOf: () => doc,
+            restoreSource: (source) => seen.push(["restore", source]),
+            diff: { show: (source) => seen.push(["show", source]), clear: () => seen.push(["clear"]) },
+            ...over,
+        })
+        return { dial, state, seen, edit: (text = "fw 12\nwait 1\nfw 5") => { doc = text } }
+    }
+
+    test("pausing shows the baseline diff once", () => {
+        const r = rig()
+        const { dial, seen } = comparison(r)
+        r.compositor.seekTo(600)
+        assert.equal(dial.read().pause(), true)
+        assert.deepEqual(seen, [["show", "fw 10\nwait 1\nfw 5"]])
+    })
+
+    test("rewind exhales the comparison, clears the diff, and runs free", () => {
+        const r = rig()
+        let reseats = 0
+        const { dial, seen, edit } = comparison(r, {
+            prepareReplay: () => () => { reseats++; r.compositor.beginPlay(); return true },
+        })
+        r.compositor.seekTo(600)
+        assert.equal(dial.read().pause(), true)
+        edit()
+
+        assert.equal(dial.read().rewind(), true)
+        assert.equal(reseats, 1, "rewind re-incarnates the walk from zero")
+        assert.equal(dial.read().phase, "running")
+        assert.equal(dial.read().baseline, null, "rewind never keeps the old walk")
+        assert.deepEqual(seen.at(-1), ["clear"])
+        assert.equal(r.scheduler.held, false, "rewind leaves the walk running")
+    })
+
+    test("play keeps the baseline only when the code was edited", () => {
+        const r = rig()
+        const { dial, state, edit } = comparison(r)
+        r.compositor.seekTo(600)
+        assert.equal(dial.read().pause(), true)
+        assert.equal(dial.read().resume(), true)
+        assert.equal(dial.read().baseline, null, "a clean resume exhales — there was nothing to compare")
+        assert.equal(state.reseats, 0)
+
+        assert.equal(dial.read().pause(), true)
+        edit()
+        assert.equal(dial.read().dirty, true)
+        assert.equal(dial.read().play(), true)
+        assert.notEqual(dial.read().baseline, null, "an edited walk keeps the reference running")
+    })
+
+    test("revert restores the baseline source and stays paused", () => {
+        const r = rig()
+        const { dial, seen, edit } = comparison(r)
+        r.compositor.seekTo(600)
+        assert.equal(dial.read().pause(), true)
+        edit()
+
+        assert.equal(dial.read().revert(), true)
+        assert.deepEqual(seen.slice(-2), [["restore", "fw 10\nwait 1\nfw 5"], ["clear"]], "the source is restored while its baseline still stands, then the diff clears")
+        const after = dial.read()
+        assert.equal(after.phase, "paused")
+        assert.equal(after.dirty, false)
+        assert.equal(after.baseline, null)
+    })
+
+    test("a doc edit moves the catch line instead of cancelling it", () => {
+        const r = rig()
+        const { dial } = dialFor(r)
+        assert.equal(dial.catchLine(3), true)
+        assert.equal(dial.catchReading().line, 3)
+        assert.equal(dial.docMoved({ line: 4 }), true)
+        assert.equal(dial.catchReading().line, 4, "the catch followed its line")
+        assert.equal(dial.docMoved({ deleted: true }), true)
+        assert.equal(dial.catchReading(), null, "a deleted catch line disarms")
+    })
+
+    test("scrub seeks forward and re-seeds backward", () => {
+        const r = rig()
+        let reseats = 0
+        const { dial } = dialFor(r, {
+            prepareReplay: () => () => { reseats++; r.compositor.beginPlay(); return true },
+        })
+        r.compositor.seekTo(700)
+        assert.equal(dial.read().pause(), true)
+        assert.equal(dial.read().canScrub, true)
+
+        assert.equal(dial.read().scrubTo(900), true)
+        assert.equal(dial.read().pinMs, 900)
+        assert.equal(reseats, 0, "a forward scrub only seeks")
+
+        assert.equal(dial.read().scrubTo(300), true)
+        assert.equal(reseats, 1, "a backward scrub re-incarnates rather than pretending to rewind")
+        assert.equal(dial.read().pinMs, 300)
+        assert.equal(dial.read().phase, "paused")
+
+        assert.equal(dial.read().scrubTo(1200), true)
+        const past = dial.read()
+        assert.equal(past.pinMs, 1200, "the pin remembers where you asked to stand")
+        assert.equal(past.phase, "paused", "scrubbing never leaves the pause stance")
+        assert.equal(past.canScrub, true, "a frozen frame is still scrubbable")
+        assert.equal(
+            past.authority,
+            r.compositor.holdOwner ? "lease" : "frozen",
+            "the frame reports only the authority it actually holds",
+        )
+    })
+
+    test("a forward scrub drives the walk; it is not a teleport of the cursor", () => {
+        const r = rig()
+        const { dial } = dialFor(r)
+        r.compositor.seekTo(700)
+        assert.equal(dial.read().pause(), true)
+        assert.equal(dial.read().endMs, null, "an unfinished walk has no end yet")
+
+        assert.equal(dial.read().scrubTo(1200), true)
+        const past = dial.read()
+        assert.notEqual(past.endMs, null, "the scrub drove the walk past its natural end")
+        assert.ok(past.endMs < 1200, "the end is the walk's, not the cursor's")
+        assert.equal(past.tMs, past.endMs, "the frame clamps to the end it actually has")
+        assert.equal(past.authority, "frozen", "a finished walk cannot be held")
+    })
+
+    test("a leased scrub drives without dropping the hold", () => {
+        const r = rig()
+        const { dial } = dialFor(r)
+        r.compositor.seekTo(700)
+        assert.equal(dial.read().pause(), true)
+
+        const heldAtTick = []
+        const tick = r.scheduler.tick.bind(r.scheduler)
+        r.scheduler.tick = (...args) => {
+            heldAtTick.push(r.scheduler.held)
+            return tick(...args)
+        }
+        try {
+            assert.equal(dial.read().scrubTo(1200), true)
+        } finally {
+            r.scheduler.tick = tick
+        }
+
+        assert.ok(heldAtTick.length > 0, "the scrub drove past the pending wait")
+        assert.ok(heldAtTick.every((held) => held === true), "the hold never drops during a leased scrub")
+    })
+
+    test("a quiet scrub never feeds an armed catch", () => {
+        const r = rig()
+        const { dial } = dialFor(r)
+        r.compositor.seekTo(700)
+        assert.equal(dial.read().pause(), true)
+
+        const sunk = []
+        const stop = r.compositor.watchCatch({ sink: (_ambient, event) => sunk.push(event.type) })
+        try {
+            assert.equal(dial.read().scrubTo(950), true)
+        } finally {
+            stop()
+        }
+        assert.deepEqual(sunk, [], "scrubbing is observation: it must not touch a catch")
+    })
+
+    test("a replay from a paused frame pins the walk it actually re-seated", () => {
+        const r = rig()
+        const { dial } = comparison(r, {
+            prepareReplay: () => () => { r.compositor.beginPlay(); return true },
+        })
+        r.compositor.seekTo(700)
+        assert.equal(dial.read().pause(), true)
+        assert.equal(dial.read().replay(), true)
+        const after = dial.read()
+        assert.equal(after.pinMs, 0, "the pin follows the re-seated walk, not the instant it left")
+        assert.equal(after.tMs, 0)
+    })
+
+    test("a replay from a frozen frame ends the pause stance", () => {
+        const r = rig()
+        const { dial } = comparison(r, {
+            prepareReplay: () => () => { r.compositor.beginPlay(); return true },
+        })
+        r.compositor.seekTo(800)
+        assert.equal(dial.read().pause(), true)
+        dial.holdAcross("A", ({ atMs }) => {
+            r.compositor.beginPlay()
+            r.scheduler.hotSwapChild("A", fork("A", "wait 0.1"))
+            r.compositor.seekTo(atMs)
+        })
+        assert.equal(dial.read().authority, "frozen", "the shortened walk rests without a lease")
+
+        assert.equal(dial.read().replay(), true)
+        const after = dial.read()
+        assert.notEqual(after.phase, "paused", "a replay exhales a frame that cannot be held")
+        assert.equal(after.pinMs, null)
     })
 })

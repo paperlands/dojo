@@ -19,7 +19,7 @@ export function idGen(){
   return uuidToBase58(uuidGen())
 }
 
-export function uuidGen(){
+function uuidGen(){
   return "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c =>
     (+c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> +c / 4).toString(16)
   );
@@ -57,7 +57,7 @@ export function nameGen(){
 
   return function() {
     if (currentIndex%len == 0) {
-      // Fisher-Yates shuffle for true randomness
+
       for (let i = indices.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [indices[i], indices[j]] = [indices[j], indices[i]];

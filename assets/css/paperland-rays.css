@@ -1,0 +1,11 @@
+.paperland-ray {
+  --ray-motion:
+    opacity calc(180ms * var(--tempo, 1)) cubic-bezier(0.42, 0, 0.3, 1) calc(var(--lag) * var(--tempo, 1)),
+    transform calc(250ms * var(--tempo, 1)) cubic-bezier(0.2, 0.66, 0.28, 1.04) calc(var(--lag) * var(--tempo, 1));
+}
+
+.paperland-ray.ray-l  { --lag: 120ms; --hinge: 91% 84%; --fold: translate(112px, 22px) rotate(-42deg); }
+.paperland-ray.ray-ul { --lag: 160ms; --hinge: 90% 84%; --fold: translate(88px, 72px) rotate(-43deg); }
+.paperland-ray.ray-t  { --lag: 202ms; --hinge: 28% 90%; --fold: translate(26px, 114px) rotate(-45deg); }
+.paperland-ray.ray-ur { --lag: 244ms; --hinge: 12% 92%; --fold: translate(-84px, 75px) rotate(40deg); }
+.paperland-ray.ray-r  { --lag: 288ms; --hinge: 9% 16%;  --fold: translate(-120px, 24px) rotate(37deg); }

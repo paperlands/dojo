@@ -1,14 +1,12 @@
-// Timeslice budget via AIMD (TCP congestion control prior): down fast, up slow.
-// Rate only — pure, injected clock. (D027 R2, id:output-ledger-r2-pacer)
-
 const DEFAULTS = {
-    targetMs: 1000 / 60,  // frame we must not blow (author-felt jank)
-    startMs: 4,           // opening quantum bid
-    minMs: 0.5,           // never starve the pump (zero → never finishes)
-    maxMs: 8,             // never take the whole frame (render needs half)
-    cut: 0.5,             // multiplicative decrease on overrun
-    growMs: 0.5,          // additive increase when calm
-    calmRatio: 0.8,       // hysteresis band — hold between calm and target
+    // 24ms / 0.8 gives calm <19.2ms and an inert 19.2–24ms band so 60Hz jitter never cuts
+    targetMs: 24,
+    startMs: 4,
+    minMs: 0.5,
+    maxMs: 8,
+    cut: 0.5,
+    growMs: 0.5,
+    calmRatio: 0.8,
 }
 
 export function createPacer(opts = {}) {
@@ -18,7 +16,6 @@ export function createPacer(opts = {}) {
     return {
         get budgetMs() { return budgetMs },
 
-        // One observation per frame: end-to-end wall cost.
         observe(frameMs) {
             if (!(frameMs >= 0)) return budgetMs
             if (frameMs > cfg.targetMs) {
@@ -29,7 +26,6 @@ export function createPacer(opts = {}) {
             return budgetMs
         },
 
-        // Tab wake / idle-out is not a slow device — do not cut the quantum.
         skip() { return budgetMs },
 
         reset() { budgetMs = clamp(cfg.startMs, cfg) },

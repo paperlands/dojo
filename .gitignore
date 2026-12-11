@@ -77,7 +77,9 @@ rel/packaging/resources/VC_redist.x64.exe
 /.dir-locals.el
 /.pi/
 /scripts/bestiary/.venv/
-/scripts/bestiary/**/__pycache__/
+# CPython bytecode from any local tooling run (uv --with perfetto, etc.)
+__pycache__/
+*.pyc
 /scripts/bestiary/node_modules/
 # the generated ladder/dream corpora are local art, not release source
 /scripts/bestiary/papertiger/
@@ -94,3 +96,5 @@ rel/packaging/resources/VC_redist.x64.exe
 /vendor/*/_build/
 /vendor/*/.expert/
 /vendor/*/mix.lock
+# a script once expanded a quoted "~/" into a literal dir here (chromium profile dump)
+/~/

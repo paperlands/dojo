@@ -1,16 +1,24 @@
-// LineMaterial cache by style; stage-owned lifetime. (spec A3, id:child-ink)
-
 import { LineMaterial } from '../../../utils/three-addons/lines/LineMaterial.js'
 import { INK } from '../../ink.js'
+import { colorToThreeHex } from '../../color_ink.js'
+import { createCueMaterial } from './cue-material.js'
+
+const quantizeOpacity = (opacity) => {
+    if (opacity == null || opacity >= 0.995) return 1
+    if (opacity <= 0) return 0
+    return Math.round(opacity * 100) / 100
+}
 
 export function createMaterialCache(opts = {}) {
     const cache = new Map()
     const variants = new Map()
     let origins = new WeakMap()
     let bindings = new WeakMap()
+    let cueMat = null
     let disposed = false
     let resolution = { width: 1, height: 1 }
     const make = opts.createMaterial || defaultLineMaterial
+    const makeCue = opts.createCueMaterial || createCueMaterial
     const requireLive = () => {
         if (disposed) throw new Error('materialCache: used after dispose')
     }
@@ -19,10 +27,10 @@ export function createMaterialCache(opts = {}) {
         mat.resolution?.set(resolution.width, resolution.height)
         return mat
     }
-    const get = (key, color, thickness, vertexColors) => {
+    const get = (key, color, thickness, vertexColors, opacity = 1) => {
         requireLive()
         if (!cache.has(key)) {
-            const mat = adopt(make(color, thickness, { vertexColors }))
+            const mat = adopt(make(color, thickness, { vertexColors, opacity }))
             cache.set(key, mat)
             origins.set(mat, mat)
         }
@@ -48,14 +56,22 @@ export function createMaterialCache(opts = {}) {
     return {
         get size() { return cache.size },
         get variantCount() { return [...variants.values()].reduce((n, degrees) => n + degrees.size, 0) },
-        get(color, thickness) {
-            return get(`${color || INK}:${thickness || 2}`, color, thickness, false)
+        get(color, thickness, opacity = 1) {
+            const op = quantizeOpacity(opacity)
+            const key = op < 1 ? `${color || INK}:${thickness || 2}@${op}` : `${color || INK}:${thickness || 2}`
+            return get(key, color, thickness, false, op)
         },
-        getInk(thickness) {
-            return get(`ink:${thickness || 2}`, 0xffffff, thickness, true)
+        getInk(thickness, opacity = 1) {
+            const op = quantizeOpacity(opacity)
+            const key = op < 1 ? `ink:${thickness || 2}@${op}` : `ink:${thickness || 2}`
+            return get(key, 0xffffff, thickness, true, op)
+        },
+        getCue() {
+            requireLive()
+            if (!cueMat) cueMat = adopt(makeCue())
+            return cueMat
         },
 
-        // A binding owns its variant lease, not a flag on the mesh. (id:child-ink)
         bindOpacity(mesh, opacity) {
             requireLive()
             const previous = bindings.get(mesh)
@@ -66,16 +82,18 @@ export function createMaterialCache(opts = {}) {
             const bind = (material) => {
                 const base = origins.get(material)
                 if (!base || opacity === 1) return base ?? material
+                const baseOpacity = typeof base.opacity === 'number' ? base.opacity : 1
+                const eff = quantizeOpacity(baseOpacity * opacity)
                 let degrees = variants.get(base)
                 if (!degrees) variants.set(base, degrees = new Map())
-                let entry = degrees.get(opacity)
+                let entry = degrees.get(eff)
                 if (!entry) {
                     const variant = adopt(base.clone())
-                    variant.opacity = opacity
-                    variant.transparent = opacity < 1
-                    variant.depthWrite = opacity >= 1
-                    entry = { base, opacity, material: variant, refs: 0 }
-                    degrees.set(opacity, entry)
+                    variant.opacity = eff
+                    variant.transparent = eff < 1
+                    variant.depthWrite = eff >= 1
+                    entry = { base, opacity: eff, material: variant, refs: 0 }
+                    degrees.set(eff, entry)
                     origins.set(variant, base)
                 }
                 entry.refs++
@@ -83,20 +101,20 @@ export function createMaterialCache(opts = {}) {
                 return entry.material
             }
             const material = Array.isArray(mesh.material) ? mesh.material.map(bind) : bind(mesh.material)
-            // Acquire before releasing: an unchanged array may still use the same variant.
+
             release(mesh)
             mesh.material = material
             bindings.set(mesh, { material, opacity, entries })
         },
         release,
 
-        // Base and leased materials share the surface's resolution. (id:host-surface)
         updateResolution(width, height) {
             resolution = { width, height }
             for (const mat of cache.values()) mat.resolution?.set(width, height)
             for (const degrees of variants.values()) {
                 for (const entry of degrees.values()) entry.material.resolution?.set(width, height)
             }
+            cueMat?.resolution?.set(width, height)
         },
         clear() {
             for (const degrees of variants.values()) {
@@ -105,6 +123,8 @@ export function createMaterialCache(opts = {}) {
             variants.clear()
             for (const mat of cache.values()) mat.dispose?.()
             cache.clear()
+            cueMat?.dispose?.()
+            cueMat = null
             origins = new WeakMap()
             bindings = new WeakMap()
         },
@@ -117,10 +137,15 @@ export function createMaterialCache(opts = {}) {
 }
 
 function defaultLineMaterial(color, thickness, opts = {}) {
+    const op = quantizeOpacity(opts.opacity ?? 1)
+    const resolved = opts.vertexColors ? 0xffffff : (colorToThreeHex(color) ?? (color || INK))
     return new LineMaterial({
-        color: opts.vertexColors ? 0xffffff : (color || INK),
+        color: resolved,
         linewidth: thickness || 2,
         vertexColors: !!opts.vertexColors,
         dashed: false,
+        opacity: op,
+        transparent: op < 1,
+        depthWrite: op >= 1,
     })
 }

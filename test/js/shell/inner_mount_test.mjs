@@ -166,6 +166,7 @@ class TurtleStub {
         this.reflectSaw = []
     }
     attachHand() { return noop }
+    plug() { return { dispose() {} } }
     enableRealScheduler() {
         this.scheduler = buildWorld({ onHandInput: (seat) => this._onHandInput?.(seat) })
         this.real = true
@@ -296,9 +297,7 @@ const mock = {
         keyboard: () => ({ mount: stops }),
         selection: () => ({ mount: stops }),
         theme: () => ({ mount: stops }),
-        slider: () => ({ mount: stops }),
     },
-    mutators: { slider: () => ({ mount: stops }) },
     register: stops,
     outerDrafting: () => false,
     safePush: (_hook, name, payload) => pushes.push([name, payload]),
@@ -366,7 +365,7 @@ const exportsByFile = {
     "/hooks/nerve.js": ["nerve", "nerveSeat"],
     "/nerve/store.js": ["signals"],
     "/nerve/sun.js": ["mountSun"],
-    "/shell/core.js": ["commands", "listeners", "mutators"],
+    "/shell/core.js": ["commands", "listeners"],
     "/adapter.js": ["safePush"],
     "/keep/journal.js": ["createJournal"],
     "/keep/wire.js": ["createWire"],
@@ -2179,5 +2178,43 @@ describe("mounted Outer draft playback", () => {
         assert.equal(b.compositor.holdOwner, null, "world teardown releases custody without a paint")
         assert.equal(captured.resume(), false)
         assert.equal(captured.replay(), false)
+    })
+})
+
+describe("seatHand — device root occupancy handshake (keep-cut II)", () => {
+    const seats = () => pushes.filter(([name]) => name === "seatHand").map(([, p]) => p)
+
+    test("pushes seatHand on birth and again on reconnected", async () => {
+        const root = "a".repeat(64)
+        const gate = deferred()
+        gate.resolve(root)
+        const { hook } = await mount({ gate })
+        await until(() => seats().length === 1, "birth seatHand")
+        assert.deepEqual(seats(), [{ root }])
+
+        hook.reconnected()
+        await until(() => seats().length === 2, "reconnected seatHand")
+        assert.deepEqual(seats(), [{ root }, { root }])
+    })
+
+    test("re-seats with the new root after explicit newHand recovery", async () => {
+        const oldRoot = "a".repeat(64)
+        const freshRoot = "c".repeat(64)
+        const gate = deferred()
+        gate.resolve(oldRoot)
+        const { term, fire } = await mount({ gate })
+        await until(() => seats().length === 1, "initial seatHand")
+
+        fire("syncShell")
+        term.currentBaseId = () => null
+        term.currentWorkId = () => null
+        handReading = { root: oldRoot, signing: "keyless" }
+        confirmAnswer = true
+        newHandResult = { root: freshRoot, changed: true }
+
+        const res = await keeper({ title: "recover" })
+        assert.ok(res?.prepared)
+        await until(() => seats().length === 2, "post-newHand seatHand")
+        assert.deepEqual(seats(), [{ root: oldRoot }, { root: freshRoot }])
     })
 })

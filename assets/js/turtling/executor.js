@@ -1,39 +1,34 @@
-// AST walker as a generator coroutine — yields effects; scheduler is the OS.
-// Math deps injected.
-
 import { COMMANDS, DEFAULT_STYLE, contractOf } from "./commands.js"
 import { SE3 } from "./se3.js"
 import { recenterPose } from "./view.js"
-import { createStroke, extend as strokeExtend, flush as strokeFlush, fill as strokeFill } from "./stroke.js"
+import { createStroke, extend as strokeExtend, extendContour as strokeExtendContour, flush as strokeFlush, breakStroke as strokeBreak, fill as strokeFill, strokeCue } from "./stroke.js"
 import { matchPattern } from "./match.js"
 import { storageSpace } from "./localize.js"
 import { parseMemo } from "./mafs/parse_memo.js"
 import { demand, measure, conditionOf, FINITE } from "./numerics.js"
 import { notice } from "./report.js"
 import { isBeing } from "./frame.js"
-import { extend, project, isLocal } from "./bindings.js"
+import { LOCAL, extend, project, isLocal } from "./bindings.js"
 import { evalOrBlock, readOrBlock, readsDeferred } from "./expressions.js"
-import { acquireArgument, bindTarget, bindDisplay, readPointArgs, consumerOf, holeDomain, isTargetCall } from "./arguments.js"
+import { acquireArgument, acquireArgumentSync, bindTarget, bindDisplay, readPointArgs, consumerOf, holeDomain, isTargetCall } from "./arguments.js"
 import { declareExistence, declareValue, declareLaw, spawnEvent } from "./declarations.js"
-// The accepted trace: a walk's own geometry, in the one world chart.
-// (id:path-accepted-places)
-import { firstMeeting, incidence, isPath, recordPlace } from "./geometry.js"
 
-// typeof guard: bare process?.env throws on undeclared process in the browser.
+import { firstMeeting, incidence, isPath } from "./geometry.js"
+import { TraceBuilder } from './trace_builder.js'
+import { createCueLedger } from './cue_ledger.js'
+import { screwPosition, screwRotation, shortestArcTwist } from "./flow.js"
+
 const envNum = (name) => {
     if (typeof process === "undefined") return 0
     return Number(process.env?.[name] ?? 0) || 0
 }
 
-// Breath quantum: node visits between preemption offers (BEAM reductions prior).
-// Charge work, not talkativeness. Bench: command_cost_bench.mjs. (id:output-ledger-r3-meter)
 const DEFAULT_BREATH_EVERY = envNum("DOJO_BREATH") || 512
-// Self-break long strokes so the meter can see them (rate, not truth).
+
 const DEFAULT_STROKE_MAX = envNum("DOJO_STROKE_MAX") || 512
-// A trail has a ceiling. Past it the read says so. (id:path-accepted-places)
+
 const DEFAULT_TRACE_MAX = envNum("DOJO_TRACE_MAX") || 100_000
-// Charge one reduction. A construction budget refuses exhaustion rather than
-// returning a shortened answer. (id:laws-living-figures-review-next)
+
 function chargeReductions(state) {
     state.reductions++
     if (state.maxReductions && state.reductions > state.maxReductions) {
@@ -43,8 +38,6 @@ function chargeReductions(state) {
     }
 }
 
-// A host ceiling is a positive integer, or absent. Zero and fractions are not
-// a quieter way to say "unlimited".
 function positiveCeiling(value, what = "command ceiling") {
     if (value == null) return null
     if (!Number.isInteger(value) || value < 1) {
@@ -53,7 +46,6 @@ function positiveCeiling(value, what = "command ceiling") {
     return value
 }
 
-// The program may lower its working limit. It may not raise the host ceiling.
 function adoptCommandLimit(state, requested) {
     if (!Number.isInteger(requested) || requested < 1) {
         throw new Error("limitCommand needs a positive integer")
@@ -70,88 +62,100 @@ function adoptRecurseLimit(state, requested) {
     return ceiling == null ? requested : Math.min(requested, ceiling)
 }
 
-// Actor state for execute. Mutated in place so a throw keeps registered defs. (D020, id:cmp-t-healthy-parts)
+function fwOccurrenceLog(limit) {
+    const max = Number.isSafeInteger(limit) && limit >= 0 ? limit : 64
+    const entries = []
+    let dropped = 0, sealed = null
+    return {
+        append(site, value, endpointIndex) {
+            if (entries.length < max) entries.push(Object.freeze({ seq: entries.length, site, value, endpointIndex }))
+            else dropped++
+        },
+        seal() {
+            if (sealed?.entries.length === entries.length && sealed.dropped === dropped) return sealed
+            const prefix = sealed?.entries.length === entries.length ? sealed.entries : Object.freeze(entries.slice())
+            return sealed = Object.freeze({ entries: prefix, dropped, truncated: dropped !== 0 })
+        },
+    }
+}
+function initialTransform(opts) {
+    if (opts.lens) {
+        if (opts.transform) throw new Error('lens and explicit transform are mutually exclusive')
+        return recenterPose()
+    }
+    return opts.transform ? SE3.clone(opts.transform) : SE3.identity()
+}
+
 export function createActorState(opts = {}) {
     const commandCeiling = positiveCeiling(opts.commandCeiling)
     const recurseCeiling = positiveCeiling(opts.recurseCeiling, "recurse ceiling")
     return {
-        // Empty eye seeds to recenterPose. (id:eye-view-pipeline)
-        transform: opts.lens ? recenterPose() : SE3.identity(),
-        // Lens is pen-up: Output is the viewport. (id:eye-lens-primitive)
+
+        transform: initialTransform(opts),
+
         style: { ...DEFAULT_STYLE, ...(opts.style || {}), ...(opts.color ? { color: opts.color } : {}), ...(opts.lens ? { down: false } : {}) },
         functions: opts.functions ? { ...opts.functions } : {},
-        // The actor's randomness capability. A construction installs a refusing
-        // source so a command cannot reach the process RNG. (id:laws-living-figures-capability-review)
+
         random: opts.random || Math.random,
-        // A headless rehearsal publishes nothing, so a nothing pose there is not a
-        // wound; `drainNamespace` sets this. (phase 1: rehearsal behavior)
+
         rehearsal: opts.rehearsal === true,
         commandCount: 0,
         recurseCount: 0,
-        // The working depth cannot exceed the host ceiling. Reaching the ceiling
-        // refuses; reaching a lower working depth truncates. (id:host-runtime-play)
+
         recurseCeiling,
         maxRecurseDepth: recurseCeiling == null
             ? (opts.maxRecurseDepth || 360)
             : Math.min(recurseCeiling, opts.maxRecurseDepth || recurseCeiling),
         maxRecurses: opts.maxRecurses || 888888,
         truncated: false,
-        // Strict construction: an inert Error node is refused, so a recipe reached
-        // through dynamic dispatch cannot execute a parse-error body silently.
+
         strict: opts.strict === true,
-        // A host ceiling is not the working limit. The working limit starts at the
-        // ceiling when one was promised, and a program may only lower it.
+
         commandCeiling,
         maxCommands: commandCeiling ?? (opts.maxCommands || 88888888),
-        // Reductions: preemption meter (not language-visible commandCount). (D027 R3)
+
         reductions: 0,
-        maxReductions: opts.maxReductions ?? 0,   // 0 = unbounded (ordinary walks)
+        maxReductions: opts.maxReductions ?? 0,
         breathEvery: opts.breathEvery ?? DEFAULT_BREATH_EVERY,
-        strokeMax: opts.strokeMax ?? DEFAULT_STROKE_MAX,  // 0 = off
-        // LOCAL clock: this ambient's own waits, 0 at birth. Stable under
-        // re-parenting — the compositional coordinate. (id:host-beat)
-        // A construction inherits the declaring frame's logical clock; ordinary
-        // frames start at 0 and advance on `wait`. (id:host-beat)
+        strokeMax: opts.strokeMax ?? DEFAULT_STROKE_MAX,
+
         elapsedTime: opts.elapsedTime || 0,
-        // Birth on the shared axis: the parent's `birthtime + time` at spawn.
-        // Root: 0. `birthtime + time` is where this ambient stands on the
-        // axis, so timelines align without anyone reading a global now. (id:host-beat)
+
         birthtime: opts.birthtime || 0,
-        // The beat ledger: source lines walked since the last temporal joint.
-        // One `beat` event per wait, not one per node. (id:host-beat)
+
         beatLines: new Set(),
-        breakLine: null,   // catch: stop BEFORE this source line
+        breakLine: null,
         loopCounter: opts.loopCounter || 0,
         mailbox: opts.mailbox || null,
         motionProtocol: opts.motionProtocol === true,
         observePureGoto: opts.observePureGoto === true,
-        // Rebase inbox: a component transaction posts a pose here; this worker adopts
-        // it at its next step. The scheduler never writes `transform` directly.
+
         rebase: undefined,
-        // Accepted places, only when the host asks. Off means no allocation. (id:path-accepted-places)
-        trace: opts.traceGeometry === true ? [] : null,
-        tracePlaces: 0,
+
+        traceBuilder: opts.traceGeometry === true ? new TraceBuilder(opts.traceMax ?? DEFAULT_TRACE_MAX) : null,
+        fwOccurrences: opts.traceGeometry === true && opts.traceOccurrences === true ? fwOccurrenceLog(opts.occurrenceMax) : null,
+        sourceAdmission: opts.sourceAdmission ?? null,
+        cueLedger: opts.sourceAdmission?.provenance ? createCueLedger(opts.sourceAdmission.provenance) : null,
         traceMax: opts.traceMax ?? DEFAULT_TRACE_MAX,
-        // Past its bound a trail is not silently shortened: a read says so by name.
-        traceOverflow: false,
-        // A rebase moved the turtle without a command: the next step must start a
-        // new run rather than draw an edge nobody walked.
+
         rebased: false,
-        touch: null,         // one retained screen, scoped to its owning loop
-        loop: null,          // identity of the nearest loop, never inherited by a child
-        close: null,         // only the addressed loop consumes this request
+        cueRebased: false,
+        callTag: opts.parentTag ?? 0,
+        stmtTag: 0,
+        frameName: opts.frameName ?? null,
+        witnessObserver: typeof opts.witnessObserver === "function" ? opts.witnessObserver : null,
+        touch: null,
+        loop: null,
+        close: null,
     }
 }
 
 export function* execute(ast, deps, opts = {}) {
-    // actorState = continuation of same ambient; mutated in place across batches.
+
     const state = opts.actorState || createActorState(opts)
 
-    // Pass-local stroke; always flushed before execute ends.
     const stroke = createStroke()
 
-    // A standalone execution owns world storage; seated frames supply their own basis.
-    // (id:world-coordinate-phase-2)
     deps.space ??= storageSpace(SE3.identity)
     state.deps = deps
     if (opts.actorState) state.loopCounter = opts.loopCounter ?? state.loopCounter
@@ -159,15 +163,11 @@ export function* execute(ast, deps, opts = {}) {
     deps.mathEvaluator.userFunctions = deps.mathParser.userspace
     deps.mathEvaluator.parser = deps.mathParser
 
-    // Lazy thunks — live values when read.
     const ec = deps.mathEvaluator.constants
-    // `time` is your own clock (0 at birth); `birthtime` is your birth on the
-    // shared axis. Two roots, one relation: `birthtime + time` is your place on
-    // the axis, and the difference a user wants is just `time`. (id:host-beat)
+
     ec['time'] = () => state.elapsedTime / 1000
     ec['birthtime'] = () => state.birthtime / 1000
-    // World position of the private continuation; published participant geometry has its own owner.
-    // (id:world-coordinate-phase-2-reads)
+
     const cursor = () => state.deps.space.sample().toWorldPoint(state.transform.position)
     ec['x'] = () => cursor()[0]
     ec['y'] = () => cursor()[1]
@@ -178,35 +178,29 @@ export function* execute(ast, deps, opts = {}) {
         yield* walkBody(ast, opts.scope || {}, state, stroke)
     } catch (error) {
         adoptRebase(state)
-        // Flush accumulated path before crash propagates — valid geometry survives
+
         const pathEvent = strokeFlush(stroke)
         if (pathEvent) yield pathEvent
         yield headEventOf(state)
         throw error
     }
 
-    // A rebase that landed while the worker was between nodes is adopted before
-    // the final head, so publication never disagrees with the worker's pose.
     adoptRebase(state)
-    // Flush any open path at the end
+
     const pathEvent = strokeFlush(stroke)
     if (pathEvent) yield pathEvent
 
-    // Flush the last beat — commands walked after the final wait. (id:host-beat)
     if (state.beatLines.size) {
         const lines = [...state.beatLines]
         yield { type: "beat", time: state.elapsedTime / 1000, birthtime: state.birthtime / 1000, line: lines[lines.length - 1], lines }
         state.beatLines.clear()
     }
 
-    // Final head event — tells materializer where the turtle ended up
     yield headEventOf(state)
 
     return { commandCount: state.commandCount, actorState: state }
 }
 
-// The head event, ONE shape — the walk's and the scheduler's display projections
-// agree by construction. (id:ft-d5-head)
 export function headEventOf(state, pose = state?.transform) {
     return {
         type: 'head', position: [...pose.position], rotation: pose.rotation,
@@ -214,18 +208,19 @@ export function headEventOf(state, pose = state?.transform) {
     }
 }
 
-// A component transaction posts a pose to this worker's inbox; the worker adopts
-// it before the next command reads pose. The supervisor never writes `transform`.
-// (id:laws-build-solve-seam — communicate, do not share memory)
 function adoptRebase(state) {
     if (state.rebase === undefined) return
     state.transform = state.rebase
     state.rebase = undefined
-    // Nobody walked here, so the trace must not span it. (id:path-accepted-places)
+
     state.rebased = true
+    state.cueRebased = true
 }
 
 const PURE_POINT_READ = /^[A-Za-z_][A-Za-z_0-9]*\.(?:x|y|z)$/
+
+// A meeting this close to a step's own start is no travel: the guard closes the extent in place.
+const STEP_START = 1e-9
 
 function* conditionHolds(expr, scope, state, span) {
     const asked = demand(yield* evalOrBlock(expr, scope, state.deps), { as: 'condition', expr, span })
@@ -233,53 +228,205 @@ function* conditionHolds(expr, scope, state, span) {
     return asked.verdict === 'take' && asked.value !== 0
 }
 
-function* walkBody(body, scope, state, stroke) {
-    let matched = false
+function restoreLoop(frame, state) {
+    state.touch = frame.prevTouch
+    state.loop = frame.outerLoop
+    state.loopCounter = frame.prevCount
+    if (state.close?.loop === frame.loop) state.close = null
+}
 
-    for (const node of body) {
-        // A close ends THIS body at once: the suffix after the accepted prefix does not
-        // run. The request rides outward to the loop it ADDRESSES, and is cleared there,
-        // so the caller past that loop continues. (id:touch-generative-centers)
-        if (state.close) break
-        adoptRebase(state)   // a component rebase lands before this node reads pose
-        // Offer preemption every breathEvery visits — work meter, not emits.
-        chargeReductions(state)
-        if (state.breathEvery !== 0 && state.reductions % state.breathEvery === 0) {
-            yield { type: "breath" }
-        }
-        // Record the line this node is walking. A Set, not an event: a loop
-        // may visit the same line many times between waits. The wait is the
-        // joint, not the ink: it stays out, so the beat's last line is the line
-        // that drew or turned. (id:host-beat)
-        if (node.span?.line != null && state.breakLine === node.span.line) {
-            state.breakLine = null
-            yield { type: "breakpoint", line: node.span.line }
-        }
-        if (node.span?.line != null && !(node.type === "Call" && node.value === "wait")) {
-            state.beatLines.add(node.span.line)
-        }
-        try {
-        switch (node.type) {
-
-        case 'Loop': {
-            const unbounded = node.value === '' || node.value == null
-            const rehearsal = unbounded && state.rehearsal
-            let times = rehearsal ? 1 : Infinity
-            if (!unbounded) {
-                const asked = demand(yield* evalOrBlock(node.value, scope, state.deps),
-                    { as: "count", expr: node.value, span: node.span ?? null })
-                if (asked.notice) yield asked.notice
-                if (asked.verdict !== "take") continue
-                times = asked.value
-            }
-            const loop = {}
-            const outerLoop = state.loop
-            const prevCount = state.loopCounter
-            const prevTouch = state.touch
-            state.loop = loop
+function witnessScopeOf(scope, state) {
+    const locals = scope?.[LOCAL]
+    const evaluator = state.deps?.mathEvaluator
+    const resolve = evaluator?.resolveExternal
+    if (!locals?.size || typeof resolve !== 'function') return scope
+    const merged = { ...scope }
+    const prevReads = evaluator.reads
+    evaluator.reads = null
+    try {
+        for (const name of locals) {
             try {
-                // Rehearsal walks an unbounded body once for vocabulary, without a screen.
-                // In play the screen is a retained read, not a live alias. (id:touch-generative-centers)
+                const value = resolve(name)
+                if (value !== undefined) merged[name] = value
+            } catch {
+            }
+        }
+    } finally {
+        evaluator.reads = prevReads
+    }
+    return merged
+}
+
+function* walkBody(body, rootScope, state, stroke) {
+    const stack = [{ kind: 'block', body, i: 0, scope: rootScope, matched: false }]
+    try {
+        while (stack.length > 0) {
+            const top = stack[stack.length - 1]
+            if (top.kind === 'loop') {
+                if (top.i >= top.times || state.close) {
+                    stack.pop()
+                    const reason = state.close?.loop === top.loop ? state.close.reason : null
+                    restoreLoop(top, state)
+                    if (reason) {
+                        const error = new Error(`touch: ${reason}`)
+                        if (!error.span && top.node.span) {
+                            error.span = top.node.span
+                            error.kind = 'walk'
+                        }
+                        throw error
+                    }
+                    continue
+                }
+                const i = top.i++
+                try {
+                    if (i > 0 && state.deps.mathEvaluator._observedSibling) {
+                        state.deps.mathEvaluator._observedSibling = false
+                        yield {
+                            type: 'yield',
+                            position: [state.transform.position[0], state.transform.position[1], state.transform.position[2]],
+                            rotation: state.transform.rotation
+                        }
+                    }
+                    chargeReductions(state)
+                    if (state.breathEvery !== 0 && state.reductions % state.breathEvery === 0) {
+                        yield { type: "breath" }
+                    }
+                    state.loopCounter = i
+                    if (!top.rehearsal && top.node.meta?.until != null) {
+                        adoptRebase(state)
+                        if (yield* conditionHolds(top.node.meta.until, top.scope, state, top.node.span ?? null)) {
+                            stack.pop()
+                            restoreLoop(top, state)
+                            continue
+                        }
+                    }
+                    if (!top.rehearsal && top.node.meta?.while != null) {
+                        adoptRebase(state)
+                        if (!(yield* conditionHolds(top.node.meta.while, top.scope, state, top.node.span ?? null))) {
+                            stack.pop()
+                            restoreLoop(top, state)
+                            continue
+                        }
+                    }
+                    const problem = top.unbounded && !top.rehearsal && cannotRepeat(state)
+                    if (problem) throw new Error(problem)
+                    top.bodyFrame.i = 0
+                    top.bodyFrame.matched = false
+                    stack.push(top.bodyFrame)
+                } catch (error) {
+                    stack.pop()
+                    restoreLoop(top, state)
+                    if (error instanceof Error && !error.span && top.node.span) {
+                        error.span = top.node.span
+                        if (!error.kind) error.kind = 'walk'
+                    }
+                    if (error.refusal) {
+                        if (error.refusal.stops) throw error
+                        if (error.refusal.notice) {
+                            error.refusal.notice.span ??= error.span ?? null
+                            yield error.refusal.notice
+                        }
+                        continue
+                    }
+                    throw error
+                }
+                continue
+            }
+
+            if (state.close || top.i >= top.body.length) {
+                const popped = stack.pop()
+                if ('prevCallTag' in popped) state.callTag = popped.prevCallTag
+                continue
+            }
+            const node = top.body[top.i++]
+            if (state.sourceAdmission) {
+                state.traceSpan = state.sourceAdmission.spanTable.get(node) ?? null
+                state.stmtTag = state.traceSpan ? state.sourceAdmission.provenance.intern(state.callTag, state.traceSpan.line) : 0
+            }
+            const scope = top.scope
+            adoptRebase(state)
+
+            chargeReductions(state)
+            if (state.breathEvery !== 0 && state.reductions % state.breathEvery === 0) {
+                yield { type: "breath" }
+            }
+
+            if (node.span?.line != null && state.breakLine === node.span.line) {
+                state.breakLine = null
+                const arm = state.breakRequest
+                yield { type: 'breakpoint', line: node.span.line, arm, ...(arm?.path ? {
+                    nodeType: node.type,
+                    span: state.sourceAdmission?.spanTable.get(node) ?? null,
+                } : null) }
+            }
+            if (node.span?.line != null && !(node.type === "Call" && node.value === "wait")) {
+                state.beatLines.add(node.span.line)
+            }
+            let witnessEntry = null
+            if (state.witnessObserver && node.span?.line != null && node.type !== "Empty" && node.type !== "Error") {
+                const entryWorld = state.deps.space.sample().toWorld(state.transform)
+                const startP = entryWorld.position
+                const startR = entryWorld.rotation
+                const callStack = []
+                let frameStart = 0
+                for (let k = 0; k < stack.length; k++) {
+                    if (stack[k]?.callName != null) {
+                        callStack.push(stack[k].callName)
+                        frameStart = k + 1
+                    }
+                }
+                const loopPath = []
+                for (let k = frameStart; k < stack.length; k++) {
+                    if (stack[k]?.kind === "loop") {
+                        loopPath.push([stack[k].node?.span?.line ?? 0, Math.max(0, stack[k].i - 1)])
+                    }
+                }
+                witnessEntry = {
+                    line: node.span.line,
+                    endLine: node.span.endLine ?? node.span.line,
+                    nodeType: node.type,
+                    nodeValue: node.value ?? null,
+                    frameName: state.frameName,
+                    callDepth: scope["__depth__"] || 0,
+                    callStack,
+                    loopPath,
+                    stmtTag: state.stmtTag,
+                    penDown: state.style.down === true,
+                    position: [startP[0], startP[1], startP[2]],
+                    rotation: startR,
+                }
+            }
+            try {
+            switch (node.type) {
+
+            case 'Loop': {
+                const unbounded = node.value === '' || node.value == null
+                const rehearsal = unbounded && state.rehearsal
+                let times = rehearsal ? 1 : Infinity
+                if (!unbounded) {
+                    const asked = demand(yield* evalOrBlock(node.value, scope, state.deps),
+                        { as: "count", expr: node.value, span: node.span ?? null })
+                    if (asked.notice) yield asked.notice
+                    if (asked.verdict !== "take") continue
+                    times = asked.value
+                }
+                const loop = {}
+                const frame = {
+                    kind: 'loop',
+                    node,
+                    scope,
+                    times,
+                    unbounded,
+                    rehearsal,
+                    loop,
+                    outerLoop: state.loop,
+                    prevCount: state.loopCounter,
+                    prevTouch: state.touch,
+                    i: 0,
+                    bodyFrame: { kind: 'block', body: node.children, i: 0, scope, matched: false },
+                }
+                state.loop = loop
+                stack.push(frame)
                 if (!rehearsal && node.meta?.touch != null) {
                     if (state.touch) throw new Error('touch: a guarded extent cannot nest inside another')
                     const reading = yield* readOrBlock(node.meta.touch, scope, state.deps, node)
@@ -287,366 +434,331 @@ function* walkBody(body, scope, state, stroke) {
                     if (!isPath(screen)) {
                         throw new Error(`touch: needs a path, and '${node.meta.touch}' answered ${screen == null ? 'nothing' : 'something else'}`)
                     }
-                    // ENTRY: already on the screen takes no step and runs no body effect.
-                    adoptRebase(state)
-                    if (incidence(screen, state.deps.space.sample().toWorldPoint(state.transform.position))) break
-                    state.touch = { screen, loop }
-                }
-                for (let i = 0; i < times && !state.close; i++) {
-                    // Observed a sibling → voluntary yield so ambients lockstep (coop MT).
-                    if (i > 0 && state.deps.mathEvaluator._observedSibling) {
-                        state.deps.mathEvaluator._observedSibling = false
-                        yield {
-                            type: 'yield',
-                            position: [...state.transform.position],
-                            rotation: state.transform.rotation
-                        }
-                    }
-                    // Empty body still burns a reduction (when-loop freeze fence).
-                    chargeReductions(state)
-                    if (state.breathEvery !== 0 && state.reductions % state.breathEvery === 0) {
-                        yield { type: "breath" }
-                    }
-                    state.loopCounter = i
-                    if (!rehearsal && node.meta?.until != null) {
-                        adoptRebase(state)
-                        if (yield* conditionHolds(node.meta.until, scope, state, node.span ?? null)) break
-                    }
-                    // Repetition needs a live slice, even when resumed. (id:output-ledger-r2-pacer)
-                    const problem = unbounded && !rehearsal && cannotRepeat(state)
-                    if (problem) throw new Error(problem)
-                    yield* walkBody(node.children, scope, state, stroke)
-                }
-                if (state.close?.loop === loop && state.close.reason) {
-                    throw new Error(`touch: ${state.close.reason}`)
-                }
-            } finally {
-                state.touch = prevTouch
-                state.loop = outerLoop
-                state.loopCounter = prevCount
-                if (state.close?.loop === loop) state.close = null
-            }
-            break
-        }
 
-        case 'Call': {
-            // 0-arity is a value set down, not a window. Looks (X.x) bottle
-            // like time; recipes keep their holes; deferred (random) stay
-            // symbolic. (id:prim-fn)
-            if (node.value === "fn" || node.value === "func") {
-                const rawArgs = node.children.map(arg => arg.value)
-                // A recipe is a signature and ONE body expression. A third piece
-                // of ink would be dropped silently — refuse it. (id:gw-grammar)
-                if (rawArgs.length > 2) {
-                    throw new Error(`fn takes a signature and a body, but ${rawArgs.length} arguments were given`)
+                    const mode = node.meta.touchMode === 'while' ? 'while' : 'until'
+                    adoptRebase(state)
+                    const touching = incidence(screen, state.deps.space.sample().toWorldPoint(state.transform.position))
+                    if (mode === 'until' ? touching : !touching) {
+                        stack.pop()
+                        restoreLoop(frame, state)
+                        break
+                    }
+                    state.touch = { screen, loop, mode }
                 }
-                const signature = rawArgs[0]
-                let expression = rawArgs[1] || 0
-                const fnScope = project(scope)
-                const ec = state.deps.mathEvaluator.constants
-                const deferred = state.deps.mathEvaluator.deferred
-                for (const key of Object.keys(ec)) {
-                    if (deferred?.has(key)) continue   // late-evaluated: keep symbolic
-                    if (key in fnScope) continue
-                    // An omitted shadowed property is CLAIMED, not free: a locally declared
-                    // `x` must not be replaced here by the cursor constant. (id:being-facets-centers-review)
-                    if (isLocal(scope, key)) continue
-                    fnScope[key] = ec[key]()
-                }
-                const parser = state.deps.mathParser
-                if (typeof parser.parseSignature === "function") {
-                    const { params } = parser.extractSignature(parser.parseSignature(signature))
-                    if (params.length === 0) {
-                        const tree = parseMemo(parser, String(expression))
-                        if (!readsDeferred(tree, deferred ?? new Set())) {
-                            const value = yield* evalOrBlock(String(expression), scope, state.deps)
-                            if (conditionOf(value) === FINITE) {
-                                expression = String(value)
+                break
+            }
+
+            case 'Call': {
+
+                if (node.value === "fn" || node.value === "func") {
+                    const rawArgs = node.children.map(arg => arg.value)
+
+                    if (rawArgs.length > 2) {
+                        throw new Error(`fn takes a signature and a body, but ${rawArgs.length} arguments were given`)
+                    }
+                    const signature = rawArgs[0]
+                    let expression = rawArgs[1] || 0
+                    const fnScope = project(scope)
+                    const ec = state.deps.mathEvaluator.constants
+                    const deferred = state.deps.mathEvaluator.deferred
+                    for (const key of Object.keys(ec)) {
+                        if (deferred?.has(key)) continue
+                        if (key in fnScope) continue
+
+                        if (isLocal(scope, key)) continue
+                        fnScope[key] = ec[key]()
+                    }
+                    const parser = state.deps.mathParser
+                    if (typeof parser.parseSignature === "function") {
+                        const { params } = parser.extractSignature(parser.parseSignature(signature))
+                        if (params.length === 0) {
+                            const tree = parseMemo(parser, String(expression))
+                            if (!readsDeferred(tree, deferred ?? new Set())) {
+                                const value = yield* evalOrBlock(String(expression), scope, state.deps)
+                                if (conditionOf(value) === FINITE) {
+                                    expression = String(value)
+                                }
                             }
                         }
                     }
-                }
-                parser.defineFunction(signature, expression, fnScope)
-                break
-            }
-
-            // In COMMAND position `path A B C` walks places: jmpto A (an explicit break),
-            // then goto B and goto C. It is not a COMMANDS entry, so a declaration
-            // `let x = path(…)` stays an expression, and a recipe called `path` still wins
-            // here. (id:path-append-composition)
-            if (node.value === "path" && !state.functions[scope["path"] || "path"]) {
-                yield* walkPlaces(node.children, scope, state, stroke)
-                break
-            }
-
-            // Pure point arguments share one observation; a stale candidate rereads the
-            // whole command, never a retained coordinate. (id:being-facets-situated)
-            const observeGoto = state.observePureGoto && node.value === 'goto' &&
-                !state.functions[scope.goto || 'goto']
-            const observeAim = node.value === 'faceto' && !state.functions[scope.faceto || 'faceto'] &&
-                node.children.length >= 2 && node.children.length <= 3 &&
-                node.children.every(arg => PURE_POINT_READ.test(arg.value)) &&
-                typeof state.deps.mathEvaluator.beginObservation === 'function'
-            if (state.motionProtocol && (observeGoto || observeAim)) {
-                if (observeGoto && (node.children.length !== 2 ||
-                    !node.children.every(arg => PURE_POINT_READ.test(arg.value)))) {
-                    yield { type: 'motionUnresolved', reason: 'unsupported goto arguments' }
+                    parser.defineFunction(signature, expression, fnScope)
                     break
                 }
-                let settled = false, observed = false
-                for (let retry = 0; retry < 2 && !settled; retry++) {
-                    const reading = yield* readPointArgs(node.children, scope, state, node.value)
-                    if (!reading) break
-                    observed = true
-                    settled = (yield* callCommand(node.value, reading.args, state, stroke, reading.baseRevision)) !== 'stale'
-                }
-                if (observed) {
-                    if (!settled) yield { type: 'motionUnresolved', reason: 'stale motion base' }
+
+                if (node.value === "path" && !state.functions[scope["path"] || "path"]) {
+                    yield* walkPlaces(node.children, scope, state, stroke)
                     break
                 }
-            }
 
-            // Resolve the recipient FIRST: a user definition brings its own contract.
-            // The holes (arity + kinds) follow the resolved callable, not the spelling.
-            const userFn = state.functions[scope[node.value] || node.value]
-            const spec = userFn ? null : contractOf(node.value)
-            const holes = userFn
-                ? userFn.parameters.map(() => "measure")
-                : (spec?.holes ?? [])
-            // A "target" callable is a whole-call signature; the ONE reader is
-            // isTargetCall. Every other callable consumes one argument per hole.
-            const target = !userFn && isTargetCall(spec)
-            // A display consumer is named by its spec, never inferred from a hole kind.
-            const display = spec?.display === true
-            const maxArity = target ? 3 : holes.length
-            if (node.children.length > maxArity) {
-                throw new Error(`${node.value} takes ${maxArity} argument${maxArity === 1 ? "" : "s"}, but ${node.children.length} were given`)
-            }
-            // 1 · ACQUIRE — a name resolves to its value or retained being; a scalar hole
-            // still admits. A target argument is preserved for the binder.
-            // (id:world-coordinate-phase-3)
-            const raw = []
-            for (let i = 0; i < node.children.length; i++) {
-                const child = node.children[i]
-                const domain = target ? "measure" : holeDomain(holes, i)
-                raw.push(yield* acquireArgument(child, scope, state, domain, target))
-            }
-            // 2 · BIND — a display word shows a being's location, possibly waiting; a
-            // target is bound by callCommand, which owns the one basis sample.
-            // (id:world-coordinate-phase-3)
-            const args = target ? raw : []
-            if (!target) {
-                for (let i = 0; i < raw.length; i++) args.push(yield* bindDisplay(raw[i], holeDomain(holes, i), display, state))
-            }
-
-            // shout is a directive, not a COMMANDS entry — and not a user fn.
-            if (node.value === "shout" && !userFn) {
-                yield { type: 'shout', name: args[0], payload: args[1] }
-                break
-            }
-            // stop is a directive too — the author's own close, addressed to the nearest
-            // enclosing loop. Outside one there is nothing to close, so it says so.
-            if (node.value === "stop" && !userFn) {
-                if (state.loop == null) throw new Error('stop: no enclosing loop to close')
-                state.close = { loop: state.loop }
-                break
-            }
-            if (userFn) {
-                const currDepth = scope['__depth__'] || 0
-                if (currDepth > 1) state.recurseCount++
-                if (state.recurseCount >= state.maxRecurses) {
-                    throw new Error(`Maximum recurse limit of ${state.maxRecurses} reached`)
+                const observeGoto = state.observePureGoto && node.value === 'goto' &&
+                    !state.functions[scope.goto || 'goto']
+                const observeAim = node.value === 'faceto' && !state.functions[scope.faceto || 'faceto'] &&
+                    node.children.length >= 2 && node.children.length <= 3 &&
+                    node.children.every(arg => PURE_POINT_READ.test(arg.value)) &&
+                    typeof state.deps.mathEvaluator.beginObservation === 'function'
+                if (state.motionProtocol && (observeGoto || observeAim)) {
+                    if (observeGoto && (node.children.length !== 2 ||
+                        !node.children.every(arg => PURE_POINT_READ.test(arg.value)))) {
+                        yield { type: 'motionUnresolved', reason: 'unsupported goto arguments' }
+                        break
+                    }
+                    let settled = false, observed = false
+                    for (let retry = 0; retry < 2 && !settled; retry++) {
+                        const reading = yield* readPointArgs(node.children, scope, state, node.value)
+                        if (!reading) break
+                        observed = true
+                        settled = (yield* callCommand(node.value, reading.args, state, stroke, reading.baseRevision)) !== 'stale'
+                    }
+                    if (observed) {
+                        if (!settled) yield { type: 'motionUnresolved', reason: 'stale motion base' }
+                        break
+                    }
                 }
-                if (state.recurseCeiling != null && currDepth + 1 > state.recurseCeiling) {
-                    throw new Error(`Maximum recurse depth of ${state.recurseCeiling} reached`)
+
+                const userFn = state.functions[scope[node.value] || node.value]
+                const spec = userFn ? null : contractOf(node.value)
+                const holes = userFn
+                    ? userFn.parameters.map(() => "measure")
+                    : (spec?.holes ?? [])
+
+                const target = !userFn && isTargetCall(spec)
+
+                const display = spec?.display === true
+                const maxArity = target ? 3 : holes.length
+                if (node.children.length > maxArity) {
+                    throw new Error(`${node.value} takes ${maxArity} argument${maxArity === 1 ? "" : "s"}, but ${node.children.length} were given`)
                 }
-                if (currDepth + 1 > state.maxRecurseDepth) { state.truncated = true; break }
 
-                // Build child scope with parameter bindings. These do NOT go on the frame:
-                // a frame-scoped binding would leak past the call (measured: `fw size` after
-                // two calls read the second call's argument). They cross to a child through
-                // the payload's captured scope instead, which is a snapshot per declaration.
-                // (id:turtle-ambient-calculus)
-                const childScope = {}
-                // Only an OMITTED argument takes the recipe default. A supplied empty
-                // string, zero, false or explicit nothing keeps its meaning and faces the
-                // consumer's own policy — presence, never truthiness. (id:eval-relational)
-                userFn.parameters.forEach((param, i) => {
-                    childScope[param] = i < args.length ? args[i] : 0
-                })
-                childScope['__depth__'] = currDepth + 1
-                // The call scope is innermost for this frame's execution: a formal
-                // outranks the caller's own scalar. A spawned frame gets a fresh state,
-                // so its own declarations outrank the scope it captured.
-                // (id:being-facets-p2-seam)
-                yield* walkBody(userFn.body, childScope, state, stroke)
-            } else {
-                yield* callCommand(node.value, args, state, stroke)
-            }
-            break
-        }
-
-        case 'Define': {
-            const params = node.meta?.args?.map(n => n.value) || []
-            state.functions[node.value] = {
-                parameters: params,
-                body: node.children
-            }
-            break
-        }
-
-
-        case 'When': {
-            if (node.meta?.event) {
-                // Event mode: check mailbox, independent of matched flag.
-                // Pattern uses brackets as captures (not interpolation).
-                const mailbox = state.mailbox
-                if (mailbox) {
-                    const pattern = node.value.slice(1, -1) // strip quotes
-                    let matchIdx = -1
-                    let captures = null
-                    for (let i = 0; i < mailbox.length; i++) {
-                        const result = matchPattern(pattern, mailbox[i].name)
-                        if (result !== null) {
-                            matchIdx = i
-                            captures = result
+                const raw = []
+                for (let i = 0; i < node.children.length; i++) {
+                    const child = node.children[i]
+                    const domain = target ? "measure" : holeDomain(holes, i)
+                    while (true) {
+                        try {
+                            raw.push(acquireArgumentSync(child, scope, state, domain, target))
                             break
+                        } catch (error) {
+                            if (!error.blocked) throw error
+                            yield { type: 'blocked', target: error.blockedFrame ?? null }
                         }
                     }
-                    if (matchIdx !== -1) {
-                        const event = mailbox.splice(matchIdx, 1)[0]
-                        const boundCaptures = node.meta.binding
-                            ? [...Object.keys(captures), node.meta.binding] : Object.keys(captures)
-                        const childScope = extend(scope, boundCaptures)
-                        Object.assign(childScope, captures)
-                        if (node.meta.binding) {
-                            childScope[node.meta.binding] = event.payload
-                        }
-                        yield* walkBody(node.children, childScope, state, stroke)
+                }
+
+                let args = raw
+                if (!target && display) {
+                    args = []
+                    for (let i = 0; i < raw.length; i++) {
+                        const hole = holeDomain(holes, i)
+                        args.push(hole === 'word' && isBeing(raw[i])
+                            ? yield* bindDisplay(raw[i], hole, true, state)
+                            : raw[i])
                     }
                 }
-            } else {
-                // Conditional mode: first-match-wins via matched flag — the guard wraps
-                // EVALUATION itself, so an unconsidered branch is never asked and cannot
-                // throw, notice, or suspend. Admission must not reorder evaluation.
-                if (!matched && (yield* conditionHolds(node.value, scope, state, node.span ?? null))) {
-                    matched = true
-                    yield* walkBody(node.children, scope, state, stroke)
+
+                if (node.value === "shout" && !userFn) {
+                    yield { type: 'shout', name: args[0], payload: args[1] }
+                    break
                 }
-            }
-            break
-        }
 
-        case 'Ambient': {
-            // Grammar hole: ambient name is word (seeker, mice[count] after interp).
-            // A bare selector needs the relative precedence of two binding stores. A
-            // callee's formal scope is innermost, so it outranks the caller's own scalar;
-            // outside a call, THIS frame's own declaration shadows a captured outer
-            // binding, and an ancestor name never redirects a passed participant.
-            // Quoted and interpolated forms stay words. (id:being-facets-centers-review)
-            // A bare selector resolves through the one ambient precedence: a nearer
-            // frame declaration wins over a captured binding, and a call formal stays
-            // innermost. Quoted and interpolated forms stay words.
-            // (id:being-facets-centers-review)
-            const selected = yield* evalOrBlock(node.value, scope, state.deps, "word")
-            // A bound being crosses by identity; only a spelling is coerced to a name.
-            // (id:being-facets-p2-seam)
-            const receiver = isBeing(selected) ? selected : null
-            const ambientName = receiver ? receiver.name : String(selected)
-            yield spawnEvent(state, scope, ambientName, node.children, state.functions,
-                { frame: node.meta?.frame || null, receiver, site: node.span?.line != null ? String(node.span.line) : null })
-            break
-        }
-
-        case 'Construct': {
-            // An EXPLICIT construction: a fresh local identity whose requested obligations
-            // are prepared together and admitted by one publication. A condition never
-            // introduces on its own; this statement asks for the place. (id:laws-first-two-pin-birth)
-            yield { type: 'construct', name: String(node.value), seed: node.meta.seed ?? [0, 0, 0],
-                obligations: node.meta.obligations ?? [], owner: node.span ?? null }
-            break
-        }
-
-        case 'Existence':
-            yield* declareExistence(node, scope, state)
-            break
-
-        case 'Law':
-            yield* declareLaw(node, scope, state)
-            break
-
-        case 'Declaration':
-            yield* declareValue(node, scope, state)
-            break
-
-        case 'Empty':
-            break
-
-        // A malformed statement is inert at the walk — the healthy siblings still run
-        // (D020) — but inert is not silent: the incompleteness rides the SAME notice shape
-        // as a refused measure, so the author reads one kind of report. A construction is
-        // strict: there it refuses instead.
-        // (id:cmp-resilient, id:laws-figures-phase34-capabilities)
-        case 'Error':
-            if (state.strict) {
-                const strict = new Error(`construction refused: '${node.value}' did not parse`)
-                strict.kind = 'strict'
-                strict.span = node.span
-                throw strict
-            }
-            yield notice({
-                kind: 'parse',   // the house's own kind for a tree that would not build
-                message: `this line did not parse — expected ${node.meta?.expected ?? 'a statement'}, found ${node.meta?.found ?? `'${node.value}'`}`,
-                span: node.span ?? null,
-            })
-            break
-        }
-        } catch (error) {
-            // Innermost span wins; do not overwrite. (id:cmp-runtime-provenance)
-            if (error instanceof Error && !error.span && node.span) {
-                error.span = node.span
-                // A deliberate kind (a work budget) outranks the walk label.
-                if (!error.kind) error.kind = 'walk'
-            }
-            // A refusal carries the numerics verdict: what the author is owed is YIELDED
-            // where it is located, and only a pass that judges vocabulary stops for it.
-            // A refused statement drops the ONE statement, never the figure (D020).
-            if (error.refusal) {
-                // A refusal that STOPS the pass is carried by the frame's error alone: the
-                // same fact said twice is a reader's problem, not a richer record.
-                if (error.refusal.stops) throw error
-                if (error.refusal.notice) {
-                    error.refusal.notice.span ??= error.span ?? null
-                    yield error.refusal.notice
+                if (node.value === "stop" && !userFn) {
+                    if (state.loop == null) throw new Error('stop: no enclosing loop to close')
+                    state.close = { loop: state.loop }
+                    break
                 }
-                continue
+                if (userFn) {
+                    const currDepth = scope['__depth__'] || 0
+                    if (currDepth > 1) state.recurseCount++
+                    if (state.recurseCount >= state.maxRecurses) {
+                        throw new Error(`Maximum recurse limit of ${state.maxRecurses} reached`)
+                    }
+                    if (state.recurseCeiling != null && currDepth + 1 > state.recurseCeiling) {
+                        throw new Error(`Maximum recurse depth of ${state.recurseCeiling} reached`)
+                    }
+                    if (currDepth + 1 > state.maxRecurseDepth) { state.truncated = true; break }
+
+                    const childScope = {}
+
+                    userFn.parameters.forEach((param, i) => {
+                        childScope[param] = i < args.length ? args[i] : 0
+                    })
+                    childScope['__depth__'] = currDepth + 1
+
+                    let prevCallTag
+                    if (state.sourceAdmission && state.stmtTag !== 0 && state.stmtTag !== state.callTag) {
+                        prevCallTag = state.callTag
+                        state.callTag = state.stmtTag
+                    }
+                    const callName = scope[node.value] || node.value
+                    const nextFrame = prevCallTag !== undefined
+                        ? { kind: 'block', body: userFn.body, i: 0, scope: childScope, matched: false, callName, prevCallTag }
+                        : { kind: 'block', body: userFn.body, i: 0, scope: childScope, matched: false, callName }
+                    stack.push(nextFrame)
+                } else if (!target && !state.motionProtocol && !state.touch && state.style.speed === Infinity && state.style.turnSpeed === Infinity) {
+                    const emitted = runDirectCommand(node.value, spec, args, state, stroke, state.fwOccurrences && node.value === 'fw' ? node : null)
+                    if (emitted) {
+                        for (let i = 0; i < emitted.length; i++) yield emitted[i]
+                    }
+                } else {
+                    yield* callCommand(node.value, args, state, stroke)
+                }
+                break
             }
-            throw error
+
+            case 'Define': {
+                const params = node.meta?.args?.map(n => n.value) || []
+                state.functions[node.value] = {
+                    parameters: params,
+                    body: node.children
+                }
+                break
+            }
+
+            case 'When': {
+                if (node.meta?.event) {
+
+                    const mailbox = state.mailbox
+                    if (mailbox) {
+                        const pattern = node.value.slice(1, -1)
+                        let matchIdx = -1
+                        let captures = null
+                        for (let i = 0; i < mailbox.length; i++) {
+                            const result = matchPattern(pattern, mailbox[i].name)
+                            if (result !== null) {
+                                matchIdx = i
+                                captures = result
+                                break
+                            }
+                        }
+                        if (matchIdx !== -1) {
+                            const event = mailbox.splice(matchIdx, 1)[0]
+                            const boundCaptures = node.meta.binding
+                                ? [...Object.keys(captures), node.meta.binding] : Object.keys(captures)
+                            const childScope = extend(scope, boundCaptures)
+                            Object.assign(childScope, captures)
+                            if (node.meta.binding) {
+                                childScope[node.meta.binding] = event.payload
+                            }
+                            stack.push({ kind: 'block', body: node.children, i: 0, scope: childScope, matched: false })
+                        }
+                    }
+                } else {
+
+                    if (!top.matched && (yield* conditionHolds(node.value, scope, state, node.span ?? null))) {
+                        top.matched = true
+                        stack.push({ kind: 'block', body: node.children, i: 0, scope, matched: false })
+                    }
+                }
+                break
+            }
+
+            case 'Ambient': {
+
+                const selected = yield* evalOrBlock(node.value, scope, state.deps, "word")
+                if (selected === false) break
+
+                const receiver = isBeing(selected) ? selected : null
+                const ambientName = receiver ? receiver.name : String(selected)
+                yield spawnEvent(state, scope, ambientName, node.children, state.functions,
+                    { frame: node.meta?.frame || null, receiver, site: node.span?.line != null ? String(node.span.line) : null, parentTag: state.stmtTag })
+                break
+            }
+
+            case 'Construct': {
+
+                yield { type: 'construct', name: String(node.value), seed: node.meta.seed ?? [0, 0, 0],
+                    obligations: node.meta.obligations ?? [], owner: node.span ?? null }
+                break
+            }
+
+            case 'Existence':
+                yield* declareExistence(node, scope, state)
+                break
+
+            case 'Law':
+                yield* declareLaw(node, scope, state)
+                break
+
+            case 'Declaration':
+                yield* declareValue(node, scope, state)
+                break
+
+            case 'Empty':
+                break
+
+            case 'Error':
+                if (state.strict) {
+                    const strict = new Error(`construction refused: '${node.value}' did not parse`)
+                    strict.kind = 'strict'
+                    strict.span = node.span
+                    throw strict
+                }
+                yield notice({
+                    kind: 'parse',
+                    message: `this line did not parse — expected ${node.meta?.expected ?? 'a statement'}, found ${node.meta?.found ?? `'${node.value}'`}`,
+                    span: node.span ?? null,
+                })
+                break
+            }
+            if (witnessEntry) {
+                const displaced = state.rebase !== undefined || state.rebased === true
+                adoptRebase(state)
+                const endP = state.deps.space.sample().toWorldPoint(state.transform.position)
+                state.witnessObserver({
+                    ...witnessEntry,
+                    endPosition: [endP[0], endP[1], endP[2]],
+                    displaced,
+                    color: state.style?.color ?? null,
+                    scope: witnessScopeOf(scope, state),
+                })
+            }
+            } catch (error) {
+                if (stack[stack.length - 1]?.kind === 'loop' && stack[stack.length - 1].node === node) {
+                    restoreLoop(stack.pop(), state)
+                }
+
+                if (error instanceof Error && !error.span && node.span) {
+                    error.span = node.span
+
+                    if (!error.kind) error.kind = 'walk'
+                }
+
+                if (error.refusal) {
+
+                    if (error.refusal.stops) throw error
+                    if (error.refusal.notice) {
+                        error.refusal.notice.span ??= error.span ?? null
+                        yield error.refusal.notice
+                    }
+                    continue
+                }
+                throw error
+            }
+        }
+    } finally {
+        while (stack.length > 0) {
+            const frame = stack.pop()
+            if (frame.kind === 'loop') restoreLoop(frame, state)
+            if ('prevCallTag' in frame) state.callTag = frame.prevCallTag
         }
     }
 }
 
-// Headless walk; return registered namespace. Events discarded. (D019)
 export function drainNamespace(ast, deps, opts = {}) {
-    // Fault mid-phase keeps earlier defs. (D020)
+
     const actorState = opts.actorState ?? createActorState({ maxCommands: 200_000, ...opts })
-    actorState.rehearsal = true   // headless: nothing publishes, so a nothing pose is not a wound
+    actorState.rehearsal = true
     try {
         const gen = execute(ast, deps, { maxCommands: 200_000, ...opts, actorState })
-        while (!gen.next().done) { /* events discarded */ }
+        while (!gen.next().done) {  }
         return { functions: actorState.functions, userspace: deps.mathParser.userspace, error: null }
     } catch (error) {
         return { functions: actorState.functions, userspace: deps.mathParser.userspace, error }
     }
 }
 
-// An unbounded walk parks on a breath. It needs a finite timeslice and a
-// usable cadence. A bounded loop needs no fence. (id:output-ledger-r2-pacer)
 function cannotRepeat(state) {
     if (state.paced !== true) return 'loop: an unbounded walk needs a finite timeslice (withSlice)'
-    // A cadence must actually offer a breath. Zero disables it; Infinity and NaN make
-    // `reductions % cadence === 0` never true. All three are unusable, and the value is
-    // named so the author can fix the context. (id:output-ledger-r2-pacer)
+
     const cadence = state.breathEvery
     if (!Number.isInteger(cadence) || cadence <= 0) {
         return `loop: an unbounded walk needs a usable breath cadence (breathEvery is ${cadence})`
@@ -654,10 +766,6 @@ function cannotRepeat(state) {
     return null
 }
 
-
-// A command-position path appends the NEXT PLACE, not another path command: one place
-// at a time through the moves that already exist, so refusal, the accepted pose, the
-// output meter and the basis sample are the move's own. (id:path-a-walk-of-places)
 function* walkPlaces(places, scope, state, stroke) {
     if (!places.length) throw new Error("a path needs at least one place")
     for (let i = 0; i < places.length && !state.close; i++) {
@@ -665,38 +773,476 @@ function* walkPlaces(places, scope, state, stroke) {
         yield* callCommand(i === 0 ? "jmpto" : "goto", [place], state, stroke)
     }
 }
-// One retained place, under the run's own ceiling. Overflow is a NAMED state on the
-// frame, never a silently shortened trail: a read refuses rather than answering with
-// less than the walk made. (id:path-accepted-places)
-function keepPlace(state, point, join) {
-    if (state.tracePlaces >= state.traceMax) {
-        state.traceOverflow = true
-        return
-    }
-    recordPlace(state.trace, point, join)
-    state.tracePlaces += 1
+
+export function recordAcceptedSegment(state, from, to, continuous) {
+    const recorded = state.traceBuilder.recordSegment(from, to, continuous, state.traceSpan, state.rebased)
+    state.rebased = false
+    return recorded
 }
 
-// The accepted place, read after admission. At the ceiling, nothing is sampled.
-// (id:path-accepted-places)
 function retainPlace(state, continuous, convert, fromWorld, fromLocal) {
-    if (state.tracePlaces >= state.traceMax) {
-        state.traceOverflow = true
-        state.rebased = false
-        return
-    }
-    // One basis sample serves every reading this step needs when the command bound no
-    // target of its own.
     const basis = convert ?? state.deps.space.sample()
-    const worldPlace = basis.toWorldPoint(state.transform.position)
-    // A continuous step begins its run at the place it actually walked from: the first
-    // step of a down pen, or the first step after a rebase nobody walked. A break is a
-    // bare visit and joins nothing.
-    if (continuous && (state.rebased === true || !state.trace.length)) {
-        keepPlace(state, fromWorld ?? basis.toWorldPoint(fromLocal), false)
+    const start = continuous && (state.rebased || state.traceBuilder.pointCount === 0)
+    return recordAcceptedSegment(state, start ? fromWorld ?? basis.toWorldPoint(fromLocal) : null,
+        basis.toWorldPoint(state.transform.position), continuous)
+}
+
+function cueLedgerIn(state, basis) {
+    const ledger = state.cueLedger
+    if (!ledger) return null
+    if (state.cueBasis === undefined) state.cueBasis = basis
+    if (basis === state.cueBasis) return ledger
+    const hosted = state.hostedCueLedgers ??= new Map()
+    if (!hosted.has(basis)) hosted.set(basis, createCueLedger(ledger.provenance))
+    return hosted.get(basis)
+}
+
+// ink lands at sink admission while turns land where they happen: the step is the walk clock both share
+export const cueWalkStep = (state) => (state.cueStep = (state.cueStep ?? 0) + 1)
+
+export function recordCueTravel(state, from, to, draw, rot, tag = state.stmtTag, points = null,
+    basis = state.cueSink, projection = state.cueTransform, ledger = null, rebasedOverride = null,
+    step = cueWalkStep(state)) {
+    const target = ledger ?? cueLedgerIn(state, basis)
+    if (!target) return
+    const rebased = rebasedOverride ?? state.cueRebased
+    state.cueRebased = false
+    if (projection) {
+        from = SE3.apply(projection, from)
+        to = SE3.apply(projection, to)
+        rot = projection.rotation.multiply(rot)
+        if (points) points = points.map(p => SE3.apply(projection, p))
     }
-    keepPlace(state, worldPlace, continuous)
-    state.rebased = false
+    if (points) target.recordPolyline(points, tag, rot, draw, rebased, step)
+    else if (draw) target.recordStroke(from, to, tag, rot, rebased, step)
+    else target.recordGlide(from, to, tag, rot, step)
+}
+
+function recordCueTurn(state, position, name, args, from, to) {
+    const ledger = cueLedgerIn(state, state.cueSink)
+    if (!ledger) return
+    const projection = state.cueTransform
+    if (projection) {
+        position = SE3.apply(projection, position)
+        from = projection.rotation.multiply(from)
+        to = projection.rotation.multiply(to)
+    }
+    ledger.recordTurn(position, name, args, from, to, state.stmtTag, cueWalkStep(state))
+}
+
+const DEG_TO_RAD = Math.PI / 180
+
+function resolveScrewStep(result, from, style) {
+    if (result.travel === "screw" && result.screw) {
+        const { omegaRad, vDisp, distance, angleDeg, segments } = result.screw
+        const tLinear = distance > 0 && Number.isFinite(style.speed) ? (distance / style.speed) * 1000 : 0
+        const tAngular = angleDeg > 0 && Number.isFinite(style.turnSpeed) ? (angleDeg / style.turnSpeed) * 1000 : 0
+        const durationMs = Math.max(tLinear, tAngular)
+        if (durationMs > 0) {
+            return { omegaRad, vDisp, durationMs, draw: result.stroke === "extend", segments, isPureTurn: false }
+        }
+        return null
+    }
+    if (!result.travel && result.turn && Number.isFinite(style.turnSpeed)) {
+        let omegaRad, angleDeg
+        if (result.turn.axis) {
+            angleDeg = Math.abs(result.turn.angle)
+            const rad = result.turn.angle * DEG_TO_RAD
+            omegaRad = [result.turn.axis.x * rad, result.turn.axis.y * rad, result.turn.axis.z * rad]
+        } else if (result.turn.omegaRad) {
+            omegaRad = result.turn.omegaRad
+            angleDeg = result.turn.angleDeg
+        } else if (result.turn.shortestArc && result.transform?.rotation) {
+            ({ omegaRad, angleDeg } = shortestArcTwist(from.rotation, result.transform.rotation))
+        } else {
+            return null
+        }
+        if (angleDeg > 1e-9) {
+            return {
+                omegaRad,
+                vDisp: [0, 0, 0],
+                durationMs: (angleDeg / style.turnSpeed) * 1000,
+                draw: false,
+                segments: 1,
+                isPureTurn: true,
+            }
+        }
+    }
+    return null
+}
+
+function retainPolyline(state, points, continuous, convert, fromWorld, fromLocal) {
+    const basis = convert ?? state.deps.space.sample()
+    let prev = fromWorld ?? basis.toWorldPoint(fromLocal)
+    let recorded = false
+    for (let i = 0; i < points.length; i++) {
+        const next = basis.toWorldPoint(points[i])
+        const start = i === 0 && continuous && (state.rebased || state.traceBuilder.pointCount === 0)
+        if (recordAcceptedSegment(state, start ? prev : null, next, continuous)) recorded = true
+        prev = next
+    }
+    return recorded
+}
+
+function extendStrokePoints(stroke, points, style, tag, strokeMax) {
+    let flushed = null
+    for (let i = 0; i < points.length; i++) {
+        strokeExtend(stroke, points[i], style, tag)
+        if (strokeMax !== 0 && stroke.path.points.length >= strokeMax) {
+            const event = strokeFlush(stroke)
+            if (event) (flushed ??= []).push(event)
+        }
+    }
+    return flushed
+}
+
+function runDirectCommand(name, spec, args, state, stroke, observedFw) {
+    const cmd = spec?.fn ?? COMMANDS.get(name)
+    if (!cmd) {
+        throw new Error(`Function ${name} not defined`)
+    }
+    if (state.commandCount >= state.maxCommands) {
+        throw new Error(`Maximum command limit of ${state.maxCommands} reached`)
+    }
+    state.commandCount++
+    adoptRebase(state)
+
+    const from = state.transform
+    const ctx = {
+        transform: from,
+        style: state.style,
+        random: state.random,
+        as: consumerOf(state),
+    }
+    const result = args.length === 0 ? cmd(ctx)
+        : args.length === 1 ? cmd(ctx, args[0])
+        : args.length === 2 ? cmd(ctx, args[0], args[1])
+        : cmd(ctx, ...args)
+
+    const patch = result.transform
+    const effects = result.effects
+    if (effects) {
+        for (let i = 0; i < effects.length; i++) {
+            const event = effects[i]
+            if (event.type === "wait") {
+                measure(state.elapsedTime + event.duration, { as: consumerOf(state), expr: "elapsed time" })
+            }
+        }
+    }
+
+    let nextTransform = null
+    if (patch) {
+        nextTransform = {
+            rotation: patch.rotation ?? from.rotation,
+            position: patch.position ?? from.position,
+        }
+        state.transform = nextTransform
+    }
+    stroke.lastPos = [from.position[0], from.position[1], from.position[2]]
+
+    if (result.travel) {
+        const continuous = result.stroke === 'extend'
+        if (state.traceBuilder) {
+            const recorded = result.points
+                ? retainPolyline(state, result.points, continuous, null, undefined, from.position)
+                : retainPlace(state, continuous, null, undefined, from.position)
+            if (observedFw && recorded && continuous && args.length === 1 && Number.isFinite(args[0]) && args[0] !== 0) {
+                const site = state.sourceAdmission?.argumentSite(observedFw, 0)
+                if (site) state.fwOccurrences.append(site, args[0], state.traceBuilder.pointCount - 1)
+            }
+        }
+        if (state.cueLedger) {
+            const endPos = nextTransform ? nextTransform.position : (result.point ?? state.transform.position)
+            const poly = result.points ? [[...from.position], ...result.points] : null
+            if (continuous) {
+                strokeCue(stroke, { from: [...from.position], to: [...endPos], draw: true,
+                    rot: state.transform.rotation, tag: state.stmtTag, points: poly, rebased: state.cueRebased,
+                    step: cueWalkStep(state) })
+                state.cueRebased = false
+            } else {
+                recordCueTravel(state, from.position, endPos, false, state.transform.rotation, state.stmtTag, poly)
+            }
+        }
+    } else if (!result.travel && nextTransform && state.cueLedger) {
+        recordCueTurn(state, from.position, name, args, from.rotation, nextTransform.rotation)
+    }
+    if (result.style) {
+        state.style = { ...state.style, ...result.style }
+    }
+    if (result.limits) {
+        if (result.limits.maxRecurseDepth !== undefined) {
+            state.maxRecurseDepth = adoptRecurseLimit(state, result.limits.maxRecurseDepth)
+        }
+        if (result.limits.maxCommands !== undefined) {
+            state.maxCommands = adoptCommandLimit(state, result.limits.maxCommands)
+        }
+    }
+
+    let out = null
+    if (result.stroke) {
+        if (result.stroke === "extend") {
+            if (result.points) {
+                const flushed = extendStrokePoints(stroke, result.points, state.style, state.stmtTag, state.strokeMax)
+                if (flushed) (out ??= []).push(...flushed)
+            } else {
+                strokeExtend(stroke, nextTransform ? nextTransform.position : result.point, state.style, state.stmtTag)
+                if (state.strokeMax !== 0 && stroke.path.points.length >= state.strokeMax) {
+                    const event = strokeFlush(stroke)
+                    if (event) (out ??= []).push(event)
+                }
+            }
+        } else if (result.stroke === "fill") {
+            const event = strokeFill(stroke)
+            if (event) (out ??= []).push(event)
+        } else {
+            const event = strokeBreak(stroke)
+            if (event) (out ??= []).push(event)
+        }
+    }
+    if (effects) {
+        for (let i = 0; i < effects.length; i++) {
+            const event = effects[i]
+            if (event.type === "wait") {
+                if (state.beatLines.size) {
+                    const lines = [...state.beatLines]
+                    ;(out ??= []).push({ type: "beat", time: state.elapsedTime / 1000, birthtime: state.birthtime / 1000, line: lines[lines.length - 1], lines })
+                    state.beatLines.clear()
+                }
+                state.elapsedTime += event.duration
+            }
+            ;(out ??= []).push(event)
+        }
+    }
+    return out
+}
+
+const stepDistance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
+
+function alongHeading(from, to, rotation) {
+    const d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]]
+    const length = Math.hypot(d[0], d[1], d[2])
+    if (!(length > 0)) return false
+    const h = rotation.rotateVec(1, 0, 0)
+    return Math.abs((d[0] * h[0] + d[1] * h[1] + d[2] * h[2]) / length) >= 1 - 1e-6
+}
+
+function* runPacedMotion(state, stroke, arm) {
+    const { name, guard, hit, draw } = arm
+    const flushed = arm.flush ? strokeFlush(stroke) : strokeBreak(stroke)
+    if (flushed) yield flushed
+    if (state.beatLines.size) {
+        const lines = [...state.beatLines]
+        yield { type: "beat", time: state.elapsedTime / 1000, birthtime: state.birthtime / 1000, line: lines[lines.length - 1], lines }
+        state.beatLines.clear()
+    }
+    let cursor = arm.start()
+    while (arm.more(cursor)) {
+        const prepared = arm.prepare(cursor, state)
+        const durationMs = prepared.durationMs
+        measure(state.elapsedTime + durationMs, { as: consumerOf(state), expr: "elapsed time" })
+        const outcome = yield {
+            type: "flow",
+            ...prepared.flow,
+            duration: durationMs,
+            draw,
+            color: state.style.color,
+            thickness: state.style.thickness,
+            headSize: state.style.showTurtle,
+            tag: state.stmtTag,
+        }
+        adoptRebase(state)
+        const actualMs = outcome?.durationMs ?? durationMs
+        const landed = arm.land(cursor, outcome, actualMs)
+        const covered = stepDistance(cursor.from, landed.position)
+        const held = state.transform.position
+        const displaced = covered > 1e-9 &&
+            stepDistance(held, landed.position) > 1e-9 && stepDistance(held, cursor.from) > 1e-9
+        if (!displaced) state.transform = { rotation: landed.rotation, position: landed.position }
+        state.elapsedTime += actualMs
+        stroke.lastPos = [...state.transform.position]
+        arm.ink(state, stroke, cursor, landed, { actualMs, covered, displaced, outcome })
+        const remainder = outcome?.remainder ?? null
+        if (!remainder) break
+        cursor = arm.retarget(cursor, landed, remainder, { actualMs, displaced, state })
+        if (!arm.more(cursor)) break
+        if (state.motionProtocol) {
+            const request = arm.request(cursor)
+            const admission = yield {
+                type: "motion",
+                command: name,
+                from: state.transform,
+                requested: request.requested,
+                baseRevision: undefined,
+                guarded: guard != null,
+                paced: true,
+                ...(request.extras ?? {}),
+            }
+            if (admission.kind === "stale" || admission.kind === "refuse") {
+                if (admission.kind === "refuse" && admission.ink !== "continue" && draw) {
+                    const broken = strokeBreak(stroke)
+                    if (broken) yield broken
+                }
+                break
+            }
+            if (admission.componentMoved) {
+                state.transform = SE3.clone(admission.pose)
+                stroke.lastPos = [...state.transform.position]
+                if (draw) strokeExtendContour(stroke, cursor.from, state.transform.position, state.style, state.stmtTag)
+                if (state.traceBuilder) retainPlace(state, draw, null, null, cursor.from)
+                if (state.cueLedger) recordCueTravel(state, cursor.from, state.transform.position, draw, state.transform.rotation)
+                break
+            }
+            cursor = arm.accept(cursor, admission)
+        }
+    }
+    arm.finish?.(state)
+    if (hit) state.close = { loop: guard.loop }
+}
+
+function screwPacedArm({ step, from, fromWorld, convert, coupledFlow, name, args, guard, hit }) {
+    const { draw, isPureTurn } = step
+    const durSec0 = step.durationMs / 1000
+    const mid = (c, actualSec, steps, k) => screwPosition(c.from, c.r0, c.omegaBody, c.vBody, actualSec * (k / steps))
+    return {
+        name, guard, hit, draw,
+        flush: isPureTurn || draw,
+        start: () => ({
+            from: [from.position[0], from.position[1], from.position[2]],
+            r0: from.rotation,
+            omegaBody: [step.omegaRad[0] / durSec0, step.omegaRad[1] / durSec0, step.omegaRad[2] / durSec0],
+            vBody: [step.vDisp[0] / durSec0, step.vDisp[1] / durSec0, step.vDisp[2] / durSec0],
+            segs: step.segments,
+            durMs: step.durationMs,
+            coupled: coupledFlow,
+            fromWorld,
+        }),
+        more: c => c.durMs > 1e-9,
+        prepare: (c, state) => ({
+            durationMs: c.durMs,
+            flow: {
+                kind: "screw",
+                from: c.from,
+                r0: c.r0,
+                rotation: c.r0,
+                omegaBody: c.omegaBody,
+                vBody: c.vBody,
+                segments: c.segs,
+                trace: !isPureTurn && state.traceBuilder ? { continuous: draw, fromWorld: c.fromWorld ?? null, fromLocal: c.from } : null,
+                coupledFlow: c.coupled,
+            },
+        }),
+        land: (c, outcome, actualMs) => {
+            const actualSec = actualMs / 1000
+            return {
+                position: outcome?.position ? [...outcome.position] : screwPosition(c.from, c.r0, c.omegaBody, c.vBody, actualSec),
+                rotation: screwRotation(c.r0, c.omegaBody, actualSec),
+            }
+        },
+        ink: (state, stroke, c, landed, { actualMs, displaced, outcome }) => {
+            const walked = !isPureTurn && actualMs > 0 && !displaced
+            const contour = draw && actualMs > 0
+            const trace = walked && state.traceBuilder && !outcome?.traceRecorded
+            const cue = walked && state.cueLedger && !outcome?.cueRecorded
+            if (!contour && !trace && !cue) return
+            const actualSec = actualMs / 1000
+            const steps = Math.max(2, Math.ceil(c.segs * (actualMs / c.durMs)))
+            const mids = []
+            for (let k = 1; k < steps; k++) mids.push(mid(c, actualSec, steps, k))
+            if (contour) {
+                let prevPt = c.from
+                for (let i = 0; i < mids.length; i++) {
+                    strokeExtendContour(stroke, prevPt, mids[i], state.style, state.stmtTag)
+                    prevPt = mids[i]
+                }
+                strokeExtendContour(stroke, prevPt, landed.position, state.style, state.stmtTag)
+            }
+            if (trace) retainPolyline(state, [...mids, landed.position], draw, convert, c.fromWorld, c.from)
+            if (cue) recordCueTravel(state, c.from, landed.position, draw, landed.rotation, state.stmtTag, [c.from, ...mids, landed.position])
+        },
+        retarget: (c, landed, remainder, { actualMs, state }) => ({
+            from: [...state.transform.position],
+            r0: state.transform.rotation,
+            omegaBody: remainder.omegaBody ?? c.omegaBody,
+            vBody: remainder.vBody ?? c.vBody,
+            durMs: remainder.durationMs ?? Math.max(0, c.durMs - actualMs),
+            segs: remainder.segments ?? c.segs,
+            coupled: null,
+            fromWorld: null,
+        }),
+        request: c => {
+            const remSec = c.durMs / 1000
+            const remOmegaRad = [c.omegaBody[0] * remSec, c.omegaBody[1] * remSec, c.omegaBody[2] * remSec]
+            const remVDisp = [c.vBody[0] * remSec, c.vBody[1] * remSec, c.vBody[2] * remSec]
+            return {
+                requested: {
+                    rotation: screwRotation(c.r0, remOmegaRad, 1),
+                    position: screwPosition(c.from, c.r0, remOmegaRad, remVDisp, 1),
+                },
+                extras: { screw: isPureTurn ? null : { omegaRad: remOmegaRad, vDisp: remVDisp } },
+            }
+        },
+        accept: (c, admission) => ({ ...c, coupled: admission.coupledFlow ?? null }),
+        finish: state => { if (isPureTurn && state.cueLedger) recordCueTurn(state, from.position, name, args, from.rotation, state.transform.rotation) },
+    }
+}
+
+function linearPacedArm({ from, to, convert, fromWorld, coupledFlow, name, guard, hit, draw }) {
+    return {
+        name, guard, hit, draw,
+        flush: draw,
+        start: () => ({
+            from: [from.position[0], from.position[1], from.position[2]],
+            to: [to.position[0], to.position[1], to.position[2]],
+            rot: to.rotation,
+            dist: stepDistance(from.position, to.position),
+            coupled: coupledFlow,
+            fromWorld,
+        }),
+        more: c => c.dist > 1e-9,
+        prepare: (c, state) => ({
+            durationMs: (c.dist / state.style.speed) * 1000,
+            flow: {
+                from: c.from,
+                to: c.to,
+                rotation: c.rot,
+                trace: state.traceBuilder ? { continuous: draw, fromWorld: c.fromWorld ?? null, fromLocal: c.from } : null,
+                coupledFlow: c.coupled,
+            },
+        }),
+        land: (c, outcome) => ({ position: outcome?.position ? [...outcome.position] : c.to, rotation: c.rot }),
+        ink: (state, stroke, c, landed, { covered, displaced, outcome }) => {
+            if (draw && covered > 0) strokeExtendContour(stroke, c.from, landed.position, state.style, state.stmtTag)
+            if (covered > 0 && !displaced) {
+                if (state.traceBuilder && !outcome?.traceRecorded) retainPlace(state, draw, convert, c.fromWorld, c.from)
+                if (state.cueLedger && !outcome?.cueRecorded) recordCueTravel(state, c.from, landed.position, draw, c.rot)
+            }
+        },
+        retarget: (c, landed, remainder, { displaced, state }) => {
+            const nextFrom = [...state.transform.position]
+            const remaining = stepDistance(landed.position, c.to)
+            let nextTo = [...remainder.to]
+            if (displaced && alongHeading(c.from, c.to, state.transform.rotation)) {
+                const h = state.transform.rotation.rotateVec(1, 0, 0)
+                nextTo = [nextFrom[0] + h[0] * remaining, nextFrom[1] + h[1] * remaining, nextFrom[2] + h[2] * remaining]
+            }
+            return {
+                from: nextFrom,
+                to: nextTo,
+                rot: remainder.rotation ?? state.transform.rotation,
+                dist: stepDistance(nextFrom, nextTo),
+                coupled: null,
+                fromWorld: null,
+            }
+        },
+        request: c => ({ requested: { rotation: c.rot, position: c.to } }),
+        accept: (c, admission) => ({
+            ...c,
+            coupled: admission.coupledFlow ?? null,
+            to: [...admission.pose.position],
+            rot: admission.pose.rotation,
+            dist: stepDistance(c.from, admission.pose.position),
+        }),
+    }
 }
 
 function* callCommand(name, args, state, stroke, baseRevision) {
@@ -705,16 +1251,11 @@ function* callCommand(name, args, state, stroke, baseRevision) {
         throw new Error(`Function ${name} not defined`)
     }
 
-
     if (state.commandCount >= state.maxCommands) {
         throw new Error(`Maximum command limit of ${state.maxCommands} reached`)
     }
     state.commandCount++
 
-    // A coordinate consumer reads the world chart through ONE adapter: the receiver's
-    // own storage basis, sampled once for the forward and return conversions. The
-    // callable's own spec carries the coordinate contract, so aliases inherit it.
-    // (id:world-coordinate-phase-2)
     const spec = contractOf(name)
     const target = isTargetCall(spec)
     let convert, world
@@ -725,8 +1266,7 @@ function* callCommand(name, args, state, stroke, baseRevision) {
         return world.position[2]
     }
     if (target) {
-        // A being read can park. Take the proposal's chart after that read;
-        // numeric target completion shares the same chart. (id:world-coordinate-phase-3)
+
         args = [yield* bindTarget(args, state, sampleCursor)]
         if (!convert) sampleCursor()
     } else adoptRebase(state)
@@ -747,22 +1287,37 @@ function* callCommand(name, args, state, stroke, baseRevision) {
     let position = patch?.position
     if (guard && (result.travel || (position && position !== ctx.transform.position))) {
         if (result.travel !== "segment") throw new Error(`touch: ${name} is not a represented straight step`)
-        // Read one screen and one step in the world chart. Only the bounded prefix goes
-        // to admission; the proposal has changed, not the accepted cursor. (id:touch-generative-centers)
-        if (incidence(guard.screen, fromWorld)) {
+
+        if (guard.mode === 'while') {
+            const toWorld = convert ? position : basis.toWorldPoint(position)
+            if (!incidence(guard.screen, toWorld)) {
+                const exit = firstMeeting(guard.screen, toWorld, fromWorld)
+                if (exit.kind === 'unresolved') throw new Error(`touch: ${exit.reason}`)
+                if (exit.kind === 'point' && exit.t >= 1 - STEP_START) {
+                    state.close = { loop: guard.loop }
+                    state.commandCount--
+                    return 'touch'
+                }
+                hit = true
+                position = exit.kind === 'point'
+                    ? (convert ? exit.at : basis.toLocalPoint(exit.at))
+                    : (convert ? fromWorld : from.position)
+            }
+        } else if (incidence(guard.screen, fromWorld)) {
             state.close = { loop: guard.loop }
             state.commandCount--
             return 'touch'
-        }
-        const meeting = firstMeeting(guard.screen, fromWorld, convert ? position : basis.toWorldPoint(position))
-        if (meeting.kind === 'unresolved') throw new Error(`touch: ${meeting.reason}`)
-        if (meeting.kind === 'point') {
-            hit = true
-            position = convert ? meeting.at : basis.toLocalPoint(meeting.at)
+        } else {
+            const meeting = firstMeeting(guard.screen, fromWorld, convert ? position : basis.toWorldPoint(position))
+            if (meeting.kind === 'unresolved') throw new Error(`touch: ${meeting.reason}`)
+            if (meeting.kind === 'point') {
+                hit = true
+                position = convert ? meeting.at : basis.toLocalPoint(meeting.at)
+            }
         }
     }
     if (patch) {
-        // Complete the proposal in storage coordinates. Untouched fields never round-trip.
+
         result.transform = {
             rotation: patch.rotation ? (convert?.toLocalRotation(patch.rotation) ?? patch.rotation) : from.rotation,
             position: position ? (convert?.toLocalPoint(position) ?? position) : from.position,
@@ -771,7 +1326,7 @@ function* callCommand(name, args, state, stroke, baseRevision) {
     }
     let moved = Boolean(result.travel)
     stroke.lastPos = [...from.position]
-    // Admit the accumulated clock before a wait flushes ink or changes run state.
+
     if (result.effects) {
         for (const event of result.effects) {
             if (event.type === "wait") {
@@ -779,7 +1334,13 @@ function* callCommand(name, args, state, stroke, baseRevision) {
             }
         }
     }
-    // Opt-in protocol: scheduler admits the proposed pose before state or stroke changes.
+
+    const wantsPaced = result.travel === "segment" && Number.isFinite(state.style.speed)
+    let screwStep = resolveScrewStep(result, from, state.style)
+    const requestedPos = result.transform?.position
+    let atomicCouple = false
+    let coupledFlow = null
+
     if (result.transform && state.motionProtocol) {
         const admission = yield {
             type: "motion",
@@ -788,9 +1349,10 @@ function* callCommand(name, args, state, stroke, baseRevision) {
             requested: result.transform,
             baseRevision,
             guarded: guard != null,
+            paced: (wantsPaced && stepDistance(from.position, result.transform.position) > 0) || Boolean(screwStep),
+            screw: screwStep && !screwStep.isPureTurn ? { omegaRad: screwStep.omegaRad, vDisp: screwStep.vDisp } : null,
         }
-        // The scheduler hands back a normalized verdict: accept | refuse. A fault
-        // never reaches here — the scheduler ends the frame instead.
+
         if (admission.kind === 'stale') {
             state.commandCount--
             if (guard) {
@@ -801,39 +1363,77 @@ function* callCommand(name, args, state, stroke, baseRevision) {
         }
         if (admission.kind === "refuse") {
             if (guard) state.close = { loop: guard.loop, reason: 'the screen step was refused' }
-            moved = false   // a refused step was not taken: no place, no fabricated visit
+            moved = false
+            screwStep = null
+            result.points = undefined
             result.transform = state.transform
-            // Refusal is an interaction boundary: the verdict's ink says whether the
-            // figure breaks or the trail joins through the held point.
+
             if (admission.ink === "continue" && result.stroke === "extend") {
                 result.point = [...state.transform.position]
             } else if (result.stroke) {
                 result.stroke = "break"
             }
         } else {
-            // The accepted verdict is an INDEPENDENTLY OWNED cursor value. Publishing stored
-            // this pose in the receiver's atom, so adopting admission.pose directly would
-            // alias the continuation to the world (mutating the parked cursor would move the
-            // receiver). Copy pose AND ink point. (id:being-facets-p4-sequence)
-            result.transform = SE3.clone(admission.pose)
+            if (admission.componentMoved) atomicCouple = true
+            if (admission.coupledFlow) coupledFlow = admission.coupledFlow
+            const admittedPose = SE3.clone(admission.pose)
+            if (screwStep && !screwStep.isPureTurn && requestedPos && stepDistance(admittedPose.position, requestedPos) > 1e-9) {
+                screwStep = null
+                result.points = undefined
+            }
+            if (!screwStep || !screwStep.isPureTurn) result.transform = admittedPose
             if (result.stroke === "extend") result.point = [...result.transform.position]
         }
     }
-    // Apply transform changes
+
+    if (screwStep && !atomicCouple && result.transform) {
+        yield* runPacedMotion(state, stroke, screwPacedArm({
+            step: screwStep, from, fromWorld, convert: basis, coupledFlow, name, args, guard, hit,
+        }))
+        return
+    }
+
+    const flowDist = moved && wantsPaced && !atomicCouple && result.transform
+        ? stepDistance(from.position, result.transform.position) : 0
+    if (flowDist > 0) {
+        yield* runPacedMotion(state, stroke, linearPacedArm({
+            from, to: result.transform, convert: basis, fromWorld, coupledFlow, name, guard, hit,
+            draw: result.stroke === "extend",
+        }))
+        return
+    }
+
     if (result.transform) {
         state.transform = result.transform
     }
-    // Contact closes the loop only when the same prefix was admitted. The accepted
-    // places and the ink use that pose; a refused step records neither. (id:touch-generative-centers)
-    if (moved && hit) state.close = { loop: guard.loop }
-    if (moved && state.trace) retainPlace(state, result.stroke === "extend", basis, fromWorld, from.position)
 
-    // Apply style changes (merge)
+    if (moved && hit) state.close = { loop: guard.loop }
+    if (moved) {
+        if (state.traceBuilder) {
+            if (result.points) retainPolyline(state, result.points, result.stroke === "extend", basis, fromWorld, from.position)
+            else retainPlace(state, result.stroke === "extend", basis, fromWorld, from.position)
+        }
+        if (state.cueLedger) {
+            const endPos = result.transform ? result.transform.position : (result.point ?? state.transform.position)
+            const drawing = result.stroke === "extend"
+            const poly = result.points ? [[...from.position], ...result.points] : null
+            if (drawing) {
+                strokeCue(stroke, { from: [...from.position], to: [...endPos], draw: true,
+                    rot: state.transform.rotation, tag: state.stmtTag, points: poly, rebased: state.cueRebased,
+                    step: cueWalkStep(state) })
+                state.cueRebased = false
+            } else {
+                recordCueTravel(state, from.position, endPos, false, state.transform.rotation, state.stmtTag, poly)
+            }
+        }
+    } else if (!moved && result.transform && state.cueLedger) {
+        recordCueTurn(state, from.position, name, args, from.rotation, result.transform.rotation)
+    }
+
     if (result.style) {
         state.style = { ...state.style, ...result.style }
     }
 
-    // Apply limit changes
     if (result.limits) {
         if (result.limits.maxRecurseDepth !== undefined) {
             state.maxRecurseDepth = adoptRecurseLimit(state, result.limits.maxRecurseDepth)
@@ -843,31 +1443,35 @@ function* callCommand(name, args, state, stroke, baseRevision) {
         }
     }
 
-    // Apply stroke action (extend/break/fill)
     if (result.stroke) {
         if (result.stroke === "extend") {
-            strokeExtend(stroke, result.point, state.style)
-            // Bound stroke so credit and ceiling stay real. (id:output-ledger-r3-meter)
-            if (state.strokeMax !== 0 && stroke.path.points.length >= state.strokeMax) {
-                const event = strokeFlush(stroke)
-                if (event) yield event
+            if (result.points) {
+                const flushed = extendStrokePoints(stroke, result.points, state.style, state.stmtTag, state.strokeMax)
+                if (flushed) {
+                    for (let i = 0; i < flushed.length; i++) yield flushed[i]
+                }
+            } else {
+                strokeExtend(stroke, result.point, state.style, state.stmtTag)
+
+                if (state.strokeMax !== 0 && stroke.path.points.length >= state.strokeMax) {
+                    const event = strokeFlush(stroke)
+                    if (event) yield event
+                }
             }
         } else if (result.stroke === "fill") {
             const event = strokeFill(stroke)
             if (event) yield event
         } else {
-            // "break"
-            const event = strokeFlush(stroke)
+
+            const event = strokeBreak(stroke)
             if (event) yield event
         }
     }
 
-    // Yield any effects (label, grid, clear, wait)
     if (result.effects) {
         for (const event of result.effects) {
             if (event.type === "wait") {
-                // One beat per joint: the lines walked since the last wait, at
-                // the program time the joint closed. (id:host-beat)
+
                 if (state.beatLines.size) {
                     const lines = [...state.beatLines]
                     yield { type: "beat", time: state.elapsedTime / 1000, birthtime: state.birthtime / 1000, line: lines[lines.length - 1], lines }
@@ -880,7 +1484,6 @@ function* callCommand(name, args, state, stroke, baseRevision) {
     }
 }
 
-// Convenience: drain a generator into an array of events (batch mode)
 export function drainEvents(ast, deps, opts = {}) {
     const events = []
     for (const event of execute(ast, deps, opts)) {

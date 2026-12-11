@@ -1,15 +1,13 @@
 import { finite3 } from './vec3.js'
 import { ACCEPT_TOL } from './realize.js'
 
-// The first affine grammar has no hidden chart: world points, displacements,
-// and a literal zero vector. Retain every read, even one that cancels.
 export function affineSyntax(lhs, rhs) {
     const subjects = [], weights = []
     function visit(node, sign) {
         if (node?.type === 'operand' && /^[A-Za-z_][\w-]*\.position$/.test(node.value)) {
             subjects.push(node.value.slice(0, -'.position'.length))
             weights.push(sign)
-            return 1 // affine degree: a point translates with its chart
+            return 1
         }
         if (node?.type === 'vector' && node.children.length >= 2 && node.children.length <= 3 &&
             node.children.every((c) => c.type === 'literal' && c.value === 0)) return 0
@@ -47,8 +45,6 @@ export function affineResidual(term, read) {
 
 const dot = (a, b) => a.reduce((sum, x, i) => sum + x * b[i], 0)
 
-// Project the previous positions onto the equalities over the admitted axes.
-// A dependent or ill-conditioned row is never a contradiction certificate.
 export function affineProject(terms, read, axesOf, witnesses = new Set()) {
     const rows = terms.map(affineCoefficients)
     const positions = new Map()
@@ -73,8 +69,7 @@ export function affineProject(terms, read, axesOf, witnesses = new Set()) {
             for (const [id, c] of terms) rhs -= (c / scale) * (positions.get(id)[j] - origin)
             equations.push([...ids.map(id => (terms.get(id) ?? 0) / scale), rhs])
         }
-        // Eliminate private changes before minimizing movement of ports. A missing
-        // pivot means those private axes do not have a unique answer. (id:laws-two-turns)
+
         const pivots = []
         for (let i = 0; i < locals.length; i++) {
             let best = -1

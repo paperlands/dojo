@@ -1,18 +1,11 @@
-// Arena — one lifetime for many resources. No individual free.
-//
-// Priors held intact (plan M1b): Tofte–Talpin regions, APR pools, Zig arenas.
-//   1. One lifetime — there is no remove(x); release is the region's.
-//   2. Nesting — child() arenas; parent destroys children BEFORE own cleanups.
-//   3. Cleanups run LIFO (reverse registration order).
-//   4. A destroyed arena is dead — registering on it throws (zombie-mount).
-//   5. clear() resets for reuse; destroy() ends the arena for good.
-//
-// destroy is idempotent. clear / register after destroy throw.
-
 export function createArena() {
+    return makeArena(null)
+}
+
+function makeArena(onDestroy) {
     let alive = true
-    const cleanups = [] // registration order; drain reverse
-    const children = [] // destroy before own cleanups
+    const cleanups = new Set()
+    const children = new Set()
 
     function guard() {
         if (!alive) throw new Error("arena: use after destroy")
@@ -23,7 +16,7 @@ export function createArena() {
         if (typeof cleanup !== "function") {
             throw new Error("arena.add: cleanup must be a function")
         }
-        cleanups.push(cleanup)
+        cleanups.add({ fn: cleanup })
     }
 
     function on(el, type, fn, opts) {
@@ -34,8 +27,22 @@ export function createArena() {
 
     function timer(fn, ms) {
         guard()
-        const id = setTimeout(fn, ms)
-        add(() => clearTimeout(id))
+        let armed = true
+        let id
+        const entry = {
+            fn: () => {
+                if (!armed) return
+                armed = false
+                clearTimeout(id)
+            },
+        }
+        id = setTimeout(() => {
+            if (!armed) return
+            armed = false
+            cleanups.delete(entry)
+            fn()
+        }, ms)
+        if (armed) cleanups.add(entry)
         return id
     }
 
@@ -48,39 +55,65 @@ export function createArena() {
 
     function raf(fn) {
         guard()
-        const id = requestAnimationFrame(fn)
-        add(() => cancelAnimationFrame(id))
+        let armed = true
+        let id
+        const entry = {
+            fn: () => {
+                if (!armed) return
+                armed = false
+                cancelAnimationFrame(id)
+            },
+        }
+        id = requestAnimationFrame((t) => {
+            if (!armed) return
+            armed = false
+            cleanups.delete(entry)
+            fn(t)
+        })
+        if (armed) cleanups.add(entry)
         return id
     }
 
-    // Hand an Observer (Intersection / Resize / Mutation); disconnect on release.
     function observe(observer) {
         guard()
         add(() => observer.disconnect())
         return observer
     }
 
+    function pass() {
+        guard()
+        let seq = 0
+        const live = (n) => alive && n === seq
+        const take = () => {
+            const n = ++seq
+            return () => live(n)
+        }
+        const current = () => {
+            const n = seq
+            return () => live(n)
+        }
+        return { take, current }
+    }
+
     function child() {
         guard()
-        const c = createArena()
-        children.push(c)
+        let c
+        c = makeArena(() => children.delete(c))
+        children.add(c)
         return c
     }
 
-    // Drain children (newest first), then own cleanups LIFO. Each release is
-    // isolated and the lists are emptied first: one failure never strands a
-    // sibling, and a cleanup cannot re-enter the drain it came from.
     function drain() {
-        const kids = children.slice().reverse()
-        const own = cleanups.slice().reverse()
-        children.length = 0
-        cleanups.length = 0
+        const kids = [...children].reverse()
+        const own = [...cleanups].reverse()
+        children.clear()
+        cleanups.clear()
         let failure = null
-        for (const child of kids) {
-            try { child.destroy() } catch (err) { failure ??= err }
+        for (const kid of kids) {
+            try { kid.destroy() } catch (err) { failure ??= err }
         }
-        for (const cleanup of own) {
-            try { cleanup() } catch (err) { failure ??= err }
+        for (const entry of own) {
+            try { entry.fn() } catch (err) { failure ??= err }
         }
         if (failure) console.warn("arena: a cleanup failed", failure)
     }
@@ -91,15 +124,15 @@ export function createArena() {
     }
 
     function destroy() {
-        if (!alive) return // idempotent
-        // Death FIRST: a throwing cleanup must leave the arena dead, never
-        // half-cleaned and still taking work (zombie-mount).
+        if (!alive) return
+
         alive = false
+        onDestroy?.()
         drain()
     }
 
     return {
-        on, timer, interval, raf, observe, add, child, clear, destroy,
+        on, timer, interval, raf, observe, add, pass, child, clear, destroy,
         get alive() { return alive },
     }
 }

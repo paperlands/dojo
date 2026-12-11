@@ -5,36 +5,53 @@ defmodule DojoWeb.DeckLive do
 
   alias DojoWeb.Session
 
-  @law_attrs ~w(distance x y z tilt bearing)
+  @forms_path Path.expand("../../../priv/lang/forms.json", __DIR__)
+  @external_resource @forms_path
+  @forms_data @forms_path |> File.read!() |> Jason.decode!()
+  @law_attrs @forms_data["law_attrs"]
+
+  @wake "fill-secondary-content drop-shadow-md drop-shadow-secondary-content"
+  @wake_fade "ease-out duration-1200"
 
   @primitives %{
-    command: [
-      {"fw", "Move Forward", [length: 50]},
-      {"rt", "Face Right", [angle: 30]},
-      {"lt", "Face Left", [angle: 30]},
-      {"jmp", "Jump Forward", [length: 50]},
-      {"wait", "Wait a While", [time: 1]},
-      {"label", "Write Something", [text: "'Hello'", size: 10]},
-      {"dive", "Dive Into Page", [angle: 45]},
-      {"goto", "Move to Point", ["→": 0, "↑": 0]},
-      {"jmpto", "Jump to Point", ["→": 0, "↑": 0]},
-      {"shout", "Shout a Message", [message: "hello", data: 100]},
-      {"grid", "Create a Grid", [size: 100, unit: 10]},
-      {"roll", "Tilt Right", [angle: 45]},
-      {"faceto", "Face a Point", ["→": 0, "↑": 0]},
-      {"fn", "Make a Function", [shape: "avg[x,y]", output: "[x+y]/2"]},
-      {"let", "Give a Law", [name: "A", attr: "distance", eq: "=", number: 50]},
-      {"color", "Change Color to", [color: "'red'"]},
-      {"hide", "Hide your Head", nil},
-      {"show", "Show your Head", [size: 10]},
-      {"erase", "Wipe Everything", nil}
-    ],
-    control: [
-      {"loop", "Repeat Commands", [times: 5]},
-      {"def", "Name your Command", [name: "name"]},
-      {"as", "Summon Assistant", [name: "name", target: "?"]},
-      {"when", "Do this if", [condition: "2>1", data: "?"]}
-    ]
+    command:
+      for %{"deck" => true, "role" => "command"} = form <- @forms_data["forms"] do
+        slots = Enum.reject(form["slots"] || [], &(&1["deck"] == false))
+
+        line =
+          cond do
+            form["shape"] == "law" ->
+              vals = Enum.map(slots, fn s -> {String.to_atom(s["name"]), s["seed"]} end)
+              {:law, @law_attrs, vals}
+
+            slots == [] ->
+              nil
+
+            true ->
+              Enum.map(slots, fn s ->
+                seed = if s["i18n"], do: {:t, s["seed"]}, else: s["seed"]
+                {String.to_atom(s["name"]), seed}
+              end)
+          end
+
+        {form["id"], form["gloss"], line}
+      end,
+    control:
+      for %{"deck" => true, "role" => "control"} = form <- @forms_data["forms"] do
+        slots = Enum.reject(form["slots"] || [], &(&1["deck"] == false))
+
+        line =
+          if slots == [] do
+            nil
+          else
+            Enum.map(slots, fn s ->
+              seed = if s["i18n"], do: {:t, s["seed"]}, else: s["seed"]
+              {String.to_atom(s["name"]), seed}
+            end)
+          end
+
+        {form["id"], form["gloss"], line}
+      end
   }
 
   def update(assigns, socket) do
@@ -43,48 +60,49 @@ defmodule DojoWeb.DeckLive do
     primitive =
       Map.new(@primitives, fn {key, specs} ->
         translated =
-          Enum.map(specs, fn {cmd, msgid, vals} ->
-            translated_vals =
-              if cmd == "label" && vals do
-                Keyword.put(vals, :text, Session.t(locale, "'Hello'"))
-              else
-                vals
-              end
-
-            {cmd, Session.t(locale, msgid), translated_vals}
+          Enum.map(specs, fn {cmd, msgid, line} ->
+            {cmd, Session.t(locale, msgid), localize(line, locale)}
           end)
 
         {key, translated}
       end)
 
-    {:ok, assign(socket, locale: locale, primitive: primitive, law_attrs: @law_attrs)}
+    {:ok, assign(socket, locale: locale, primitive: primitive)}
+  end
+
+  defp localize(nil, _locale), do: nil
+  defp localize({:law, options, vals}, locale), do: {:law, options, localize(vals, locale)}
+
+  defp localize(vals, locale) do
+    Enum.map(vals, fn
+      {key, {:t, msgid}} -> {key, Session.t(locale, msgid)}
+      {key, default} -> {key, default}
+    end)
   end
 
   def render(assigns) do
     ~H"""
     <div
       id="commanddeck"
+      data-deck-mode="command"
       class="rightthird fixed right-0 deck font-mono mt-[15dvh] h-3/5 lg:h-4/5 select-none animate-fade"
     >
-      <!-- Command Deck Panel -->
       <div class="h-5/6 md:h-full transition-all duration-100 ease-in-out transform scrollbar-hide dark-scrollbar">
-        <%!-- Top row --%>
         <div class="flex flex-row pl-5 pt-4 justify-between">
-          <!-- Header -->
           <div class="flex items-center">
             <h2 class="z-50 pointer-events-auto text-xl font-bold text-base-content">
               <div class="dropdown dropdown-top">
                 <div
                   tabindex="0"
                   role="button"
-                  class="inline-block group cursor-pointer bg-base-200/50 hover:bg-base-100 transform transition-transform focus-within:border-accent-content border-accent  border-t-0 border-l-0 border-r-0 border-b-2 outline-none text-base-content focus:outline-none inline-flex items-end"
+                  class="inline-block group cursor-pointer bg-base-200/50 hover:bg-base-100 transform transition-transform focus-within:border-accent-content border-accent border-t-0 border-l-0 border-r-0 border-b-2 outline-none text-base-content focus:outline-none inline-flex items-end"
                 >
                   <span
                     :for={{key, _} <- @primitive}
-                    class={["#{key}", "keygroup"]}
-                    {!(key == :command) && %{hidden: true} || %{hidden: false}}
+                    data-deck-group={key}
+                    class={["#{key}", "keygroup", "deck-heading"]}
                   >
-                    {Session.t(@locale, key |> to_string |> to_titlecase)}
+                    {Session.t(@locale, String.capitalize(to_string(key)))}
                   </span>
                 </div>
                 <ul
@@ -94,17 +112,15 @@ defmodule DojoWeb.DeckLive do
                   <li
                     :for={{key, _} <- @primitive}
                     class={[
-                      "#{key}-keyselector keyselector border-0 rounded-t-lg  border-t-2 border-accent hover:border-primary"
+                      "#{key}-keyselector",
+                      "keyselector",
+                      "border-0 rounded-t-lg border-t-2 border-accent hover:border-primary"
                     ]}
-                    {(key == :command) && %{hidden: true} || %{hidden: false}}
                     phx-click={
-                      JS.set_attribute({"hidden", "true"}, to: ".keygroup")
-                      |> JS.remove_attribute("hidden", to: ".#{key}")
-                      |> JS.remove_attribute("hidden", to: ".keyselector")
-                      |> JS.set_attribute({"hidden", "true"}, to: ".#{key}-keyselector")
+                      JS.set_attribute({"data-deck-mode", to_string(key)}, to: "#commanddeck")
                     }
                   >
-                    <a>{Session.t(@locale, key |> to_string |> to_titlecase)}</a>
+                    <a>{Session.t(@locale, String.capitalize(to_string(key)))}</a>
                   </li>
                 </ul>
                 <br class="sm:hidden" />
@@ -115,7 +131,6 @@ defmodule DojoWeb.DeckLive do
             </h2>
           </div>
 
-          <%!-- Undo button --%>
           <div
             class="z-50 pointer-events-auto group pt-1 pr-5 ml-2 md:ml-4"
             phx-click={JS.dispatch("phx:writeShell", detail: %{"command" => "undo"})}
@@ -136,7 +151,6 @@ defmodule DojoWeb.DeckLive do
                 </svg>
               </button>
             </div>
-            <!-- Tooltip -->
             <div class="absolute pointer-events-none mb-2 transition-opacity duration-200 opacity-0 -top-3 right-8 group-hover:opacity-100">
               <div class="px-2 py-1 text-xs border rounded bg-secondary text-secondary-content border-primary backdrop-blur-sm whitespace-nowrap">
                 Undo
@@ -144,7 +158,6 @@ defmodule DojoWeb.DeckLive do
             </div>
           </div>
         </div>
-        <!-- Command&Control Dropdown -->
         <div
           id="deckofcards"
           class="h-10/12 z-80 overflow-y-scroll pl-4 sm:py-2 sm:px-4 pointer-events-auto mt-2"
@@ -152,136 +165,107 @@ defmodule DojoWeb.DeckLive do
           <%= for {key, spec} <- @primitive do %>
             <div
               class={[key, "keygroup"]}
-              {!(key == :command) && %{hidden: true} || %{hidden: false}}
+              data-deck-group={key}
             >
-              <%= for {cmd, desc, vals} <- spec do %>
+              <%= for {cmd, desc, line} <- spec do %>
                 <div
-                  phx-click={
-                    JS.dispatch("phx:writeShell",
-                      detail: %{key => cmd, "args" => Keyword.keys(vals || [])}
-                    )
-                    |> JS.add_class(
-                      "fill-secondary-content drop-shadow-md drop-shadow-secondary-content ",
-                      to: "#cmdicon-#{cmd}"
-                    )
-                    |> JS.remove_class(
-                      "fill-secondary-content drop-shadow-md drop-shadow-secondary-content",
-                      to: "#cmdicon-#{cmd}",
-                      transition: "ease-out duration-1200",
-                      time: 1200
-                    )
-                  }
-                  class="flex duration-500 animate-fade items-center p-2 transition-colors rounded pointer-events-auto hover:bg-accent/50 group cursor-pointer"
+                  phx-click={write_shell(key, cmd, line)}
+                  class="deck-card flex duration-500 animate-fade items-center p-2 transition-colors rounded pointer-events-auto hover:bg-accent/50 group cursor-pointer"
                 >
                   <%!-- Icon --%>
-                  <div id={"cmdicon-#{cmd}"} class="mr-3 fill-primary">
+                  <div id={"cmdicon-#{cmd}"} class="deck-icon mr-3 fill-primary">
                     <.cmd_icon command={cmd} class="w-8 h-8 " />
                   </div>
                   <div class="grow">
                     <%!-- Description --%>
                     <code class="text-sm text-secondary-content">{desc}</code>
                     <%!-- Sample code --%>
-                    <p class="text-xs text-lint-commands flex items-baseline flex-wrap">
+                    <p class="deck-cmd text-xs text-lint-commands flex items-baseline flex-wrap">
                       {cmd}
-                      <%= if cmd == "let" and vals do %>
-                        <% write =
-                          JS.dispatch("phx:writeShell",
-                            detail: %{key => cmd, "args" => Keyword.keys(vals)}
-                          )
-                          |> JS.add_class(
-                            "fill-secondary-content drop-shadow-md drop-shadow-secondary-content ",
-                            to: "#cmdicon-#{cmd}"
-                          )
-                          |> JS.remove_class(
-                            "fill-secondary-content drop-shadow-md drop-shadow-secondary-content",
-                            to: "#cmdicon-#{cmd}",
-                            transition: "ease-out duration-200",
-                            time: 200
-                          ) %>
-                        <span class="ml-[1ch] inline-flex items-baseline">
-                          <input
-                            type="text"
-                            id={"cmdparam-#{cmd}-name"}
-                            value={vals[:name]}
-                            defaulted={vals[:name]}
-                            class={"#{well_class()} field-sizing-content pr-[0.5ch] min-w-6 max-w-[6ch]"}
-                            placeholder="name"
-                            phx-update="ignore"
-                            phx-keydown={write}
-                            phx-key="Enter"
-                            onclick="event.stopPropagation()"
-                          />
-                          <span>.</span>
-                          <select
-                            id={"cmdparam-#{cmd}-attr"}
-                            defaulted={vals[:attr]}
-                            class={"#{well_class()} w-[8ch] appearance-none bg-none pr-0"}
-                            phx-update="ignore"
-                            onclick="event.stopPropagation()"
-                          >
-                            <option
-                              :for={prop <- @law_attrs}
-                              value={prop}
-                              selected={prop == to_string(vals[:attr])}
-                            >
-                              {prop}
-                            </option>
-                          </select>
-                          <input
-                            type="text"
-                            id={"cmdparam-#{cmd}-eq"}
-                            value={vals[:eq]}
-                            defaulted={vals[:eq]}
-                            class={"#{well_class()} field-sizing-content pr-[0.5ch] min-w-6 max-w-[3ch]"}
-                            placeholder="eq"
-                            phx-update="ignore"
-                            phx-keydown={write}
-                            phx-key="Enter"
-                            onclick="event.stopPropagation()"
-                          />
-                          <input
-                            type="text"
-                            id={"cmdparam-#{cmd}-number"}
-                            value={vals[:number]}
-                            defaulted={vals[:number]}
-                            class={"#{well_class()} field-sizing-content pr-[0.5ch] min-w-6 max-w-[6ch]"}
-                            placeholder="number"
-                            phx-update="ignore"
-                            phx-keydown={write}
-                            phx-key="Enter"
-                            onclick="event.stopPropagation()"
-                          />
-                        </span>
-                      <% else %>
-                        <span :if={vals} class="relative flex items-baseline flex-wrap">
-                          <input
-                            :for={{arg, val} <- vals}
-                            type="text"
-                            id={"cmdparam-#{cmd}-#{arg}"}
-                            value={val}
-                            defaulted={val}
-                            class={"ml-[1ch] #{well_class()} field-sizing-content pr-[0.5ch] min-w-6 max-w-[8ch]"}
-                            placeholder={arg}
-                            phx-update="ignore"
-                            phx-keydown={
-                              JS.dispatch("phx:writeShell",
-                                detail: %{key => cmd, "args" => Keyword.keys(vals)}
-                              )
-                              |> JS.add_class(
-                                "fill-secondary-content drop-shadow-md drop-shadow-secondary-content ",
-                                to: "#cmdicon-#{cmd}"
-                              )
-                              |> JS.remove_class(
-                                "fill-secondary-content drop-shadow-md drop-shadow-secondary-content",
-                                to: "#cmdicon-#{cmd}",
-                                transition: "ease-out duration-200",
-                                time: 200
-                              )
-                            }
-                            phx-key="Enter"
-                            onclick="event.stopPropagation()"
-                          />
-                        </span>
+                      <%= case line do %>
+                        <% {:law, options, vals} -> %>
+                          <% write = write_shell(key, cmd, line) %>
+                          <span class="deck-let">
+                            <.well>
+                              <input
+                                type="text"
+                                id={"cmdparam-#{cmd}-name"}
+                                value={vals[:name]}
+                                defaulted={vals[:name]}
+                                class="deck-field"
+                                placeholder="name"
+                                phx-update="ignore"
+                                phx-keydown={write}
+                                phx-key="Enter"
+                                onclick="event.stopPropagation()"
+                              />
+                            </.well>
+                            <span class="deck-dot">.</span>
+                            <.well pick>
+                              <select
+                                id={"cmdparam-#{cmd}-attr"}
+                                defaulted={vals[:attr]}
+                                class="deck-pick"
+                                phx-update="ignore"
+                                onclick="event.stopPropagation()"
+                              >
+                                <option
+                                  :for={prop <- options}
+                                  value={prop}
+                                  selected={prop == to_string(vals[:attr])}
+                                >
+                                  {prop}
+                                </option>
+                              </select>
+                            </.well>
+                            <span class="deck-sp"></span>
+                            <.well>
+                              <input
+                                type="text"
+                                id={"cmdparam-#{cmd}-eq"}
+                                value={vals[:eq]}
+                                defaulted={vals[:eq]}
+                                class="deck-field"
+                                placeholder="eq"
+                                phx-update="ignore"
+                                phx-keydown={write}
+                                phx-key="Enter"
+                                onclick="event.stopPropagation()"
+                              />
+                            </.well>
+                            <span class="deck-sp"></span>
+                            <.well>
+                              <input
+                                type="text"
+                                id={"cmdparam-#{cmd}-number"}
+                                value={vals[:number]}
+                                defaulted={vals[:number]}
+                                class="deck-field"
+                                placeholder="number"
+                                phx-update="ignore"
+                                phx-keydown={write}
+                                phx-key="Enter"
+                                onclick="event.stopPropagation()"
+                              />
+                            </.well>
+                          </span>
+                        <% vals -> %>
+                          <span :if={vals} class="deck-args">
+                            <.well :for={{arg, val} <- vals}>
+                              <input
+                                type="text"
+                                id={"cmdparam-#{cmd}-#{arg}"}
+                                value={val}
+                                defaulted={val}
+                                class="deck-field"
+                                placeholder={arg}
+                                phx-update="ignore"
+                                phx-keydown={write_shell(key, cmd, line)}
+                                phx-key="Enter"
+                                onclick="event.stopPropagation()"
+                              />
+                            </.well>
+                          </span>
                       <% end %>
                     </p>
                   </div>
@@ -290,35 +274,46 @@ defmodule DojoWeb.DeckLive do
             </div>
           <% end %>
         </div>
-        <!-- Decorative corners -->
-        <div class="absolute w-3 h-3 border-t-2 border-l-2 top-0 left-0 border-primary-content"></div>
-        <div class="absolute w-3 h-3 border-t-2 border-r-2 top-0 right-2 border-primary-content">
+        <div class="deck-corner absolute w-3 h-3 border-t-2 border-l-2 top-0 left-0 border-primary-content">
         </div>
-        <div class="absolute w-3 h-3 border-b-2 border-l-2 bottom-8 left-0 border-primary-content">
+        <div class="deck-corner absolute w-3 h-3 border-t-2 border-r-2 top-0 right-2 border-primary-content">
         </div>
-        <div class="absolute w-3 h-3 border-b-2 border-r-2 bottom-8 right-2 border-primary-content">
+        <div class="deck-corner absolute w-3 h-3 border-b-2 border-l-2 bottom-8 left-0 border-primary-content">
+        </div>
+        <div class="deck-corner absolute w-3 h-3 border-b-2 border-r-2 bottom-8 right-2 border-primary-content">
         </div>
       </div>
     </div>
     """
   end
 
-  # Parameter widths are the browser's (`field-sizing-content`): a measured
-  # width here would be a second authority, and a second authority is the jump.
-  # Width floors only lengthen the rule — a height floor would detach it, since
-  # an input centres its line box and the extra space lands above the writing.
-  defp well_class do
-    "bg-base-200/50 caret-accent-content hover:bg-base-100 focus-within:border-accent-content border-accent focus-within:bg-primary/40 border-t-0 border-l-0 border-r-0 border-b-2 outline-none text-base-content focus:outline-none text-xs px-0 py-0"
+  attr :pick, :boolean, default: false
+  slot :inner_block, required: true
+
+  defp well(assigns) do
+    ~H"""
+    <span class={["deck-well", @pick && "deck-well--pick"]}>
+      {render_slot(@inner_block)}
+      <svg :if={@pick} class="deck-caret" viewBox="0 0 10 10" aria-hidden="true">
+        <path
+          d="M2.2 3.6 5 6.8 7.8 3.6"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.3"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>
+    </span>
+    """
   end
 
-  defp to_titlecase(snek) when is_binary(snek) do
-    snek
-    |> String.split(["_", "-"])
-    |> Enum.map(fn <<first_grapheme::utf8, rest::binary>> ->
-      String.capitalize(<<first_grapheme::utf8>>) <> rest
-    end)
-    |> Enum.join(" ")
-  end
+  defp args({:law, _options, vals}), do: Keyword.keys(vals)
+  defp args(vals), do: Keyword.keys(vals || [])
 
-  defp to_titlecase(_), do: ""
+  defp write_shell(key, cmd, line) do
+    JS.dispatch("phx:writeShell", detail: %{key => cmd, "args" => args(line)})
+    |> JS.add_class(@wake, to: "#cmdicon-#{cmd}")
+    |> JS.remove_class(@wake, to: "#cmdicon-#{cmd}", transition: @wake_fade, time: 1200)
+  end
 end

@@ -1,7 +1,6 @@
 import { createArena } from "../kernel/arena.js"
 import { temporal } from "../utils/temporal.js"
 
-/** Finger held on a tab long enough to mean "activate", not "select". */
 const LONG_PRESS_MS = 500
 
 export class Tabber {
@@ -9,7 +8,7 @@ export class Tabber {
         this.container = document.getElementById(containerId);
         this.scaffold = document.getElementById(scaffoldId);
         this.template = this.scaffold.cloneNode(true);
-        // One arena per tab — closed with the tab, never left behind.
+
         this._arenas = new Map();
     }
 
@@ -21,12 +20,10 @@ export class Tabber {
         return tab;
     }
 
-
     configureTab(element, id, name) {
         const arena = createArena();
         this._arenas.set(id, arena);
 
-        // Configure main element
         Object.assign(element, {
             id: `tab-scaffold-${id}`,
             style: { visibility: 'visible' }
@@ -34,14 +31,12 @@ export class Tabber {
 
         element.classList.add('tab-instance');
         element.dataset.tabId = id;
-        element.style.display = "flex" //scaffold is hidden
+        element.style.display = "flex"
 
-        // Configure input
         const input = element.querySelector('input');
         if (input) {
             input.id = `tab-input-name-${id}`;
             input.value = name;
-            // Width is the browser's (`field-sizing`) — a tab sizes nothing.
 
             arena.on(input, 'blur', () => {
                     this.dispatch('phx:opBuffer', { op: 'rename', target: id });
@@ -53,10 +48,8 @@ export class Tabber {
                 }
             });
 
-
         }
 
-        // Configure close button
         const close = element.querySelector('.close');
         if (close) {
             arena.on(close, 'click', (e) => {
@@ -65,11 +58,8 @@ export class Tabber {
             });
         }
 
-        // Shift+click activates ambient without switching editor.
-        // Long-press on mobile does the same.
         let longPressed = false;
-        // Cancelled by touchend/move, not by surface lifetime — a quiet, so the
-        // arming and the cancelling are the same one object.
+
         const longPress = temporal.quiet(() => {
             longPressed = true;
             this.dispatch('phx:opBuffer', { op: 'activate', target: id });
@@ -96,18 +86,17 @@ export class Tabber {
     }
 
     insertTab(tab) {
-        // The scaffold stays first as the template; new tabs follow it.
+
         this.container.appendChild(tab);
     }
 
     activateTab(tab) {
-        // Deactivate all tabs
+
         this.container.querySelectorAll('.tab-instance')
             .forEach(t => {t.removeAttribute('data-alive')
                            t.querySelector('.close').removeAttribute('data-alive', '')}
                     );
 
-        // Activate target tab
         tab.setAttribute('data-alive', '');
         this.scrolltoTab(tab)
         tab.querySelector('.close').setAttribute('data-alive', '')
@@ -115,16 +104,13 @@ export class Tabber {
 
     scrolltoTab(tab) {
 
-        // Calculate scroll position to center the tab
         const tabLeft = tab.offsetLeft;
         const tabWidth = tab.offsetWidth;
         const containerWidth = this.container.clientWidth;
         const currentScroll = this.container.scrollLeft;
 
-        // Position to center the tab
         const targetScroll = tabLeft - (containerWidth / 2) + (tabWidth / 2);
 
-        // Ensure we don't scroll beyond boundaries
         const maxScroll = this.container.scrollWidth - containerWidth;
         const boundedScroll = Math.max(0, Math.min(targetScroll, maxScroll));
 
@@ -150,9 +136,6 @@ export class Tabber {
         if (target) this.activateTab(target);
     }
 
-    // Read the tab input's current value — the input is the live editing
-    // surface for the name during a rename; the collection commits it on blur
-    // (terminal.renameBuffer). This reads; it does not rename.
     readTabName(targetId) {
         const tab = this.container.querySelector(`[data-tab-id="${targetId}"]`);
         if (!tab) return;
@@ -162,7 +145,6 @@ export class Tabber {
         }
     }
 
-    // Mark a tab as having an active ambient (green indicator).
     setActive(targetId) {
         const tab = this.container.querySelector(`[data-tab-id="${targetId}"]`);
         tab?.setAttribute('data-active', '');

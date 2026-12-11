@@ -3,8 +3,9 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { runInNewContext } from "node:vm"
-import { name, read, write } from "../../../assets/js/keep/entry.js"
-import { bytesOf } from "../../../assets/js/river/keeps.js"
+import { createLink } from "../../../assets/js/kernel/link.js"
+import { WORDS } from "../../../assets/js/link.js"
+import { name, write } from "../../../assets/js/keep/entry.js"
 import { copyText as nativeCopyText } from "../../../assets/js/utils/clipboard.js"
 
 const source = readFileSync(new URL("../../../assets/js/hooks/shell/river.js", import.meta.url), "utf8")
@@ -27,19 +28,17 @@ function deferred() {
     return { promise, resolve }
 }
 
-function fixture(live = async () => `work:${work}`) {
+function fixture(live = async () => `keep:${id}`, search = "") {
     const writes = []
     const painted = []
     const rearmed = []
     const asked = []
+    const link = createLink(search, () => {}, { words: WORDS, base: "http://fixture/shell" })
     const scope = {
-        epoch: 1,
-        copyAttempt: 0,
         arena: { alive: true },
         at: { key: "kept", id },
         view: { newestId: id },
-        keeps: new Map([[id, { bytes: child }]]),
-        name, read, bytesOf,
+        link,
         liveForkRef: (ask) => { asked.push(ask); return live(ask) },
         copyText: async (url) => {
             try {
@@ -50,26 +49,37 @@ function fixture(live = async () => `work:${work}`) {
                 return false
             }
         },
-        link: { address: ({ fork }) => `http://fixture/?fork=${encodeURIComponent(fork)}` },
         copy: { classList: { add: value => painted.push(value) }, title: "copy link" },
         uncopy: () => rearmed.push(true),
     }
+    scope.foldPass = passLane(scope)
+    scope.copyPass = passLane(scope)
     const click = runInNewContext(callback, scope)
     return { scope, writes, painted, rearmed, asked, click: () => click({ preventDefault() {}, stopPropagation() {} }) }
 }
 
-function ref(url) {
-    return new URL(url, "http://fixture/").searchParams.get("fork")
+// The copied address is the shell's own seat (id:la-fork-pull, id:la-mint):
+// link.address carries server words (clan), strips client words, and sets addr.
+function seat(id, search = "") {
+    return createLink(search, () => {}, { words: WORDS, base: "http://fixture/shell" })
+        .address({ addr: `/keeps/${id}` })
 }
 
-test("copy asks the live gate for the selected id/work and copies its answer", async () => {
+test("copy asks the exact live gate (work: null), then mints its seat via link.address", async () => {
     const f = fixture()
     await f.click()
     assert.equal(f.asked.length, 1)
     assert.equal(f.asked[0].id, id)
-    assert.equal(f.asked[0].work, work)
-    assert.equal(ref(f.writes[0]), `work:${work}`)
+    assert.equal(f.asked[0].work, null)
+    assert.equal(f.writes[0], seat(id))
     assert.deepEqual(f.painted, ["is-copied"])
+
+    const studio = fixture(async () => `keep:${id}`, "?clan=Math+%26+Art&action=share&perf=1")
+    await studio.click()
+    assert.equal(studio.writes[0], seat(id, "?clan=Math+%26+Art"))
+    assert.equal(new URL(studio.writes[0]).searchParams.get("clan"), "Math & Art")
+    assert.equal(new URL(studio.writes[0]).searchParams.get("addr"), `/keeps/${id}`)
+    assert.equal(new URL(studio.writes[0]).searchParams.get("action"), null)
 })
 
 test("a not-live answer copies nothing", async () => {
@@ -115,14 +125,34 @@ test("a late head change cannot publish a stale live link", async () => {
     assert.deepEqual(f.writes, [])
 })
 
-test("a new epoch retires the pending copy effect", async () => {
+function passLane(scope) {
+    let seq = 0
+    const live = (n) => scope.arena.alive && n === seq
+    return {
+        take() { const n = ++seq; return () => live(n) },
+        current() { const n = seq; return () => live(n) },
+        bump() { seq++ },
+    }
+}
+
+test("a newer fold retires the pending copy effect", async () => {
     const held = deferred()
     const f = fixture(() => held.promise)
     const pending = f.click()
-    f.scope.epoch++
+    f.scope.foldPass.bump()
     held.resolve(`keep:${id}`)
     await pending
     assert.deepEqual(f.writes, [])
+})
+
+test("a second copy retires the first attempt", async () => {
+    const held = deferred()
+    const f = fixture(() => held.promise)
+    const first = f.click()
+    const second = f.click()
+    held.resolve(`keep:${id}`)
+    await Promise.all([first, second])
+    assert.equal(f.writes.length, 1, "only the newest attempt may copy")
 })
 
 test("changing the selected keep cannot copy or paint the obsolete selection", async () => {
@@ -170,7 +200,7 @@ test("overlapping clicks: newer attempt retires older payload and paint", async 
     held[1].resolve(`keep:${work}`)
     await Promise.all([first, second])
     assert.equal(f.writes.length, 1)
-    assert.equal(ref(f.writes[0]), `keep:${work}`)
+    assert.equal(f.writes[0], seat(id))
     assert.equal(f.painted.length, 1)
 })
 
@@ -206,7 +236,7 @@ test("actual prepared helper starts the native write before the live answer", as
         held.resolve(`keep:${id}`)
         await pending
         assert.equal(f.painted.length, 1)
-        assert.equal(ref(await (await items[0].data["text/plain"]).text()), `keep:${id}`)
+        assert.equal(await (await items[0].data["text/plain"]).text(), seat(id))
     } finally {
         delete globalThis.ClipboardItem
         Object.defineProperty(globalThis, "navigator", {

@@ -1,30 +1,18 @@
-// The verb a request answers with: one outcome, decided in one place.
-// (id:laws-decl-interface)
-//
-// Pure vocabulary — no geometry, no frames. Any request producer speaks it, and a
-// refusal's only trace is text that fades.
-
 import { VERDICT_DECAY_MS } from "./feel.js"
 
-// The smallest readout that can tell the three apart: busy is "another hand has
-// it", unresolved is "the toy cannot do this yet", rejected is a truth verdict.
 export const OUTCOME = {
     accepted: 'accepted',
     rejected: 'rejected',
     busy: 'busy',
     unresolved: 'unresolved',
-    obsolete: 'obsolete',      // the identity is no longer in this play
-    cancelled: 'cancelled',    // the gesture ended without a verdict
+    obsolete: 'obsolete',
+    cancelled: 'cancelled',
     fault: 'fault',
-    // A pose that cannot anchor the drag plane — missing or malformed geometry,
-    // never a planar domain. Distinct from busy (another hand has it) and from
-    // rejected (a truth verdict).
+
     unsupported: 'unsupported',
 }
 
-// A verdict becomes an outcome in exactly one place, so no line can describe two
-// contradictory answers. (id:laws-decl-handle)
-export const OUTCOME_OF = {
+const OUTCOME_OF = {
     accept: OUTCOME.accepted,
     refuse: OUTCOME.rejected,
     busy: OUTCOME.busy,
@@ -37,15 +25,28 @@ export function outcomeOf(verdict) {
     return OUTCOME_OF[verdict?.kind] ?? 'unknown'
 }
 
-// One outcome, supplied by the caller — it has already decided between a verdict,
-// an unanchorable pose and a cancelled gesture.
-export function readout({ point, accepted, requested, outcome }) {
-    return {
-        point,
-        accepted: accepted ? [...accepted] : null,
-        requested: requested ? [...requested] : null,
-        outcome,
-    }
+const position = point => point ? [...point] : null
+
+// A readout is evidence in world coordinates; no live handles reach the overlay.
+export function readout({ id, point, before, requested, landed, followed = [], outcome, reason = null }) {
+    return { id, point, before: position(before), requested: position(requested), landed: position(landed),
+        followed: followed.map(move => ({ id: move.id, before: position(move.before), landed: position(move.landed) })),
+        outcome, reason }
+}
+
+const CUES = {
+    [OUTCOME.rejected]: { text: 'Move refused' },
+    [OUTCOME.busy]: { text: 'Waiting for the figure', uncertain: true },
+    [OUTCOME.unresolved]: { text: 'Couldn’t place this', uncertain: true },
+    [OUTCOME.unsupported]: { text: 'Can’t move this point yet', uncertain: true },
+    [OUTCOME.obsolete]: { text: 'This grab expired', uncertain: true },
+    [OUTCOME.fault]: { text: 'Couldn’t complete the move' },
+    unknown: { text: 'No answer yet', uncertain: true },
+}
+
+export function gestureCue({ outcome, reason } = {}) {
+    const cue = CUES[outcome]
+    return cue ? { ...cue, text: reason && [OUTCOME.rejected, OUTCOME.unresolved].includes(outcome) ? reason : cue.text } : null
 }
 
 export function verdictFade(age, span = VERDICT_DECAY_MS) {

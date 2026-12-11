@@ -1,36 +1,7 @@
-// seeOuterShell envelope — one shape, two producers (server + client).
-//
-// Server dual: OuterShell.payload/2 (lib/dojo_web/live/layout/outer_shell.ex).
-// Turtle fields + shell overlay { addr, origin_name, view, draft_live }.
-// OUTER_SHELL_KEYS stays in lockstep; sparse objects are not the contract — nils are.
+import WIRE from "../../../../priv/shell/wire.json" with { type: "json" }
 
-/** Full envelope keys — present even when the value is null. */
-export const OUTER_SHELL_KEYS = [
-    "state",
-    "path",
-    "commands",
-    "attend",
-    "diagnostics",
-    "source",
-    "time",
-    "buffer_id",
-    "work_id",
-    "base_id",
-    "choices",
-    "addr",
-    "origin_name",
-    "root",
-    "view",
-    "draft_live",
-]
+export const OUTER_SHELL_KEYS = Object.freeze([...WIRE.events.seeOuterShell.keys])
 
-/**
- * Build the full seeOuterShell detail. Partial input fills defaults so a
- * library open and a friend hatch speak the same shape.
- *
- * @param {Record<string, unknown>} partial
- * @returns {Record<string, unknown>}
- */
 export function outerShellPayload(partial = {}) {
     return {
         state: partial.state ?? null,
@@ -52,14 +23,6 @@ export function outerShellPayload(partial = {}) {
     }
 }
 
-/**
- * Client origin of a surface event. LiveView's handleEvent is a window
- * listener on `phx:${name}` (detail = payload) — server push_event and
- * Elixir JS.dispatch (bubbles default true) land on the same door.
- *
- * @param {string} name  bare event name, no "phx:" prefix
- * @param {unknown} [detail]
- */
 export function dispatchPhx(name, detail = {}) {
     window.dispatchEvent(new CustomEvent(`phx:${name}`, { detail }))
 }

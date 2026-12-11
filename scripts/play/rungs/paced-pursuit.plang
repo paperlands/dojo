@@ -1,0 +1,28 @@
+# Paced pursuit & causal readouts — Hare glides at `speed 80`, Fox hunts Hare on the
+# event-provenance clock (frame-rate invariant), Shadow draws randomness only at
+# committed knots, and `lead` projects live at the playhead.
+def hunt prey predator do
+  as predator do
+    wait 0.25
+    speed 120
+    goto prey.x prey.y
+  end
+end
+
+let Hare
+let Fox
+let Shadow
+let lead = Hare.x
+let Shadow.x = Hare.x + 20*random
+let Shadow.y = Hare.y + 40
+
+as Hare do
+  speed 80
+  beColour gold
+  loop 4 do
+    fw 120
+    lt 90
+  end
+end
+
+let chase = hunt Hare Fox

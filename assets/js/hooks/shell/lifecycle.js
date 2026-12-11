@@ -1,14 +1,26 @@
-// Mount-patch events arrive before async boot. Ingest now; deliver after birth.
-// The installation owns resources at acquisition, not at mount return. (id:shell-installation)
-import { createArena } from "../../kernel/arena.js";
+import { makeHook } from "../../kernel/hook.js";
 
-export function makeShellHook({ boot, surfaces }) {
-    return {
-        mounted() {
-            const arena = this.arena = createArena();
+export function makeShellHook({ boot, surfaces, firstSplash }) {
+    return makeHook({
+        mounted(arena) {
             this.surface = null;
             let pending = [];
-            arena.add(() => { pending = null; this.surface = null; });
+            let reconnectedDuringBoot = false;
+            let splashReady;
+            this._reconnected = () => {
+                if (!arena.alive) return;
+                if (pending) {
+                    reconnectedDuringBoot = true;
+                    return;
+                }
+                this.surface?.reconnected?.();
+            };
+            arena.add(() => {
+                pending = null;
+                reconnectedDuringBoot = false;
+                this.surface = null;
+                this._reconnected = null;
+            });
 
             const target = this.el.dataset.target;
             const program = Object.hasOwn(surfaces, target) ? surfaces[target] : null;
@@ -27,7 +39,7 @@ export function makeShellHook({ boot, surfaces }) {
             const receive = (name, payload) => {
                 if (!arena.alive) return;
                 if (pending) {
-                    // Reserve the position before ingestion can dispatch another arrival.
+
                     pending.push([name, payload]);
                     try { program.arrive?.(name, payload, this); }
                     catch (error) { fail(error); }
@@ -50,7 +62,7 @@ export function makeShellHook({ boot, surfaces }) {
                     }
                 }
                 surface.birth?.();
-                // Birth and handlers can dispatch or destroy. New arrivals join the tail.
+
                 for (let i = 0; arena.alive && i < pending.length; i++) {
                     const [name, payload] = pending[i];
                     surface.events[name](payload);
@@ -58,17 +70,20 @@ export function makeShellHook({ boot, surfaces }) {
                 if (!arena.alive) return;
                 pending = null;
                 this.surface = surface;
+                if (reconnectedDuringBoot) {
+                    reconnectedDuringBoot = false;
+                    surface.reconnected?.();
+                }
+                if (arena.alive) splashReady?.();
             };
 
             const install = async () => {
                 try {
+                    splashReady = firstSplash?.(this.el, arena);
                     program.acquire?.(this);
                     for (const name of program.events) {
                         if (!arena.alive) return;
-                        const ref = this.handleEvent(name, (payload) => receive(name, payload));
-                        const off = () => this.removeHandleEvent?.(ref);
-                        if (!arena.alive) { off(); return; }
-                        arena.add(off);
+                        this.on(name, (payload) => receive(name, payload));
                     }
                     if (arena.alive) activate(await boot(this));
                 } catch (error) {
@@ -79,11 +94,7 @@ export function makeShellHook({ boot, surfaces }) {
         },
 
         reconnected() {
-            if (this.arena?.alive) this.surface?.reconnected?.();
+            this._reconnected?.();
         },
-
-        destroyed() {
-            this.arena?.destroy();
-        },
-    };
+    });
 }

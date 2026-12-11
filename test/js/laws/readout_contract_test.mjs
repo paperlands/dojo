@@ -126,6 +126,22 @@ test("retirement removes producer associations", () => {
     assert.equal(r.value(b), 2)
 })
 
+test("revoking a frame's producers follows exact frame edges and leaves other drivers alone", () => {
+    const r = createReadouts(), dead = { id: 1 }, other = { id: 1 }
+    const a = r.register("s", "a", () => 1)
+    const b = r.register("s", "b", () => 2)
+    const c = r.register("s", "c", () => 3)
+    r.produces(a, dead); r.produces(a, other)
+    r.produces(b, dead); r.produces(c, other)
+
+    assert.equal(r.releaseProducing(dead), true)
+    assert.equal(r.releaseProducing(dead), false)
+    assert.equal(r.size, 1)
+    assert.equal(r.value(c), 3)
+    assert.equal(r.releaseProducing(other), true)
+    assert.equal(r.size, 0)
+})
+
 test("a preflight is observational: repeated or refused probes leave meaning intact", () => {
     const r = createReadouts(), frame = {}
     let calls = 0
@@ -270,3 +286,29 @@ test("a keyed descendant of a cycle recovers when the cycle breaks", () => {
     r.recompute(); r.drain()
     assert.equal(r.value(id), 15, "and it answers again once the loop is broken")
 })
+
+test("a transient blocked error during keyed build leaves the node pending and retries cleanly", () => {
+    const r = createReadouts(); let midInstant = true
+    const id = r.register("s", "bar", {
+        capture: (snap) => snap.pos,
+        build: (q) => {
+            if (midInstant) {
+                const err = new Error("Blocked on assistant: A (mid-instant)")
+                err.blocked = true
+                throw err
+            }
+            return q * 2
+        },
+    })
+    r.recompute({ pos: 135 })
+    r.drain()
+    assert.equal(r.hasPending(), true, "blocked build must remain pending, not settle as refused")
+    assert.equal(r.stats().builds, 0, "blocked retry does not count as a completed build")
+    midInstant = false
+    r.drain()
+    assert.equal(r.hasPending(), false, "settled once unblocked")
+    assert.equal(r.value(id), 270, "rebuilds with the same retained question")
+    assert.equal(r.stats().builds, 1)
+    assert.equal(r.list().find((n) => n.id === id)?.failure, null)
+})
+

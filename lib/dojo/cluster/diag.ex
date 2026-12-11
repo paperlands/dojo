@@ -52,7 +52,6 @@ defmodule Dojo.Cluster.Diag do
     IO.puts("  Adapter: #{inspect(r.adapter)}")
     IO.puts("")
 
-    # mDNS layer
     mdns = r.mdns
     IO.puts("--- mDNS ---")
 
@@ -76,7 +75,6 @@ defmodule Dojo.Cluster.Diag do
         IO.puts("  Announce: interval=#{mdns.announce_interval}s")
         IO.puts("  Debug:    #{mdns.debug}")
 
-        # Interface report
         selected = Enum.filter(mdns.interfaces || [], & &1.selected)
         rejected = Enum.reject(mdns.interfaces || [], & &1.selected)
 
@@ -105,7 +103,6 @@ defmodule Dojo.Cluster.Diag do
 
     IO.puts("")
 
-    # Transport layer
     IO.puts("--- Transport (#{inspect(r.adapter)}) ---")
     print_transport(r.adapter, r.transport)
 
@@ -113,8 +110,6 @@ defmodule Dojo.Cluster.Diag do
     IO.puts("=== End ===")
     :ok
   end
-
-  # ── Transport printers ──────────────────────────────────────────────
 
   defp print_transport(Dojo.Cluster.MDNS.PartisanAdapter, t) do
     IO.puts("  Identity: #{inspect(t[:identity])}")
@@ -197,8 +192,6 @@ defmodule Dojo.Cluster.Diag do
     IO.puts("  Adapter: #{inspect(adapter)}")
     IO.puts("  Data:    #{inspect(t, limit: :infinity, pretty: true)}")
   end
-
-  # ── Helpers ─────────────────────────────────────────────────────────
 
   defp mdns_diag do
     Dojo.Cluster.MDNS.diag()
