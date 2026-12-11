@@ -1,3 +1,5 @@
+import { colorAlpha, colorToThreeHex } from '../color_ink.js'
+
 export function createLabelPool(group, opts = {}) {
     const make = opts.createText
     const font = opts.font || null
@@ -24,7 +26,8 @@ export function createLabelPool(group, opts = {}) {
             if (font) text.font = font
             text.position.set(event.position[0], event.position[1], event.position[2])
             text.quaternion.copy(event.rotation)
-            text.color = event.color
+            text.color = colorToThreeHex(event.color) ?? event.color
+            text.fillOpacity = colorAlpha(event.color)
 
             text.sync(() => { if (!disposed && text.visible) requestRender?.() })
         },

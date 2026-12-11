@@ -29,6 +29,7 @@ export default class Head {
         this.colors = {
             head: ColorConverter.toRGBArray(defaultColors.head),
             headkey: defaultColors.head,
+            alpha: 1,
             wireframe: ColorConverter.toHex(defaultColors.wireframe)
         };
 
@@ -47,13 +48,17 @@ export default class Head {
     createTurtleMesh() {
 
         const headGeometry = new HeadGeometry(this.colors);
+        const alpha = this.colors.alpha ?? 1;
+        const translucent = alpha < 0.995;
 
         const headMaterial = new MeshBasicMaterial({
             vertexColors: true,
             wireframe: false,
             side: DoubleSide,
+            transparent: translucent,
+            opacity: translucent ? Math.max(alpha, 0.22) : 1,
             depthTest: true,
-            depthWrite: true
+            depthWrite: !translucent
         });
 
         this.turtleMesh = new Mesh(headGeometry, headMaterial);
@@ -90,6 +95,7 @@ export default class Head {
     setHeadColor(color) {
         this.colors.head = ColorConverter.toRGBArray(color);
         this.colors.headkey = color;
+        this.colors.alpha = ColorConverter.toAlpha(color);
 
         this.turtleGroup.remove(this.turtleMesh);
         this.turtleGroup.remove(this.wireframeMesh);
