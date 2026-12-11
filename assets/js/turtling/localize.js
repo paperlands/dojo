@@ -8,6 +8,7 @@ const isIdentityBasis = (b) => {
 
 const IDENTITY_SAMPLE = Object.freeze({
     toWorld: (local) => ({ rotation: local.rotation, position: [local.position[0], local.position[1], local.position[2]] }),
+    toWorldRotation: (rotation) => rotation,
     toWorldPoint: (point) => [point[0], point[1], point[2]],
     toLocal: (world) => ({ rotation: world.rotation, position: [world.position[0], world.position[1], world.position[2]] }),
     toLocalRotation: (rotation) => rotation,
@@ -27,6 +28,7 @@ export function storageSpace(basisOf) {
             const inverse = () => (inv ??= SE3.invert(basis))
             lastSample = {
                 toWorld: (local) => SE3.compose(basis, local),
+                toWorldRotation: (rotation) => basis.rotation.multiply(rotation),
                 toWorldPoint: (point) => toWorldPoint(basis, point),
                 toLocal: (world) => SE3.compose(inverse(), world),
                 toLocalRotation: (rotation) => inverse().rotation.multiply(rotation),

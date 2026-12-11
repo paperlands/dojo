@@ -3,6 +3,8 @@ import {
     Float32BufferAttribute,
     GridHelper,
     Group,
+    DynamicDrawUsage,
+    InstancedBufferAttribute,
     Mesh,
     MeshBasicMaterial,
     Vector3,
@@ -13,6 +15,7 @@ import { ColorConverter } from '../utils/color.js'
 import { createLabelPool } from './render/label-pool.js'
 import { Line2 } from '../utils/three-addons/lines/Line2.js'
 import { LineGeometry } from '../utils/three-addons/lines/LineGeometry.js'
+import { LineSegmentsGeometry } from '../utils/three-addons/lines/LineSegmentsGeometry.js'
 import { GrowLine } from './render/line/GrowLine.js'
 
 export { createMaterialCache } from './render/line/material-cache.js'
@@ -42,7 +45,7 @@ export function materialize(event, groups, ctx, frame = null) {
     MATERIALIZERS[event.type]?.(event, groups, ctx, frame)
 }
 
-function polyline(points, material) {
+function polyline(points, material, tags = null, tagSpace = null) {
     const positions = new Float32Array(points.length * 3)
     for (let i = 0; i < points.length; i++) {
         positions[i * 3] = points[i][0]
@@ -51,16 +54,25 @@ function polyline(points, material) {
     }
     const geometry = new LineGeometry()
     geometry.setPositions(positions)
+    if (tags && points.length > 1) {
+        const segCount = points.length - 1
+        const tagBuf = new Float32Array(segCount)
+        for (let i = 0; i < segCount; i++) tagBuf[i] = tags[i] ?? tags[0] ?? 0
+        geometry.setAttribute('instanceTag', new InstancedBufferAttribute(tagBuf, 1))
+    }
     const mesh = new Line2(geometry, material)
+    if (tagSpace) mesh._tagSpace = tagSpace
     mesh.computeLineDistances()
     return mesh
 }
 
-function materializePath(event, pathGroup, shapist, sourceId, materials) {
+function materializePath(event, pathGroup, shapist, sourceId, materials, tagSpace = null) {
     try {
         if (!event.points || event.points.length === 0) return
+        const alpha = ColorConverter.toAlpha(event.color)
+        if (alpha <= 0.001) return
 
-        const mesh = polyline(event.points, materials.get(event.color, event.thickness))
+        const mesh = polyline(event.points, materials.get(event.color, event.thickness, alpha), event.tags, tagSpace)
 
         if (sourceId !== undefined) mesh._sourceId = sourceId
         pathGroup.add(mesh)
@@ -68,7 +80,9 @@ function materializePath(event, pathGroup, shapist, sourceId, materials) {
         if (event.filled && shapist) {
             const polyPoints = event.points.map(p => ({ x: p[0], y: p[1], z: p[2] }))
             const fill = shapist.addPolygon(polyPoints, {
-                color: event.color,
+                color: ColorConverter.toHex(event.color),
+                transparent: alpha < 0.995,
+                opacity: alpha,
                 forceTriangulation: true
             })
             if (fill && sourceId !== undefined) fill._sourceId = sourceId
@@ -80,32 +94,40 @@ function materializePath(event, pathGroup, shapist, sourceId, materials) {
 
 const SELF_SOURCE = 'self'
 
-function newRun(event, source, layer, materials) {
-    const line = new GrowLine(materials.getInk(event.thickness))
+function newRun(event, source, layer, materials, tagSpace = null, alpha = 1) {
+    const line = new GrowLine(materials.getInk(event.thickness, alpha))
     line.mesh._sourceId = source
+    if (tagSpace) line.mesh._tagSpace = tagSpace
     layer.group.add(line.mesh)
-    return { runId: event.runId, source, line }
+    return { runId: event.runId, source, tagSpace, line }
 }
 
-export function accumulateTrail(event, layer, materials) {
+export function accumulateTrail(event, layer, materials, tagSpace = null) {
     if (!event.points || event.points.length === 0) return layer
+    const alpha = ColorConverter.toAlpha(event.color)
+    if (alpha <= 0.001) {
+        const source = event.sourceId != null ? event.sourceId : SELF_SOURCE
+        const open = layer.trails.get(source)
+        if (open) { open.line.sync(); layer.trails.delete(source) }
+        return layer
+    }
 
     const source = event.sourceId != null ? event.sourceId : SELF_SOURCE
 
     if (event.filled) {
         const open = layer.trails.get(source)
         if (open) { open.line.sync(); layer.trails.delete(source) }
-        materializePath(event, layer.group, layer.shapist, source, materials)
+        materializePath(event, layer.group, layer.shapist, source, materials, tagSpace)
         return layer
     }
 
     let tr = layer.trails.get(source)
-    if (!(tr && tr.runId === event.runId)) {
+    if (!(tr && tr.runId === event.runId && tr.tagSpace === tagSpace)) {
         if (tr) tr.line.sync()
-        tr = newRun(event, source, layer, materials)
+        tr = newRun(event, source, layer, materials, tagSpace, alpha)
         layer.trails.set(source, tr)
     }
-    tr.line.append(event.points, ColorConverter.toRGBArray(event.color))
+    tr.line.append(event.points, ColorConverter.toRGBArray(event.color), event.tags)
     return layer
 }
 
@@ -120,30 +142,57 @@ export function hideLiveTip(layer) {
     }
 }
 
-export function syncLiveTip(layer, from, to, color, thickness, materials) {
-    if (from[0] === to[0] && from[1] === to[1] && from[2] === to[2]) {
+export function syncLiveTip(layer, from, to, color, thickness, materials, tag = 0, tagSpace = null, points = null) {
+    const alpha = ColorConverter.toAlpha(color)
+    if (alpha <= 0.001) {
         hideLiveTip(layer)
         return
     }
-    const mat = materials.get(color, thickness)
-    if (!layer.tip) {
-        const coords = new Float32Array(6)
-        const geometry = new LineGeometry()
-        const mesh = new Line2(geometry, mat)
-        mesh._ephemeralTip = true
-        layer.group.add(mesh)
-        layer.tip = { coords, geometry, mesh, active: null }
+    const curved = Array.isArray(points) && points.length > 2
+    if (!curved && from[0] === to[0] && from[1] === to[1] && from[2] === to[2]) {
+        hideLiveTip(layer)
+        return
     }
-    const c = layer.tip.coords
-    c[0] = from[0]; c[1] = from[1]; c[2] = from[2]
-    c[3] = to[0];   c[4] = to[1];   c[5] = to[2]
-    layer.tip.geometry.setPositions(c)
-    if (layer.tip.mesh.material !== mat) layer.tip.mesh.material = mat
-    layer.tip.mesh.computeLineDistances()
+    const count = curved ? points.length : 2
+    const segCount = count - 1
+    const mat = materials.get(color, thickness, alpha)
+    if (!layer.tip || layer.tip.capacity < segCount) {
+        let capacity = layer.tip?.capacity ?? 1
+        while (capacity < segCount) capacity *= 2
+        const coords = new Float32Array(capacity * 6)
+        const tags = new Float32Array(capacity)
+        const geometry = new LineSegmentsGeometry().setPositions(coords)
+        const pbuf = geometry.attributes.instanceStart.data.setUsage(DynamicDrawUsage)
+        const tbuf = new InstancedBufferAttribute(tags, 1).setUsage(DynamicDrawUsage)
+        geometry.setAttribute('instanceTag', tbuf)
+        const mesh = layer.tip?.mesh ?? new Line2(geometry, mat)
+        if (layer.tip) {
+            layer.tip.geometry.dispose()
+            mesh.geometry = geometry
+        } else {
+            mesh._ephemeralTip = true
+            mesh.frustumCulled = false
+            layer.group.add(mesh)
+        }
+        layer.tip = { capacity, coords, tags, pbuf, tbuf, geometry, mesh, active: null }
+    }
+    const { coords, tags, pbuf, tbuf, geometry, mesh } = layer.tip
+    for (let i = 0; i < segCount; i++) {
+        const a = curved ? points[i] : from, b = curved ? points[i + 1] : to, j = i * 6
+        coords[j] = a[0]; coords[j + 1] = a[1]; coords[j + 2] = a[2]
+        coords[j + 3] = b[0]; coords[j + 4] = b[1]; coords[j + 5] = b[2]
+        tags[i] = tag
+    }
+    geometry.instanceCount = segCount
+    pbuf.needsUpdate = true
+    tbuf.needsUpdate = true
+    mesh._tagSpace = tagSpace
+    if (mesh.material !== mat) mesh.material = mat
     layer.tip.mesh.visible = true
     layer.tip.active = {
         from: [from[0], from[1], from[2]],
         to: [to[0], to[1], to[2]],
+        ...(curved ? { points: points.map(p => [p[0], p[1], p[2]]) } : null),
         color,
         thickness,
     }
@@ -219,13 +268,14 @@ function materializePathMark(event, groups, ctx) {
     }
     const material = ctx.materials?.get(event.color, event.thickness)
     for (let i = 0; i < runs.length; i++) {
-        const fresh = polyline(runs[i], material)
+        const fresh = polyline(runs[i], material, event.tag ? [event.tag] : null, event.tagSpace)
         const prior = entry.lines[i]
         if (prior) {
 
             const stale = prior.geometry
             prior.geometry = fresh.geometry
             prior.material = fresh.material ?? prior.material
+            prior._tagSpace = fresh._tagSpace
             stale?.dispose?.()
         } else {
             groups.pathGroup?.add?.(fresh)
@@ -249,6 +299,7 @@ function materializeVector(event, groups, ctx) {
     if (!store || !event.from || !event.to) return
     const geometry = new LineGeometry()
     geometry.setPositions(new Float32Array([...event.from, ...event.to]))
+    if (event.tag) geometry.setAttribute('instanceTag', new InstancedBufferAttribute(new Float32Array([event.tag]), 1))
     let entry = store.get(event.name)
     if (!entry) {
         const line = new Line2(geometry, ctx.materials?.get(event.color, event.thickness))
@@ -271,6 +322,7 @@ function materializeVector(event, groups, ctx) {
         entry.cone?.material?.color?.set?.(event.color)
         entry.event = event
     }
+    entry.line._tagSpace = event.tagSpace
     placeArrow(entry.head, event.from, event.to)
 
     ctx.requestRender?.()

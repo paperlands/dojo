@@ -4,6 +4,21 @@ export const AXIS_X = Object.freeze({ x: 1, y: 0, z: 0 })
 export const AXIS_Y = Object.freeze({ x: 0, y: 1, z: 0 })
 export const AXIS_Z = Object.freeze({ x: 0, y: 0, z: 1 })
 
+export const SO3 = {
+    canonical(q) {
+        if (typeof q?.canonical === "function") return q.canonical()
+        const { w, x, y, z } = q
+        const negate = w < 0 || (w === 0 && (x < 0 || (x === 0 && (y < 0 || (y === 0 && z < 0)))))
+        return negate ? Versor.raw(-w, -x, -y, -z) : q
+    },
+
+    eq(a, b) {
+        if (a === b) return true
+        return (a.w === b.w && a.x === b.x && a.y === b.y && a.z === b.z) ||
+            (a.w === -b.w && a.x === -b.x && a.y === -b.y && a.z === -b.z)
+    },
+}
+
 export const SE3 = {
     identity() {
         return { rotation: Versor.raw(1, 0, 0, 0), position: [0, 0, 0] }
@@ -55,8 +70,9 @@ export const SE3 = {
     },
 
     clone(t) {
+        const q = SO3.canonical(t.rotation)
         return {
-            rotation: Versor.raw(t.rotation.w, t.rotation.x, t.rotation.y, t.rotation.z),
+            rotation: Versor.raw(q.w, q.x, q.y, q.z),
             position: [t.position[0], t.position[1], t.position[2]]
         }
     },
