@@ -3,7 +3,7 @@ import { Lexer } from "./lexer.js"
 import { getOperator } from "./operators.js"
 import { isOpenType, isCloseType, closerTypeFor, openerTypeFor, glyphOf } from "./delimiters.js"
 import { isNumericLiteral } from "./number.js"
-import { SCALAR_BUILTINS, SHADOWABLE_BUILTINS } from "./tower.js"
+import { TOWER_BUILTINS, SHADOWABLE_BUILTINS } from "./tower.js"
 
 import { CALLABLE_ARITY } from "../geometry.js"
 
@@ -45,7 +45,9 @@ const checkCaptureSubjects = (ast, ctx, params) => {
 export class Parser {
     constructor() {
 
-        this.builtins = new Map(SCALAR_BUILTINS.map((builtin) => [builtin.name, builtin.arity]));
+        this.builtins = new Map(
+            TOWER_BUILTINS.map((builtin) => [builtin.name, builtin.arity])
+        );
 
         this.shadowable = new Set(SHADOWABLE_BUILTINS);
 

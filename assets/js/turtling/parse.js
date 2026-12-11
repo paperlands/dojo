@@ -6,8 +6,10 @@ import { Lexer } from "./mafs/lexer.js"
 import { Parser as ExprParser } from "./mafs/parse.js"
 
 export class ParserState {
-    constructor(lines) {
+    constructor(lines, locateArguments = false) {
         this.lines = lines;
+        this.locateArguments = locateArguments;
+        this.argumentSites = null;
         this.pos = 0;
         this.len = lines.length;
         this.last = null;
@@ -71,8 +73,21 @@ export const isCellOpen = (s) => {
 export const isCellClose = (s) => kindOf(s) === SYMBOL.tickBare;
 
 const splitComment = (raw) => {
-    const i = raw.indexOf(COMMENT);
-    return i === -1 ? [raw, undefined] : [raw.slice(0, i).trimEnd(), raw.slice(i + 1)];
+    let quote = null
+    for (let i = 0; i < raw.length; i++) {
+        const ch = raw[i]
+        if (quote) {
+            if (ch === '\\') { i++; continue }
+            if (ch === quote) quote = null
+            continue
+        }
+        if (ch === '"' || ch === "'") {
+            quote = ch
+            continue
+        }
+        if (ch === COMMENT) return [raw.slice(0, i).trimEnd(), raw.slice(i + 1)]
+    }
+    return [raw, undefined]
 };
 
 const CLOSERS = { '"': '"', "'": "'", '[': ']', '(': ')' };
@@ -184,7 +199,7 @@ export function parseUnit(state) {
     const tokens = tokenizeLine(line.text);
     const comment = line.comment;
 
-    if (tokens.length === 1 && tokens[0] === END) {
+    if (tokens.length === 1 && tokens[0].text === END) {
         return attachComment(errorNode(line, 'an open block to close', `'${END}'`), comment);
     }
 
@@ -201,21 +216,62 @@ export function parseUnit(state) {
 
 const PROVENANCE = Symbol('parse.provenance');
 
-const arm = (units, source) => {
+const revisions = new WeakMap();
+const callUnits = new WeakMap();
+const codeColumns = new WeakMap();
+
+const arm = (units, source, locations) => {
     units[PROVENANCE] = { source, consumed: false };
+    revisions.set(units, { document: { source, starts: null }, locations });
     return units;
 };
 
 export const provenanceOf = (ast) => ast?.[PROVENANCE];
 
+function lineStarts(source) {
+    const starts = [0];
+    const breaks = /\r\n|\r|\n/g;
+    while (breaks.test(source)) starts.push(breaks.lastIndex);
+    return starts;
+}
+
+export function argumentRange(ast, call, index) {
+    const revision = revisions.get(ast);
+    const unit = revision?.locations.get(callUnits.get(call));
+    const site = unit?.sites.get(call);
+    const arg = Number.isSafeInteger(index) ? site?.args[index] : null;
+    if (!arg) return null;
+    const line = site.line + unit.delta, codeCol = site.col;
+    const col = codeCol + arg.start, endCol = codeCol + arg.end;
+    const document = revision.document;
+    const starts = document.starts ??= lineStarts(document.source);
+    const from = starts[line - 1] + col, to = starts[line - 1] + endCol;
+    if (document.source.slice(from, to) !== call.children[index]?.value) return null;
+    return Object.freeze({ line, col, endCol, from, to });
+}
+
+function rememberUnit(locations, unit, sites) {
+    if (!sites) return;
+    locations.set(unit, { sites, delta: 0 });
+    for (const call of sites.keys()) callUnits.set(call, unit);
+}
+
+function locatedUnit(state, locations) {
+    const unit = parseUnit(state);
+    rememberUnit(locations, unit, state.argumentSites);
+    state.argumentSites = null;
+    return unit;
+}
+
 export function parseProgram(program) {
     const { lines } = tokenize(program);
-    const state = new ParserState(lines);
+    const locations = new WeakMap();
+    const state = new ParserState(lines, true);
     const ast = [];
 
-    while (state.hasMore()) ast.push(parseUnit(state));
+    while (state.hasMore()) ast.push(locatedUnit(state, locations));
 
-    return arm(ast, program);
+    return arm(ast, program, locations);
 }
 
 const keyCache = new WeakMap();
@@ -286,7 +342,9 @@ function sameContent(a, b) {
     return countA === countB;
 }
 
-function adoptOverlay(prev, next) {
+function adoptOverlay(prev, next, freshSites, adoptedSites) {
+    const site = freshSites?.get(next);
+    if (site) adoptedSites.set(prev, site);
     if (next.span) {
         if (prev.span) { prev.span.line = next.span.line; prev.span.endLine = next.span.endLine; }
         else prev.span = { line: next.span.line, endLine: next.span.endLine };
@@ -301,7 +359,7 @@ function adoptOverlay(prev, next) {
         if (nm.comment !== undefined) pm.comment = nm.comment;
     }
     const pc = prev.children ?? [], nc = next.children ?? [];
-    for (let i = 0; i < pc.length; i++) adoptOverlay(pc[i], nc[i]);
+    for (let i = 0; i < pc.length; i++) adoptOverlay(pc[i], nc[i], freshSites, adoptedSites);
 }
 
 const countNewlines = (s, from, to) => {
@@ -352,7 +410,24 @@ function shiftSpan(node, delta) {
     if (Array.isArray(kids)) for (let i = 0; i < kids.length; i++) shiftSpan(kids[i], delta);
 }
 
-function reconcile(prevSlice, fresh) {
+function carryLocations(units, before, after, delta = 0) {
+    for (const unit of units) {
+        const loc = before.get(unit);
+        if (loc) after.set(unit, delta ? { sites: loc.sites, delta: loc.delta + delta } : loc);
+    }
+}
+
+function rangeView(ast, units) {
+    const revision = revisions.get(ast);
+    if (revision) {
+        const locations = new WeakMap();
+        carryLocations(units, revision.locations, locations);
+        revisions.set(units, { document: revision.document, locations });
+    }
+    return units;
+}
+
+function reconcile(prevSlice, fresh, locations) {
     const pool = new Map();
     for (let i = 0; i < prevSlice.length; i++) {
         const key = contentKey(prevSlice[i]);
@@ -373,7 +448,11 @@ function reconcile(prevSlice, fresh) {
         const prev = prevSlice[bucket[at]];
         next.set(key, at + 1);
         floor = bucket[at] + 1;
-        adoptOverlay(prev, node);
+        const freshSites = locations.get(node)?.sites;
+        const adoptedSites = freshSites ? new Map() : null;
+        adoptOverlay(prev, node, freshSites, adoptedSites);
+        locations.delete(node);
+        rememberUnit(locations, prev, adoptedSites);
         return prev;
     });
 }
@@ -444,10 +523,11 @@ function reparseConverged(text, prevText, prevAst) {
         : rawLines.length;
     const lines = tokenizeRange(rawLines, restartLine - 1, tokenizeEnd,
                                 stateAt(rawLines, restartLine)).lines;
-    const state = new ParserState(lines);
+    const locations = new WeakMap();
+    const state = new ParserState(lines, true);
 
     const middle = [];
-    while (state.hasMore() && lines[state.pos].line < stopLine) middle.push(parseUnit(state));
+    while (state.hasMore() && lines[state.pos].line < stopLine) middle.push(locatedUnit(state, locations));
 
     if (kept.length) {
         const at = lines[state.pos];
@@ -458,8 +538,12 @@ function reparseConverged(text, prevText, prevAst) {
         if (!sameContent(parseUnit(peek), kept[0])) return decline('peek');
     }
     if (delta) for (const unit of kept) shiftSpan(unit, delta);
-    const head = reconcile(prevAst.slice(k, q), middle);
-    return arm(prevAst.slice(0, k).concat(head, kept), text);
+    const head = reconcile(prevAst.slice(k, q), middle, locations);
+    const prefixUnits = prevAst.slice(0, k);
+    const before = revisions.get(prevAst).locations;
+    carryLocations(prefixUnits, before, locations);
+    carryLocations(kept, before, locations, delta);
+    return arm(prefixUnits.concat(head, kept), text, locations);
 }
 
 const reparseCounts = { converged: 0, fallback: 0 };
@@ -487,7 +571,8 @@ export function reparseProgram(text, prevText, prevAst) {
     reparseCounts.fallback++;
 
     const parsed = parseProgram(text);
-    return arm(reconcile(prevAst, parsed), text);
+    const { locations } = revisions.get(parsed);
+    return arm(reconcile(prevAst, parsed, locations), text, locations);
 }
 
 const tokenize = (program) => tokenizeRange(program.split(/\r\n|\r|\n/), 0, Infinity, PLACE.out);
@@ -512,9 +597,10 @@ export function tokenizeRange(rawLines, from, to, state) {
 
     const pushCode = (raw, line, at) => {
         const [code, comment] = splitComment(raw);
-        const parts = (code.includes('end') ? code.replace(/\bend\b(?!$)/g, 'end\n') : code)
-            .split('\n').map((p) => p.trim()).filter(Boolean);
+        const split = (code.includes('end') ? code.replace(/\bend\b(?!$)/g, 'end\n') : code).split('\n');
+        const parts = split.map((p) => p.trim()).filter(Boolean);
         const recs = (parts.length ? parts : ['']).map((text) => ({ text, line }));
+        if (split.length === 1) codeColumns.set(recs[0], code.length - code.trimStart().length);
         if (comment !== undefined) recs[recs.length - 1].comment = comment;
         for (const rec of recs) emit(rec, at);
     };
@@ -572,7 +658,7 @@ export function tokenizeRange(rawLines, from, to, state) {
                 } else {
 
                     const trimmed = raw.trim();
-                    if (trimmed) pushCode(trimmed, i + 1, prev);
+                    if (trimmed) pushCode(raw.trimEnd(), i + 1, prev);
                     else emit({ text: '', line: i + 1, blank: true }, prev);
                 }
                 break;
@@ -620,7 +706,7 @@ function tokenizeLine(code) {
         const ch = code[i];
         if (stack.length === 0) {
             if (ch === ' ' || ch === '\t') {
-                if (i > start) tokens.push(code.slice(start, i));
+                if (i > start) tokens.push({ text: code.slice(start, i), start, end: i });
                 start = i + 1;
                 i++;
                 continue;
@@ -639,7 +725,7 @@ function tokenizeLine(code) {
             i++;
         }
     }
-    if (i > start) tokens.push(code.slice(start, i));
+    if (i > start) tokens.push({ text: code.slice(start, i), start, end: i });
     return tokens;
 }
 
@@ -665,9 +751,7 @@ function bridgesAcross(left, right) {
     return endsWithOperator(left) || startsWithOperator(right)
 }
 
-const withoutSeparatorCommas = (chunk) => chunk.replace(/^,+/, '').replace(/,+$/, '')
-
-function splitTopLevel(text, separator = ',') {
+function splitTopLevel(text) {
     const segments = []
     const stack = []
     let start = 0
@@ -675,47 +759,40 @@ function splitTopLevel(text, separator = ',') {
         const ch = text[i], closer = stack.at(-1)
         if (ch === closer) stack.pop()
         else if (CLOSERS[ch] && closer !== '"' && closer !== "'") stack.push(CLOSERS[ch])
-        else if (ch === separator && stack.length === 0) {
-            segments.push(text.slice(start, i))
+        else if (ch === ',' && stack.length === 0) {
+            segments.push({ text: text.slice(start, i), start })
             start = i + 1
         }
     }
-    segments.push(text.slice(start))
+    segments.push({ text: text.slice(start), start })
     return segments
 }
 
-const argumentChunks = (text) => splitTopLevel(text).flatMap((segment) => readArguments(segment))
-
-function parseArguments(rawChunks, source) {
-    const chunks = rawChunks.map(withoutSeparatorCommas).filter((chunk) => chunk.length > 0)
-    const args = []
-    let cursor = 0
-    const locate = (text) => {
-        if (source == null) return -1
-        const at = source.indexOf(text, cursor)
-        if (at >= 0) cursor = at + text.length
-        return at
+function argumentRuns(rawChunks, source) {
+    const chunks = []
+    for (const chunk of rawChunks) {
+        const leading = /^,+/.exec(chunk.text)?.[0].length ?? 0
+        const text = chunk.text.slice(leading).replace(/,+$/, '')
+        if (!text) continue
+        const start = chunk.start + leading
+        chunks.push({ text, start, end: start + text.length })
     }
-    let i = 0
-    while (i < chunks.length) {
-        const runStart = i
-        const startAt = locate(chunks[i])
-        let endAt = startAt < 0 ? -1 : startAt + chunks[i].length
-        while (i + 1 < chunks.length && bridgesAcross(chunks[i], chunks[i + 1])) {
-            i++
-            const at = locate(chunks[i])
-            if (at >= 0) endAt = at + chunks[i].length
-        }
-        const value = startAt >= 0 ? source.slice(startAt, endAt) : chunks.slice(runStart, i + 1).join(' ')
-        const node = new ASTNode('Argument', value)
-        args.push(node)
-        i++
+    const args = []
+    for (let i = 0; i < chunks.length; i++) {
+        const { start } = chunks[i]
+        while (i + 1 < chunks.length && bridgesAcross(chunks[i].text, chunks[i + 1].text)) i++
+        const { end } = chunks[i]
+        args.push({ text: source.slice(start, end), start, end })
     }
     return args
 }
 
+const shiftToken = ({ text, start, end }, by) => ({ text, start: start + by, end: end + by })
+const argumentChunks = (text, base = 0) => splitTopLevel(text).flatMap((part) =>
+    argumentRuns(tokenizeLine(part.text), part.text).map((arg) => shiftToken(arg, base + part.start)))
+
 export function readArguments(source) {
-    return parseArguments(tokenizeLine(source), source).map((node) => node.value)
+    return argumentRuns(tokenizeLine(source), source).map((arg) => arg.text)
 }
 
 function parseBlock(state, kind = null) {
@@ -738,7 +815,7 @@ function parseBlockLines(state) {
         const tokens = tokenizeLine(line.text);
         const comment = line.comment;
 
-        if (tokens.length === 1 && tokens[0] === END) {
+        if (tokens.length === 1 && tokens[0].text === END) {
             return { block, terminated: true, endComment: comment };
         }
 
@@ -796,19 +873,23 @@ const groupInner = (text) => {
 }
 
 const openHead = (tokens) => {
-    const head = HEAD_OPEN.exec(tokens[0])
+    const head = HEAD_OPEN.exec(tokens[0]?.text)
     if (!head) return tokens
+    const { start, end } = tokens[0]
+    const edge = start + head[1].length
     const inner = groupInner(head[2])
-    return [head[1], ...(inner === null ? [head[2]] : argumentChunks(inner)), ...tokens.slice(1)]
+    const args = inner === null ? [{ text: head[2], start: edge, end }] : argumentChunks(inner, edge + 1)
+    return [{ text: head[1], start, end: edge }, ...args, ...tokens.slice(1)]
 }
 
 const spreadParams = (chunks) => {
     const inner = chunks.length === 1 ? groupInner(chunks[0]) : null
-    return inner === null ? chunks : argumentChunks(inner)
+    return inner === null ? chunks : argumentChunks(inner).map((arg) => arg.text)
 }
 
 function parseStatement(rawTokens, state, rec) {
-    const tokens = openHead(rawTokens)
+    const chunks = openHead(rawTokens)
+    const tokens = chunks.map((chunk) => chunk.text)
     const kw = tokens[0];
     const len = tokens.length;
 
@@ -905,7 +986,13 @@ function parseStatement(rawTokens, state, rec) {
     }
 
     if (!BLOCK_KW[kw]) {
-        return stamp(new ASTNode('Call', kw, parseArguments(tokens.slice(1), rec.text)), rec);
+        const args = argumentRuns(chunks.slice(1), rec.text);
+        const call = stamp(new ASTNode('Call', kw, args.map((arg) => new ASTNode('Argument', arg.text))), rec);
+        const col = codeColumns.get(rec);
+        if (state.locateArguments && col != null && args.length) {
+            (state.argumentSites ??= new Map()).set(call, { line: rec.line, col, args });
+        }
+        return call;
     }
 
     const last = tokens[len - 1];
@@ -963,7 +1050,7 @@ function parseStatement(rawTokens, state, rec) {
     }
 
     if (kw === 'def' || kw === 'draw') {
-        const signature = openHead(tokens.slice(1));
+        const signature = openHead(chunks.slice(1)).map((chunk) => chunk.text);
         if (signature.length < 2) return errorNode(rec, `a name after '${kw}'`, DO);
 
         const name = signature[0];
@@ -1197,7 +1284,7 @@ export function outline(lines) {
     return { meadows, cells, phases };
 }
 
-export const feedsVocabulary = (sourcePath, targetPath) =>
+const feedsVocabulary = (sourcePath, targetPath) =>
     sourcePath.length < targetPath.length && sourcePath.every((t, i) => t === targetPath[i]);
 
 export const dependentsOf = (cells, i) => {
@@ -1229,8 +1316,8 @@ export function phaseCells(ast, marks) {
         cells.push({
             code: printAST(body),
             vocab: vocabNodes.length ? printAST(vocabNodes) : null,
-            nodes: body,
-            vocabNodes: vocabNodes.length ? vocabNodes : null,
+            nodes: rangeView(nodes, body),
+            vocabNodes: vocabNodes.length ? rangeView(nodes, vocabNodes) : null,
 
             open: mark.open ?? null,
             end: mark.end ?? null,
@@ -1330,7 +1417,7 @@ export function stripCells(ast) {
         if (node?.meta?.cellFence) { inCell = !inCell; out.push(node); continue; }
         if (!inCell) out.push(node);
     }
-    return out;
+    return rangeView(ast, out);
 }
 
 export function collectErrors(ast) {

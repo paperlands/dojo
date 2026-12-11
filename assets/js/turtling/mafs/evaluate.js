@@ -1,11 +1,12 @@
 import { getOperator } from "./operators.js"
-import { createTower, installScalarFloor, installVectorFloor, SHADOWABLE_BUILTINS, asKind } from "./tower.js"
+import { createTower, installScalarFloor, installVectorFloor, installColorFloor, SHADOWABLE_BUILTINS, asKind } from "./tower.js"
+import { isNamedInk } from "../color_ink.js"
 import { Parser } from "./parse.js"
 import { parseMemo } from "./parse_memo.js"
 import { isLocal, extend } from "../bindings.js"
 import { isPath } from "../geometry.js"
 
-const DEFAULT_TOWER = Object.freeze(installVectorFloor(installScalarFloor(createTower())).seal())
+const DEFAULT_TOWER = Object.freeze(installColorFloor(installVectorFloor(installScalarFloor(createTower()))).seal())
 
 
 export class Evaluator {
@@ -221,6 +222,7 @@ export class Evaluator {
             const resolved = this.readExternal(variable);
             if (resolved !== undefined) return resolved;
         }
+        if (isNamedInk(variable)) return variable;
         throw new Error(`Undefined variable: ${variable}`);
     }
 

@@ -1,4 +1,4 @@
-export const GLYPH = { LPAREN: '(', RPAREN: ')', LBRACKET: '[', RBRACKET: ']' }
+const GLYPH = { LPAREN: '(', RPAREN: ')', LBRACKET: '[', RBRACKET: ']' }
 export const TYPE_OF_GLYPH = { '(': 'LPAREN', ')': 'RPAREN', '[': 'LBRACKET', ']': 'RBRACKET' }
 export const isOpenType = (t) => t === 'LPAREN' || t === 'LBRACKET'
 export const isCloseType = (t) => t === 'RPAREN' || t === 'RBRACKET'

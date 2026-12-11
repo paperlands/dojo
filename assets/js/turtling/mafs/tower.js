@@ -1,7 +1,8 @@
 import { dyadicParts } from './dyadic.js'
+import { formatRgb, formatRgba, formatHsl, formatHsla, formatOklch, formatOklcha, mixOklab } from '../color_ink.js'
 
-export const toRadians = (degrees) => degrees * (Math.PI / 180)
-export const toDegrees = (radians) => radians * (180 / Math.PI)
+const toRadians = (degrees) => degrees * (Math.PI / 180)
+const toDegrees = (radians) => radians * (180 / Math.PI)
 
 function integerMod(a, b) {
     if (Number.isSafeInteger(a) && Number.isSafeInteger(b) && b !== 0) {
@@ -21,7 +22,7 @@ function integerDiv(a, b) {
     return Math.floor(a / b)
 }
 
-export function baseTypeOf(value) {
+function baseTypeOf(value) {
     if (typeof value === 'number') return 'number'
     if (typeof value === 'string') return 'string'
     if (typeof value === 'boolean') return 'boolean'
@@ -178,8 +179,25 @@ export const SCALAR_BUILTINS = Object.freeze([
     builtin('mod', 2, (a, b) => integerMod(a, b), true),
 ])
 
+export const COLOR_BUILTIN_SPECS = Object.freeze([
+    Object.freeze({ name: 'rgb', arity: 3, shadowable: true }),
+    Object.freeze({ name: 'rgba', arity: 4, shadowable: true }),
+    Object.freeze({ name: 'hsl', arity: 3, shadowable: true }),
+    Object.freeze({ name: 'hsla', arity: 4, shadowable: true }),
+    Object.freeze({ name: 'oklch', arity: 3, shadowable: true }),
+    Object.freeze({ name: 'oklcha', arity: 4, shadowable: true }),
+    Object.freeze({ name: 'mix', arity: Object.freeze([2, 3]), shadowable: true }),
+])
+
+export const COLOR_BUILTINS = Object.freeze(COLOR_BUILTIN_SPECS.map((b) => b.name))
+
+export const TOWER_BUILTINS = Object.freeze([
+    ...SCALAR_BUILTINS,
+    ...COLOR_BUILTIN_SPECS,
+])
+
 export const SHADOWABLE_BUILTINS = Object.freeze(
-    SCALAR_BUILTINS.filter((b) => b.shadowable).map((b) => b.name)
+    TOWER_BUILTINS.filter((b) => b.shadowable).map((b) => b.name)
 )
 
 const SCALAR_KINDS = ['number', 'boolean']
@@ -358,6 +376,39 @@ export function installVectorFloor(tower) {
             const left = captureFiniteVector(op, a), right = captureFiniteVector(op, b)
             return sameCoordinates(left, right) === want ? 1 : 0
         })
+    }
+
+    return tower
+}
+
+const COLOR_INPUT_KINDS = ['string', 'vector', 'number']
+
+export function installColorFloor(tower) {
+    const defScalar = (name, arity, fn) => {
+        for (const types of tuplesOf(SCALAR_KINDS, arity)) {
+            tower.define(name, types, (...args) => fn(...args.map(asNum)))
+        }
+    }
+
+    defScalar('rgb', 3, (r, g, b) => formatRgb(r, g, b))
+    defScalar('rgba', 4, (r, g, b, a) => formatRgba(r, g, b, a))
+    defScalar('hsl', 3, (h, s, l) => formatHsl(h, s, l))
+    defScalar('hsla', 4, (h, s, l, a) => formatHsla(h, s, l, a))
+    defScalar('oklch', 3, (l, c, h) => formatOklch(l, c, h))
+    defScalar('oklcha', 4, (l, c, h, a) => formatOklcha(l, c, h, a))
+
+    const mixPair = (a, b, t) => {
+        const out = mixOklab(a, b, asNum(t))
+        if (out == null) throw new DomainRefusal('mix', 'valid colors', `${a} and ${b}`)
+        return out
+    }
+    for (const ta of COLOR_INPUT_KINDS) {
+        for (const tb of COLOR_INPUT_KINDS) {
+            tower.define('mix', [ta, tb], (a, b) => mixPair(a, b, 0.5))
+            for (const tt of SCALAR_KINDS) {
+                tower.define('mix', [ta, tb, tt], (a, b, t) => mixPair(a, b, t))
+            }
+        }
     }
 
     return tower

@@ -21,8 +21,15 @@ export class Versor {
         );
     }
 
-    scale(s) {
-        return {x: this.x * s, y: this.y * s, z: this.z * s};
+    canonical() {
+        const { w, x, y, z } = this;
+        if (w > 0) return this;
+        if (w < 0) return Versor.raw(-w, -x, -y, -z);
+        if (x > 0) return this;
+        if (x < 0) return Versor.raw(0, -x, -y, -z);
+        if (y > 0) return this;
+        if (y < 0) return Versor.raw(0, 0, -y, -z);
+        return z >= 0 ? this : Versor.raw(0, 0, 0, -z);
     }
 
     normalize() {
@@ -50,7 +57,7 @@ export class Versor {
 
     static fromAxisAngle(axis, angle) {
 
-        angle = angle % 360;
+
         const halfAngle = (angle * Math.PI) / 360;
 
         if (angle === 0) {

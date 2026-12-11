@@ -8,6 +8,7 @@ import {
     KindAmbiguity,
     RegistrySealed,
     SCALAR_BUILTINS,
+    TOWER_BUILTINS,
 } from '../../../assets/js/turtling/mafs/tower.js'
 import { Evaluator } from '../../../assets/js/turtling/mafs/evaluate.js'
 import { Parser } from '../../../assets/js/turtling/mafs/parse.js'
@@ -206,8 +207,8 @@ describe('the semantic center — one door, composition as depth', () => {
 
     test('the parser and the center share one builtin signature list', () => {
         const parser = new Parser()
-        assert.equal(parser.builtins.size, SCALAR_BUILTINS.length)
-        for (const { name, arity } of SCALAR_BUILTINS) {
+        assert.equal(parser.builtins.size, TOWER_BUILTINS.length)
+        for (const { name, arity } of TOWER_BUILTINS) {
             assert.deepEqual(parser.builtins.get(name), arity)
         }
     })
