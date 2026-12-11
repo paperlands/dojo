@@ -182,7 +182,7 @@ export function payloadOf(feature, term) {
     return AUTHORED[feature]?.payload?.(term) ?? null
 }
 
-export function expectedOf(row, law, ctx) {
+function expectedOf(row, law, ctx) {
     return row.expected ? row.expected(law, ctx) : payloadOf(row.name, boundTerm(law))
 }
 
@@ -414,6 +414,10 @@ function independentSpans(t, spec, movers) {
         [id, add(base, scale(r > 0 ? scale(arm, 1 / r) : spec.tie, Math.max(0, r + shift)))]))
 }
 
+const pictured = (spec) => typeof spec.acceptedOf === 'function'
+    ? { ...spec, worldOf: spec.acceptedOf }
+    : spec
+
 const sourcePlacement = (spec) => {
     const only = spec.operation?.movable?.length === 1 ? spec.operation.movable[0] : null
     const base = only == null ? null : spec.worldOf(only)
@@ -561,25 +565,29 @@ const affine = {
         return finite3(at) ? pointSet(at) : null
     },
     constraint(law, ctx) {
-        if (affine.participants(law).some((id) => id !== ctx.writerId && !ctx.heldOf?.(id))) return { feature: 'affine' }
+        const participants = affine.participants(law)
+        const spokes = participants.filter((id) => id !== ctx.writerId)
+            .map((id) => ctx.worldOf(id)).filter(finite3)
+        if (participants.some((id) => id !== ctx.writerId && !ctx.heldOf?.(id))) return { feature: 'affine', spokes }
         const set = affine.set(law, ctx)
-        return set ? { feature: 'affine', set } : null
+        return set ? { feature: 'affine', spokes, set } : null
     },
     measure(law, ctx) {
         const t = affineTerm(law)
         return t ? verdict(law, affineResidual(t, ctx.worldOf)) : unreadable(law)
     },
     propose(spec) {
-
-        if (!spec.law.witnesses?.length && affine.measure(spec.law, spec).status === 'valid')
-            return sourcePlacement(spec)
-        const worlds = affineEdits(spec.retained, spec.law.endpoints, spec, (id) =>
-            spec.operation.movable.includes(id) || spec.privateMovers?.includes(id))
+        const picture = pictured(spec)
+        if (!picture.law.witnesses?.length && affine.measure(picture.law, picture).status === 'valid')
+            return sourcePlacement(picture)
+        const worlds = affineEdits(picture.retained, picture.law.endpoints, picture, (id) =>
+            picture.operation.movable.includes(id) || picture.privateMovers?.includes(id))
         return worlds ? { ok: true, worlds } : { ok: false, kind: 'unresolved', reason: 'no bounded affine placement' }
     },
     validate(spec) {
-        const t = affineTerm(spec.law)
-        const residual = t ? affineResidual(t, (id) => spec.worlds?.get(id) ?? spec.worldOf(id)) : NaN
+        const picture = pictured(spec)
+        const t = affineTerm(picture.law)
+        const residual = t ? affineResidual(t, (id) => picture.worlds?.get(id) ?? picture.worldOf(id)) : NaN
         return residual <= ACCEPT_TOL ? { ok: true, residual }
             : { ok: false, kind: 'unresolved', reason: 'the candidate does not satisfy the affine equality' }
     },

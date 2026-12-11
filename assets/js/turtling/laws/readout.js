@@ -10,6 +10,7 @@ export const same = (a, b) => {
 const exposeQuestion = (q) => (q && q.deferredQuestion ? q[0] : q)
 
 const isKeyed = (spec) => typeof spec === "function" ? false : (spec != null && typeof spec === "object" && typeof spec.capture === "function" && typeof spec.build === "function")
+const projectable = node => !node.build && !node.capture
 const isCaptured = spec => typeof spec === 'object' && spec != null &&
     typeof spec.capture === 'function' && typeof spec.compute === 'function'
 
@@ -65,7 +66,8 @@ export function createReadouts({ permits = () => true } = {}) {
     const evaluation = () => ({ snapshot: undefined, changed: [], path: [], stack: new Set(), cycle: new Set(), collect: false })
 
     const ensureScalar = (node) => {
-        if (node.attemptedEpoch === epoch) return
+        if (node.attemptedEpoch === epoch && !(active?.force && projectable(node) && !active.sampled.has(node.id))) return
+        if (active?.force) active.sampled.add(node.id)
 
         if (active.saved && !active.saved.has(node)) {
             active.saved.set(node, { attemptedEpoch: node.attemptedEpoch, blockedCause: node.blockedCause,
@@ -357,22 +359,15 @@ export function createReadouts({ permits = () => true } = {}) {
             return id === undefined ? undefined : nodes.get(id)?.drives
         },
 
-        releaseProducing(frameId) {
-
-            const doomed = []
-            for (const [id, node] of nodes) {
-                for (const frame of node.produces ?? []) {
-                    if (frame != null && frame.id === frameId) { doomed.push(id); break }
-                }
-            }
+        releaseProducing(frame) {
+            const doomed = producers.get(frame)
+            if (!doomed) return false
             for (const id of doomed) {
                 const node = nodes.get(id)
-                if (!node) continue
-                const keys = bySource.get(node.source)
-                if (keys) keys.delete(node.key)
+                bySource.get(node.source).delete(node.key)
                 dropNode(id)
             }
-            return doomed.length > 0
+            return true
         },
         drivesForSource(source) {
             const keys = bySource.get(source)
@@ -450,10 +445,13 @@ export function createReadouts({ permits = () => true } = {}) {
                 const question = node.requested
                 let value, refused = false
                 try {
-                    builds++
                     value = node.build(question)
+                    builds++
+                    node.failure = undefined
                     if (value === undefined) refused = true
                 } catch (error) {
+                    if (error?.blocked) continue
+                    builds++
                     refused = true
                     value = undefined
                     node.failure = error
@@ -483,7 +481,8 @@ export function createReadouts({ permits = () => true } = {}) {
                 if (node.pending) return undefined
                 return node.value
             }
-            if (node.attemptedEpoch !== epoch) {
+            if (active?.force && node.invalid) return undefined
+            if (node.attemptedEpoch !== epoch || (active?.force && projectable(node) && !active.sampled.has(node.id))) {
                 const outer = active
                 if (!outer) active = evaluation()
                 try { ensureScalar(node) } finally { if (!outer) active = null }
@@ -491,6 +490,47 @@ export function createReadouts({ permits = () => true } = {}) {
 
             if (node.blockedCause && node.attemptedEpoch === epoch) throw node.blockedCause
             return node.value
+        },
+
+        sample(id) {
+            const node = nodes.get(id)
+            if (!node) return undefined
+            if (active) return this.value(id)
+            if (!projectable(node)) return this.value(id)
+            if (node.invalid) return undefined
+
+            const outer = active
+            const ctx = { snapshot: undefined, changed: [], path: [], stack: new Set(), cycle: new Set(),
+                collect: false, probe: null, saved: new Map(), force: true, sampled: new Set() }
+            active = ctx
+            let value, thrown
+            try {
+                ensureScalar(node)
+                value = node.value
+            } catch (error) {
+                thrown = error
+            } finally {
+                active = outer
+                for (const [saved, state] of ctx.saved) {
+                    const deps = saved.deps, frames = saved.frames
+                    Object.assign(saved, state)
+                    // union, never overwrite: framesOf() needs edges discovered during sample (declared-behaviour-causal-readouts-landed)
+                    if (deps && frames) {
+                        saved.deps = new Set([...deps, ...state.deps])
+                        saved.frames = new Set([...frames, ...state.frames])
+                    }
+                }
+            }
+            if (thrown) throw thrown
+            return value
+        },
+
+        displayMarks() {
+            const out = []
+            for (const node of nodes.values()) {
+                if (node.drives?.kind === 'vector') out.push({ id: node.id, spec: node.drives.spec })
+            }
+            return out
         },
 
         accepts(source, key, question) {

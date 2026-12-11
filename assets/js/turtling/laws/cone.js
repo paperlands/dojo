@@ -11,7 +11,7 @@ export const isOpenCone = (halfAngle) => {
 
 export const coneLateral = (h, open) => Math.abs(h) * Math.tan(open * RAD)
 
-export function conePointOn(apex, a, u, v, h, phi, open) {
+function conePointOn(apex, a, u, v, h, phi, open) {
     const lat = coneLateral(h, open)
     const c = Math.cos(phi), s = Math.sin(phi)
     const off = (k) => (u[k] * c + v[k] * s) * lat

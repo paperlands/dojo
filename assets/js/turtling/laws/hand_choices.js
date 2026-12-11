@@ -19,7 +19,7 @@ const routeKey = (route) => JSON.stringify([
     route.names,
 ])
 
-export const copyRoute = (route) => ({
+const copyRoute = (route) => ({
     root: route.root === "document" ? "document" : { cell: route.root.cell },
     names: [...route.names],
 })

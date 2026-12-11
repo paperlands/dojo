@@ -4,7 +4,7 @@ import { REALIZE_TOL, ACCEPT_TOL, DEFAULT_ARM } from "./realize.js"
 
 const unit = (v) => unitKernel(v, REALIZE_TOL)
 
-export const FALLBACK_GENERATORS = [[0, 0, 1], [0, 1, 0], [1, 0, 0]]
+const FALLBACK_GENERATORS = [[0, 0, 1], [0, 1, 0], [1, 0, 0]]
 
 function arms(target, apex, toward) {
     if (!finite3(apex) || !finite3(toward) || !finite3(target)) return { ok: false, reason: 'an angle needs three finite points' }

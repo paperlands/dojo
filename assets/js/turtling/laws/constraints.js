@@ -79,6 +79,13 @@ export function stateOf({ at = null, headed = false, exposed = true, isPlace = t
         locus = copyLocus(met)
         dof = dofOf(met)
     }
+    const held = finite3(at) ? [...distances.map((d) => [d.other, at]),
+        ...spans.map(([other]) => [other, at]),
+        ...constraints.flatMap((c) => c.spokes ?? []).map((target) => [target, at]),
+        ...(locus?.foci ?? []).map((focus) => [focus, at])] : []
+    const spokes = held.filter((pair) => pair.every(finite3))
+    if (spokes.length) truth.spokes = spokes
+
     const offered = status === 'accepted' && role === 'point' && !pinned
     const interaction = {
         offered,
@@ -105,7 +112,7 @@ const lawList = (laws, id) => laws instanceof Map ? (laws.get(id) ?? [])
 
 export const hasBody = (frame) => frame?.generator != null || frame?.actorState != null
 
-export function directlyFixed(frame, laws) {
+function directlyFixed(frame, laws) {
     if (!frame) return true
     if (hasBody(frame)) return true
     return lawList(laws, frame.id).some((law) => law.feature === 'position' && law.endpoints[0] === frame.id)

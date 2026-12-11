@@ -212,10 +212,12 @@ test("lifetime: removing the declaration mid-drag ends the capture and frees the
     const h = harness(scheduler, [a])
     assert.equal(h.down({ x: 300, y: 0 }).claimed, true)
     assert.equal(h.state.controls.enabled, false)
+    assert.equal(h.gesture.grabbed?.frame, a, "grabbed reports the live frame")
 
     // The scope is replaced by one that declares nothing. The frame survives.
     scheduler.removeChild("host")
     assert.equal(scheduler.registry.get(a.id), undefined, "the whole subtree left the play")
+    assert.equal(h.gesture.grabbed, null, "grabbed drops immediately when the grabbed frame leaves the registry")
 
     assert.deepEqual(h.move({ x: 340, y: 0 }), { moved: false, cancelled: true })
     assert.deepEqual(h.requests, [], "no stale motion acted")
@@ -841,4 +843,54 @@ test("a double tap carries reset intent through the motion door; a drag carries 
     tap(h, a)
     tap(h, a)
     assert.deepEqual(h.requests.at(-1).intent, { reset: true }, "the reset is explicit, not inferred")
+})
+
+test("origin magnet snaps back to pre-grab origin with hysteresis and releases undirty", () => {
+    const { scheduler, a } = seated()
+    const releases = []
+    const gesture = createGesture({
+        candidates: () => [{ name: a.name, frame: a }],
+        anchorOf: frame => frameWorldTransform(frame),
+        poseOf: frame => frame.transform.deref(),
+        birthOf: frame => frameWorldTransform(frame.parent),
+        registered: frame => scheduler.registry.get(frame.id) === frame,
+        requestMotion: realMotion(scheduler),
+        revision: () => scheduler.motionRevision,
+        wake: () => {},
+        project: (world) => ({ x: world[0] * 100, y: world[1] * 100 }),
+        rayAt: (x, y) => ({ origin: [x / 100, y / 100, 5], direction: [0, 0, -1] }),
+        facing: () => [0, 0, -1],
+        capture: () => null,
+        release: (info) => releases.push(info),
+        setControls: () => {},
+        controlsEnabled: () => true,
+        onReadout: () => {},
+        detents: { origin: true },
+        slop: 4,
+    })
+
+    const start = [...frameWorldTransform(a).position]
+    assert.equal(gesture.pointerDown({ pointerId: 1, x: start[0] * 100, y: start[1] * 100 }).claimed, true)
+    assert.equal(gesture.grabbed.docked, false)
+
+    gesture.pointerMove({ pointerId: 1, x: start[0] * 100 + 40, y: start[1] * 100 })
+    assert.equal(gesture.grabbed.docked, false)
+    assert.ok(Math.abs(frameWorldTransform(a).position[0] - (start[0] + 0.4)) < 1e-6)
+
+    gesture.pointerMove({ pointerId: 1, x: start[0] * 100 + 8, y: start[1] * 100 })
+    assert.equal(gesture.grabbed.docked, true, "returning inside magnet radius docks at original")
+    assert.ok(same(frameWorldTransform(a).position, start, 1e-9), "docked position equals exact pre-grab origin")
+
+    gesture.pointerMove({ pointerId: 1, x: start[0] * 100 + 17, y: start[1] * 100 })
+    assert.equal(gesture.grabbed.docked, true, "hysteresis holds dock between IN and OUT radii")
+
+    gesture.pointerMove({ pointerId: 1, x: start[0] * 100 + 25, y: start[1] * 100 })
+    assert.equal(gesture.grabbed.docked, false, "pulling past OUT radius releases magnet")
+
+    gesture.pointerMove({ pointerId: 1, x: start[0] * 100 + 5, y: start[1] * 100 })
+    assert.equal(gesture.grabbed.docked, true)
+    gesture.pointerUp({ pointerId: 1, x: start[0] * 100 + 5, y: start[1] * 100 })
+    assert.equal(releases.at(-1).docked, true)
+    assert.equal(releases.at(-1).armed, false, "releasing while docked reports armed: false so no counterfactual peels")
+    assert.ok(same(frameWorldTransform(a).position, start, 1e-9))
 })

@@ -12,6 +12,8 @@ const angle = (axis, a, b) => Math.atan2(dot(axis, cross(a, b)), dot(a, b))
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a))
 const curved = kind => ["sphere", "circle", "cone"].includes(kind)
 
+const ISOLATED = new Set(["points"])
+
 const direction = (v) => unit(v, 0)
 
 const parallel = (a, b) => {
@@ -101,7 +103,7 @@ export function actionBetween(locus, from, to, frame = SE3.identity()) {
         return u && v ? { kind: "cone", angle: angle(u.frame.axis, u.radial, v.radial), height: v.h - u.h } : null
     }
     default:
-        return { kind: "translation", by: sub(b, a) }
+        return local && ISOLATED.has(local.kind) ? null : { kind: "translation", by: sub(b, a) }
     }
 }
 

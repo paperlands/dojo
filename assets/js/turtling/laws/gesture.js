@@ -4,7 +4,7 @@ import {
 } from "./handle.js"
 import { outcomeOf, readout, OUTCOME } from "./outcome.js"
 import { SE3 } from '../se3.js'
-import { HIT_RADIUS, DRAG_SLOP, DOUBLE_TAP_MS } from "./feel.js"
+import { HIT_RADIUS, DRAG_SLOP, DOUBLE_TAP_MS, ORIGIN_MAGNET_IN, ORIGIN_MAGNET_OUT } from "./feel.js"
 import { handFor } from "./hand.js"
 
 export function pointerSamples(event) {
@@ -30,6 +30,7 @@ export function createGesture(deps) {
         birthOf,
         registered,
         canTouch = () => true,
+        poseOf = frame => frame.transform.deref(),
         requestMotion,
         homeOf = frame => frame.transform.deref(),
         onAccepted = null,
@@ -46,11 +47,11 @@ export function createGesture(deps) {
         radius = HIT_RADIUS,
         slop = DRAG_SLOP,
         locusOf = null,
+        originOf = null,
         detents = null,
         now = () => performance.now(),
     } = deps
 
-    const poseOf = (frame) => frame.transform.deref()
     let grab = null
     let lastTap = null
 
@@ -69,13 +70,13 @@ export function createGesture(deps) {
         return outcome
     }
 
-    const endCapture = (reason, acceptedPosition) => {
+    const endCapture = (reason, acceptedPosition, armed = grab?.armed === true, docked = grab?.docked === true) => {
         if (!grab) return false
         const { pointerId, name, frame, controlsWasEnabled, close } = grab
         grab = null
-        release({ pointerId })
+        release({ pointerId, armed, docked })
         setControls(controlsWasEnabled)
-        close?.()
+        close?.({ armed })
         if (reason) {
             onReadout(readout({ id: frame.id, point: name, before: acceptedPosition, outcome: reason }))
         }
@@ -108,7 +109,7 @@ export function createGesture(deps) {
             for (const candidate of candidates()) {
                 const found = hitAt(here, candidate)
                 if (!found) continue
-                const { anchor, accepted, gate } = found
+                const { anchor, gate } = found
                 if (!gate.ok) {
                     onReadout(readout({
                         id: candidate.frame.id, point: candidate.name, before: anchor, outcome: gate.reason,
@@ -117,6 +118,7 @@ export function createGesture(deps) {
                 }
                 const ray = rayAt(x, y)
                 if (!ray) return { claimed: false }
+
                 const face = facing()
                 const plane = facingPlane(anchor, face)
                 const hit = touchPlane(ray, plane)
@@ -132,6 +134,12 @@ export function createGesture(deps) {
                         hand = null
                     }
                 }
+                const controlsWasEnabled = controlsEnabled()
+                const close = capture({ pointerId, frame: candidate.frame })
+                const rawOrigin = originOf?.(candidate.frame)
+                const origin = rawOrigin ? [rawOrigin[0], rawOrigin[1], rawOrigin[2]] : [...anchor]
+                const originScreen = rawOrigin ? project(origin) : null
+                const leftOrigin = Boolean(originScreen && Math.hypot(x - originScreen.x, y - originScreen.y) > ORIGIN_MAGNET_OUT)
                 grab = {
                     pointerId,
                     name: candidate.name,
@@ -139,15 +147,17 @@ export function createGesture(deps) {
                     plane,
                     hand,
                     handState,
-                    origin: [...anchor],
+                    origin,
                     offset: [anchor[0] - hit[0], anchor[1] - hit[1], anchor[2] - hit[2]],
                     down: { x, y },
                     armed: false,
+                    leftOrigin,
+                    docked: false,
                     startedAt: now(),
                     previousTap,
-                    controlsWasEnabled: controlsEnabled(),
+                    controlsWasEnabled,
+                    close,
                 }
-                grab.close = capture({ pointerId, frame: candidate.frame })
                 setControls(false)
 
                 return { claimed: true, point: candidate.name, frame: candidate.frame }
@@ -176,17 +186,35 @@ export function createGesture(deps) {
             }
 
             const birth = birthOf(grab.frame)
-            const ray = rayAt(x, y)
-            if (!ray) return { moved: false }
+            let request = null
+            if (detents?.origin === true) {
+                const originScreen = project(grab.origin) ?? grab.down
+                const originDist = Math.hypot(x - originScreen.x, y - originScreen.y)
+                if (!grab.leftOrigin && originDist > ORIGIN_MAGNET_OUT) {
+                    grab.leftOrigin = true
+                }
+                if (grab.leftOrigin) {
+                    if (!grab.docked && originDist <= ORIGIN_MAGNET_IN) {
+                        grab.docked = true
+                    } else if (grab.docked && originDist > ORIGIN_MAGNET_OUT) {
+                        grab.docked = false
+                    }
+                }
+                if (grab.docked) request = grab.origin
+            }
 
-            const placed = grab.hand
-                ? grab.hand.place(grab.handState, { ray, pointer: { x, y }, project, detents, anchor: anchorOf(grab.frame).position })
-                : null
-            let request = placed
             if (!request) {
-                const hit = touchPlane(ray, grab.plane)
-                if (!hit) return { moved: false }
-                request = [hit[0] + grab.offset[0], hit[1] + grab.offset[1], hit[2] + grab.offset[2]]
+                const ray = rayAt(x, y)
+                if (!ray) return { moved: false }
+                const placed = grab.hand
+                    ? grab.hand.place(grab.handState, { ray, pointer: { x, y }, project, detents, anchor: anchorOf(grab.frame).position })
+                    : null
+                request = placed
+                if (!request) {
+                    const hit = touchPlane(ray, grab.plane)
+                    if (!hit) return { moved: false }
+                    request = [hit[0] + grab.offset[0], hit[1] + grab.offset[1], hit[2] + grab.offset[2]]
+                }
             }
             const requested = requestedPose(accepted, birthLocal(request, birth))
             return { moved: true, outcome: submit(grab.frame, grab.name, accepted, requested) }
@@ -194,27 +222,30 @@ export function createGesture(deps) {
 
         pointerUp({ pointerId, x = grab?.down.x, y = grab?.down.y }) {
             if (!grab || grab.pointerId !== pointerId) return { ended: false }
-            const { frame, name, down, previousTap } = grab
+            const { frame, name, down, previousTap, docked } = grab
             const at = now()
             const accepted = poseOf(frame)
             const gate = eligibility({ frame, registered: registered(frame), accepted })
+            let mutated = grab.armed && !docked
             if (!grab.armed && at - grab.startedAt <= DOUBLE_TAP_MS
                 && Math.hypot(x - down.x, y - down.y) <= slop && gate.ok && canTouch(frame)) {
                 if (previousTap?.frame === frame && previousTap.revision === revision()
                     && at - previousTap.at <= DOUBLE_TAP_MS
                     && Math.hypot(x - previousTap.x, y - previousTap.y) <= radius) {
-                    submit(frame, name, accepted, requestedPose(accepted, homeOf(frame).position), { reset: true })
+                    if (submit(frame, name, accepted, requestedPose(accepted, homeOf(frame).position), { reset: true }) === OUTCOME.accepted) {
+                        mutated = true
+                    }
                 } else {
                     lastTap = { frame, x, y, at, revision: revision() }
                 }
             }
-            endCapture(null)
+            endCapture(null, null, mutated, docked)
             return { ended: true }
         },
 
         pointerCancel({ pointerId }) {
             if (!grab || grab.pointerId !== pointerId) return { ended: false }
-            endCapture(OUTCOME.cancelled, anchorOf(grab.frame).position)
+            endCapture(OUTCOME.cancelled, anchorOf(grab.frame).position, false, false)
             return { ended: true }
         },
 
@@ -228,12 +259,13 @@ export function createGesture(deps) {
 
         dispose() {
             lastTap = null
-            const ended = endCapture(OUTCOME.cancelled, grab ? anchorOf(grab.frame).position : null)
+            const ended = endCapture(OUTCOME.cancelled, grab ? anchorOf(grab.frame).position : null, false, false)
             return { ended }
         },
 
         get grabbed() {
-            return grab ? { name: grab.name, pointerId: grab.pointerId, frame: grab.frame } : null
+            if (!grab || !registered(grab.frame)) return null
+            return { name: grab.name, pointerId: grab.pointerId, frame: grab.frame, docked: grab.docked, origin: grab.origin }
         },
     }
 }

@@ -4,7 +4,7 @@ import { stateOf, heldIdentity, hasBody } from "./constraints.js"
 import { exposed } from "./batch.js"
 import { affineWitness } from '../participation.js'
 
-export function preparePointRead(scheduler) {
+export function preparePointRead(scheduler, t = undefined) {
     let laws = null
     const states = new Map()
     const held = new Map()
@@ -13,23 +13,23 @@ export function preparePointRead(scheduler) {
         if (!states.has(frame)) states.set(frame, readPointState(frame, scheduler, laws, (id) => {
             if (!held.has(id)) held.set(id, heldIdentity(scheduler.registry.get(id), laws, scheduler.registry))
             return held.get(id)
-        }))
+        }, t))
         return states.get(frame)
     }
 }
 
-export function pointStateOf(frame, scheduler, active = null) {
+export function pointStateOf(frame, scheduler, active = null, t = undefined) {
     const laws = active ?? scheduler.laws.active()
     return readPointState(frame, scheduler, laws,
-        (id) => heldIdentity(scheduler.registry.get(id), laws, scheduler.registry))
+        (id) => heldIdentity(scheduler.registry.get(id), laws, scheduler.registry), t)
 }
 
-function readPointState(frame, scheduler, laws, heldOf) {
+function readPointState(frame, scheduler, laws, heldOf, t) {
     const ctx = bindWorld((id) => scheduler.registry.get(id), {
         writerId: frame.id,
 
-        live: (f) => frameWorldTransform(f),
-        placement: (f) => worldTransform(f),
+        live: (f) => frameWorldTransform(f, t),
+        placement: (f) => worldTransform(f, t),
         heldOf,
     })
 
@@ -37,7 +37,7 @@ function readPointState(frame, scheduler, laws, heldOf) {
     const subjectLaws = laws instanceof Map ? (laws.get(frame.id) ?? []) : laws
     const isWitness = affineWitness(frame, subjectLaws)
     const state = stateOf({
-        at: frameWorldTransform(frame).position,
+        at: frameWorldTransform(frame, t).position,
         headed: hasBody(frame),
         exposed: exposed(frame) && !isWitness,
         isPlace: frame.isPlace === true,

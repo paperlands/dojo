@@ -10,4 +10,7 @@ export const CONE_EASE = 0.35
 export const DETENT_BAND = 0.18
 export const DETENT_HOLD = 0.06
 
+export const ORIGIN_MAGNET_IN = 15
+export const ORIGIN_MAGNET_OUT = 20
+
 export const VERDICT_DECAY_MS = 360

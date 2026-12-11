@@ -1,5 +1,3 @@
-export const REVEAL_MODES = ["visible", "delayed"]
-
 export const REVEAL_MOVE_TOL = 1e-6
 
 export const normalizeReveal = (mode) => mode === "delayed" ? "delayed" : "visible"

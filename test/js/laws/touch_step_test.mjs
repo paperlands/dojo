@@ -26,7 +26,7 @@ end
 label after`
 
 const stateOf = (frame) => frame.batch ?? frame.actorState
-const traceOf = (frame) => stateOf(frame)?.trace ?? []
+const traceOf = (frame) => stateOf(frame)?.traceBuilder?.materializeRuns() ?? []
 // The HOST walk's own output: a world may also contain the turtle that walked the
 // screen, and its ink is not the walk under test.
 const labelsIn = (ink) => (ink.get('host') ?? []).filter((e) => e.type === 'label').map((e) => e.text)
@@ -259,15 +259,23 @@ test('a turn inside the guard changes heading, then a pen-up relative step meets
     assert.deepEqual(labelsIn(run.ink), ['after'])
 })
 
-test('jumps do not inherit a straight route from their endpoints', () => {
-    for (const jump of ['jmp 10', 'jmpto 10 0 0']) {
-        const run = play(until(`  ${jump}
+test('jmp and jmpto compose with fw/goto as inkless straight steps, while home remains a discrete reset', () => {
+    for (const step of ['jmp 10', 'jmpto 10 0 0']) {
+        const run = play(until(`  ${step}
   label suffix`))
-        assert.match(run.errors[0], /not a represented straight step/)
-        assert.deepEqual(run.pose(), [0, 0, 0])
+        assert.deepEqual(run.errors, [])
+        near(run.pose(), [3.25, 0, 0], `${step} meets screen inklessly`)
         assert.deepEqual(strokesIn(run.ink), [])
-        assert.deepEqual(labelsIn(run.ink), [])
+        assert.deepEqual(labelsIn(run.ink), ['after'])
     }
+
+    const origin = { rotation: SE3.identity().rotation, position: [10, 0, 0] }
+    const reset = play(until(`  home
+  label suffix`), { origin })
+    assert.match(reset.errors[0], /not a represented straight step/)
+    assert.deepEqual(reset.pose(), [10, 0, 0])
+    assert.deepEqual(strokesIn(reset.ink), [])
+    assert.deepEqual(labelsIn(reset.ink), [])
 })
 
 test('a refusal is never a hit, and never a loop', () => {

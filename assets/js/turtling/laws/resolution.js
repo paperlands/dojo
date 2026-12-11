@@ -1,6 +1,6 @@
 export const reservedUnreached = (declaredHere, reached) => declaredHere && !reached
 
-export function establishesSubject({ local = false, found = null, bound = null, declaredHere = false, mayEstablish = false } = {}) {
+function establishesSubject({ local = false, found = null, bound = null, declaredHere = false, mayEstablish = false } = {}) {
     if (!mayEstablish || local) return false
     if (bound) return declaredHere
     return declaredHere || !found

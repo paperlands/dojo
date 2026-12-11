@@ -58,7 +58,7 @@ export const plainPoses = (x) => (Array.isArray(x)
 // The position row owns the world-space pin. Its owner is not a coordinate chart. (D059)
 const pinPosition = (pin) => AUTHORED.position.expected(pin)
 
-export function eligibilityOf(frame, laws, registry = null) {
+function eligibilityOf(frame, laws, registry = null) {
     return {
         exposed: exposed(frame),
         seated: frame?.isPlace === true,
@@ -436,7 +436,7 @@ function isolatedLeaf(spec, candidate, pump, scope, world, references, surviving
         : INAPPLICABLE
 }
 
-function reachEnvelope(spec, candidate, scope, ctx, operation, registry) {
+function reachEnvelope(spec, candidate, scope, ctx, operation, registry, accepted = null) {
     const copyPose = (pose) => {
         if (!pose) return null
         const copy = SE3.clone(pose)
@@ -446,7 +446,8 @@ function reachEnvelope(spec, candidate, scope, ctx, operation, registry) {
     const ids = new Set([spec.observer.id, ...scope.flatMap((law) =>
         [...(law.sourceIds ?? law.endpoints ?? []), boundTerm(law)?.frame ?? law.frame])])
     const snapshot = Object.freeze([...ids].filter((id) => id != null).map((id) =>
-        Object.freeze({ id, live: copyPose(ctx.livePoseOf(id)), placement: copyPose(ctx.placementOf(id)) })))
+        Object.freeze({ id, live: copyPose(ctx.livePoseOf(id)), placement: copyPose(ctx.placementOf(id)),
+            accepted: accepted ? copyPose(accepted.livePoseOf(id)) : null })))
     const byId = new Map(snapshot.map((entry) => [entry.id, entry]))
     const readers = bindWorld((id) => registry.get(id), {
         live: (frame) => byId.get(frame.id)?.live ?? null,
@@ -459,6 +460,7 @@ function reachEnvelope(spec, candidate, scope, ctx, operation, registry) {
         reachPolicy: operation.policy,
         reachRequest: operation.request,
         measurementContext: spec.observer ?? null,
+        acceptedOf: (id) => byId.get(id)?.accepted?.position ?? readers.worldOf(id),
     }
 }
 
@@ -541,16 +543,31 @@ export function applyLaw(spec, pump, world) {
                 const joint = componentCandidate(spec, candidate, pump, scope, world, anchors[0])
                 if (joint !== INAPPLICABLE) return joint
             }
+            const seeded = [...comp.frames].map((id) => pump.registry.get(id)).filter((f) => f?.handBase)
+            if (seeded.length > 0) {
+                const bases = new Map(seeded.map((f) => [f, f.handBase]))
+                if (lawViolation(scope, bases, pump.registry, world).status === 'valid') {
+                    return {
+                        kind: 'commit',
+                        poses: seeded.map((frame) => ({ frame, pose: frame.handBase })),
+                        address: candidate.address,
+                        law: candidate,
+                        span: spec.owner,
+                    }
+                }
+            }
             return unsupported(spec, 'free-pair initialization cannot reconfigure coupled obligations yet')
         }
     }
-    const ctx = lawCtx(pump.registry, null, policy === 'target-only' ? (pump.hands?.selectionWorld(spec.target) ?? world) : world, {
+    const selection = policy === 'target-only' ? (pump.hands?.selectionWorld(spec.target) ?? world) : world
+    const ctx = lawCtx(pump.registry, null, selection, {
         pinWorld,
         conflictAt: (target, worldPos) => conflictAt(target, worldPos, pump.laws, pump.registry, world),
         ownerOf: ownerLabel,
         tie: world.transform(spec.observer).rotation.rotateVec(policy === 'balanced' && references[0] > references[1] ? -1 : 1, 0, 0),
     })
-    const envelope = reachEnvelope(spec, candidate, scope, ctx, operation, pump.registry)
+    const envelope = reachEnvelope(spec, candidate, scope, ctx, operation, pump.registry,
+        lawCtx(pump.registry, null, world))
     const placed = row.propose(envelope)
     if (!placed.ok) {
         if (placed.kind === 'obstructed' || placed.kind === 'contradiction') {

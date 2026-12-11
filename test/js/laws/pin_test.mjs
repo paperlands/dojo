@@ -138,7 +138,33 @@ test('a wait is yellow and names the reason even on the last accepted point', ()
     drawPin(ctx, { cx: 100, cy: 50, name: 'A', right: 300,
         ghost: { text: 'Waiting for the figure', uncertain: true, fade: 0.75 } })
     assert.deepEqual(texts(calls), ['A', 'Waiting for the figure'])
-    assert.equal(calls.filter(c => c[0] === 'text').at(-1)[5], 'rgb(250,204,99)')
+    assert.equal(calls.filter(c => c[0] === 'text').at(-1)[5], 'rgb(254,230,133)')
+})
+
+test("paper ink follows the plate, not a dark constant", () => {
+    const priorDocument = globalThis.document
+    const priorStyles = globalThis.getComputedStyle
+    globalThis.document = {
+        documentElement: { getAttribute: () => 'light' },
+        createElement: () => ({ getContext: () => null }),
+    }
+    globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' })
+    try {
+        const { ctx, calls } = stub()
+        drawPin(ctx, { cx: 100, cy: 50, name: 'A', right: 200 })
+        const dot = calls.filter(c => c[0] === 'fill')[0]
+        assert.equal(dot[1], 'rgb(93,78,109)', "the pin is the plate's ink, never a dark constant")
+
+        const rim = stub()
+        drawPin(rim.ctx, { cx: 100, cy: 50, name: 'A', right: 200, ghost: { text: 'wait', uncertain: true, fade: 0.5 } })
+        assert.equal(rim.calls.filter(c => c[0] === 'text').at(-1)[5], 'rgb(154,116,38)',
+            'a wait is the acknowledgement ink of the plate it stands on')
+    } finally {
+        if (priorDocument === undefined) delete globalThis.document
+        else globalThis.document = priorDocument
+        if (priorStyles === undefined) delete globalThis.getComputedStyle
+        else globalThis.getComputedStyle = priorStyles
+    }
 })
 
 test("A with a head has a ring at its pose, leaving the arrow visible", () => {

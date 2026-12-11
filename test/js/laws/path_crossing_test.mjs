@@ -25,7 +25,7 @@ function play(source, opts = {}) {
 }
 
 const stateOf = (frame) => frame ? (frame.batch ?? frame.actorState) : null
-const traceOf = (frame) => stateOf(frame)?.trace ?? null
+const traceOf = (frame) => stateOf(frame)?.traceBuilder?.materializeRuns() ?? null
 const placeOf = (host, name) => worldOf(host.children.get(name))
 
 // The consumer is the SAME TEXT in both programs below: only the maker changes.
@@ -292,11 +292,15 @@ test('one appended place per accepted mover, and a rebase is not an edge', () =>
   end
 end`)
     assert.deepEqual(errors, [])
-    const trace = traceOf(host.children.get('pen'))
-    assert.equal(trace.length, 1)
+    const pen = host.children.get('pen')
+    const builder = stateOf(pen).traceBuilder
+    const count = builder.pointCount
+    const trace = traceOf(pen)
     // The turtle's standing place, then one per accepted goto. No history is rewritten.
+    assert.equal(trace.length, 1)
     assert.equal(trace[0].length, 121)
-    assert.equal(stateOf(host.children.get('pen')).trace === trace, true)
+    assert.equal(stateOf(pen).traceBuilder, builder)
+    assert.equal(builder.pointCount, count)
 })
 
 
@@ -418,7 +422,7 @@ test('an adopted rebase starts a new run at the place it landed on', () => {
     state.rebase = { rotation: SE3.identity().rotation, position: [5, 0, 0] }
     drainEvents(parseProgram(`goto 1 0 0
 goto 2 0 0`), deps(), { actorState: state })
-    assert.deepEqual(state.trace, [[[5, 0, 0], [1, 0, 0], [2, 0, 0]]])
+    assert.deepEqual(state.traceBuilder.materializeRuns(), [[[5, 0, 0], [1, 0, 0], [2, 0, 0]]])
 })
 
 test('a refused step adds no place, and the next real step still starts where it stands', () => {

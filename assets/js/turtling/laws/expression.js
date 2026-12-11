@@ -25,7 +25,7 @@ const READS = {
 
 export const RELATION = { ...AUTHORED, ...READS }
 
-export function relationOf(feature) {
+function relationOf(feature) {
     return RELATION[feature] ?? null
 }
 

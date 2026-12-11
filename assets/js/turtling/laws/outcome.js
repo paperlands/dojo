@@ -12,7 +12,7 @@ export const OUTCOME = {
     unsupported: 'unsupported',
 }
 
-export const OUTCOME_OF = {
+const OUTCOME_OF = {
     accept: OUTCOME.accepted,
     refuse: OUTCOME.rejected,
     busy: OUTCOME.busy,

@@ -1,13 +1,26 @@
+import { readCuePalette } from '../palette.js'
+
 const TAU = Math.PI * 2
-const PAPER = '243,237,223'
-const WAIT = 'rgb(250,204,99)'
 
 const DOT_REST = 2.5
 const DOT_HELD = 3.5
 const FACING_MIN = 4
 const ARM_MIN = 4
+let tripleCache = null
+let tripleKey = null
 
-const inkAt = (ctx, ink, alpha) => { ctx.globalAlpha = alpha; return ink || `rgb(${PAPER})` }
+const paper = () => readCuePalette().ink
+const wait = () => readCuePalette().ack
+const paperTriple = () => {
+    const palette = readCuePalette()
+    if (palette !== tripleCache) {
+        tripleCache = palette
+        tripleKey = palette.inkRgb.join(',')
+    }
+    return tripleKey
+}
+
+const inkAt = (ctx, ink, alpha) => { ctx.globalAlpha = alpha; return ink || paper() }
 
 export function coordinate(position) {
     const [x, y, z] = position
@@ -26,8 +39,58 @@ export function pinOf(frame, { world, head, withHead = false }) {
     }
 }
 
+export function pinLabelGeometry({ cx, cy, name = '', kind = 'point', active = false, withHead = false,
+    touchable = false, held = false, accepted = null, cue = null, ghost = null }) {
+    if (kind === 'origin') {
+        const arm = active ? 7 : 5
+        return Object.freeze({
+            headed: true,
+            radius: 0,
+            gap: arm + 7,
+            cy: cy - arm - 3,
+            lines: Object.freeze([{ text: name, alpha: active ? 0.55 : 0.44 }]),
+        })
+    }
+    const headed = withHead || kind === 'head'
+    const radius = touchable || headed ? 18 : 9
+    const lines = [name]
+    if (held && accepted) lines.push(coordinate(accepted))
+    if (held && cue) lines.push(cue.text)
+    else if (!held && (touchable || ghost?.uncertain) && ghost?.fade > 0) lines.push(ghost.text)
+    const uncertain = (held ? cue : ghost)?.uncertain
+    return Object.freeze({
+        headed,
+        radius,
+        gap: radius + 12,
+        cy: cy - radius + 2,
+        lines: Object.freeze(lines.map((text, index) => ({
+            text,
+            ink: uncertain && index === lines.length - 1 && index > 0 ? wait() : null,
+            alpha: (index === 0 ? 0.52 : 0.34) * (!held && index > 0 ? ghost?.fade ?? 1 : 1),
+        }))),
+    })
+}
+
+export function nameBox(ctx, { cx, cy, right = 0, lines = [], gap = 0, dy = 0 }) {
+    ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace'
+    let width = 0
+    for (const line of lines) {
+        if (!line?.text) continue
+        width = Math.max(width, ctx.measureText(line.text).width)
+    }
+    const flip = cx + gap + width > right
+    const x = cx + (flip ? -gap : gap)
+    const top = cy + dy - 11
+    const bottom = cy + dy + Math.max(0, lines.length - 1) * 13 + 2
+    return flip
+        ? Object.freeze({ x0: x - width, y0: top, x1: x, y1: bottom, flip })
+        : Object.freeze({ x0: x, y0: top, x1: x + width, y1: bottom, flip })
+}
+
 export function drawPin(ctx, { cx, cy, name = '', right = 0, withHead = false, kind = 'point', active = false,
-    touchable = false, held = false, accepted = null, cue = null, ghost = null, facing = null, ink = null }) {
+    touchable = false, held = false, accepted = null, cue = null, ghost = null, facing = null, ink = null,
+    lampIntensity = 0, lampColor = null, labelDy = 0 }) {
+    const label = pinLabelGeometry({ cx, cy, name, kind, active, withHead, touchable, held, accepted, cue, ghost })
     ctx.save()
     if (kind === 'origin') {
         const arm = active ? 7 : 5
@@ -39,13 +102,19 @@ export function drawPin(ctx, { cx, cy, name = '', right = 0, withHead = false, k
         ctx.strokeStyle = inkAt(ctx, ink, active ? 0.5 : 0.22)
         ctx.lineWidth = 1
         ctx.stroke()
-        drawName(ctx, { cx, cy: cy - arm - 3, right, ink, gap: arm + 7,
-            lines: [{ text: name, alpha: active ? 0.55 : 0.44 }] })
+        drawName(ctx, { cx, cy: label.cy, right, ink, gap: label.gap, dy: labelDy, lines: label.lines })
         ctx.restore()
-        return
+        return label
     }
-    const headed = withHead || kind === 'head'
-    const radius = touchable || headed ? 18 : 9
+    const headed = label.headed
+    const radius = label.radius
+    if (lampIntensity > 0) {
+        ctx.beginPath()
+        ctx.arc(cx, cy, radius + 3, 0, TAU)
+        ctx.strokeStyle = inkAt(ctx, lampColor, 0.55 * lampIntensity)
+        ctx.lineWidth = 1.2
+        ctx.stroke()
+    }
     const dot = held ? DOT_HELD : DOT_REST
 
     const reach = radius - 5
@@ -84,19 +153,12 @@ export function drawPin(ctx, { cx, cy, name = '', right = 0, withHead = false, k
         }
     }
 
-    const lines = [name]
-
-    if (held && accepted) lines.push(coordinate(accepted))
-    if (held && cue) lines.push(cue.text)
-    else if (!held && (touchable || ghost?.uncertain) && ghost?.fade > 0) lines.push(ghost.text)
     drawName(ctx, {
-        cx, cy: cy - radius + 2, right, ink, gap: radius + 12,
-        lines: lines.map((text, index) => ({
-            text, ink: (held ? cue : ghost)?.uncertain && index === lines.length - 1 && index > 0 ? WAIT : null,
-            alpha: (index === 0 ? 0.52 : 0.34) * (!held && index > 0 ? ghost?.fade ?? 1 : 1),
-        })),
+        cx, cy: label.cy, right, ink, gap: label.gap, dy: labelDy,
+        lines: label.lines,
     })
     ctx.restore()
+    return label
 }
 
 export function nameAnchor(from, to, pad = 12) {
@@ -108,19 +170,19 @@ export function nameAnchor(from, to, pad = 12) {
     return { x: to.x + dx / len * pad, y: to.y + dy / len * pad }
 }
 
-export function drawName(ctx, { cx, cy, right = 0, lines = [], ink = null, gap = 0 }) {
-    if (!lines.some((line) => line?.text)) return
+export function drawName(ctx, { cx, cy, right = 0, lines = [], ink = null, gap = 0, dy = 0 }) {
+    if (!lines.some((line) => line?.text)) return null
     ctx.save()
-    ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace'
-    const flip = cx + gap + Math.max(...lines.map((line) => ctx.measureText(line?.text ?? '').width)) > right
-    ctx.textAlign = flip ? 'right' : 'left'
+    const box = nameBox(ctx, { cx, cy, right, lines, gap, dy })
+    ctx.textAlign = box.flip ? 'right' : 'left'
     ctx.textBaseline = 'alphabetic'
     lines.forEach(({ text, alpha = 0.52, ink: lineInk }, index) => {
         if (!text) return
         ctx.fillStyle = inkAt(ctx, lineInk ?? ink, alpha)
-        ctx.fillText(text, cx + (flip ? -gap : gap), cy + index * 13)
+        ctx.fillText(text, cx + (box.flip ? -gap : gap), cy + dy + index * 13)
     })
     ctx.restore()
+    return box
 }
 
 const GHOST_DASH = [4, 5]
@@ -136,7 +198,7 @@ function strokeDashed(ctx, screenPoints, alpha) {
         pen = true
     }
     ctx.setLineDash(GHOST_DASH)
-    ctx.strokeStyle = `rgba(${PAPER},${alpha})`
+    ctx.strokeStyle = `rgba(${paperTriple()},${alpha})`
     ctx.lineWidth = 1
     ctx.stroke()
     ctx.restore()
@@ -158,7 +220,7 @@ export function drawRim(ctx, screenPoints) {
         else ctx.moveTo(p.x, p.y)
         pen = true
     }
-    ctx.strokeStyle = `rgba(${PAPER},${RIM_ALPHA})`
+    ctx.strokeStyle = `rgba(${paperTriple()},${RIM_ALPHA})`
     ctx.lineWidth = 1
     ctx.stroke()
     ctx.restore()
@@ -169,23 +231,24 @@ export function drawGhostMark(ctx, x, y, r = 3.5, alpha = 0.4) {
     ctx.beginPath()
     ctx.arc(x, y, r, 0, Math.PI * 2)
     ctx.setLineDash(GHOST_DASH)
-    ctx.strokeStyle = `rgba(${PAPER},${alpha})`
+    ctx.strokeStyle = `rgba(${paperTriple()},${alpha})`
     ctx.lineWidth = 1
     ctx.stroke()
     ctx.restore()
 }
 
 const SPAN_DASH = [1, 3]
-export function drawSpan(ctx, from, to, { alpha, mark = false, ink = PAPER } = {}) {
+export function drawSpan(ctx, from, to, { alpha, mark = false, ink = null } = {}) {
     if (!from || !to) return
     if (!Number.isFinite(alpha)) return
     if (Math.hypot(from.x - to.x, from.y - to.y) < 1) return
+    const tint = ink ?? paperTriple()
     ctx.save()
     ctx.beginPath()
     ctx.moveTo(from.x, from.y)
     ctx.lineTo(to.x, to.y)
     ctx.setLineDash(SPAN_DASH)
-    ctx.strokeStyle = `rgba(${ink},${alpha})`
+    ctx.strokeStyle = `rgba(${tint},${alpha})`
     ctx.lineWidth = 1
     ctx.stroke()
 
@@ -193,7 +256,7 @@ export function drawSpan(ctx, from, to, { alpha, mark = false, ink = PAPER } = {
         ctx.setLineDash([])
         ctx.beginPath()
         ctx.arc(to.x, to.y, 3, 0, TAU)
-        ctx.strokeStyle = `rgba(${ink},0.5)`
+        ctx.strokeStyle = `rgba(${tint},0.5)`
         ctx.stroke()
     }
     ctx.restore()
@@ -210,7 +273,7 @@ export function drawAxis(ctx, a, b, { strong = false } = {}) {
     ctx.beginPath()
     ctx.moveTo(a.x, a.y)
     ctx.lineTo(b.x, b.y)
-    ctx.strokeStyle = `rgba(${PAPER},${strong ? 0.5 : 0.26})`
+    ctx.strokeStyle = `rgba(${paperTriple()},${strong ? 0.5 : 0.26})`
     ctx.lineWidth = strong ? 1.4 : 1
     if (!strong) ctx.setLineDash([2, 3])
     ctx.stroke()
@@ -221,6 +284,7 @@ export function drawCurve(ctx, points, { near = 0.5, far = 0.14 } = {}) {
     if (!points) return
     ctx.save()
     ctx.lineWidth = 1
+    const tint = paperTriple()
     for (let i = 1; i < points.length; i++) {
         const a = points[i - 1], b = points[i]
         if (!a || !b) continue
@@ -228,7 +292,7 @@ export function drawCurve(ctx, points, { near = 0.5, far = 0.14 } = {}) {
         ctx.beginPath()
         ctx.moveTo(a.x, a.y)
         ctx.lineTo(b.x, b.y)
-        ctx.strokeStyle = `rgba(${PAPER},${(near + (far - near) * t).toFixed(3)})`
+        ctx.strokeStyle = `rgba(${tint},${(near + (far - near) * t).toFixed(3)})`
         ctx.stroke()
     }
     ctx.restore()

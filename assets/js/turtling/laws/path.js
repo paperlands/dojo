@@ -27,7 +27,7 @@ export function segmentKeepsDistance(from, to, other, radius, { tol = 1e-6, samp
     return segmentResidual(from, to, other, radius, samples) <= tol
 }
 
-export function segmentExtremes(from, to, other) {
+function segmentExtremes(from, to, other) {
     if (!finite3(from) || !finite3(to) || !finite3(other)) return null
     const d = sub(to, from)
     const a = dot(d, d)

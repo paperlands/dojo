@@ -1,4 +1,4 @@
-import { SE3 } from "../se3.js"
+import { SE3, SO3 } from "../se3.js"
 import { toLocalPose, toWorldPose, toLocalPoint, toWorldPoint } from "../localize.js"
 import { freePoint } from "./batch.js"
 import { pointQuery } from "./authored.js"
@@ -82,6 +82,7 @@ export function createHandState(registry, world) {
                 kind: action.kind,
                 interpreted: wish?.ok === true,
                 projected: projected?.ok === true,
+                dormant: projected?.ok !== true,
                 reason: wish?.ok ? (projected?.ok ? null : 'unrealized') : (wish?.reason ?? 'locus'),
             }
             return entry.stated
@@ -112,7 +113,7 @@ export function createHandState(registry, world) {
             if (slot === null || effective(slot) == null) return
             const [entry] = prepare([{ frame, pose: frame.transform.deref() }], [])
             frame.handBase = entry.handBase
-            frame.transform.swap(() => entry.pose)
+            frame.transform.swap(() => ({ rotation: SO3.canonical(entry.pose.rotation), position: entry.pose.position }))
         },
 
         acceptance(request, verdict, laws) {

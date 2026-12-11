@@ -135,7 +135,7 @@ export function circleRig(locus, anchor, project) {
     }
 }
 
-export function circleTurn(rig, pointer, anchor, project) {
+function circleTurn(rig, pointer, anchor, project) {
     const seed = rig.phaseOf(finite3(anchor) ? anchor : rig.point(rig.phase))
 
     const held = () => (finite3(anchor) ? [...anchor] : rig.point(rig.phase))
@@ -194,7 +194,7 @@ export const circleHand = {
     },
 }
 
-export const coneHand = {
+const coneHand = {
     rejects: false,
     freeze({ anchor, project, pointer, locus }) {
         const rig = coneRig(locus, anchor, pointer.x, pointer.y, project)

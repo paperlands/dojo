@@ -61,7 +61,14 @@ export function bindLaw({ feature, endpoints, scope, frame, predicate, owner = n
 
 export function createLawStore() {
     const byAddress = new Map()
+    let version = 0
+    let activeCache = null
+    let activeVersion = -1
 
+    const changed = () => {
+        version++
+        activeCache = null
+    }
     const addressOwnedBy = (owner) => {
         for (const [key, law] of byAddress) if (law.owner === owner) return key
         return null
@@ -70,10 +77,11 @@ export function createLawStore() {
     const removeWhere = (predicate) => {
         let hit = false
         for (const [key, law] of byAddress) if (predicate(law)) { byAddress.delete(key); hit = true }
+        if (hit) changed()
         return hit ? 'retracted' : 'noop'
     }
 
-    const namesAny = (law, ids) => ids.has(law.frame) ||
+    const namesAny = (law, ids) => ids.has(law.scope) || ids.has(law.frame) ||
         (law.endpoints?.some((id) => ids.has(id)) ?? false) ||
         (law.sourceIds?.some((id) => ids.has(id)) ?? inputFrames(law).some((id) => ids.has(id)))
 
@@ -83,10 +91,12 @@ export function createLawStore() {
     }
 
     return {
+        get version() { return version },
 
         apply(law) {
             const key = addressOf(law)
             byAddress.set(key, { ...law })
+            changed()
             return key
         },
 
@@ -95,8 +105,10 @@ export function createLawStore() {
             if (owned === null) return 'future'
             if (owned !== addressOf(law)) return 'fresh-play'
             byAddress.set(owned, { ...law, owner })
+            changed()
             return 'revised'
         },
+
 
         retract(owner) { return removeWhere((law) => law.owner === owner) },
 
@@ -109,7 +121,17 @@ export function createLawStore() {
         lawAt(address) { return byAddress.get(address) ?? null },
 
         count() { return byAddress.size },
-        active() { return [...byAddress.entries()].map(([address, law]) => ({ address, ...law })) },
-        clear() { byAddress.clear() },
+        active() {
+            if (activeVersion !== version) {
+                activeCache = [...byAddress.entries()].map(([address, law]) => ({ address, ...law }))
+                activeVersion = version
+            }
+            return activeCache
+        },
+        clear() {
+            if (byAddress.size === 0) return
+            byAddress.clear()
+            changed()
+        },
     }
 }

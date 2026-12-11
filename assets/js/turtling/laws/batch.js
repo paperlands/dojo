@@ -1,4 +1,4 @@
-export const isDeclaration = (node) => node?.type === 'Existence' || node?.type === 'Declaration'
+const isDeclaration = (node) => node?.type === 'Existence' || node?.type === 'Declaration'
 
 export function deriveBatch(body = []) {
     const declared = new Set()
