@@ -65,12 +65,6 @@ export const updateOuter = (view, code) => {
     view.dispatch({ changes: change, scrollIntoView: false });
 };
 
-export const cursorToEnd = (view, cm6) => {
-    const { EditorSelection } = cm6;
-    const endPos = view.state.doc.length;
-    view.dispatch({ selection: EditorSelection.cursor(endPos) });
-};
-
 export const cursorTo = (view, cm6, offset) => {
     const { EditorSelection } = cm6;
     const pos = Math.min(Math.max(0, offset), view.state.doc.length);

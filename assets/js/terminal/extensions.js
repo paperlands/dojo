@@ -9,6 +9,7 @@ export const buildExtensions = (cm6, {
     onSelectionChange,
     onLineNumber,
     gutterMark,
+    leadingExtensions,
     onSwitchNext,
     onSwitchPrev,
     onToggleComment,
@@ -100,6 +101,8 @@ export const buildExtensions = (cm6, {
             }
         }),
 
+        ...(leadingExtensions ?? []),
+
         keymap.of([
             ...(onLineNumber ? [{ key: 'Alt-Enter', run: view =>
                 onLineNumber(view, view.state.doc.lineAt(view.state.selection.main.head).number),
@@ -113,7 +116,7 @@ export const buildExtensions = (cm6, {
         ]),
 
         EditorView.updateListener.of((update) => {
-            if (update.docChanged) onDocChange?.(update.state.doc.toString())
+            if (update.docChanged) onDocChange?.(update.state.doc.toString(), update.changes)
             if (update.selectionSet) onSelectionChange?.(update.state.selection)
         }),
 

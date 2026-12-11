@@ -135,16 +135,6 @@ export const prevId = (collection) => {
 export const currentBuffer = (collection) =>
     collection.currentId ? collection.items.get(collection.currentId) ?? null : null;
 
-export const bufferList = (collection) =>
-    Array.from(collection.items.values()).map(b => ({
-        id: b.id,
-        name: b.name,
-        mode: b.mode,
-        active: b.id === collection.currentId,
-        modified: b.lastModified,
-        hasOrigin: b.origin !== null,
-    }));
-
 export const serialize = (collection) => {
     const data = {};
     for (const [id, buffer] of collection.items) {

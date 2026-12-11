@@ -1,4 +1,5 @@
 import { blockDelta } from "../turtling/parse.js"
+import { applyControlWrap } from "../turtling/forms.js"
 
 const posToOffset = (state, pos) =>
     state.doc.line(pos.line + 1).from + pos.ch;
@@ -127,72 +128,29 @@ const commands = {
     },
 
     ctrl: (view, { control: ctrl, args = [] }, cm6) => {
-        const { view: v, selection, structIndent } = getContext(view);
-        const { EditorSelection } = cm6;
-        const state = v.state;
+        const { EditorSelection, EditorView } = cm6;
+        const state = view.state;
+        const main = state.selection.main;
+        const wrapped = applyControlWrap(
+            state.doc.toString(),
+            { from: main.from, to: main.to },
+            ctrl,
+            args
+        );
+        if (!wrapped) return;
 
-        const argText = formatArgs(args, ctrl) || " 1";
-
-        const hasSelection = selection.text.trim().length > 0;
-        let lines = [];
-        let fullSel = selection;
-
-        if (hasSelection) {
-            const fromLine = selection.from.line;
-            let toLine = selection.to.line;
-
-            if (selection.to.ch === 0 && toLine > fromLine) toLine--;
-
-            for (let ln = fromLine; ln <= toLine; ln++) {
-                const text = state.doc.line(ln + 1).text;
-                if (text.trim()) lines.push(text);
-            }
-
-            const lastLineInfo = state.doc.line(toLine + 1);
-            fullSel = {
-                from: { line: fromLine, ch: 0 },
-                to:   { line: toLine, ch: lastLineInfo.text.length },
-                text: state.sliceDoc(state.doc.line(fromLine + 1).from, lastLineInfo.to),
-            };
-        }
-
-        const hasBody = lines.length > 0;
-        const baseIndent = hasBody
-            ? " ".repeat(Math.min(...lines.map(l => l.match(/^(\s*)/)[1].length)))
-            : " ".repeat(structIndent);
-
-        const structure = hasBody
-            ? [`${baseIndent}${ctrl}${argText} do`,
-               lines.map(l => "  " + l).join('\n'),
-               `${baseIndent}end`]
-            : [`${baseIndent}${ctrl}${argText} do`,
-               `${baseIndent}end`];
-
-        if (ctrl === "def") {
-            structure.push(`${argText}`.trim());
-        }
-
-        let wrapped = structure.join('\n');
-        if (!hasSelection) wrapped = "\n" + wrapped;
-
-        const range = transform(v, fullSel, wrapped);
-
-        if (hasBody) {
-            flash(v, range, cm6);
-
-            const targetLine = range.to.line - (ctrl === "def" ? 2 : 1);
-            if (targetLine >= 0) {
-                const lineInfo = view.state.doc.line(targetLine + 1);
-                const pos = Math.min(lineInfo.from + 100, lineInfo.to);
-                view.dispatch({ selection: EditorSelection.cursor(pos) });
-            }
-        } else {
-
-            const doLine = range.from.line + 1;
-            const lineInfo = view.state.doc.line(doLine + 1);
-            view.dispatch({ selection: EditorSelection.cursor(lineInfo.to) });
-            flash(v, range, cm6);
-        }
+        view.dispatch({
+            changes: { from: wrapped.from, to: wrapped.to, insert: wrapped.insert },
+            selection: EditorSelection.cursor(wrapped.cursorOffset),
+        });
+        flash(view, {
+            from: { line: wrapped.flashFromLine, ch: 0 },
+            to: { line: wrapped.flashToLine, ch: 0 },
+        }, cm6);
+        view.dispatch({
+            selection: EditorSelection.cursor(wrapped.cursorOffset),
+            effects: EditorView.scrollIntoView(wrapped.cursorOffset, { y: 'nearest' }),
+        });
         view.focus();
     },
 };
@@ -222,4 +180,4 @@ const execute = (view, instruction, cm6) => {
     }
 };
 
-export { execute, commands, transform, flash, getContext, structuralIndent, formatArgs };
+export { execute, commands, transform, flash, getContext, formatArgs };

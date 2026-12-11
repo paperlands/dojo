@@ -33,7 +33,7 @@ export const bridged = (eventName) => {
 };
 
 export const cameraBridge = bridged("cam");
-export const sceneBridge = bridged("scene");
+const sceneBridge = bridged("scene");
 
 export const scene = {
 

@@ -14,7 +14,7 @@ import { temporal } from "./utils/temporal.js"
 
 const DEFAULT_OPTIONS = { theme: 'abbott', mode: 'plang' };
 
-export const createTerminal = (element, cm6, options = {}) => {
+const createTerminal = (element, cm6, options = {}) => {
     const opts = { ...DEFAULT_OPTIONS, ...options };
     const names = createNameGen();
 
@@ -35,6 +35,7 @@ export const createTerminal = (element, cm6, options = {}) => {
         compartments: null,
         mergeOriginals: new Map(),
         mergeActive: false,
+        pauseDiffOriginal: null,
         drafting: false,
 
         projecting: false,
@@ -135,6 +136,35 @@ export const createTerminal = (element, cm6, options = {}) => {
     const mergeBaseline = (origin) =>
         state.mergeOriginals.get(mergeKey(origin)) || origin?.source || null;
 
+    const syncMergeView = () => {
+        if (!shell || !state.compartments?.merge) return;
+        const pauseOriginal = state.pauseDiffOriginal;
+        let original = null;
+        if (pauseOriginal != null) {
+            original = pauseOriginal;
+        } else if (state.mergeActive) {
+            const current = state.collection ? buffers.currentBuffer(state.collection) : null;
+            if (current?.origin?.addr) original = mergeBaseline(current.origin);
+        }
+        if (original != null && cm6.unifiedMergeView) {
+            shell.dispatch({
+                effects: state.compartments.merge.reconfigure(
+                    cm6.unifiedMergeView({
+                        original: cm6.Text.of(original.split('\n')),
+                        highlightChanges: true,
+                        gutter: true,
+                    })
+                ),
+            });
+        } else {
+            shell.dispatch({ effects: state.compartments.merge.reconfigure([]) });
+        }
+        if (shell.dom?.dataset) {
+            if (pauseOriginal != null) shell.dom.dataset.pauseDiff = 'true';
+            else delete shell.dom.dataset.pauseDiff;
+        }
+    };
+
     const createDoc = (content) =>
         editorView.createState(cm6, content, state.extensions);
 
@@ -175,35 +205,25 @@ export const createTerminal = (element, cm6, options = {}) => {
 
         const switching = state.projectedId !== id;
 
-        if (switching) captureViewState();
+        if (switching) {
+            if (state.projectedId) state.onBeforeSwitch?.(state.projectedId, id);
+            captureViewState();
+        }
 
         state.collection = buffers.selectCurrent(state.collection, id);
 
         if (switching) {
             state.projecting = false;
             state.projectedBase = null;
+            state.pauseDiffOriginal = null;
             editorView.swapState(shell, docFor(id));
             state.projectedId = id;
             reapplyCompartments(shell, state.compartments, cm6, opts.theme, themes);
+            state.onAfterSwitch?.(id);
         }
 
         const selectedBuffer = state.collection.items.get(id);
-        if (state.mergeActive && selectedBuffer.origin?.addr && cm6.unifiedMergeView && state.compartments?.merge) {
-            const originalContent = mergeBaseline(selectedBuffer.origin);
-            if (originalContent) {
-                shell.dispatch({
-                    effects: state.compartments.merge.reconfigure(
-                        cm6.unifiedMergeView({
-                            original: cm6.Text.of(originalContent.split('\n')),
-                            highlightChanges: true,
-                            gutter: true,
-                        })
-                    ),
-                });
-            }
-        } else if (state.compartments?.merge) {
-            shell.dispatch({ effects: state.compartments.merge.reconfigure([]) });
-        }
+        syncMergeView();
 
         if (offset != null) {
             editorView.cursorTo(shell, cm6, offset);
@@ -266,13 +286,16 @@ export const createTerminal = (element, cm6, options = {}) => {
         clearTabActive(id) { tabs?.clearActive(id) },
         clearAllTabActive() { tabs?.clearAllActive() },
 
-        inner({ onLineNumber, gutterMark, onDoc = null } = {}) {
+        inner({ onLineNumber, gutterMark, leadingExtensions, onDoc = null, onBeforeSwitch = null, onAfterSwitch = null } = {}) {
+            state.onBeforeSwitch = onBeforeSwitch;
+            state.onAfterSwitch = onAfterSwitch;
             const { extensions, compartments } = buildExtensions(cm6, {
                 onLineNumber,
                 gutterMark,
-                onDocChange: (content) => {
-                    onDoc?.(content)
+                leadingExtensions,
+                onDocChange: (content, changes) => {
                     const id = state.projectedId;
+                    onDoc?.(content, { id, local: !state.projecting, changes })
 
                     if (!state.projecting) {
 
@@ -342,6 +365,7 @@ export const createTerminal = (element, cm6, options = {}) => {
 
             const { extensions, compartments } = buildExtensions(cm6, {
                 onDocChange: (content) => bridge.pub({ content }),
+                onSelectionChange: selection => selectionBridge.pub(selection),
                 onLitLink: (name) => revealAmbient(name),
             });
 
@@ -436,7 +460,8 @@ export const createTerminal = (element, cm6, options = {}) => {
         setValue(content, { project = false, base_id = null } = {}) {
             state.projecting = !!project;
             state.projectedBase = project ? base_id : null;
-            editorView.setContent(shell, content);
+            const text = typeof content === 'string' ? content : (content?.toString?.() ?? '');
+            editorView.setContent(shell, text);
         },
 
         headContent() {
@@ -623,59 +648,42 @@ export const createTerminal = (element, cm6, options = {}) => {
         updateMergeOriginal(content, addr, buffer_id) {
             const key = buffer_id ? `${addr}:${buffer_id}` : addr;
             state.mergeOriginals.set(key, content);
-
             const current = buffers.currentBuffer(state.collection);
             if (state.mergeActive && current?.origin?.addr === addr
-                && (!buffer_id || current.origin.buffer_id === buffer_id)
-                && state.compartments?.merge && cm6.unifiedMergeView && shell) {
-                shell.dispatch({
-                    effects: state.compartments.merge.reconfigure(
-                        cm6.unifiedMergeView({
-                            original: cm6.Text.of(content.split('\n')),
-                            highlightChanges: true,
-                            gutter: true,
-                        })
-                    ),
-                });
+                && (!buffer_id || current.origin.buffer_id === buffer_id)) {
+                syncMergeView();
             }
         },
 
         resumeMerge() {
             state.mergeActive = true;
-            const current = buffers.currentBuffer(state.collection);
-            if (current?.origin?.addr && cm6.unifiedMergeView && state.compartments?.merge && shell) {
-                const originalContent = mergeBaseline(current.origin);
-                if (originalContent) {
-                    shell.dispatch({
-                        effects: state.compartments.merge.reconfigure(
-                            cm6.unifiedMergeView({
-                                original: cm6.Text.of(originalContent.split('\n')),
-                                highlightChanges: true,
-                                gutter: true,
-                            })
-                        ),
-                    });
-                }
-            }
+            syncMergeView();
         },
 
         suspendMerge() {
             state.mergeActive = false;
-            if (state.compartments?.merge && shell) {
-                shell.dispatch({
-                    effects: state.compartments.merge.reconfigure([]),
-                });
-            }
+            syncMergeView();
         },
 
         clearMerge() {
             state.mergeActive = false;
-            if (state.compartments?.merge && shell) {
-                shell.dispatch({
-                    effects: state.compartments.merge.reconfigure([]),
-                });
-            }
             state.mergeOriginals.clear();
+            syncMergeView();
+        },
+
+        setPauseDiff(original) {
+            const next = typeof original === 'string'
+                ? original
+                : (original != null && typeof original.toString === 'function' ? original.toString() : null);
+            if (state.pauseDiffOriginal === next) return;
+            state.pauseDiffOriginal = next;
+            syncMergeView();
+        },
+
+        clearPauseDiff() {
+            if (state.pauseDiffOriginal == null) return;
+            state.pauseDiffOriginal = null;
+            syncMergeView();
         },
 
         closeBuffer(id) {
