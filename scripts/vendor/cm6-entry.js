@@ -74,6 +74,16 @@ export {
   closeCompletion,
   acceptCompletion,
   completionStatus,
+  selectedCompletion,
+  selectedCompletionIndex,
+  moveCompletionSelection,
+  snippetCompletion,
+  hasNextSnippetField,
+  hasPrevSnippetField,
+  nextSnippetField,
+  prevSnippetField,
+  clearSnippet,
+  pickedCompletion,
 } from "@codemirror/autocomplete"
 
 export { MergeView, unifiedMergeView, updateOriginalDoc, getOriginalDoc } from "@codemirror/merge"
