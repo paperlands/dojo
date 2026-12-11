@@ -18,6 +18,8 @@ const open = async (options = {}) => {
     return page
 }
 const preview = '#keep-entry-preview'
+const splash = '#shell-first-splash'
+const bareURL = new URL('/shell', target).href
 const waitForMark = (page, name) => page.waitForFunction(n => performance.getEntriesByName(n).length > 0, name)
 const relay = (page, command) => page.evaluate(command => {
     window.dispatchEvent(new CustomEvent('phx:relayCamera', { detail: { command } }))
@@ -46,14 +48,48 @@ try {
     const previewPaint = await offline.evaluate(() => window.keepPreviewPaint)
     assert.ok(blockedSockets > 0)
     assert.equal(await offline.evaluate(() => window.liveSocket.isConnected()), false)
+    await offline.goto(bareURL)
+    assert.equal(await offline.locator(splash).getAttribute('data-phase'), 'stillness')
+    assert.equal(await offline.locator(splash).evaluate(el => getComputedStyle(el).pointerEvents), 'none')
     await offline.close()
 
     const noJS = await open({ javaScriptEnabled: false })
     await noJS.goto(url)
     assert.equal(await noJS.locator(preview).isVisible(), true)
+    assert.equal(await noJS.locator(preview).getAttribute('data-phase'), 'stillness')
     await noJS.locator(`${preview} summary`).click()
     assert.equal(await noJS.locator(preview).isVisible(), false)
     await noJS.close()
+
+    const bare = await open()
+    let allowEditor
+    const editorGate = new Promise(resolve => { allowEditor = resolve })
+    await bare.route(request => request.pathname === '/vendor/cm6.js', async route => {
+        await editorGate
+        await route.continue()
+    })
+    try {
+        await bare.goto(bareURL, { waitUntil: 'domcontentloaded' })
+        await bare.locator(`${splash}[data-phase=assembly]`).waitFor()
+        assert.equal(await bare.locator('#lefthird .cm-editor').count(), 0)
+        assert.equal(await bare.locator(`${splash} summary`).count(), 0)
+    } finally {
+        allowEditor()
+    }
+    await bare.locator(`${splash}[data-phase=kindle]`).waitFor()
+    assert.equal(await bare.locator('#lefthird .cm-content').isEditable(), true)
+    assert.equal(await bare.locator(preview).count(), 0)
+    await bare.locator(splash).waitFor({ state: 'detached' })
+    await bare.close()
+
+    const reduced = await open({ reducedMotion: 'reduce' })
+    await reduced.goto(url)
+    await waitForMark(reduced, 'keep:admitted')
+    assert.equal(await reduced.locator(`${preview} .shell-arrival-lift`).first()
+        .evaluate(el => getComputedStyle(el).transitionProperty), 'none')
+    await waitForMark(reduced, 'keep:first-live-draw')
+    assert.equal(await reduced.locator(preview).count(), 0)
+    await reduced.close()
 
     const live = await open()
     const pageErrors = []
@@ -79,7 +115,12 @@ try {
     await waitForMark(live, 'keep:admitted')
     assert.equal(await live.locator(preview).isVisible(), true, 'source admission is not a rendered drawing')
     await waitForMark(live, 'keep:first-live-draw')
-    assert.equal(await live.locator(preview).count(), 0)
+    await live.locator(`${preview}[data-phase=kindle]`).waitFor()
+    assert.ok(await live.locator(`${preview} .shell-arrival-sun use`).evaluateAll(
+        pieces => pieces.length === 8 && pieces.every(piece => piece.getBBox().width > 0),
+    ), 'all eight SVG references resolve on the production route')
+    await live.locator(`${preview}[data-phase=clearing]`).waitFor()
+    await live.locator(preview).waitFor({ state: 'detached' })
     const marks = await live.evaluate(() => performance.getEntriesByType('mark')
         .filter(entry => entry.name.startsWith('keep:')).map(entry => [entry.name, Math.round(entry.startTime)]))
     assert.deepEqual(marks.map(([name]) => name), ['keep:source-received', 'keep:admitted', 'keep:first-live-draw'])
