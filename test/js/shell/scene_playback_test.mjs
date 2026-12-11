@@ -26,8 +26,8 @@ function bench() {
     }
     const stage = createScenePlayback(turtle, { law, grantOf: () => grant })
     const perform = (place, addr, options = {}) => {
-        const { witness = SELF, ...run } = options
-        stage.perform({ gone: [], runs: [{ slot: slot(place, addr), code: addr, name: addr, ...run }] }, { addr, witness })
+        const { witness = SELF, holdAt = null, ...run } = options
+        stage.perform({ gone: [], runs: [{ slot: slot(place, addr), code: addr, name: addr, ...run }] }, { addr, witness, holdAt })
     }
     const play = (place, addr) => ({ seat: slot(place, addr), ...frames.get(slot(place, addr)) })
     return { stage, perform, play, frames, calls, choiceSamples: () => choiceSamples,
@@ -119,4 +119,57 @@ test("a companion cell cannot overwrite the document recipe in the same batch", 
     assert.equal(control.source(play), "root")
     assert.equal(control.prepareReplay(play)(), true)
     assert.equal(b.calls.at(-1).key, root.slot)
+})
+
+test("admitted() reports live frameId, runIncarnation, slot, code, and source only while granted", () => {
+    const b = bench()
+    const control = b.stage.controls("core", () => "A")
+    b.grant("core", "A")
+    b.stage.perform({
+        gone: [],
+        source: "fw 10",
+        runs: [{ slot: control.seat().slot, name: "A", code: "fw 10" }],
+    }, { addr: "A", witness: SELF })
+    const liveFrame = b.frames.get(control.seat().slot)
+    liveFrame.runIncarnation = 4
+    const admitted = control.admitted()
+    assert.equal(admitted.addr, "A")
+    assert.equal(admitted.code, "fw 10")
+    assert.equal(admitted.frameId, liveFrame.id)
+    assert.equal(admitted.runIncarnation, 4)
+    assert.notEqual(admitted.runIncarnation, liveFrame.run)
+    assert.equal(admitted.source.docId, "A")
+    assert.equal(typeof admitted.source.sourceRev, "string")
+
+    b.grant("outer", "A")
+    assert.equal(control.admitted(), null)
+})
+
+test("a paused local edit threads its instant to the local root slot only", () => {
+    const b = bench()
+    const control = b.stage.controls("core", () => "A")
+    b.grant("core", "A")
+    const root = { slot: control.slot("A"), code: "root", name: "A" }
+    const cell = { slot: `${root.slot}/phase`, code: "cell", name: "phase" }
+    b.stage.perform({ gone: [], runs: [root, cell] }, {
+        addr: "A", witness: SELF, holdAt: { atMs: 1400, keepMoon: true },
+    })
+    const [seatedRoot, seatedCell] = b.calls
+    assert.deepEqual(seatedRoot.options.holdAt, { atMs: 1400, keepMoon: true })
+    assert.equal(seatedCell.options.holdAt, undefined, "a companion cell never inherits the seek")
+})
+
+test("a peer replacement carrying an instant is never treated as local", () => {
+    const b = bench()
+    b.grant("core", "A")
+    b.perform("core", "A", { witness: PEER, code: "peer", holdAt: { atMs: 1400, keepMoon: true } })
+    assert.equal(b.calls.at(-1).options.holdAt, undefined, "only the granted surface may time-travel")
+})
+
+test("the slot a surface holds is addressed by document, not by what is selected now", () => {
+    const b = bench()
+    const control = b.stage.controls("core", () => "A")
+    assert.equal(control.slot("A"), "core/A")
+    assert.equal(control.slot("B"), "core/B")
+    assert.equal(control.slot(null), null)
 })

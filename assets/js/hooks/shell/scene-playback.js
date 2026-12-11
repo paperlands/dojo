@@ -1,6 +1,7 @@
 import { SELF } from "../../kernel/witness.js"
 import { sameIncarnation, seatOf } from "../../turtling/playback.js"
 import { captureChoices, copyChoices } from "../../turtling/laws/hand_choices.js"
+import { hash } from "../../keep/hash.js"
 
 const DEGREE = { kindled: 1.0, warm: 0.4 }
 
@@ -12,9 +13,10 @@ export function admitChoices(raw) {
 
 export function createScenePlayback(turtle, { law, grantOf }) {
     const admissions = new Map()
+    const cueSources = new Map()
     const slotOf = (place, addr) => addr == null ? null : law.seatOf(addr, place)
 
-    function perform(answer, { addr, witness }) {
+    function perform(answer, { addr, witness, holdAt = null }) {
         const grant = grantOf()
         const place = witness === SELF && grant?.addr === addr ? grant.place : null
         const root = place == null || answer.runs.length === 0 ? null : law.bindingsOf(addr, place, SELF)
@@ -22,20 +24,30 @@ export function createScenePlayback(turtle, { law, grantOf }) {
 
         for (const slot of answer.gone) {
             admissions.delete(slot)
+            cueSources.delete(slot)
             turtle.removeAmbient(slot)
         }
+        let source
         for (const { slot, name, code, vocab, nodes, vocabNodes, choices } of answer.runs) {
             const offered = admitChoices(choices)
 
             if (!offered.ok || offered.choices?.inputs.some(({ route }) => route.root !== "document")) continue
             const options = { hatch: false, vocab: vocab ?? null, nodes: nodes ?? null, vocabNodes: vocabNodes ?? null }
+            if (addr != null && typeof answer.source === 'string' && (nodes || code === answer.source)) {
+                options.source = source ??= { docId: addr, sourceRev: hash(answer.source) }
+            }
             if (offered.choices !== undefined) options.choices = offered.choices
+            const local = slot === root && grant === grantOf()
+            const seated = local && holdAt != null ? { ...options, holdAt } : options
             const before = seatOf(turtle, slot)
-            const result = turtle.upsertAmbient(slot, name, code, options)
+            const result = turtle.upsertAmbient(slot, name, code, seated)
             const play = seatOf(turtle, slot)
             const fresh = play != null && !sameIncarnation(play, before)
+            if (fresh || result?.success === true) {
+                if (options.source && play) cueSources.set(slot, { addr, code, source: options.source })
+                else cueSources.delete(slot)
+            }
             const prior = admissions.get(slot)
-            const local = slot === root && grant === grantOf()
             if (!local) {
                 if (!play || fresh || result?.success === true) admissions.delete(slot)
                 continue
@@ -50,7 +62,7 @@ export function createScenePlayback(turtle, { law, grantOf }) {
         if (answer.hatch != null) turtle.reflectGate(answer.hatch, { witness })
     }
 
-    function controls(place, selectedAddr) {
+    function controls(place, selectedAddr, { peerCues = false } = {}) {
         const admission = (play) => {
             const addr = selectedAddr()
             const slot = slotOf(place, addr)
@@ -61,12 +73,34 @@ export function createScenePlayback(turtle, { law, grantOf }) {
                 sameIncarnation(record.play, play) ? record : null
         }
         return {
+            slot: (addr) => addr == null ? null : slotOf(place, addr),
             seat() {
                 const slot = slotOf(place, selectedAddr())
                 return slot == null ? null : { slot }
             },
             authority: (play) => admission(play) != null,
             source: (play) => admission(play)?.code,
+            sourceBasis: (play) => admission(play)?.options.source ?? null,
+            admitted() {
+                const addr = selectedAddr()
+                const slot = slotOf(place, addr)
+                const frame = slot == null ? null : turtle?.scheduler?.root?.children?.get(slot) ?? null
+                if (!frame) return null
+                const record = admission({ seat: slot, id: frame.id, run: frame.run })
+                if (!record) {
+                    const peer = peerCues ? cueSources.get(slot) : null
+                    return peer?.addr === addr ? { ...peer, place, slot } : null
+                }
+                return {
+                    addr: record.addr,
+                    place: record.place,
+                    slot: record.slot,
+                    code: record.code,
+                    source: record.options.source ?? null,
+                    frameId: frame.id,
+                    runIncarnation: frame.runIncarnation ?? null,
+                }
+            },
             prepareReplay(play) {
                 const record = admission(play)
                 if (!record) return null
@@ -74,8 +108,9 @@ export function createScenePlayback(turtle, { law, grantOf }) {
                 const choices = captureChoices(options.choices, [{ root: "document", slot }],
                     key => turtle.handLocalChoices(key))
                 if (choices == null) return null
-                return (prepare) => {
+                return (prepare, opts) => {
                     if (admission(play) !== record || !sameIncarnation(seatOf(turtle, slot), play)) return false
+                    if (opts?.keepMoon === true) turtle.freezeMoonlight?.()
                     turtle.upsertAmbient(slot, name, code, {
                         ...options, choices, fresh: true,
                         preparePlay() {
