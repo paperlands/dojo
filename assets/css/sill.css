@@ -476,3 +476,288 @@
   :root[data-theme="light"] .nerve-sill.is-rewinding .sill-winder { animation: none; }
 }
 
+
+.nerve-sill .sill-rail-wrap {
+  position: absolute;
+  left: 100%;
+  top: 0;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 6px;
+  pointer-events: none;
+}
+
+.nerve-sill .sill-rail-wrap[hidden] {
+  display: none;
+}
+
+.nerve-sill .sill-rail {
+  position: relative;
+  width: 176px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  cursor: ew-resize;
+  pointer-events: auto;
+  touch-action: none;
+  outline: none;
+}
+
+.nerve-sill .sill-rail[aria-disabled="true"] {
+  cursor: default;
+  opacity: .55;
+}
+
+.nerve-sill .sill-rail:focus-visible {
+  outline: 2px solid color-mix(in oklch, var(--helios-sun) 72%, transparent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.nerve-sill .sill-rail svg {
+  width: 176px;
+  height: 28px;
+  overflow: visible;
+}
+
+.nerve-sill .sill-rail-track {
+  stroke: color-mix(in oklch, var(--sill-cold) 58%, transparent);
+  stroke-width: 1;
+  stroke-linecap: round;
+}
+
+.nerve-sill .sill-rail-ticks-minor {
+  stroke: color-mix(in oklch, var(--sill-cold) 45%, transparent);
+  stroke-width: .9;
+  stroke-linecap: round;
+  fill: none;
+}
+
+.nerve-sill .sill-rail-ticks-major {
+  stroke: color-mix(in oklch, var(--sill-held) 68%, transparent);
+  stroke-width: 1.05;
+  stroke-linecap: round;
+  fill: none;
+}
+
+.nerve-sill .sill-rail-baseline {
+  stroke: color-mix(in oklch, var(--sill-held) 52%, transparent);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.nerve-sill .sill-rail-baseline[hidden],
+.nerve-sill .sill-rail-pin[hidden],
+.nerve-sill .sill-rail-hover[hidden] {
+  display: none;
+}
+
+.nerve-sill .sill-rail-pin-cut {
+  stroke: color-mix(in oklch, var(--sill-held) 55%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+  stroke-linecap: round;
+}
+
+.nerve-sill .sill-rail-pin-ring {
+  fill: var(--color-base-100);
+  stroke: color-mix(in oklch, var(--sill-held) 72%, transparent);
+  stroke-width: 1.1;
+}
+
+.nerve-sill .sill-rail-hover {
+  stroke: color-mix(in oklch, var(--sill-held) 58%, transparent);
+  stroke-width: 1;
+  stroke-linecap: round;
+}
+
+.nerve-sill .sill-rail-cut {
+  stroke: var(--sill-held);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+}
+
+.nerve-sill .sill-rail-cue {
+  fill: var(--color-base-100);
+  stroke: var(--sill-held);
+  stroke-width: 1.5;
+}
+
+@media (hover: hover) {
+  .nerve-sill .sill-rail:not([aria-disabled="true"]):hover .sill-rail-cue {
+    stroke: var(--helios-sun);
+  }
+}
+
+.nerve-sill.is-caught .sill-rail-cut {
+  stroke: var(--helios-sun);
+}
+
+.nerve-sill.is-caught .sill-rail-cue {
+  stroke: var(--helios-sun);
+  filter:
+    drop-shadow(0 0 3px var(--helios-glow-55))
+    drop-shadow(0 0 8px var(--helios-glow-28));
+}
+
+.nerve-sill.is-hand-grabbing .sill-rail-wrap {
+  opacity: .32;
+  pointer-events: none;
+}
+
+.nerve-sill.is-hand-grabbing .sill-rail,
+.nerve-sill.is-hand-grabbing .sill-rail-actions button {
+  pointer-events: none;
+}
+
+.nerve-sill .sill-rail-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 44px;
+  pointer-events: none;
+}
+
+.nerve-sill .sill-rail-actions button {
+  position: relative;
+  width: 26px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--sill-held);
+  pointer-events: auto;
+  transition: color 220ms ease, opacity 220ms ease;
+}
+
+.nerve-sill .sill-rail-actions button[hidden] {
+  display: none;
+}
+
+.nerve-sill .sill-rail-actions svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.nerve-sill .sill-rail-actions button:hover,
+.nerve-sill .sill-rail-actions button:focus-visible {
+  color: var(--helios-sun);
+}
+
+.nerve-sill .sill-rail-actions button:active {
+  color: var(--ack-ink);
+}
+
+.nerve-sill.is-bead .sill-time {
+  color: var(--sill-held);
+}
+
+.nerve-sill.has-moon .sill-winder:where(:enabled:not(:hover, :active)) {
+  color: var(--sill-held);
+}
+
+:root[data-theme="light"] .nerve-sill.is-caught .sill-rail-cue {
+  filter: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes sill-rail-unfurl {
+    from {
+      opacity: 0;
+      transform: translateX(-8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+  .nerve-sill.has-rail .sill-rail-wrap:not([hidden]) {
+    animation: sill-rail-unfurl var(--helios-light-in) both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nerve-sill .sill-rail-actions button {
+    transition: none;
+  }
+}
+
+.cm-editor .cm-proposal-ghost {
+  color: var(--helios-moon);
+  opacity: 0.56;
+  font-style: italic;
+  pointer-events: none;
+  white-space: pre-wrap;
+}
+
+.cm-editor .cm-proposal-ghost-armed {
+  color: var(--helios-moon);
+  opacity: 0.92;
+  border-bottom: 1px solid var(--color-accent-content);
+  animation: proposal-armed 220ms ease-out;
+}
+
+.cm-editor .cm-proposal-ghost-armed::after {
+  content: " ⌖";
+  font-style: normal;
+  color: var(--color-accent-content);
+  opacity: 0.72;
+}
+
+@keyframes proposal-armed {
+  0% { opacity: 0.42; transform: translateY(1px); }
+  100% { opacity: 0.92; transform: translateY(0); }
+}
+
+.cm-editor .cm-proposal-ghost-stale {
+  color: var(--sill-cold);
+  opacity: 0.34;
+  text-decoration: underline dotted;
+  text-underline-offset: .18em;
+}
+
+.cm-editor .cm-proposal-replace {
+  background: var(--helios-glow-18);
+  text-decoration: line-through;
+  opacity: 0.65;
+}
+
+.cm-editor .cm-proposal-replace-stale {
+  opacity: 0.45;
+}
+
+.cm-editor .cm-witness-lens {
+  color: var(--helios-moon);
+  opacity: 0.78;
+  font-size: 0.88em;
+  font-style: italic;
+  pointer-events: none;
+  white-space: pre;
+}
+
+.cm-editor .cm-witness-lens-stale {
+  color: var(--sill-cold);
+  opacity: 0.55;
+  text-decoration: underline dotted;
+  text-underline-offset: .18em;
+}
+
+.cm-editor .cm-witness-swatch {
+  display: inline-block;
+  width: 0.68em;
+  height: 0.68em;
+  border-radius: 999px;
+  vertical-align: -0.08em;
+  margin: 0 0.28em 0 0.14em;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.24), inset 0 0 0 1px rgba(0, 0, 0, 0.22);
+}

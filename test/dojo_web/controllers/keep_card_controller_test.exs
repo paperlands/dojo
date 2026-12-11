@@ -237,6 +237,7 @@ defmodule DojoWeb.KeepCardControllerTest do
       assert {"loading", "eager"} in attrs
       assert {"width", "1"} in attrs
       assert {"height", "1"} in attrs
+      refute body =~ ~s(id="shell-first-splash")
     end
 
     test "preserves non-default URL room in canonical link and description" do
@@ -275,11 +276,18 @@ defmodule DojoWeb.KeepCardControllerTest do
 
       assert body =~ ~s(property="og:image" content="#{KeepAddress.default_og_image()}")
       refute body =~ ~s(id="keep-entry-preview")
+
+      assert [_] =
+               Floki.find(
+                 Floki.parse_document!(body),
+                 "#shell-first-splash[data-phase=stillness][aria-hidden=true]"
+               )
     end
 
     test "an unknown exact id never emits a preview" do
       body = build_conn() |> get("/shell?addr=/keeps/#{@target}") |> html_response(200)
       refute body =~ ~s(id="keep-entry-preview")
+      refute body =~ ~s(id="shell-first-splash")
     end
   end
 end

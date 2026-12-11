@@ -87,6 +87,7 @@ defmodule DojoWeb.DiscipleStrip do
         ]}
         phx-click={@click}
         phx-value-addr={@win.hand}
+        data-entry-keep={if @hour == :kept and @focus?, do: @win.kept[:id]}
       >
         <span class="spill" aria-hidden="true"></span>
         <span class="rim" aria-hidden="true"></span>

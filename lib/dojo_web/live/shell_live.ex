@@ -42,6 +42,7 @@ defmodule DojoWeb.ShellLive do
        outershell: %OuterShell{},
        class: nil,
        pending_keep: nil,
+       first_splash?: false,
        disciples: %{},
        pre_snapshot_leaves: MapSet.new(),
        lanterns: [],
@@ -60,9 +61,14 @@ defmodule DojoWeb.ShellLive do
 
     {:noreply,
      socket
+     |> assign(:first_splash?, first_splash?(socket, params))
      |> seat_keep(params["addr"])
      |> unfurl(params["addr"], clan)
      |> join_clan(clan)}
+  end
+
+  defp first_splash?(socket, params) do
+    not connected?(socket) and params["addr"] in [nil, ""] and params["fork"] in [nil, ""]
   end
 
   defp seat_keep(socket, "/keeps/" <> _ = addr) do
@@ -87,7 +93,13 @@ defmodule DojoWeb.ShellLive do
         page_title: meta.title,
         keep_meta: meta.meta,
         keep_canonical: meta.canonical,
-        keep_preview: %{addr: addr, id: ref, title: meta.title, picture: card.picture}
+        keep_preview: %{
+          addr: addr,
+          id: ref,
+          title: meta.title,
+          author: Map.get(card, :author),
+          picture: card.picture
+        }
       )
     else
       _ -> socket

@@ -12,6 +12,7 @@ import { seatHealth } from "../../weave/seat-health.js"
 import { readWounds } from "../../weave/wounds.js"
 import { frameVitals, livingFamily, worldProgress } from "../../turtling/vitals.js"
 import { mountReach } from "../../editor/reach.js"
+import { isEditingTarget } from "../../editor/focus.js"
 import { createCatchMark } from "../../editor/catch-mark.js"
 import { mountDiagnosticsInk } from "../../editor/diagnostics.js"
 import { nerve, nerveSeat } from "../nerve.js"
@@ -22,7 +23,10 @@ import { stageOf } from "../../turtling/playback.js"
 import { admitChoices, createScenePlayback } from "./scene-playback.js"
 import { createOuterPlayback } from "./outer-playback.js"
 import { createDial } from "./dial.js"
-import { commands, listeners, mutators } from "./core.js"
+import { createPlayCues, liveEditorSelection } from "./core-play-cues.js"
+import { createClearing } from "./clearing.js"
+import { createPointerPlug } from "../../turtling/plugs/pointer_plug.js"
+import { commands, listeners } from "./core.js"
 import { register, outerDrafting, putSource, getSource, get as getTerm, seatOf as termSeatOf } from "./term-cell.js"
 import { selection } from "./selection-intent.js"
 import { createCurrentAnnounce } from "./current-announce.js"
@@ -65,6 +69,8 @@ function mountInner(hook, { term, cm6 }) {
         instruments: { recorder: (c) => new Recorder(c, {}) },
 
         reveal: link.read('reveal'),
+
+        foreignFocus: isEditingTarget,
     });
     arena.add(() => turtle.dispose());
     turtle.lendCut = () => {
@@ -80,21 +86,47 @@ function mountInner(hook, { term, cm6 }) {
 
     arena.add(registerStage(turtle));
 
+    let playCues = null
+    let docText = term.shell?.state?.doc?.toString() ?? ''
     const catchMark = createCatchMark(cm6, catchFromEditor)
+    turtle.plug(createPointerPlug())
+    const clearing = createClearing({
+        cm6,
+        turtle,
+        viewOf: () => term.shell,
+        bufferIdOf: () => term.currentBufferId?.() ?? null,
+        onAuditionVisibilityChange: () => playCues?.refreshLamp(),
+    })
+    arena.add(clearing.dispose)
     term.inner({
         onLineNumber: catchFromEditor,
         gutterMark: catchMark.extension,
+        leadingExtensions: clearing.extensions,
 
-        onDoc: () => dial.disarm(),
+        onDoc: (content, meta) => {
+            const moved = mapCatchLine(dial.catchReading(), docText, content, meta?.changes)
+            if (moved) dial.docMoved(moved)
+            else dial.docChanged()
+            docText = content
+            playCues?.onDocChange(meta)
+            clearing.onDoc({ text: content, changes: meta?.changes ?? null })
+        },
+        onBeforeSwitch: () => {
+            clearing.onBeforeBufferSwitch()
+        },
+        onAfterSwitch: (id) => clearing.onBufferSwitch(id),
     });
 
     register("coreshell", term, arena.add);
     if (!arena.alive) return { arena };
 
-    if (link.read('perf') != null) {
-        import('../../turtling/profile/overlay.js')
-            .then(m => { if (arena.alive) arena.add(m.attachProfilerOverlay(turtle)); })
-            .catch(err => console.warn('profiler overlay failed to load:', err));
+    const perf = link.read('perf')
+    if (perf != null) {
+        if (perf !== 'trace') {
+            import('../../turtling/profile/overlay.js')
+                .then(m => { if (arena.alive) arena.add(m.attachProfilerOverlay(turtle)); })
+                .catch(err => console.warn('profiler overlay failed to load:', err));
+        }
         import('../../turtling/probe.js')
             .then(m => { if (arena.alive) arena.add(m.attachProbe(turtle, law, { authoredOf: () => authored?.addr ?? null })); })
             .catch(err => console.warn('probe failed to load:', err));
@@ -109,8 +141,6 @@ function mountInner(hook, { term, cm6 }) {
     const saveImage       = commands.saveImage();
     const saveRecording   = commands.saveRecording();
 
-    const slider  = mutators.slider('slider');
-
     const law = pageLaw()
 
     let authored = null
@@ -124,24 +154,58 @@ function mountInner(hook, { term, cm6 }) {
             term.shell.state.doc.toString() === authored.text,
         docOf: () => term.shell?.state?.doc ?? null,
         acted: () => { sun.tick(); paintInstruments() },
+        restoreSource: (source) => term.setValue?.(typeof source === 'string' ? source : source?.toString?.() ?? ''),
+        diff: {
+            show: (source) => term.setPauseDiff?.(source),
+            clear: () => term.clearPauseDiff?.(),
+        },
     })
+    const treeOf = (addr, place) => turtle.programFor(law.seatOf(addr, place)) ?? law.tree(addr, place)
+    playCues = createPlayCues({
+        turtle, controls: core, treeOf,
+        readLiveDoc: liveEditorSelection(() => term.shell, () => term.currentBufferId()),
+        isLampSuppressed: (admitted) => {
+            const state = clearing.faces.audition.read()
+            return state.visible === true && state.bufferId === admitted.addr
+        },
+    })
+    arena.add(playCues.dispose)
+    arena.add(term.selectionBridge.sub(sel => {
+        playCues.onCursorChange()
+        clearing.onSelection(sel)
+    }))
     const outerPlayback = createOuterPlayback(turtle, {
         terminals: termSeatOf(OUTERSHELL),
-        controls: selectedAddr => playback.controls(OUTERSHELL, selectedAddr),
+        controls: selectedAddr => playback.controls(OUTERSHELL, selectedAddr, { peerCues: true }),
+        treeOf,
         acted: () => { sun.tick(); paintInstruments(); worldChanged() },
     })
     arena.add(outerPlayback.close)
 
-    const endHoldings = () => { dial.ended(); outerPlayback.ended() }
+    const endHoldings = () => {
+        dial.ended()
+        outerPlayback.ended()
+        playCues.onLost()
+        clearing.clear()
+    }
     const setOwner = (claim) => {
         if (owner === claim) return
         const subjectChanged = !owner || !claim || owner.place !== claim.place ||
             owner.addr !== claim.addr || (owner.buffer_id ?? null) !== (claim.buffer_id ?? null)
         owner = claim
-        if (subjectChanged) endHoldings()
+        if (subjectChanged) {
+            endHoldings()
+            turtle.exhaleMoonlight?.()
+            outerPlayback.onAdmitted()
+        }
         paintInstruments()
     }
     const sill = mountSill(document.getElementById("core-sill"), { read: () => dial.read() })
+    arena.add(turtle.onMoonChange?.(() => {
+        clearing.onMoonChange()
+        paintInstruments()
+        worldChanged()
+    }) ?? (() => {}))
     const announcement = document.getElementById('core-source-catch')
     function catchFromEditor(view, line) {
         return view === term.shell && dial.catchLine(line)
@@ -182,7 +246,10 @@ function mountInner(hook, { term, cm6 }) {
         if (wasOwner) owner = null
 
         if (wasOwner) {
-            if (place !== OUTERSHELL) dial.ended()
+            if (place !== OUTERSHELL) {
+                dial.ended()
+                playCues.onLost()
+            }
             if (place !== CORESHELL) outerPlayback.ended()
         }
         if (wasAuthored || wasOwner) paintInstruments()
@@ -256,13 +323,25 @@ function mountInner(hook, { term, cm6 }) {
         worldProgress(turtle.scheduler, place ? law.slotsAt(place) : null)
 
     const progressFor = (place) => ({ ...progressAt(place), held: heldAt(stageOf(turtle), place) })
+
+    if (typeof window !== "undefined") {
+        arena.on(window, "keydown", (e) => {
+            if (e.key !== "Escape" || e.defaultPrevented) return
+            if (clearing.handleEscape(e.target)) e.preventDefault()
+        })
+    }
+
     const worldFaces = {
+        watchOuterDraw: (addr, drawn) => turtle.watchSeatDraw(
+            law.bindingsOf(addr, OUTERSHELL, PEER).map(({ slot }) => slot), drawn,
+        ),
         diagnostics: (addr, place) => askDiagnostics(addr, place),
         vitals: (name) => frameVitals(turtle.scheduler, name),
         family: (pattern) => livingFamily(turtle.scheduler, pattern),
         attentionAt: () => law.attentionAt(),
         progress: (place) => progressFor(place),
         outerPort: outerPlayback.port,
+        ...clearing.faces,
     }
 
     const sun = mountSun({
@@ -282,8 +361,9 @@ function mountInner(hook, { term, cm6 }) {
         else scene.landed(addr, at.line)
     }
 
-    const enact = (addr, ans, { witness = SELF } = {}) => {
-        playback.perform(ans, { addr, witness })
+    const enact = (addr, ans, { witness = SELF, holdAt = null } = {}) => {
+        playback.perform(ans, { addr, witness, holdAt })
+        outerPlayback.onAdmitted()
         paintInstruments()
         settle(addr, ans.at)
         if (ans.runs.length) sun.tick()
@@ -315,14 +395,15 @@ function mountInner(hook, { term, cm6 }) {
             console.warn("[weave] unreadable offered choices; source not seated")
             return false
         }
-        enact(id, law.observe(id, {
+        dial.holdAcross(core.slot(id), holdAt => enact(id, law.observe(id, {
             name: label, doc: content, witness: SELF, place: CORESHELL,
             attention: seatingAttention(id),
 
             choices: admitted.choices === undefined ? null : admitted.choices,
-        }))
+        }), { holdAt }))
         authored = { addr: id, place: CORESHELL, name: label, text: content, buffer_id: claim.buffer_id ?? null, claim }
         dial.syncCatch()
+        playCues.onAdmitted()
         paintInstruments()
         syncTabs()
         announceCurrent.wake()
@@ -353,6 +434,7 @@ function mountInner(hook, { term, cm6 }) {
         if (id === shown) return
         shown = id
         dial.ended()
+        playCues.onLost()
         paintInstruments()
         wounds.changed()
     }));
@@ -603,11 +685,11 @@ function mountInner(hook, { term, cm6 }) {
             console.warn("[weave] unreadable peer offer; draft not opened")
             return
         }
-        enact(addr, law.observe(addr, {
+        outerPlayback.holdAcross(holdAt => enact(addr, law.observe(addr, {
             name, doc: code, witness: SELF, place: OUTERSHELL,
             attention: seatingAttention(addr, OUTERSHELL),
             choices: admitted.choices,
-        }))
+        }), { holdAt }))
         authored = { addr, place: OUTERSHELL, name, text: code, buffer_id: null, claim: claim ?? null }
         announceCurrent.wake()
     }
@@ -720,9 +802,10 @@ function mountInner(hook, { term, cm6 }) {
     // Register editor listeners last so arena tears them down first.
     arena.add(listeners.keyboard(term.shell, cm6).mount());
     arena.add(listeners.selection(term.selectionBridge).mount());
-    arena.add(listeners.theme(theme => term.setOption('theme', theme)).mount());
-    arena.add(slider.mount());
-    arena.add(listeners.slider(term.shell, slider, cm6).mount());
+    arena.add(listeners.theme(theme => {
+        term.setOption('theme', theme);
+        turtle.requestRender?.();
+    }).mount());
 
     const keepAndSave = (title) => {
         if (turtle.renderstate) {
@@ -813,4 +896,29 @@ async function reclaimWork(door, term) {
     } catch {
 
     }
+}
+
+function lineStarts(text) {
+    const starts = [0]
+    for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) starts.push(i + 1)
+    return starts
+}
+
+function lineOfOffset(starts, offset) {
+    let lo = 0, hi = starts.length - 1
+    while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1
+        if (starts[mid] <= offset) lo = mid
+        else hi = mid - 1
+    }
+    return lo + 1
+}
+
+function mapCatchLine(reading, before, after, changes) {
+    if (reading == null || changes == null || before == null || after == null) return null
+    const starts = lineStarts(before)
+    const line = Math.min(Math.max(1, reading.line), starts.length)
+    const mapped = changes.mapPos(starts[line - 1], 1)
+    if (!Number.isFinite(mapped)) return null
+    return { line: lineOfOffset(lineStarts(after), Math.min(mapped, after.length)), deleted: false }
 }

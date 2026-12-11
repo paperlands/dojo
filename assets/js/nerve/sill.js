@@ -1,6 +1,7 @@
 import { createEffect, pulse, whenDone } from '../kernel/motion.js'
-import { controlsOf, sameVerb } from './controls.js'
+import { controlsOf, moonControlsOf, sameVerb } from './controls.js'
 import { CLOSED, LAP_MS, OPEN, START_DEG, TRACK, dialAngle, nearestAngle, openAt, radians, sealAt } from './ring.js'
+import { RAIL_PAD_LEFT, RAIL_SPAN, RAIL_WIDTH, railLayout, railMsFromFraction } from './sill-rail.js'
 
 const EXIT_MS = 700
 const SEAL_MS = 620
@@ -18,6 +19,17 @@ function reading(step) {
     return [(sec / 3600).toFixed(1), 'h']
 }
 
+function ticksPath(ticks, major) {
+    const y1 = major ? 9.5 : 11.5
+    const y2 = major ? 18.5 : 16.5
+    let d = ''
+    for (let i = 0; i < ticks.length; i++) {
+        if (ticks[i].major !== major) continue
+        d += `M${ticks[i].x} ${y1}V${y2}`
+    }
+    return d
+}
+
 export function mountSill(el, { read }) {
     if (!el) return { paint() {}, destroy() {} }
     el.classList.add('nerve-sill')
@@ -27,6 +39,8 @@ export function mountSill(el, { read }) {
     const haze = `sill-haze-${n}`
     const halo = `sill-halo-${n}`
     const ink = `sill-ink-${n}`
+    const railFade = `sill-rail-fade-${n}`
+    const railMask = `sill-rail-mask-${n}`
     el.innerHTML = `
       <button type="button" class="sill-winder" aria-label="Restart from beginning">
         <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.4 13.6A6.35 6.35 0 1 0 3.25 6.35M2.55 3.65 3.25 6.35 6.05 5.55"/><path class="sill-hands" d="M9 5.65V9L11.4 10.25"/></svg>
@@ -73,9 +87,61 @@ export function mountSill(el, { read }) {
           </span>
         </span>
       </button>
-      <span class="sill-time"><span></span><small>s</small></span>`
+      <span class="sill-time"><span></span><small>s</small></span>
+      <span class="sill-rail-wrap" hidden>
+        <div class="sill-rail" role="slider" tabindex="0" aria-label="Scrub time" aria-valuemin="0" aria-valuenow="0">
+          <svg viewBox="0 0 ${RAIL_WIDTH} 28" aria-hidden="true">
+            <defs>
+              <linearGradient id="${railFade}" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0" stop-color="white" stop-opacity="1"/>
+                <stop offset="0.72" stop-color="white" stop-opacity="1"/>
+                <stop offset="1" stop-color="white" stop-opacity="0"/>
+              </linearGradient>
+              <mask id="${railMask}" maskUnits="userSpaceOnUse" x="0" y="0" width="${RAIL_WIDTH}" height="28">
+                <rect x="0" y="0" width="${RAIL_WIDTH}" height="28" fill="url(#${railFade})"/>
+              </mask>
+            </defs>
+            <g class="sill-rail-body" mask="url(#${railMask})">
+              <line class="sill-rail-track" x1="${RAIL_PAD_LEFT}" y1="14" x2="${RAIL_WIDTH - 2}" y2="14"/>
+              <path class="sill-rail-ticks-major" d=""/>
+              <path class="sill-rail-ticks-minor" d=""/>
+              <line class="sill-rail-baseline" x1="0" y1="20.5" x2="0" y2="20.5" hidden/>
+            </g>
+            <g class="sill-rail-pin" hidden>
+              <line class="sill-rail-pin-cut" x1="0" y1="6.5" x2="0" y2="21.5"/>
+              <circle class="sill-rail-pin-ring" cx="0" cy="14" r="2.2"/>
+            </g>
+            <line class="sill-rail-hover" x1="0" y1="5.5" x2="0" y2="22.5" hidden/>
+            <g class="sill-rail-cursor">
+              <line class="sill-rail-cut" x1="${RAIL_PAD_LEFT}" y1="4.5" x2="${RAIL_PAD_LEFT}" y2="23.5"/>
+              <circle class="sill-rail-cue" cx="${RAIL_PAD_LEFT}" cy="14" r="3.4"/>
+            </g>
+          </svg>
+        </div>
+        <span class="sill-rail-actions">
+          <button type="button" class="sill-revert" aria-label="Revert to baseline" title="Revert to baseline (Esc)" hidden>
+            <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M5.2 6.6H11a3.9 3.9 0 0 1 0 7.8H7.6"/><path d="M7.6 4 5.2 6.6 7.6 9.2"/></svg>
+          </button>
+          <button type="button" class="sill-clear-ref" aria-label="Clear reference" title="Clear reference" hidden>
+            <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M10.6 3.2a5.8 5.8 0 1 0 4.2 9.5 6.6 6.6 0 0 1-4.2-9.5Z"/><path d="M4.2 13.8 2.6 15.4"/></svg>
+          </button>
+        </span>
+      </span>`
     const winder = el.querySelector('.sill-winder')
     const dial = el.querySelector('.sill-dial')
+    const railWrap = el.querySelector('.sill-rail-wrap')
+    const rail = el.querySelector('.sill-rail')
+    const railTicksMajor = el.querySelector('.sill-rail-ticks-major')
+    const railTicksMinor = el.querySelector('.sill-rail-ticks-minor')
+    const railBaseline = el.querySelector('.sill-rail-baseline')
+    const railPin = el.querySelector('.sill-rail-pin')
+    const railPinCut = el.querySelector('.sill-rail-pin-cut')
+    const railPinRing = el.querySelector('.sill-rail-pin-ring')
+    const railHover = el.querySelector('.sill-rail-hover')
+    const railCut = el.querySelector('.sill-rail-cut')
+    const railCue = el.querySelector('.sill-rail-cue')
+    const revertBtn = el.querySelector('.sill-revert')
+    const clearRefBtn = el.querySelector('.sill-clear-ref')
     const band = el.querySelector('.sill-band')
     const coronaMask = el.querySelector('.sill-corona-mask')
     const turns = typeof el.querySelectorAll === 'function' ? [...el.querySelectorAll('.sill-turn')] : []
@@ -85,6 +151,10 @@ export function mountSill(el, { read }) {
     let painted = null
     let angle = null
     let lapOffset = 0
+    let railDragPointer = null
+    let dragHorizonMs = null
+    let railHoverMs = null
+    let lastRailHorizon = null
 
     let faceKey = null
     let seal = 0, sealGoal = 0, sealing = false
@@ -156,7 +226,11 @@ export function mountSill(el, { read }) {
     const beat = createEffect()
     const sunset = createEffect()
 
-    el.classList.remove('is-rewinding', 'is-leaving', 'is-caught', ...PHASE_CLASSES)
+    const STATE_CLASSES = [
+        'is-rewinding', 'is-leaving', 'is-caught', 'has-moon', 'is-comparing',
+        'is-dirty', 'is-bead', 'has-rail', 'is-hand-grabbing', ...PHASE_CLASSES,
+    ]
+    el.classList.remove(...STATE_CLASSES)
     el.removeAttribute('inert')
 
     const calm = () => {
@@ -168,13 +242,24 @@ export function mountSill(el, { read }) {
         return CALM?.matches === true
     }
 
-    function vanish() {
+    function resetRailDrag({ clearHorizon = false } = {}) {
+        if (railDragPointer !== null) {
+            try { rail?.releasePointerCapture?.(railDragPointer) } catch {}
+        }
+        railDragPointer = null
+        dragHorizonMs = null
+        railHoverMs = null
+        if (clearHorizon) lastRailHorizon = null
+    }
 
+    function vanish() {
         sunset.end()
         settle.end()
+        resetRailDrag({ clearHorizon: true })
         if (!owned()) return
-        el.classList.remove('is-leaving', 'is-caught', ...PHASE_CLASSES)
+        el.classList.remove(...STATE_CLASSES)
         el.removeAttribute('inert')
+        if (railWrap) railWrap.hidden = true
         painted = null
         angle = null
         lapOffset = 0
@@ -193,6 +278,7 @@ export function mountSill(el, { read }) {
 
     function hide() {
         painted = null
+        resetRailDrag({ clearHorizon: true })
 
         if (el.classList.contains('is-rewinding')) {
             beat.end()
@@ -212,7 +298,7 @@ export function mountSill(el, { read }) {
 
     const owned = () => el.contains(winder)
 
-    function turnTo(r) {
+    function turnTo(r, dialMs) {
         if (!turns.length) return
         let next
         if (calm()) {
@@ -220,11 +306,11 @@ export function mountSill(el, { read }) {
         } else if (r.phase === 'finished') {
             next = angle == null ? 0 : painted?.phase === 'finished' ? angle : nearestAngle(angle, 0)
         } else {
-            const raw = dialAngle(r.ms)
+            const raw = dialAngle(dialMs)
             const continuous = painted != null && painted.phase !== 'finished' &&
-                r.key === painted.key && r.ms >= painted.ms && r.ms - painted.ms <= LAP_MS
+                r.key === painted.key && dialMs >= painted.ms && dialMs - painted.ms <= LAP_MS
             if (angle == null) {
-                next = dialAngle(r.ms % LAP_MS)
+                next = dialAngle(dialMs % LAP_MS)
                 lapOffset = next - raw
             } else if (continuous) {
                 next = lapOffset + raw
@@ -240,6 +326,56 @@ export function mountSill(el, { read }) {
         for (const t of turns) t.style.transform = rot
     }
 
+    function paintRail(r, paused, moon, hoverMs) {
+        if (revertBtn) revertBtn.hidden = moon.revert == null
+        if (clearRefBtn) clearRefBtn.hidden = moon.clearReference == null
+        if (!railWrap) return
+        railWrap.hidden = !paused
+        if (!paused) return
+
+        const layout = railLayout(r, { lockedHorizonMs: dragHorizonMs, hoverMs })
+        if (layout.horizonMs !== lastRailHorizon) {
+            lastRailHorizon = layout.horizonMs
+            railTicksMajor?.setAttribute('d', ticksPath(layout.ticks, true))
+            railTicksMinor?.setAttribute('d', ticksPath(layout.ticks, false))
+        }
+        if (railBaseline) {
+            railBaseline.hidden = !layout.baselineSpan
+            if (layout.baselineSpan) {
+                railBaseline.setAttribute('x1', String(layout.baselineSpan.x0))
+                railBaseline.setAttribute('x2', String(layout.baselineSpan.x1))
+            }
+        }
+        if (railPin) {
+            railPin.hidden = !layout.showPinGhost
+            if (layout.showPinGhost) {
+                const px = String(layout.pinX)
+                railPinCut?.setAttribute('x1', px)
+                railPinCut?.setAttribute('x2', px)
+                railPinRing?.setAttribute('cx', px)
+            }
+        }
+        if (railHover) {
+            railHover.hidden = layout.hoverX == null
+            if (layout.hoverX != null) {
+                const hx = String(layout.hoverX)
+                railHover.setAttribute('x1', hx)
+                railHover.setAttribute('x2', hx)
+            }
+        }
+        const nx = String(layout.nowX)
+        railCut?.setAttribute('x1', nx)
+        railCut?.setAttribute('x2', nx)
+        railCue?.setAttribute('cx', nx)
+        if (rail) {
+            const nowMs = Math.round(Number.isFinite(r.tMs) ? r.tMs : r.ms)
+            const scrubbable = r.canScrub === true && typeof r.scrubTo === 'function' && r.handGrabbing !== true
+            rail.setAttribute('aria-valuemax', String(layout.horizonMs))
+            rail.setAttribute('aria-valuenow', String(nowMs))
+            rail.setAttribute('aria-disabled', scrubbable ? 'false' : 'true')
+        }
+    }
+
     function paint() {
         if (dead || !owned()) return
         const r = read()
@@ -247,7 +383,23 @@ export function mountSill(el, { read }) {
 
         if (!Number.isFinite(r.ms) || r.ms < 0) return hide()
         revive()
-        const step = Math.round(r.ms / 100)
+        const paused = r.phase === 'paused'
+        const grabbing = r.handGrabbing === true
+        if (!paused || grabbing) resetRailDrag({ clearHorizon: !paused })
+
+        const moon = moonControlsOf(r)
+        const hoverMs = Number.isFinite(railHoverMs) ? railHoverMs : moon.hoverMs
+        const dialMs = paused && Number.isFinite(r.tMs) ? r.tMs : r.ms
+
+        el.classList.toggle('has-moon', moon.hasMoon)
+        el.classList.toggle('is-comparing', moon.comparing)
+        el.classList.toggle('is-dirty', moon.dirty)
+        el.classList.toggle('is-bead', Number.isFinite(hoverMs))
+        el.classList.toggle('has-rail', paused)
+        el.classList.toggle('is-hand-grabbing', grabbing)
+
+        const shownMs = Number.isFinite(hoverMs) ? hoverMs : dialMs
+        const step = Math.round(shownMs / 100)
         if (painted?.step !== step) {
             const [value, suffix] = reading(step)
             time.textContent = value
@@ -257,20 +409,26 @@ export function mountSill(el, { read }) {
         const shown = controlsOf(r)
         if (painted?.phase !== r.phase) {
             for (const cls of PHASE_CLASSES) el.classList.toggle(cls, cls === `is-${r.phase}`)
-
-            dial.setAttribute('aria-label', shown.name)
         }
+        if (painted?.name !== shown.name) dial.setAttribute('aria-label', shown.name)
+        const restartVerb = shown.restart?.verb ?? 'Restart from beginning'
+        if (painted?.restartVerb !== restartVerb) {
+            winder.setAttribute('aria-label', restartVerb)
+            winder.title = restartVerb
+        }
+        paintRail(r, paused, moon, hoverMs)
+
         const beam = angle
         const light = renderedDeg(beam ?? START_DEG) // must precede turnTo: a read taken after its own retarget can answer mid-glide (D079)
-        turnTo(r)
+        turnTo(r, dialMs)
 
         showFace(r.phase === 'finished', beam, light)
 
         if (!sameVerb(painted?.toggle, shown.toggle)) dial.disabled = shown.toggle == null
         if (!sameVerb(painted?.restart, shown.restart)) winder.disabled = shown.restart == null
         painted = {
-            step, ms: r.ms, key: r.key, phase: r.phase, caught: r.caught,
-            toggle: shown.toggle, restart: shown.restart,
+            step, ms: dialMs, key: r.key, phase: r.phase, caught: r.caught,
+            toggle: shown.toggle, restart: shown.restart, name: shown.name, restartVerb,
         }
         if (el.hidden) el.hidden = false
     }
@@ -293,7 +451,6 @@ export function mountSill(el, { read }) {
     function acknowledge() {
         if (dead || !owned() || painted == null) return
         beat.start((fenced) => {
-
             pulse(el, 'is-rewinding', { names: ['sill-rewind', 'sill-ack'], within: ['.sill-winder', '.sill-wave'] })
             const timer = setTimeout(() => {
                 if (fenced() && owned()) el.classList.remove('is-rewinding')
@@ -303,14 +460,118 @@ export function mountSill(el, { read }) {
     }
 
     function replay() {
-
         if (invoke('restart').done) acknowledge()
     }
 
     function toggle() { invoke('toggle') }
 
+    const moonAction = (pick) => () => {
+        if (dead || !owned()) return
+        const r = read()
+        const control = pick(moonControlsOf(r))
+        if (!control || typeof r?.[control.method] !== 'function' || painted?.key !== control.key) { paint(); return }
+        r[control.method]()
+        paint()
+    }
+    const revert = moonAction((moon) => moon.revert)
+    const clearRef = moonAction((moon) => moon.clearReference)
+
+    const canScrubNow = (r) =>
+        r?.phase === 'paused' && r.handGrabbing !== true &&
+        r.canScrub === true && typeof r.scrubTo === 'function'
+
+    function fractionFromClientX(clientX) {
+        const rect = rail?.getBoundingClientRect?.()
+        if (!rect || !rect.width) return 0
+        const left = rect.left + (RAIL_PAD_LEFT / RAIL_WIDTH) * rect.width
+        const span = (RAIL_SPAN / RAIL_WIDTH) * rect.width
+        if (span <= 0) return 0
+        return (clientX - left) / span
+    }
+
+    function onRailPointerDown(e) {
+        if (dead || !owned()) return
+        if (e.button != null && e.button !== 0) return
+        const r = read()
+        if (!canScrubNow(r)) return
+        dragHorizonMs = lastRailHorizon ?? railLayout(r).horizonMs
+        railDragPointer = e.pointerId ?? 0
+        try { rail.setPointerCapture?.(railDragPointer) } catch {}
+        e.preventDefault?.()
+        railHoverMs = null
+        r.scrubTo(railMsFromFraction(fractionFromClientX(e.clientX), dragHorizonMs))
+        paint()
+    }
+
+    function onRailPointerMove(e) {
+        if (dead || !owned()) return
+        const r = read()
+        if (!canScrubNow(r)) {
+            if (railDragPointer !== null || railHoverMs !== null) {
+                resetRailDrag()
+                paint()
+            }
+            return
+        }
+        if (railDragPointer !== null && (e.pointerId ?? 0) === railDragPointer) {
+            const horizon = dragHorizonMs ?? lastRailHorizon ?? railLayout(r).horizonMs
+            r.scrubTo(railMsFromFraction(fractionFromClientX(e.clientX), horizon))
+            paint()
+            return
+        }
+        if (railDragPointer === null) {
+            const horizon = lastRailHorizon ?? railLayout(r).horizonMs
+            const ms = railMsFromFraction(fractionFromClientX(e.clientX), horizon)
+            if (railHoverMs !== ms) {
+                railHoverMs = ms
+                paint()
+            }
+        }
+    }
+
+    function onRailPointerUp(e) {
+        if (railDragPointer === null || (e.pointerId ?? 0) !== railDragPointer) return
+        try { rail.releasePointerCapture?.(railDragPointer) } catch {}
+        railDragPointer = null
+        dragHorizonMs = null
+        paint()
+    }
+
+    function onRailPointerLeave() {
+        if (railDragPointer === null && railHoverMs !== null) {
+            railHoverMs = null
+            paint()
+        }
+    }
+
+    function onRailKeyDown(e) {
+        if (dead || !owned()) return
+        const r = read()
+        if (!canScrubNow(r)) return
+        const nowMs = Number.isFinite(r.tMs) ? r.tMs : r.ms
+        const step = e.shiftKey ? 500 : 100
+        let next = null
+        if (e.key === 'ArrowLeft') next = Math.max(0, Math.round(nowMs - step))
+        else if (e.key === 'ArrowRight') next = Math.max(0, Math.round(nowMs + step))
+        else if (e.key === 'Home') next = 0
+        else return
+        e.preventDefault?.()
+        railHoverMs = null
+        r.scrubTo(next)
+        paint()
+    }
+
     winder.addEventListener('click', replay)
     dial.addEventListener('click', toggle)
+    revertBtn?.addEventListener('click', revert)
+    clearRefBtn?.addEventListener('click', clearRef)
+    rail?.addEventListener('pointerdown', onRailPointerDown)
+    rail?.addEventListener('pointermove', onRailPointerMove)
+    rail?.addEventListener('pointerup', onRailPointerUp)
+    rail?.addEventListener('pointercancel', onRailPointerUp)
+    rail?.addEventListener('lostpointercapture', onRailPointerUp)
+    rail?.addEventListener('pointerleave', onRailPointerLeave)
+    rail?.addEventListener('keydown', onRailKeyDown)
 
     return {
         paint,
@@ -320,14 +581,25 @@ export function mountSill(el, { read }) {
             beat.end()
             sunset.end()
             settle.end()
+            resetRailDrag({ clearHorizon: true })
             winder.removeEventListener('click', replay)
             dial.removeEventListener('click', toggle)
+            revertBtn?.removeEventListener('click', revert)
+            clearRefBtn?.removeEventListener('click', clearRef)
+            rail?.removeEventListener('pointerdown', onRailPointerDown)
+            rail?.removeEventListener('pointermove', onRailPointerMove)
+            rail?.removeEventListener('pointerup', onRailPointerUp)
+            rail?.removeEventListener('pointercancel', onRailPointerUp)
+            rail?.removeEventListener('lostpointercapture', onRailPointerUp)
+            rail?.removeEventListener('pointerleave', onRailPointerLeave)
+            rail?.removeEventListener('keydown', onRailKeyDown)
 
             if (!owned()) return
-            el.classList.remove('is-rewinding', 'is-leaving', 'is-caught', ...PHASE_CLASSES)
+            el.classList.remove(...STATE_CLASSES)
             el.removeAttribute('inert')
             el.replaceChildren()
             el.hidden = true
         },
     }
 }
+

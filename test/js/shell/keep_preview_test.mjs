@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { KeepEntry } from '../../../assets/js/hooks/shell/keep-preview.js'
 import { createSelectionIntent, installSelection, releaseSelection } from '../../../assets/js/hooks/shell/selection-intent.js'
+import { STIRRING_CADENCE } from '../../../assets/js/hooks/shell/arrival.js'
 import { registerWorld } from '../../../assets/js/weave/world.js'
 
 const addr = '/keeps/' + 'a'.repeat(64)
@@ -121,4 +122,83 @@ test('teardown cancels immediately, and a late callback cannot remove the saved 
     assert.equal(receipts[0].cancelled, true)
     receipts[0].draw()
     assert.equal(saved.removed, false)
+})
+
+const box = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height })
+
+function stage(saved, target) {
+    const glide = new Map()
+    saved.dataset.keepId = 'exact'
+    saved.ownerDocument = {
+        hidden: false,
+        defaultView: { matchMedia: () => ({ matches: false }), getComputedStyle: () => ({ paddingLeft: '16px' }) },
+        documentElement: { clientWidth: 800, clientHeight: 600 },
+        getElementById: () => ({
+            querySelectorAll: () => [target],
+            getBoundingClientRect: () => box(50, 450, 700, 125),
+        }),
+    }
+    saved.querySelector = () => ({ getBoundingClientRect: () => box(200, 100, 320, 200) })
+    saved.style = { setProperty: (name, value) => glide.set(name, value), removeProperty: name => glide.delete(name) }
+    saved.toggleAttribute = (_name, value) => { saved.glides = value }
+    return glide
+}
+
+test('only first live draw starts the crown, and Clearing flies to the exact visible keep', t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const { saved, hook, intent } = entry(t)
+    const glide = stage(saved, { dataset: { entryKeep: 'exact' }, getBoundingClientRect: () => box(80, 455, 160, 100) })
+    const { receipts } = playback(t)
+    hook.mounted()
+    source(intent)
+    t.mock.timers.tick(2000)
+    assert.equal(saved.dataset.phase, 'assembly')
+    receipts[0].draw()
+    assert.equal(saved.dataset.phase, 'kindle')
+    t.mock.timers.tick(STIRRING_CADENCE.kindle)
+    assert.equal(saved.dataset.phase, 'clearing')
+    assert.equal(saved.glides, true)
+    assert.equal(glide.get('--keep-arrival-glide'), 'translate(-120px, 355px) scale(0.5, 0.5)')
+    t.mock.timers.tick(STIRRING_CADENCE.clearing)
+    assert.equal(saved.dataset.phase, 'living')
+    assert.equal(saved.removed, true)
+    assert.equal(receipts[0].cancelled, true)
+})
+
+test('a wrong or clipped seat is not a destination', async t => {
+    for (const [name, target] of [
+        ['wrong', { dataset: { entryKeep: 'other' }, getBoundingClientRect: () => box(80, 455, 160, 100) }],
+        ['clipped', { dataset: { entryKeep: 'exact' }, getBoundingClientRect: () => box(60, 455, 160, 100) }],
+    ]) await t.test(name, t => {
+        t.mock.timers.enable({ apis: ['setTimeout'] })
+        const { saved, hook, intent } = entry(t)
+        const glide = stage(saved, target)
+        const { receipts } = playback(t)
+        hook.mounted()
+        source(intent)
+        receipts[0].draw()
+        t.mock.timers.tick(STIRRING_CADENCE.kindle)
+        assert.equal(saved.dataset.phase, 'clearing')
+        assert.equal(saved.glides, false)
+        assert.equal(glide.size, 0)
+    })
+})
+
+test('losing the witnessed world during Kindle revokes the reveal and cancels its clock', t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const { saved, hook, intent } = entry(t)
+    stage(saved, {})
+    const first = playback(t)
+    hook.mounted()
+    source(intent)
+    first.receipts[0].draw()
+    assert.equal(saved.dataset.phase, 'kindle')
+    first.release()
+    const second = playback(t)
+    first.receipts[0].draw()
+    t.mock.timers.tick(2000)
+    assert.equal(saved.dataset.phase, 'assembly')
+    assert.equal(saved.removed, false)
+    second.receipts[0].draw()
+    assert.equal(saved.dataset.phase, 'kindle')
 })

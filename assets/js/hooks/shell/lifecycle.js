@@ -1,11 +1,12 @@
 import { makeHook } from "../../kernel/hook.js";
 
-export function makeShellHook({ boot, surfaces }) {
+export function makeShellHook({ boot, surfaces, firstSplash }) {
     return makeHook({
         mounted(arena) {
             this.surface = null;
             let pending = [];
             let reconnectedDuringBoot = false;
+            let splashReady;
             this._reconnected = () => {
                 if (!arena.alive) return;
                 if (pending) {
@@ -73,10 +74,12 @@ export function makeShellHook({ boot, surfaces }) {
                     reconnectedDuringBoot = false;
                     surface.reconnected?.();
                 }
+                if (arena.alive) splashReady?.();
             };
 
             const install = async () => {
                 try {
+                    splashReady = firstSplash?.(this.el, arena);
                     program.acquire?.(this);
                     for (const name of program.events) {
                         if (!arena.alive) return;

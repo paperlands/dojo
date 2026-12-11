@@ -1,6 +1,4 @@
 import { Terminal } from "../../terminal.js"
-import { computePosition, offset } from "../../../vendor/floating-ui.dom.umd.min";
-import { temporal } from "../../utils/temporal.js"
 import { outerDrafting } from "./term-cell.js"
 import { toBlob } from "../../keep/kinds/snap.js"
 
@@ -9,7 +7,7 @@ let cm6 = null;
 export async function bootShell(hook) {
     const arena = hook.arena;
 
-    if (!cm6) cm6 = await import(location.origin + "/vendor/cm6.js?v=6.43.7-030a3151");
+    if (!cm6) cm6 = await import(location.origin + "/vendor/cm6.js?v=6.43.7-4be8bf4c");
     if (!arena.alive) return null;
     const term = new Terminal(hook.el, cm6);
     const release = () => term.destroy();
@@ -17,17 +15,6 @@ export async function bootShell(hook) {
     arena.add(release);
     return { term, cm6 };
 }
-
-const findNumericTokenAt = (line, ch) => {
-    const numRegex = /[+-]?\d*\.\d+|[+-]?\d+/g;
-    let match;
-    while ((match = numRegex.exec(line)) !== null) {
-        if (match.index <= ch && ch <= match.index + match[0].length) {
-            return { text: match[0], index: match.index };
-        }
-    }
-    return null;
-};
 
 export const commands = {
 
@@ -130,23 +117,18 @@ export const listeners = {
 
     selection: (selectionBridge) => ({
         mount: () => {
-            let hadSelection = false;
-
-            const handler = (selection) => {
-                if (!selection || selection.ranges.length !== 1) return;
-
-                const range = selection.ranges[0];
-                const hasSelection = range.from !== range.to;
-
-                if (hadSelection && !hasSelection) {
-                    document.querySelector('.command-keyselector')?.click();
-                } else if (!hadSelection && hasSelection) {
-                    document.querySelector('.control-keyselector')?.click();
-                }
-
-                hadSelection = hasSelection;
+            const setMode = (hasSelection) => {
+                const deck = document.getElementById('commanddeck');
+                if (deck) deck.dataset.deckMode = hasSelection ? 'control' : 'command';
             };
 
+            const handler = (selection) => {
+                if (!selection || selection.ranges.length !== 1) return setMode(false);
+                const range = selection.ranges[0];
+                setMode(range.from !== range.to);
+            };
+
+            setMode(false);
             return selectionBridge.sub(handler);
         }
     }),
@@ -171,103 +153,4 @@ export const listeners = {
             return () => observer.disconnect();
         }
     }),
-
-    slider: (shell, slider, cm6) => {
-        return {
-            mount: () => {
-                const handler = (event) => {
-                    const selection = window.getSelection();
-                    if (!selection || selection.rangeCount <= 0) return slider.hide();
-
-                    const offset = shell.posAtCoords({ x: event.clientX, y: event.clientY });
-                    if (offset === null) return slider.hide();
-
-                    const lineInfo = shell.state.doc.lineAt(offset);
-                    const line     = lineInfo.text;
-                    const ch       = offset - lineInfo.from;
-
-                    const result = findNumericTokenAt(line, ch) || findNumericTokenAt(line, ch + 1);
-
-                    if (result) {
-                        slider.show(shell, { lineOffset: lineInfo.from, tokenStart: result.index }, result.text, event);
-                    } else {
-                        slider.hide();
-                    }
-                };
-
-                shell.dom.addEventListener('dblclick', handler);
-                return () => shell.dom.removeEventListener('dblclick', handler);
-            }
-        };
-    },
-};
-
-export const mutators = {
-
-    slider: (sliderId) => {
-        const element = document.getElementById(sliderId);
-        let observer;
-
-        const hide = () => {
-            if (!element) return;
-            element.classList.add('hidden');
-            if (observer) { observer.disconnect(); observer = null; }
-        };
-
-        const hideQuiet = temporal.quiet(hide, 2000);
-        const onOver = () => hideQuiet.cancel();
-        const onLeave = () => hideQuiet();
-
-        return {
-            mount: () => {
-                if (!element) return () => {};
-                element.addEventListener('mouseover', onOver);
-                element.addEventListener('mouseleave', onLeave);
-                return () => {
-                    element.removeEventListener('mouseover', onOver);
-                    element.removeEventListener('mouseleave', onLeave);
-                    hideQuiet.cancel();
-                    hide();
-                };
-            },
-
-            show: (view, pos, token, event) => {
-                if (!element) return;
-                element.classList.remove('hidden');
-
-                const selection = window.getSelection();
-                const rect = selection.getRangeAt(0).getBoundingClientRect();
-
-                computePosition(event.target, element, {
-                    placement: 'top-end',
-                    middleware: [offset(5)]
-                }).then(({ x, y }) => {
-                    Object.assign(element.style, { left: `${rect.x}px`, top: `${y}px` });
-                });
-
-                let tokenFrom = pos.lineOffset + pos.tokenStart;
-                let tokenTo = tokenFrom + token.length;
-
-                if (observer) observer.disconnect();
-                observer = new MutationObserver((mutations) => {
-                    const sliderValue = Math.round(7.2 * (mutations[0].target.getAttribute('slideval') - 50));
-                    const newText = sliderValue.toString();
-
-                    view.dispatch({
-                        changes: { from: tokenFrom, to: tokenTo, insert: newText }
-                    });
-
-                    tokenTo = tokenFrom + newText.length;
-                });
-
-                observer.observe(element, {
-                    subtree: true, childList: true, attributeFilter: ['slideval']
-                });
-
-                hideQuiet();
-            },
-
-            hide,
-        };
-    }
 };

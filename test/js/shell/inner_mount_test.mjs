@@ -166,6 +166,7 @@ class TurtleStub {
         this.reflectSaw = []
     }
     attachHand() { return noop }
+    plug() { return { dispose() {} } }
     enableRealScheduler() {
         this.scheduler = buildWorld({ onHandInput: (seat) => this._onHandInput?.(seat) })
         this.real = true
@@ -296,9 +297,7 @@ const mock = {
         keyboard: () => ({ mount: stops }),
         selection: () => ({ mount: stops }),
         theme: () => ({ mount: stops }),
-        slider: () => ({ mount: stops }),
     },
-    mutators: { slider: () => ({ mount: stops }) },
     register: stops,
     outerDrafting: () => false,
     safePush: (_hook, name, payload) => pushes.push([name, payload]),
@@ -366,7 +365,7 @@ const exportsByFile = {
     "/hooks/nerve.js": ["nerve", "nerveSeat"],
     "/nerve/store.js": ["signals"],
     "/nerve/sun.js": ["mountSun"],
-    "/shell/core.js": ["commands", "listeners", "mutators"],
+    "/shell/core.js": ["commands", "listeners"],
     "/adapter.js": ["safePush"],
     "/keep/journal.js": ["createJournal"],
     "/keep/wire.js": ["createWire"],

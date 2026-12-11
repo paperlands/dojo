@@ -2,7 +2,10 @@
 @import "phoenix-colocated/dojo/colocated.css";
 @import "./river.css";
 @import "./disciple.css";
+@import "./paperland-rays.css";
+@import "./shell-arrival.css";
 @import "./helios-light.css";
+@import "./inkstone.css";
 @import "./sill.css";
 @import "./deck.css";
 @source "../css";
@@ -828,6 +831,21 @@
     background: rgba(248, 85, 82, 0.1);
 }
 
+[data-pause-diff="true"] .cm-changedLine {
+    background: color-mix(in oklch, var(--sill-held, currentColor) 8%, transparent);
+    border-left: 2px solid color-mix(in oklch, var(--sill-held, currentColor) 52%, transparent);
+}
+
+[data-pause-diff="true"] .cm-changedLineGutter {
+    background: color-mix(in oklch, var(--sill-held, currentColor) 10%, transparent);
+}
+
+[data-pause-diff="true"] .cm-deletedChunk {
+    background: color-mix(in oklch, var(--sill-held, currentColor) 6%, transparent);
+    border: 1px solid color-mix(in oklch, var(--sill-held, currentColor) 18%, transparent);
+}
+
+
 /* Hearth trail paint → colocated on #weave-hearth (lvdx-1). */
 
 /* ---------------------------------------------------------------------------
@@ -992,4 +1010,10 @@
 @media (prefers-reduced-motion: reduce) {
     .cm-peer-firefly,
     .cm-peer-firefly::before { animation: none; }
+}
+
+.cm-number-scrubbing-active,
+.cm-number-scrubbing-active * {
+    cursor: ew-resize !important;
+    user-select: none !important;
 }

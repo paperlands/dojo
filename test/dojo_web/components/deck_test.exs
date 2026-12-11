@@ -70,6 +70,28 @@ defmodule DojoWeb.Components.DeckTest do
     end
   end
 
+  test "deck cards match priv/lang/forms.json and the manual command/control switcher is present",
+       %{html: html} do
+    forms =
+      Path.expand("../../../priv/lang/forms.json", __DIR__)
+      |> File.read!()
+      |> Jason.decode!()
+      |> Map.fetch!("forms")
+      |> Enum.filter(& &1["deck"])
+
+    expected_ids = Enum.map(forms, & &1["id"])
+
+    rendered_ids =
+      Regex.scan(~r/id="cmdicon-([^"]+)"/, html, capture: :all_but_first) |> List.flatten()
+
+    assert rendered_ids == expected_ids
+    assert html =~ ~s(data-deck-mode="command")
+    assert html =~ ~s(data-deck-group="command")
+    assert html =~ ~s(data-deck-group="control")
+    assert html =~ "control-keyselector"
+    assert html =~ "command-keyselector"
+  end
+
   defp detail(ops) do
     [["dispatch", %{"detail" => detail}], add, remove] = ops
     assert add |> hd() == "add_class" and remove |> hd() == "remove_class"

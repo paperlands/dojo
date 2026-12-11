@@ -37,7 +37,7 @@
     "writeShell": {
       "dir": "hybrid",
       "offline": "local",
-      "optional": ["command", "expression", "law", "args"]
+      "optional": ["command", "control", "expression", "law", "args"]
     },
     "syncShell": {
       "dir": "s->c",

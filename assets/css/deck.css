@@ -214,3 +214,15 @@
     --well-bleed: calc((24px - 1ch) / 2 + 0.5px);
   }
 }
+
+#commanddeck[data-deck-mode="command"] .keygroup[data-deck-group="control"],
+#commanddeck[data-deck-mode="control"] .keygroup[data-deck-group="command"] {
+  display: none;
+}
+
+#commanddeck[data-deck-mode="command"] .command-keyselector,
+#commanddeck[data-deck-mode="control"] .control-keyselector {
+  display: none;
+}
+
+

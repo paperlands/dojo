@@ -107,6 +107,16 @@ function mountOuter(hook, { term, cm6 }) {
         playback = null
         prior?.binding.release()
     }
+    const readPeerAttend = () => ({
+        line: term.drafting() ? null : watch.peerAt,
+        attention: watch.user_attention,
+        name: outerName,
+        drafting: term.drafting(),
+    })
+    const onInspectPeer = ({ line } = {}) => {
+        if (!hasSelectedDocument() || term.drafting() || !Number.isFinite(line)) return
+        walk({ kind: "resume", line, head: caretHead() })
+    }
     const syncPlayback = () => {
         if (!arena.alive) return
         const port = world()?.outerPort
@@ -120,7 +130,7 @@ function mountOuter(hook, { term, cm6 }) {
         const selected = () => arena.alive && hasSelectedDocument() &&
             shownAddr === addr && world()?.outerPort === port &&
             intent.current() === owner
-        const binding = port.bind({ mount: term, addr, selected })
+        const binding = port.bind({ mount: term, addr, selected, readPeerAttend, onInspectPeer })
         if (binding) playback = { port, addr, owner, binding }
     }
     const paintSelection = () => {
@@ -259,6 +269,8 @@ function mountOuter(hook, { term, cm6 }) {
 
         walk({ kind: 'draftEnter' });
         term.beginDraft({ addr: shownAddr, buffer_id: outerBufferId });
+        playback?.binding.onPeerAttend?.();
+        world()?.proposal?.onContextChange?.({ drafting: true });
         draftLive = true;
         const claim = claimOuter();
         runDraft(claim);
@@ -268,6 +280,8 @@ function mountOuter(hook, { term, cm6 }) {
         stopDraftRun();
         draftLive = false;
         term.endDraft();
+        playback?.binding.onPeerAttend?.();
+        world()?.proposal?.onContextChange?.({ drafting: false });
         changedHands();
     };
 
@@ -328,6 +342,7 @@ function mountOuter(hook, { term, cm6 }) {
         if ('chase' in ans) chase.update(ans.chase);
         if ('claim' in ans) claimAt(ans.claim);
         if ('viewport' in ans) follow(view, ans.viewport, { quiet: reach.pause });
+        playback?.binding.onPeerAttend?.();
     };
 
     const onPeerLine = (line) =>
@@ -371,6 +386,7 @@ function mountOuter(hook, { term, cm6 }) {
     }, 100)
     arena.add(runDraftQuiet.cancel)
     arena.add(term.bridge.sub(() => {
+        playback?.binding.onDocChange?.(term.drafting() && draftLive)
         if (term.drafting() && draftLive) {
             claimOuter()
             runDraftQuiet()
@@ -403,6 +419,7 @@ function mountOuter(hook, { term, cm6 }) {
             departOuter();
             if (shownAddr) scene.remove(shownAddr, OUTERSHELL);
             if (term.drafting()) leaveDraft();
+            world()?.proposal?.onContextChange?.({ peerAddr: payload.addr });
             wireWounds = NONE;
             reach.reset();
             walk({ kind: 'open' });
@@ -456,6 +473,7 @@ function mountOuter(hook, { term, cm6 }) {
             scene.remove(shownAddr, OUTERSHELL)
             shownAddr = null
         }
+        world()?.proposal?.onContextChange?.({ peerAddr: null, drafting: false })
         recovery.clear()
         outerSourceRelease?.()
         outerSourceRelease = null

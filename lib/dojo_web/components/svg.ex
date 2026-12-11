@@ -967,7 +967,7 @@ defmodule DojoWeb.SVGComponents do
     """
   end
 
-  def cmd_icon(%{command: "beColour"} = assigns) do
+  def cmd_icon(%{command: cmd} = assigns) when cmd in ["color", "beColour"] do
     ~H"""
     <svg class={@class} version="1.1" viewBox="0 0 8.4666 10.58325">
       <g transform="rotate(-90,4.7624757,4.7624351)">
