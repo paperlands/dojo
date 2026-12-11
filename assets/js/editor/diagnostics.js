@@ -26,7 +26,7 @@ export function toDiagnostics(doc, errors) {
 const digestOf = (ds) =>
     ds.map((d) => `${d.from}:${d.to}:${d.severity}:${d.source}:${d.message}`).join("\n")
 
-export function publishDiagnostics(cm6, view, ds) {
+function publishDiagnostics(cm6, view, ds) {
     if (!view?.state) return
     view.dispatch(cm6.setDiagnostics(view.state, ds))
 }

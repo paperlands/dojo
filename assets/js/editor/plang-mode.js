@@ -1,4 +1,6 @@
 import { outline, HEADLINE, MEADOW_FENCE, CELL_OPEN, CELL_CLOSE, DO, END } from "../turtling/parse.js";
+import { FORM_LIST } from "../turtling/forms.js";
+import { COMMAND_SPECS } from "../turtling/commands.js";
 
 const INDENT_UNIT = 2;
 
@@ -9,9 +11,9 @@ function wordSet(words) {
 }
 
 const keywordList = [
-    "draw",  "as", "def", "label", "erase", "goto", "do", "fw", "forward", "fd", "rt", "right", "dive", "roll",
-    "hd", "hide", "grid", "shout",  "lt", "left", "show", "wait", "speed", "beColour", "color", "colour", "jmp", "jump", "fill",
-    "jmpto", "jumpto", "faceto", "end", "ensure", "for", "when", "loop", "stop", "until", "forever", "bold", "fn", "let"
+    ...FORM_LIST.map((form) => form.id),
+    ...COMMAND_SPECS.flatMap((spec) => spec.names),
+    "do", "end", "until", "forever", "ensure", "draw",
 ];
 
 const keywords    = wordSet(keywordList);

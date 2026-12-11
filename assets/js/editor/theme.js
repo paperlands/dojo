@@ -11,6 +11,322 @@ const ERROR_RED = 'oklch(0.63 0.21 25)';
 const GOLD      = 'rgb(241 219 164)';
 const DIM       = 'rgb(93 83 102)';
 
+const completionStyles = ({ shadow, facetColor, boldKeywords }) => ({
+    '.cm-tooltip.cm-tooltip-autocomplete': {
+        backgroundColor: 'color-mix(in oklch, var(--color-base-100) 94%, transparent)',
+        backdropFilter: 'blur(8px)',
+        border: '1px solid color-mix(in oklch, var(--color-accent) 72%, transparent)',
+        borderRadius: '7px',
+        boxShadow: shadow,
+        padding: '4px 0',
+        fontFamily: CODE_FONT,
+        fontSize: '13px',
+    },
+    '.cm-tooltip-autocomplete > ul': {
+        maxHeight: '18em',
+        margin: '0',
+        padding: '0',
+    },
+    '.cm-tooltip-autocomplete > ul > li': {
+        padding: '3px 12px 3px 10px',
+        lineHeight: '1.45',
+        color: 'var(--color-secondary-content)',
+        borderLeft: '2px solid transparent',
+        transition: 'background-color 120ms ease, border-color 120ms ease',
+    },
+    '.cm-tooltip-autocomplete > ul > li[aria-selected]': {
+        backgroundColor: 'color-mix(in oklch, var(--color-accent) 32%, transparent)',
+        borderLeftColor: 'var(--color-primary)',
+    },
+    '.cm-tooltip-autocomplete > ul > li.cm-dojo-kind-keyword[aria-selected], .cm-tooltip-autocomplete > ul > li.cm-dojo-role-control[aria-selected]': {
+        backgroundColor: 'color-mix(in oklch, var(--color-lint-commands) 14%, transparent)',
+        borderLeftColor: 'var(--color-lint-commands)',
+    },
+    '.cm-tooltip-autocomplete > ul > li.cm-dojo-kind-def[aria-selected], .cm-tooltip-autocomplete > ul > li.cm-dojo-kind-fn[aria-selected]': {
+        backgroundColor: 'color-mix(in oklch, var(--color-lint-function-names) 14%, transparent)',
+        borderLeftColor: 'var(--color-lint-function-names)',
+    },
+    '.cm-tooltip-autocomplete completion-section': {
+        padding: '7px 12px 2px',
+        color: 'color-mix(in oklch, var(--color-secondary-content) 55%, transparent)',
+        fontSize: '9px',
+        letterSpacing: '0.16em',
+        textTransform: 'uppercase',
+    },
+    '.cm-completionLabel': {
+        fontFamily: CODE_FONT,
+    },
+    '.cm-completionDetail': {
+        color: 'color-mix(in oklch, var(--color-secondary-content) 64%, transparent)',
+        fontStyle: 'italic',
+        fontSize: '0.85em',
+        marginLeft: '0.6em',
+    },
+    '.cm-dojo-icon': {
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        width: '16px',
+        height: '16px',
+        marginRight: '7px',
+        verticalAlign: '-3px',
+        color: 'var(--color-primary)',
+        flexShrink: '0',
+    },
+    '.cm-dojo-icon-svg': {
+        width: '15px',
+        height: '15px',
+        fill: 'currentColor',
+    },
+    '.cm-dojo-glyph': {
+        fontFamily: CODE_FONT,
+        fontSize: '13px',
+        lineHeight: '1',
+    },
+    '.cm-dojo-swatch': {
+        display: 'inline-block',
+        width: '10px',
+        height: '10px',
+        borderRadius: '9999px',
+        marginRight: '8px',
+        verticalAlign: '-1px',
+        border: '1px solid color-mix(in oklch, var(--color-base-content) 30%, transparent)',
+        flexShrink: '0',
+    },
+    '.cm-dojo-swatch[data-metal]': {
+        backgroundImage: 'linear-gradient(145deg, rgb(255 255 255 / .55) 0%, transparent 42%, rgb(0 0 0 / .35) 100%)',
+    },
+    '.cm-dojo-kind-verb .cm-completionLabel': {
+        color: 'var(--color-lint-commands)',
+        fontWeight: boldKeywords,
+    },
+    '.cm-dojo-kind-verb .cm-dojo-icon': {
+        color: 'var(--color-primary)',
+    },
+    '.cm-dojo-kind-keyword .cm-completionLabel, .cm-dojo-role-control .cm-completionLabel': {
+        color: 'var(--color-lint-commands)',
+        fontWeight: boldKeywords,
+    },
+    '.cm-dojo-kind-keyword .cm-dojo-icon, .cm-dojo-role-control .cm-dojo-icon': {
+        color: 'var(--color-primary)',
+    },
+    '.cm-dojo-kind-def .cm-completionLabel, .cm-dojo-kind-fn .cm-completionLabel': {
+        color: 'var(--color-lint-function-names)',
+    },
+    '.cm-dojo-kind-def .cm-dojo-icon, .cm-dojo-kind-fn .cm-dojo-icon': {
+        color: 'var(--color-lint-function-names)',
+    },
+    '.cm-dojo-kind-local .cm-completionLabel': {
+        color: 'var(--color-lint-function-variables)',
+    },
+    '.cm-dojo-kind-facet .cm-completionLabel': {
+        color: facetColor,
+    },
+    '.cm-dojo-kind-function .cm-completionLabel, .cm-dojo-kind-constant .cm-completionLabel': {
+        color: 'var(--color-lint-operators)',
+    },
+    '.cm-dojo-kind-color .cm-completionLabel': {
+        color: 'var(--color-lint-input-string)',
+    },
+    '.cm-tooltip.cm-tooltip-autocomplete.cm-completion-iconic': {
+        padding: '5px 6px',
+    },
+    '.cm-tooltip-autocomplete.cm-completion-iconic > ul': {
+        display: 'flex',
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: '3px',
+        maxWidth: '360px',
+        maxHeight: 'none',
+    },
+    '.cm-tooltip-autocomplete.cm-completion-iconic > ul > li': {
+        display: 'inline-flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: '2px',
+        padding: '5px 7px',
+        minWidth: '44px',
+        borderRadius: '6px',
+        borderLeft: 'none',
+        fontSize: '11px',
+        lineHeight: '1.2',
+    },
+    '.cm-tooltip-autocomplete.cm-completion-iconic > ul > li.cm-dojo-kind-keyword, .cm-tooltip-autocomplete.cm-completion-iconic > ul > li.cm-dojo-role-control': {
+        backgroundColor: 'color-mix(in oklch, var(--color-lint-commands) 7%, transparent)',
+    },
+    '.cm-tooltip-autocomplete.cm-completion-iconic > ul > li.cm-dojo-kind-def': {
+        boxShadow: 'inset 0 0 0 1px color-mix(in oklch, var(--color-lint-function-names) 26%, transparent)',
+    },
+    '.cm-tooltip-autocomplete.cm-completion-iconic > ul > li[aria-selected]': {
+        paddingLeft: '7px',
+        borderLeft: 'none',
+        backgroundColor: 'color-mix(in oklch, var(--color-accent) 36%, transparent)',
+        boxShadow: 'inset 0 0 0 1px color-mix(in oklch, var(--color-primary) 75%, transparent)',
+    },
+    '.cm-tooltip-autocomplete.cm-completion-iconic > ul > li.cm-dojo-kind-keyword[aria-selected], .cm-tooltip-autocomplete.cm-completion-iconic > ul > li.cm-dojo-role-control[aria-selected]': {
+        backgroundColor: 'color-mix(in oklch, var(--color-lint-commands) 16%, transparent)',
+        boxShadow: 'inset 0 0 0 1px color-mix(in oklch, var(--color-lint-commands) 72%, transparent)',
+    },
+    '.cm-tooltip-autocomplete.cm-completion-iconic > ul > li.cm-dojo-kind-def[aria-selected]': {
+        backgroundColor: 'color-mix(in oklch, var(--color-lint-function-names) 16%, transparent)',
+        boxShadow: 'inset 0 0 0 1px color-mix(in oklch, var(--color-lint-function-names) 72%, transparent)',
+    },
+    '.cm-tooltip-autocomplete.cm-completion-iconic .cm-dojo-icon': {
+        marginRight: '0',
+        width: '18px',
+        height: '18px',
+    },
+    '.cm-tooltip-autocomplete.cm-completion-iconic .cm-dojo-icon-svg': {
+        width: '17px',
+        height: '17px',
+    },
+    '.cm-tooltip-autocomplete.cm-completion-iconic .cm-completionDetail': {
+        display: 'none',
+    },
+    '.cm-tooltip.cm-tooltip-autocomplete.cm-completion-branch': {
+        padding: '4px 5px',
+    },
+    '.cm-tooltip-autocomplete.cm-completion-branch > ul': {
+        display: 'flex',
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: '4px',
+        maxWidth: '420px',
+        maxHeight: 'none',
+    },
+    '.cm-tooltip-autocomplete.cm-completion-branch > ul > li': {
+        display: 'inline-flex',
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: '4px',
+        padding: '3px 8px',
+        borderRadius: '9999px',
+        borderLeft: 'none',
+        fontSize: '12px',
+        lineHeight: '1.3',
+        backgroundColor: 'color-mix(in oklch, var(--color-base-content) 6%, transparent)',
+        boxShadow: 'inset 0 0 0 1px color-mix(in oklch, var(--color-accent) 42%, transparent)',
+    },
+    '.cm-tooltip-autocomplete.cm-completion-branch > ul > li[aria-selected]': {
+        paddingLeft: '8px',
+        borderLeft: 'none',
+        backgroundColor: 'color-mix(in oklch, var(--color-accent) 34%, transparent)',
+        boxShadow: 'inset 0 0 0 1px color-mix(in oklch, var(--color-primary) 78%, transparent)',
+    },
+    '.cm-tooltip-autocomplete.cm-completion-branch > ul > li.cm-dojo-kind-keyword[aria-selected], .cm-tooltip-autocomplete.cm-completion-branch > ul > li.cm-dojo-role-control[aria-selected]': {
+        backgroundColor: 'color-mix(in oklch, var(--color-lint-commands) 16%, transparent)',
+        boxShadow: 'inset 0 0 0 1px color-mix(in oklch, var(--color-lint-commands) 75%, transparent)',
+    },
+    '.cm-tooltip-autocomplete.cm-completion-branch .cm-dojo-swatch': {
+        marginRight: '4px',
+    },
+    '.cm-tooltip-autocomplete.cm-completion-branch .cm-completionDetail': {
+        marginLeft: '0.25em',
+        fontSize: '0.78em',
+        opacity: '0.72',
+    },
+    '.cm-tooltip.cm-tooltip-autocomplete.cm-completion-wrap': {
+        borderColor: 'color-mix(in oklch, var(--helios-sun, var(--color-primary)) 64%, transparent)',
+    },
+    '.cm-tooltip-autocomplete.cm-completion-wrap .cm-dojo-icon': {
+        marginRight: '0',
+        color: 'var(--helios-sun, var(--color-primary))',
+    },
+    '.cm-tooltip-autocomplete.cm-completion-wrap > ul > li[aria-selected]': {
+        backgroundColor: 'color-mix(in oklch, var(--helios-sun, var(--color-primary)) 22%, transparent)',
+        boxShadow: 'inset 0 0 0 1px color-mix(in oklch, var(--helios-sun, var(--color-primary)) 76%, transparent)',
+    },
+    '.cm-proposal-ghost': {
+        color: 'var(--well-ink)',
+        opacity: '0.78',
+        borderBottom: '1px dotted var(--well-rule)',
+        paddingBottom: '1px',
+    },
+    '.cm-proposal-ghost-armed': {
+        color: 'var(--well-ink-awake)',
+        opacity: '0.92',
+        borderBottom: '1px solid var(--color-accent-content)',
+    },
+    '.cm-proposal-ghost-armed::after': {
+        content: '" ⌖"',
+        fontStyle: 'normal',
+        color: 'var(--color-accent-content)',
+        opacity: '0.72',
+    },
+    '.cm-proposal-ghost-optional': {
+        opacity: '0.5',
+        borderBottomStyle: 'dashed',
+        fontStyle: 'italic',
+    },
+    '.cm-proposal-ghost-optional::after': {
+        content: '" ⇥"',
+        fontStyle: 'normal',
+        fontSize: '0.82em',
+        opacity: '0.74',
+        color: 'var(--color-accent-content)',
+    },
+    '.cm-proposal-ghost-stale': {
+        color: 'var(--well-ink)',
+        opacity: '0.32',
+        borderBottom: 'none',
+        fontStyle: 'italic',
+    },
+    '.cm-proposal-replace': {
+        backgroundColor: 'color-mix(in oklch, var(--color-primary) 12%, transparent)',
+        borderBottom: '1px dashed color-mix(in oklch, var(--color-primary) 50%, transparent)',
+    },
+    '.cm-snippetField': {
+        backgroundColor: 'color-mix(in oklch, var(--color-primary) 16%, transparent)',
+        borderRadius: '2px',
+        boxShadow: 'inset 0 -1px 0 color-mix(in oklch, var(--color-primary) 45%, transparent)',
+    },
+    '.cm-number-scrub-hover': {
+        cursor: 'ew-resize',
+        textDecoration: 'underline dotted color-mix(in oklch, var(--helios-sun, var(--color-primary)) 72%, transparent)',
+        textUnderlineOffset: '2px',
+        borderRadius: '2px',
+    },
+    '.cm-number-scrub-link': {
+        backgroundColor: 'color-mix(in oklch, var(--helios-sun, var(--color-primary)) 16%, transparent)',
+        boxShadow: 'inset 0 -1px 0 color-mix(in oklch, var(--helios-sun, var(--color-primary)) 62%, transparent)',
+        borderRadius: '2px',
+    },
+    '.cm-number-scrubbing': {
+        cursor: 'ew-resize',
+        backgroundColor: 'color-mix(in oklch, var(--color-primary) 22%, transparent)',
+        boxShadow: 'inset 0 -1.5px 0 color-mix(in oklch, var(--color-primary) 78%, transparent)',
+        borderRadius: '2px',
+    },
+    '.cm-number-scrub-ghost': {
+        display: 'inline',
+        padding: '0 1px',
+        fontVariantNumeric: 'tabular-nums',
+    },
+    '.cm-number-scrub-readout': {
+        display: 'inline-block',
+        marginLeft: '3px',
+        padding: '0 4px',
+        fontSize: '0.88em',
+        fontVariantNumeric: 'tabular-nums',
+        borderRadius: '3px',
+        color: 'var(--color-primary)',
+        backgroundColor: 'color-mix(in oklch, var(--color-primary) 16%, transparent)',
+        boxShadow: 'inset 0 0 0 1px color-mix(in oklch, var(--color-primary) 34%, transparent)',
+        pointerEvents: 'none',
+        userSelect: 'none',
+    },
+    '.cm-number-scrub-readout.cm-number-scrub-magnet': {
+        color: 'var(--helios-sun, var(--color-primary))',
+        backgroundColor: 'color-mix(in oklch, var(--helios-sun, var(--color-primary)) 24%, transparent)',
+        boxShadow: 'inset 0 0 0 1px color-mix(in oklch, var(--helios-sun, var(--color-primary)) 72%, transparent)',
+    },
+    '.cm-number-scrubbing.cm-number-scrub-magnet': {
+        backgroundColor: 'color-mix(in oklch, var(--helios-sun, var(--color-primary)) 30%, transparent)',
+        boxShadow: 'inset 0 0 0 1px color-mix(in oklch, var(--helios-sun, var(--color-primary)) 82%, transparent)',
+    },
+});
+
 const abbottDark = ({ EditorView, HighlightStyle, syntaxHighlighting, tags }) => [
     EditorView.theme({
         '&': {
@@ -34,8 +350,9 @@ const abbottDark = ({ EditorView, HighlightStyle, syntaxHighlighting, tags }) =>
             caretColor: '#a0ea00',
             lineHeight: BASE_LINE_HEIGHT,
         },
-        '&.cm-focused .cm-selectionBackground': { background: 'rgba(160, 234, 0, 0.22)' },
-        '.cm-selectionBackground':              { background: 'rgba(160, 234, 0, 0.22)' },
+        '&.cm-focused .cm-selectionBackground': { background: 'color-mix(in oklch, var(--helios-sun, #f5a552) 28%, transparent)' },
+        '.cm-selectionBackground':              { background: 'color-mix(in oklch, var(--helios-sun, #f5a552) 16%, transparent)' },
+        '.cm-content ::selection':              { background: 'color-mix(in oklch, var(--helios-sun, #f5a552) 28%, transparent)' },
         '.cm-activeLine':      { backgroundColor: 'rgba(60, 48, 34, 0.3)' },
         '.cm-activeLineGutter':{ backgroundColor: '#3c3022' },
         '.cm-widgetBuffer': { color: '#fbb32f' },
@@ -147,6 +464,11 @@ const abbottDark = ({ EditorView, HighlightStyle, syntaxHighlighting, tags }) =>
             letterSpacing: '0.12em',
             textTransform: 'uppercase',
         },
+        ...completionStyles({
+            shadow: '0 18px 38px rgb(0 0 0 / 0.42)',
+            facetColor: 'var(--color-primary-content)',
+            boldKeywords: '600',
+        }),
 
     }, { dark: true }),
 
@@ -200,8 +522,9 @@ const everforestLight = ({ EditorView, HighlightStyle, syntaxHighlighting, tags 
         },
         '.cm-lineNumbers .cm-gutterElement': { color: 'rgba(164, 173, 158, 0.63)' },
         '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#5c6a72' },
-        '&.cm-focused .cm-selectionBackground': { background: 'rgba(230, 226, 204, 0.63)' },
-        '.cm-selectionBackground': { background: 'rgba(230, 226, 204, 0.63)' },
+        '&.cm-focused .cm-selectionBackground': { background: 'color-mix(in oklch, var(--helios-sun, #a86924) 24%, transparent)' },
+        '.cm-selectionBackground': { background: 'color-mix(in oklch, var(--helios-sun, #a86924) 14%, transparent)' },
+        '.cm-content ::selection': { background: 'color-mix(in oklch, var(--helios-sun, #a86924) 24%, transparent)' },
         '.cm-activeLine': { backgroundColor: 'rgba(239, 235, 212, 0.44)' },
         '.cm-activeLineGutter': { backgroundColor: 'rgba(239, 235, 212, 0.44)' },
 
@@ -307,6 +630,11 @@ const everforestLight = ({ EditorView, HighlightStyle, syntaxHighlighting, tags 
             letterSpacing: '0.12em',
             textTransform: 'uppercase',
         },
+        ...completionStyles({
+            shadow: '0 14px 32px rgba(92, 106, 114, 0.14)',
+            facetColor: 'var(--color-secondary-content)',
+            boldKeywords: '500',
+        }),
     }, { dark: false }),
 
     syntaxHighlighting(HighlightStyle.define([

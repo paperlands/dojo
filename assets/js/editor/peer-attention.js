@@ -10,7 +10,7 @@ export function chaseDirection(line, first, last) {
     return null;
 }
 
-export function scrollBoxOf(view) {
+function scrollBoxOf(view) {
     return view?.scrollDOM ?? null;
 }
 
