@@ -1,10 +1,11 @@
 import { notice } from "./report.js"
+import { isBeing } from "./frame.js"
 
 export const NOTHING = "nothing"
 export const FINITE = "finite"
-export const INFINITE = "infinite"
-export const NAN = "nan"
-export const NOT_NUMBER = "not-a-number"
+const INFINITE = "infinite"
+const NAN = "nan"
+const NOT_NUMBER = "not-a-number"
 
 export const conditionOf = (value) => {
     if (value === null || value === undefined) return NOTHING
@@ -51,7 +52,7 @@ const say = (condition, { what, expr, value }) => {
 
 export function demand(value, { as = "walk", span = null, expr = null } = {}) {
 
-    if (as === "condition" && typeof value === "boolean") value = value ? 1 : 0
+    if (as === "condition" && (typeof value === "boolean" || isBeing(value))) value = value ? 1 : 0
     const policy = POLICY[as] ?? POLICY.walk
     const condition = conditionOf(value)
     const answer = policy[condition] ?? TAKE

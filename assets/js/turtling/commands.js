@@ -2,7 +2,11 @@ import { Versor } from "./mafs/versors.js"
 import { SE3, AXIS_X, AXIS_Y, AXIS_Z } from "./se3.js"
 import { conditionOf, demand, measure, format, FINITE } from "./numerics.js"
 import { directionBetween } from "./laws/vec3.js"
+import { screwPosition, screwRotation } from "./flow.js"
+import { kindOf } from "./mafs/tower.js"
+import { rgbToCss } from "./color_ink.js"
 
+const DEG_TO_RAD = Math.PI / 180
 const admitted = (v) => conditionOf(v) === FINITE
 const resultMeasure = (ctx, value, expr) => admitted(value) ? value : measure(value, { as: ctx.as, expr })
 
@@ -12,50 +16,78 @@ const refuseBadPose = (ctx, pose, expr) => {
 }
 
 function fw(ctx, distance = 0) {
-    return relativeTravel(ctx, distance, "segment", "fw position")
+    return relativeTravel(ctx, distance, true, "fw position")
 }
 
-function relativeTravel(ctx, distance, travel, expr) {
+function relativeTravel(ctx, distance, ink, expr) {
     const t = ctx.transform
     const [dx, dy, dz] = t.rotation.rotateVec(distance, 0, 0)
     const position = [t.position[0] + dx, t.position[1] + dy, t.position[2] + dz]
-    const proposal = place(ctx, position, travel, expr)
+    const proposal = place(ctx, position, ink, expr)
     proposal.transform.rotation = t.rotation
     return proposal
 }
 
-function place(ctx, position, travel, expr = "position") {
+function place(ctx, position, ink = true, expr = "position") {
     refuseBadPose(ctx, position, expr)
     const transform = { position }
-    if (travel === "segment" && ctx.style.down) {
-        return { transform, travel, stroke: "extend", point: position }
+    if (ink && ctx.style.down) {
+        return { transform, travel: "segment", stroke: "extend", point: position }
     }
-    return { transform, travel, stroke: "break" }
+    return { transform, travel: "segment", stroke: "break" }
 }
 
-function goTo(ctx, target) { return place(ctx, target, "segment") }
+function goTo(ctx, target) { return place(ctx, target, true) }
 
-function jmpto(ctx, target) { return place(ctx, target, "jump") }
+function jmpto(ctx, target) { return place(ctx, target, false) }
 
 function jmp(ctx, distance = 0) {
-    return relativeTravel(ctx, distance, "jump", "jmp position")
+    return relativeTravel(ctx, distance, false, "jmp position")
+}
+
+function arc(ctx, distance = 0, yawAngle = 0, pitchAngle = 0, rollAngle = 0) {
+    const t = ctx.transform
+    const omegaRad = [rollAngle * DEG_TO_RAD, pitchAngle * DEG_TO_RAD, yawAngle * DEG_TO_RAD]
+    const vDisp = [distance, 0, 0]
+    const q1 = screwPosition(t.position, t.rotation, omegaRad, vDisp, 1)
+    refuseBadPose(ctx, q1, "arc position")
+    const r1 = screwRotation(t.rotation, omegaRad, 1)
+    const angleDeg = Math.hypot(rollAngle, pitchAngle, yawAngle)
+    const segments = angleDeg > 1e-9 ? Math.max(24, Math.min(256, Math.ceil(angleDeg / 7.5))) : 1
+    const screw = { omegaRad, vDisp, distance: Math.abs(distance), angleDeg, segments }
+    const transform = { rotation: r1, position: q1 }
+    if (distance === 0) {
+        return { transform, screw, turn: { omegaRad, angleDeg } }
+    }
+    if (ctx.style.down) {
+        const points = []
+        for (let i = 1; i < segments; i++) {
+            points.push(screwPosition(t.position, t.rotation, omegaRad, vDisp, i / segments))
+        }
+        points.push(q1)
+        return { transform, travel: "screw", screw, stroke: "extend", point: q1, points }
+    }
+    return { transform, travel: "screw", screw, stroke: "break" }
 }
 
 function yaw(ctx, angle = 0) {
     return {
-        transform: SE3.rotateLocal(ctx.transform, AXIS_Z, angle)
+        transform: SE3.rotateLocal(ctx.transform, AXIS_Z, angle),
+        turn: { axis: AXIS_Z, angle },
     }
 }
 
 function pitch(ctx, angle = 0) {
     return {
-        transform: SE3.rotateLocal(ctx.transform, AXIS_Y, angle)
+        transform: SE3.rotateLocal(ctx.transform, AXIS_Y, angle),
+        turn: { axis: AXIS_Y, angle },
     }
 }
 
 function roll(ctx, angle = 0) {
     return {
-        transform: SE3.rotateLocal(ctx.transform, AXIS_X, angle)
+        transform: SE3.rotateLocal(ctx.transform, AXIS_X, angle),
+        turn: { axis: AXIS_X, angle },
     }
 }
 
@@ -82,7 +114,7 @@ function faceto(ctx, target) {
     const pitchRotation = Versor.fromAxisAngle(AXIS_Y, pitchAngle)
     const rotation = yawRotation.multiply(pitchRotation)
 
-    return { transform: { rotation } }
+    return { transform: { rotation }, turn: { shortestArc: true } }
 }
 
 const nonFiniteIn = (value) => {
@@ -180,12 +212,22 @@ function speed(ctx, rate = Infinity) {
     return { style: { speed: value } }
 }
 
+function turnSpeed(ctx, rate = Infinity) {
+    if (rate === Infinity) return { style: { turnSpeed: Infinity } }
+    const value = resultMeasure(ctx, rate, "turnSpeed")
+    if (!(value > 0)) throw new Error(`turnSpeed: rate must be positive (got ${value})`)
+    return { style: { turnSpeed: value } }
+}
+
 function beColour(ctx, color = "silver") {
     let resolved = color
     if (color === "invisible") resolved = "#00000000"
-    if (conditionOf(color) === FINITE) resolved = `hsla(${~~(360 * color)}, 70%,  72%)`
-    if (color === "random") resolved = `hsla(${~~(360 * (ctx.random ?? Math.random)())}, 70%,  72%)`
-    if (/^([0-9a-f]{3}){1,2}$/i.test(color)) resolved = "#" + color
+    else if (conditionOf(color) === FINITE) resolved = `hsla(${~~(360 * color)}, 70%,  72%)`
+    else if (color === "random") resolved = `hsla(${~~(360 * (ctx.random ?? Math.random)())}, 70%,  72%)`
+    else if (Array.isArray(color) && kindOf(color) !== "point" && (color.length === 3 || color.length === 4)) {
+        resolved = rgbToCss(color[0], color[1], color[2], color.length === 4 ? color[3] : 1)
+    }
+    else if (typeof color === "string" && /^([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(color)) resolved = "#" + color
     return {
         style: { color: resolved },
         stroke: "break"
@@ -205,7 +247,7 @@ function home(ctx) {
     return {
         transform: { rotation: SE3.identity().rotation, position: [0, 0, 0] },
         travel: "jump",
-        stroke: "break"
+        stroke: "break",
     }
 }
 
@@ -230,6 +272,7 @@ const def = (fn, names, ...holes) => {
 
 const SPECS = [
     def(fw, ["fw", "forward", "fd"], "finite"),
+    def(arc, ["arc"], "finite", "finite", "finite", "finite"),
     def(right, ["rt", "right"], "finite"),
     def(left, ["lt", "left"], "finite"),
     def(yaw, ["yaw"], "finite"),
@@ -249,6 +292,7 @@ const SPECS = [
     def(fill, ["fill"]),
     def(wait, ["wait"], "finite"),
     def(speed, ["speed"], "measure"),
+    def(turnSpeed, ["turnSpeed", "turnspeed"], "measure"),
     def(yieldCmd, ["yield"]),
     def(limitRecurse, ["limitRecurse"], "measure"),
     def(limitCommand, ["limitCommand"], "measure"),
@@ -257,9 +301,10 @@ const SPECS = [
     def(null, ["shout"], "word", "measure"),
     def(null, ["stop"]),
 ]
+export const COMMAND_SPECS = Object.freeze(SPECS)
 
 export const COMMANDS = new Map()
-export const CONTRACTS = new Map()
+const CONTRACTS = new Map()
 for (const spec of SPECS) {
     for (const name of spec.names) {
         if (spec.fn) COMMANDS.set(name, spec.fn)
@@ -275,5 +320,6 @@ export const DEFAULT_STYLE = Object.freeze({
     label: 5,
     thickness: 2,
     showTurtle: 10,
-    speed: Infinity
+    speed: Infinity,
+    turnSpeed: Infinity,
 })

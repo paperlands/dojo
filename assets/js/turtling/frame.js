@@ -3,6 +3,25 @@ import { createAtom } from "../kernel/observable.js"
 import { createRingBuffer } from "./ring-buffer.js"
 import { createInk } from "./ledger.js"
 
+function frameHealth(frame) {
+    if (frame.error || frame.unresolved) return 'faulted'
+    if (frame.executionTruncated || frame.batch?.truncated || frame.actorState?.truncated) return 'truncated'
+    return 'healthy'
+}
+
+export const frameExtent = frame => frameHealth(frame) === 'faulted' ? 'faulted' : frame.done ? 'sealed' : 'open'
+
+export function* ownedFrames(frame) {
+    yield* frame.children?.values() ?? []
+    for (const record of frame.installations?.values() ?? []) yield record.frame
+}
+
+export function subtreeHealthy(frame) {
+    if (!frame || frameHealth(frame) !== 'healthy') return false
+    for (const child of ownedFrames(frame)) if (!subtreeHealthy(child)) return false
+    return true
+}
+
 export function frameAt(root, path) {
     if (!Array.isArray(path)) return null
     let frame = root
@@ -34,6 +53,7 @@ export function createFrame(name, generator, opts = {}) {
         generator,
         resumeAt: 0,
         logicalBirth: opts.logicalBirth ?? null,
+        lastEventAt: null,
         done: false,
 
         ink: createInk(),

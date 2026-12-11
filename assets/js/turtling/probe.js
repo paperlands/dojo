@@ -1,7 +1,9 @@
 import { snapshotFact } from './observation.js'
-import { lawWorld } from './scheduler.js'
+import { SE3 } from './se3.js'
+import { lawWorld, frameWorldTransform, worldTransform } from './scheduler.js'
 import { lawContext } from './laws/candidate.js'
 import { boundTerm, inputPosition } from './laws/authored.js'
+import { startFrameTrace } from './profile/trace_spans.js'
 
 const LAW_FIELDS = ['address', 'feature', 'relation', 'endpoints', 'scope', 'frame', 'predicate',
     'owner', 'axis', 'expression', 'kind', 'guards', 'bounds', 'sourceIds']
@@ -18,13 +20,53 @@ const lawFact = (law, ctx) => {
 }
 
 export function attachProbe(turtle, law, { authoredOf } = {}) {
+    let stopTrace = null
     window.__probe = {
+        trace: enabled => {
+            if (enabled) stopTrace ??= startFrameTrace(turtle)
+            else {
+                stopTrace?.()
+                stopTrace = null
+            }
+        },
+
+        guideAblation: force2d => turtle.setGuideAblation(force2d),
+
+        profileState: () => {
+            const { scheduler, compositor } = turtle
+            const info = turtle.stage.renderer?.info
+            const lamp = turtle._cues.get('core-walk-lamp')
+            const seats = [...(scheduler?.root.children.values() ?? [])]
+            return {
+                frame: turtle._frameSeq,
+                done: scheduler?.done === true,
+                idle: !turtle._keepRendering && !turtle._snapOwed && !turtle.stage.hatching,
+                hatching: turtle.stage.hatching === true,
+                recording: turtle.stage.recorder?.isRecording === true,
+                camera: turtle.stage.camera.position.toArray(),
+                run: seats.map(seat => `${seat.id}:${seat.runIncarnation}`).join(','),
+                frames: scheduler?.registry.size ?? 0,
+                layers: compositor?.probeLayers().length ?? 0,
+                turns: lamp?.turns.length ?? 0,
+                cues: turtle._cues.size,
+                drawCalls: info?.render?.calls ?? null,
+                guideInstances: turtle._lastGuideInstances ?? 0,
+                renderer: info ? { ...info.memory, programs: info.programs?.length ?? null } : null,
+            }
+        },
         read: () => {
             const sch = turtle.scheduler
             const focus = turtle.focus
             const compositor = turtle.compositor
             const ambients = []
-            const lawCtx = sch?.registry ? lawContext(sch.registry, null, lawWorld) : null
+            const t = Number.isFinite(sch?.lastTickTime) ? sch.lastTickTime : undefined
+            const liveWorld = t === undefined ? lawWorld : {
+                read: (frame, overrides) => overrides?.has(frame)
+                    ? SE3.compose(worldTransform(frame, t), overrides.get(frame))
+                    : frameWorldTransform(frame, t),
+                transform: (frame) => worldTransform(frame, t),
+            }
+            const lawCtx = sch?.registry ? lawContext(sch.registry, null, liveWorld) : null
             if (sch?.registry) {
                 for (const [id, ambient] of sch.registry) {
                     if (ambient === sch.root) continue
@@ -130,7 +172,10 @@ export function attachProbe(turtle, law, { authoredOf } = {}) {
             return window.__probe.read()
         },
     }
-    return () => { delete window.__probe }
+    return () => {
+        stopTrace?.()
+        delete window.__probe
+    }
 }
 
 function snapSE3(t) {

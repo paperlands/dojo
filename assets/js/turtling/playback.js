@@ -1,4 +1,4 @@
-import { allDone } from './scheduler.js'
+import { allDone } from './frame_tree.js'
 
 let LEASES = 0
 
@@ -38,10 +38,19 @@ export function playOf(turtle, seat) {
     const quiescent = allDone(frame)
     let waited = false
     let fault = false
+    let unresolved = false
+    let maxEventAt = null
     walkPlay(frame, (node) => {
         if (node.elapsedTime > 0 || node.awaitingFlow != null) waited = true
         if (quiescent && node.done && node.error) fault = true
+        if (quiescent && node.done && node.unresolved) unresolved = true
+        if (quiescent && Number.isFinite(node.lastEventAt)) {
+            if (maxEventAt == null || node.lastEventAt > maxEventAt) maxEventAt = node.lastEventAt
+        }
     })
+    const naturalEndMs = quiescent && !fault && !unresolved && maxEventAt != null
+        ? Math.max(0, maxEventAt - (frame.logicalBirth ?? 0))
+        : null
     return {
         seat,
         id: frame.id,
@@ -51,6 +60,7 @@ export function playOf(turtle, seat) {
         waited,
         fault,
         ms: Math.max(0, (stage.end ?? scheduler.lastTickTime) - frame.logicalBirth),
+        naturalEndMs,
         alone: stage.alone,
 
         done: quiescent,

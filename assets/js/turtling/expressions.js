@@ -1,5 +1,6 @@
 import { isNumericLiteral } from './mafs/number.js'
 import { parseMemo } from './mafs/parse_memo.js'
+import { isNamedInk } from './color_ink.js'
 
 const IDENT_HEAD_RE = /^[a-zA-Z]/
 
@@ -71,7 +72,7 @@ function evaluateExprBody(expr, scope, { mathParser, mathEvaluator }, domain, te
                 ? mathEvaluator.readExternal(tree.value) : mathEvaluator.resolveExternal(tree.value)
             if (resolved !== undefined) return resolved
         }
-        if (domain === 'word') return tree.value
+        if (domain === 'word' || isNamedInk(tree.value)) return tree.value
 
         if (tree.value.includes('.')) return null
         throw new Error(`Undefined variable: ${tree.value}`)

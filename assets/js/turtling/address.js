@@ -3,7 +3,7 @@ const NEST = "/"
 
 export const cellKey = (addr, id) => `${addr}${CELL}${id}`
 
-export const topOf = (address) => String(address ?? "").split(NEST)[0]
+const topOf = (address) => String(address ?? "").split(NEST)[0]
 
 export const isSeatOf = (address, seat) => {
     const top = topOf(address)

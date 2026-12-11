@@ -380,7 +380,7 @@ describe("the transport contract around a play", () => {
         assert.notEqual(answer().run, run)
         assert.equal(active.ms, 1100)
         assert.equal(toggleOf(dial), "Pause")
-        assert.equal(controlsOf(active).restart?.method, "replay")
+        assert.equal(controlsOf(active).restart?.method, "rewind")
 
         scheduler.tick(2100)
         assert.equal(dial.read().key, settled.key)

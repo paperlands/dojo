@@ -65,21 +65,73 @@ function combined(view) {
         .multiply(new Matrix4().fromArray(view.worldToView))
 }
 
-export function projectPoint(view, world) {
-    if (!finite3(world)) return null
-    if (!view || view.status !== 'ready' || !(view.width > 0) || !(view.height > 0)) return null
-    const m = combined(view)
-    if (!m) return null
+export function sameViewProjection(a, b) {
+    if (a === b) return true
+    if (!a || !b || a.status !== b.status) return false
+    if (a.width !== b.width || a.height !== b.height || a.dpr !== b.dpr) return false
+    const left = a.worldToView, right = b.worldToView
+    const lens = a.projection, other = b.projection
+    if (!left || !right || !lens || !other) return false
+    for (let i = 0; i < 16; i++) if (left[i] !== right[i] || lens[i] !== other[i]) return false
+    return true
+}
+
+function pointInView(m, width, height, world) {
     const e = m.elements
-    const w = e[3] * world[0] + e[7] * world[1] + e[11] * world[2] + e[15]
-    if (!Number.isFinite(w) || w <= 0) return null
-    const point = new Vector3(world[0], world[1], world[2]).applyMatrix4(m)
-    if (![point.x, point.y, point.z].every(Number.isFinite)) return null
+    const x = world[0], y = world[1], z = world[2]
+    const w = e[3] * x + e[7] * y + e[11] * z + e[15]
+    if (!(w > 0)) return null
+    const iw = 1 / w
+    const px = (e[0] * x + e[4] * y + e[8] * z + e[12]) * iw
+    const py = (e[1] * x + e[5] * y + e[9] * z + e[13]) * iw
+    const pz = (e[2] * x + e[6] * y + e[10] * z + e[14]) * iw
+    if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz)) return null
     const limit = 1 + CLIP_EPSILON
-    if (Math.abs(point.x) > limit || Math.abs(point.y) > limit || Math.abs(point.z) > limit) return null
+    if (Math.abs(px) > limit || Math.abs(py) > limit || Math.abs(pz) > limit) return null
     return {
-        x: (Math.max(-1, Math.min(1, point.x)) * 0.5 + 0.5) * view.width,
-        y: (0.5 - Math.max(-1, Math.min(1, point.y)) * 0.5) * view.height,
+        x: (Math.max(-1, Math.min(1, px)) * 0.5 + 0.5) * width,
+        y: (0.5 - Math.max(-1, Math.min(1, py)) * 0.5) * height,
+    }
+}
+
+export function projectPoint(view, world) {
+    if (!finite3(world) || !(view?.width > 0) || !(view?.height > 0)) return null
+    const matrix = combined(view)
+    return matrix ? pointInView(matrix, view.width, view.height, world) : null
+}
+
+export function pointProjector(view) {
+    if (!(view?.width > 0) || !(view?.height > 0)) return () => null
+    const matrix = combined(view)
+    if (!matrix) return () => null
+    const { width, height } = view
+    return world => finite3(world) ? pointInView(matrix, width, height, world) : null
+}
+
+
+export function segmentProjector(view) {
+    const matrix = combined(view)
+    if (!matrix || !(view.width > 0) || !(view.height > 0)) return () => null
+    const m = matrix.elements
+    const clip = p => [0, 1, 2, 3].map(i => m[i] * p[0] + m[i + 4] * p[1] + m[i + 8] * p[2] + m[i + 12])
+    return (from, to) => {
+        if (!finite3(from) || !finite3(to)) return null
+        const a = clip(from), b = clip(to)
+        if (!a.every(Number.isFinite) || !b.every(Number.isFinite)) return null
+        let lo = 0, hi = 1
+        for (let i = 0; i < 3; i++) for (const sign of [-1, 1]) {
+            const p = a[3] + sign * a[i], q = b[3] + sign * b[i]
+            if (p < 0 && q < 0) return null
+            if (p < 0) lo = Math.max(lo, p / (p - q))
+            if (q < 0) hi = Math.min(hi, p / (p - q))
+        }
+        if (lo >= hi) return null
+        const pixel = t => {
+            const [x, y, , w] = a.map((v, i) => (1 - t) * v + t * b[i])
+            return w > 0 ? [view.width * (1 + x / w) / 2, view.height * (1 - y / w) / 2] : null
+        }
+        const start = pixel(lo), end = pixel(hi)
+        return start && end ? [start, end] : null
     }
 }
 

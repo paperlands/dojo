@@ -6,7 +6,8 @@ import assert from 'node:assert/strict'
 
 import { PerspectiveCamera, Vector3 } from '../../../assets/js/utils/three-entry.js'
 import {
-    worldToViewOf, createViewSnapshot, projectPoint, unprojectRay,
+    worldToViewOf, createViewSnapshot, projectPoint, pointProjector, segmentProjector, unprojectRay,
+    sameViewProjection,
 } from '../../../assets/js/turtling/view_snapshot.js'
 import { createViewFan } from '../../../assets/js/turtling/view_fan.js'
 import { Group, Matrix4, Raycaster, Vector2 } from '../../../assets/js/utils/three-entry.js'
@@ -14,6 +15,7 @@ import { SE3, AXIS_X, AXIS_Z } from '../../../assets/js/turtling/se3.js'
 import { createCompositor } from '../../../assets/js/turtling/compositor.js'
 import { createFocus } from '../../../assets/js/turtling/focus.js'
 import { frameWorldTransform } from '../../../assets/js/turtling/scheduler.js'
+import { createLinearFlow } from '../../../assets/js/turtling/flow.js'
 import { eyeCameraPose } from '../../../assets/js/turtling/view.js'
 import { buildWorld, fork } from '../laws/harness.mjs'
 import { headlessWorld, projectPoint as publicProjectPoint, unprojectRay as publicUnprojectRay } from './harness.mjs'
@@ -45,6 +47,34 @@ function viewOf(overrides = {}) {
 const close = (a, b, eps = 1e-6) => Math.abs(a - b) < eps
 const near = (a, b, eps = 1e-6) => Math.abs(a[0] - b[0]) < eps
     && Math.abs(a[1] - b[1]) < eps && Math.abs(a[2] - b[2]) < eps
+
+test('a crossing segment clips to the viewport even when neither endpoint projects', () => {
+    const view = viewOf(), a = [-1000, 0, 0], b = [1000, 0, 0]
+    assert.equal(projectPoint(view, a), null)
+    assert.equal(projectPoint(view, b), null)
+    const project = segmentProjector(view)
+    const [[x, y], [u, v]] = project(a, b)
+    assert.ok(close(x, 0) && close(u, W) && close(y, H / 2) && close(v, H / 2))
+    assert.equal(project([-1000, 2000, 0], [1000, 2000, 0]), null)
+    assert.equal(project([0, 0, 512], [0, 0, 513]), null)
+    assert.equal(segmentProjector(null)(a, b), null)
+})
+
+test('a prepared point projector reuses its view and preserves point clipping', () => {
+    const view = viewOf()
+    let reads = 0
+    const project = pointProjector({
+        ...view,
+        get projection() { reads++; return view.projection },
+    })
+    const readsAfterPrepare = reads
+    assert.ok(readsAfterPrepare > 0)
+    for (const point of [[0, 0, 0], [7, -9, 2], [1e5, 0, 0], [0, 0, 500], [0, 0, -20000], [NaN, 2, 3], null]) {
+        assert.deepEqual(project(point), projectPoint(view, point))
+    }
+    assert.equal(reads, readsAfterPrepare)
+    assert.equal(pointProjector(null)([0, 0, 0]), null)
+})
 
 describe('units and composition', () => {
     test('the origin projects to the centre of the content box, in CSS content px', () => {
@@ -267,6 +297,29 @@ describe('the composition order is load-bearing', () => {
         assert.ok(!close(native.x, wrong.x) || !close(native.y, wrong.y), 'control sees swapped factors')
         compositor.dispose()
     })
+
+    test('the default snapshot reframe follows an eye at the live playhead', () => {
+        const scheduler = buildWorld({ capacity: 512, clock: () => 0 })
+        scheduler.hotSwapChild('host', fork('host', 'as eye do\n  jmp 10\nend'))
+        const focus = createFocus(scheduler)
+        const compositor = createCompositor(scheduler, {
+            scene: new Group(), camera: camera(), materials: { clear() {} },
+            requestRender() {}, viewOffset: () => SE3.identity(),
+        }, { focus, createText: () => ({}) })
+        compositor.advance(0)
+        const eye = [...scheduler.registry.values()].find(f => f.isLens)
+        focus.light = { kindled: eye.address, warm: [] }
+        const { position: q0, rotation } = eye.transform.deref()
+        scheduler.launchFlow(createLinearFlow({ q0, q1: [q0[0] + 100, q0[1], q0[2]], rotation,
+            t0: 0, t1: 1000, target: eye, owner: eye }))
+        compositor.scrubTo(500)
+        const expected = SE3.invert(eyeCameraPose(frameWorldTransform(eye, 500)))
+        const committed = SE3.invert(eyeCameraPose(frameWorldTransform(eye)))
+        assert.ok(eye.inFlight)
+        assert.ok(near(compositor.viewReframe().position, expected.position))
+        assert.ok(!near(committed.position, expected.position))
+        compositor.dispose()
+    })
 })
 
 describe('the frame fan', () => {
@@ -426,4 +479,21 @@ describe('representation and public composition', () => {
         assert.equal(wakes, 2)
         assert.ok(publicProjectPoint(structuredClone(view), [10, 0, 0]))
     })
+})
+
+test("sameViewProjection compares the solve, not the snapshot identity", () => {
+    const a = viewOf(), b = viewOf()
+    assert.notEqual(a, b)
+    assert.equal(sameViewProjection(a, a), true)
+    assert.equal(sameViewProjection(a, b), true)
+    assert.equal(sameViewProjection(a, null), false)
+    assert.equal(sameViewProjection(a, { ...a, status: 'unavailable' }), false)
+    assert.equal(sameViewProjection(a, { ...a, width: a.width + 1 }), false)
+    assert.equal(sameViewProjection(a, { ...a, dpr: a.dpr * 2 }), false)
+    const world = a.worldToView.slice()
+    world[12] += 1
+    assert.equal(sameViewProjection(a, { ...a, worldToView: Object.freeze(world) }), false)
+    const lens = a.projection.slice()
+    lens[0] *= 1.0001
+    assert.equal(sameViewProjection(a, { ...a, projection: Object.freeze(lens) }), false)
 })

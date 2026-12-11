@@ -7,8 +7,12 @@ import Render from "./render/index.js"
 import { INK } from "./ink.js"
 import { bridged } from "../bridged.js"
 import { createStage } from "./stage.js"
+import { witnessDraw } from "./draw-witness.js"
 import { createViewFan } from "./view_fan.js"
-import { createScheduler, metaRoot, sumCounts, frameWorldTransform, worldTransform } from "./scheduler.js"
+import { pointProjector, segmentProjector } from "./view_snapshot.js"
+import { createScheduler, metaRoot, sumCounts, frameWorldTransform, worldTransform, localPoseAt } from "./scheduler.js"
+import { formatAmbientSnapshot } from "./ambient_beings.js"
+import { SE3 } from "./se3.js"
 import { pointStateOf, preparePointRead } from "./laws/point_state.js"
 import { createCompositor } from "./compositor.js"
 import { labInputs } from "./lab.js"
@@ -16,15 +20,24 @@ import { createFocus, resolveAddress } from "./focus.js"
 import { hatchVerdict } from "./hatch.js"
 import { createGesture, moveGesture } from "./laws/gesture.js"
 import { exposed, pointCandidates } from "./laws/batch.js"
-import { viewMapping } from "./laws/handle.js"
+import { viewMapping, hitTest } from "./laws/handle.js"
 import { verdictFade, OUTCOME, gestureCue } from "./laws/outcome.js"
-import { VERDICT_DECAY_MS } from "./laws/feel.js"
-import { pinOf, drawPin, drawTrace, drawRim, drawGhostMark, drawAxis, drawCurve, drawSpan, drawHeldSpokes, nameAnchor, drawName } from "./laws/pin.js"
+import { VERDICT_DECAY_MS, HIT_RADIUS } from "./laws/feel.js"
+import { pinOf, drawPin, pinLabelGeometry, nameBox, drawTrace, drawRim, drawGhostMark, drawAxis, drawCurve, drawSpan, drawHeldSpokes, nameAnchor, drawName } from "./laws/pin.js"
 import { axesOf, marksOf, boundsOf, fixedDistanceSpans } from "./laws/constraints.js"
 import { unionBounds, viewDirection, viewTargets } from "./laws/fit.js"
 import { hintsVisible, normalizeReveal, movedEnough } from "./laws/reveal.js"
 import { createOverlay } from "./overlay.js"
 import { worldProgress } from "./vitals.js"
+import { ColorConverter } from "../utils/color.js"
+import { canvas2dSink, readCuePalette } from "./cue_primitives.js"
+import { makeGhostCue } from "./ghost_cue.js"
+import { captureHandHoldGhosts, collectFlowContinuations, endHandHoldGhosts, findStandingOrigin } from "./hand_ghost.js"
+import { createMoonlight } from "./moonlight.js"
+import { createCuePick } from "./cue_pick.js"
+import { createClearance } from "./clearance.js"
+import { isTextTarget } from "../utils/focus.js"
+import { canUseGpuGuides } from "./render/line/cue-guide-material.js"
 
 import { createArena } from "../kernel/arena.js"
 import { SELF } from "../kernel/witness.js"
@@ -42,12 +55,17 @@ export class Turtle {
         this._hand = null
         this._caps = options.caps ?? null
         this._handRequested = options.interactive === true
+        this._foreignFocus = options.foreignFocus ?? isTextTarget
+        this._schedulerWatchers = new Set()
+        this._ambients = new Map()
+        this._ambientWatchers = new Set()
 
         this._law = options.law ?? null
         this.bridge = bridged("turtle")
 
         this._reveal = normalizeReveal(options.reveal)
         this._hintsRevealed = false
+        this._guideAblated = false
 
         this._handMoves = { accepted: 0, displaced: 0 }
 
@@ -69,7 +87,31 @@ export class Turtle {
         this._controlsActiveUntil = 0
         this._lastRefusal = null
         this._ghost = null
+        this._ghostCue = null
         this._handFlash = null
+        this._cues = new Map()
+        this._activeGrabHeld = false
+        this._activeGrabPendingSeats = null
+        this._acceptedWatchers = new Set()
+        this._passWatchers = new Set()
+        this._moonlight = createMoonlight({
+            scheduler: () => this.scheduler,
+            compositor: () => this.compositor,
+            ghostCue: () => this._ghostCue,
+            handGrabbing: () => this.handGrabbing,
+            grabbed: () => this._handle?.grabbed ?? null,
+            isDisposed: () => this._disposed,
+            onHandInput: (slot) => this._onHandInput?.(slot),
+            clearHandFlash: () => { this._handFlash = null },
+            requestRender: () => this.requestRender(),
+        })
+        this._cuePick = createCuePick({
+            pickTime: (pt, maxDistPx, filter) => this.pickGhostTime(pt, maxDistPx, filter),
+            hasGhosts: () => (this.scheduler?.ghosts?.size ?? 0) > 0,
+            isHeld: () => this.compositor?.held === true,
+            isHandGrabbing: () => this.handGrabbing,
+            setGhostHover: (tMs) => this.setGhostHover(tMs),
+        })
 
         this.color = INK
 
@@ -192,13 +234,20 @@ export class Turtle {
         this._pinCandidates = []
         this._lastRefusal = null
         this._ghost = null
+        this._ghostCue = null
         this._handFlash = null
+        this._moonlight?.reset()
+        this._cuePick?.clear()
+        this._activeGrabHeld = false
+        this._activeGrabPendingSeats = null
+        this._cues?.clear()
     }
 
     dispose() {
         if (!this._arena.alive) return
         this._handRequested = false
         this._framePending = false
+        this._seatDraw = null
         this._arena.destroy()
         this._session = null
         this._hand = null
@@ -206,19 +255,297 @@ export class Turtle {
         this._pinCandidates = []
         this._lastRefusal = null
         this._ghost = null
+        this._ghostCue = null
         this._handFlash = null
+        this._moonlight?.reset()
+        this._cuePick?.clear()
+        this._activeGrabHeld = false
+        this._activeGrabPendingSeats = null
+        this._cues?.clear()
+        this._acceptedWatchers?.clear()
+        this._passWatchers?.clear()
+        this._schedulerWatchers?.clear()
+        this._ambients?.clear()
+        this._ambientWatchers?.clear()
     }
 
     _view() {
         return viewMapping(this.compositor?.viewReframe?.() ?? null, this.stage)
     }
 
+    activeAnchorPose() {
+        const root = this.scheduler?.root
+        if (!root) return SE3.identity()
+        const t = Number.isFinite(this.scheduler?.lastTickTime) ? this.scheduler.lastTickTime : undefined
+        const focused = this.focus?.subject
+        if (focused && !focused.isLens && !focused.isAmbient && this.scheduler.registry.get(focused.id) === focused) {
+            return frameWorldTransform(focused, t)
+        }
+        const primary = [...root.children.values()].find(frame => !frame.isLens && !frame.isAmbient)
+        return primary ? frameWorldTransform(primary, t) : SE3.identity()
+    }
+
+    liveBeings() {
+        const scheduler = this.scheduler
+        if (!scheduler?.root) return []
+        const t = Number.isFinite(scheduler.lastTickTime) ? scheduler.lastTickTime : undefined
+        const skip = new Set(['world', 'origin'])
+        const out = []
+        const visit = (node) => {
+            for (const frame of node.children.values()) {
+                const hidden = frame.isLens || frame.isAmbient || skip.has(frame.name)
+                if (!hidden && scheduler.registry.get(frame.id) === frame) {
+                    out.push({ name: frame.name, frame, pose: frameWorldTransform(frame, t) })
+                }
+                visit(frame)
+            }
+        }
+        visit(scheduler.root)
+        return out
+    }
+
+    _handFocusAt(clientX, clientY, radius = HIT_RADIUS) {
+        const grabbed = this._handle?.grabbed
+        if (grabbed?.frame) {
+            return {
+                name: grabbed.name ?? grabbed.frame.name,
+                frame: grabbed.frame,
+                pose: frameWorldTransform(grabbed.frame),
+            }
+        }
+        const pt = { x: clientX, y: clientY }
+        if (this._handle?.hoveredAt?.(pt) !== true) return null
+        const pin = (this._pinCandidates ?? []).find(candidate => candidate.at && hitTest(pt, candidate.at, radius))
+        return pin?.frame
+            ? { name: pin.name ?? pin.frame.name, frame: pin.frame, pose: frameWorldTransform(pin.frame) }
+            : null
+    }
+
+    _notifyAmbientWatchers(name, snapshot) {
+        for (const fn of [...this._ambientWatchers]) {
+            try { fn(name, snapshot) } catch (error) { console.error('ambient watcher error:', error) }
+        }
+    }
+
+    _mountHostAmbient(name, descriptor, arena, onScheduler) {
+        const entry = {
+            name,
+            descriptor: descriptor ?? {},
+            state: false,
+            mounted: null,
+        }
+        this._ambients.set(name, entry)
+
+        const syncToScheduler = (scheduler) => {
+            entry.mounted = scheduler?.ambients?.mount(name, entry.descriptor) ?? null
+            if (entry.mounted) entry.mounted.update(entry.state)
+        }
+        onScheduler(syncToScheduler)
+
+        const snapshotOf = () => {
+            const live = entry.mounted?.read?.()
+            if (live) return formatAmbientSnapshot(name, entry.descriptor, live)
+            const st = entry.state
+            return formatAmbientSnapshot(name, entry.descriptor, st ? {
+                present: true,
+                position: st.position,
+                rotation: st.rotation,
+                delegate: typeof st.delegate === 'string' ? st.delegate : st.delegate?.name ?? st.delegateName ?? null,
+                extra: st.extra ?? null,
+            } : null)
+        }
+
+        const unmount = () => {
+            entry.mounted?.unmount?.()
+            entry.mounted = null
+            if (this._ambients.get(name) === entry) this._ambients.delete(name)
+        }
+        arena.add(unmount)
+
+        return Object.freeze({
+            name,
+            isObserved: () => this.scheduler?.ambients?.isObserved(name) === true,
+            read: snapshotOf,
+            update: (next) => {
+                const prev = entry.state
+                const normalized = next || false
+                entry.state = normalized
+                const changed = entry.mounted?.update(normalized) === true
+                if (changed && this.scheduler?.ambients?.isObserved(name)) this.requestRender()
+                if (prev === false && normalized === false) return false
+                this._notifyAmbientWatchers(name, snapshotOf())
+                return true
+            },
+            unmount,
+        })
+    }
+
+    plug(factory) {
+        const arena = this._arena.child()
+        const onScheduler = (fn) => {
+            if (typeof fn !== 'function') return () => {}
+            const watcher = (scheduler) => fn(scheduler)
+            this._schedulerWatchers.add(watcher)
+            arena.add(() => this._schedulerWatchers.delete(watcher))
+            if (this.scheduler) fn(this.scheduler)
+            return () => this._schedulerWatchers.delete(watcher)
+        }
+        const self = this
+        const host = Object.freeze({
+            get canvas() { return self.stage?.canvas ?? null },
+            arena,
+            view: () => self._view(),
+            get scheduler() { return self.scheduler },
+            onScheduler,
+            activePose: () => self.activeAnchorPose(),
+            beings: () => self.liveBeings(),
+            handFocus: (x, y, radius) => self._handFocusAt(x, y, radius),
+            mountAmbient: (name, descriptor) => self._mountHostAmbient(name, descriptor, arena, onScheduler),
+            hasAmbientWatchers: () => self._ambientWatchers.size > 0,
+            requestRender: () => self.requestRender(),
+        })
+        let api = null
+        try {
+            api = factory(host)
+        } catch (error) {
+            arena.destroy()
+            throw error
+        }
+        if (typeof api?.dispose === 'function') arena.add(() => api.dispose())
+        const dispose = () => arena.destroy()
+        if (api && typeof api === 'object') {
+            const handle = Object.defineProperties({}, Object.getOwnPropertyDescriptors(api))
+            handle.dispose = dispose
+            return handle
+        }
+        return { dispose }
+    }
+
+    onAmbientChange(fn) {
+        if (typeof fn !== 'function') return () => {}
+        this._ambientWatchers.add(fn)
+        return () => this._ambientWatchers.delete(fn)
+    }
+
+    _syncHostAmbients() {
+        for (const entry of this._ambients.values()) {
+            try { entry.descriptor?.sync?.() } catch {}
+        }
+    }
+
+    refreshAmbients() {
+        this._syncHostAmbients()
+        return this.ambientsSnapshot()
+    }
+
+    ambientsSnapshot() {
+        if (this.scheduler?.ambients?.snapshot) return this.scheduler.ambients.snapshot()
+        const rows = [...this._ambients.values()]
+            .sort((a, b) => a.name.localeCompare(b.name))
+            .map((entry) => {
+                const st = entry.state
+                return formatAmbientSnapshot(entry.name, entry.descriptor, st ? {
+                    present: true,
+                    position: st.position,
+                    rotation: st.rotation,
+                    delegate: typeof st.delegate === 'string' ? st.delegate : st.delegate?.name ?? st.delegateName ?? null,
+                    extra: st.extra ?? null,
+                } : null)
+            })
+        return Object.freeze(rows)
+    }
+
+    spatialAmbient() {
+        const snapshots = this.refreshAmbients()
+        return snapshots.find((entry) => entry.spatial === true && entry.present === true) ?? null
+    }
+
     onViewFrame(fn) {
         return this._viewFan.watch(fn)
     }
 
+    onPass(fn) {
+        if (typeof fn !== 'function') return () => {}
+        this._passWatchers.add(fn)
+        return () => this._passWatchers.delete(fn)
+    }
+
+    setCue(key, cue = null) {
+        if (cue == null) {
+            if (!this._cues.delete(key)) return
+        } else {
+            if (this._cues.get(key) === cue) return
+            this._cues.set(key, cue)
+        }
+        this.requestRender()
+    }
+
+    onMoonChange(fn) {
+        return this._moonlight.onChange(fn)
+    }
+
+    get handGrabbing() {
+        return Boolean(this._handle?.grabbed)
+    }
+
+    get moonState() {
+        return this._moonlight.state
+    }
+
+    _handInput(slot) {
+        this._moonlight.handInput(slot, {
+            activeGrabHeld: this._activeGrabHeld,
+            activeGrabPendingSeats: this._activeGrabPendingSeats,
+        })
+    }
+
+    admitPauseComparison() {
+        return this._moonlight.admitPauseComparison()
+    }
+
+    revertPauseComparison() {
+        return this._moonlight.revertPauseComparison()
+    }
+
+    dismissMoonlight() {
+        return this._moonlight.dismiss()
+    }
+
+    exhaleMoonlight() {
+        this._moonlight.clear()
+    }
+
+    freezeMoonlight(opts) {
+        return this._moonlight.freeze(opts)
+    }
+
+    setGhostPickHandler(voice, handler, opts) {
+        return this._cuePick.setHandler(voice, handler, opts)
+    }
+
+    setMoonScrubHandler(fn, opts) {
+        return this._cuePick.setMoonScrubHandler(fn, opts)
+    }
+
+    setGhostHover(tMs) {
+        return this._moonlight.setHover(tMs)
+    }
+
+    pickGhostTime(screenPt, maxDistPx, filter) {
+        if (!this._ghostCue) return null
+        const pt = Array.isArray(screenPt)
+            ? screenPt
+            : (screenPt && Number.isFinite(screenPt.x) && Number.isFinite(screenPt.y) ? [screenPt.x, screenPt.y] : null)
+        return pt ? this._ghostCue.pickTime(pt, maxDistPx, filter) : null
+    }
+
     lastView() {
         return this._lastView ?? this.viewSnapshot()
+    }
+
+    rayAtClient(clientX, clientY) {
+        if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return null
+        return this._view()?.rayAt?.(clientX, clientY) ?? null
     }
 
     viewSnapshot({ frame = null, time = null } = {}) {
@@ -228,7 +555,8 @@ export class Turtle {
     }
 
     _stateOf(frame) {
-        return pointStateOf(frame, this.scheduler)
+        const t = Number.isFinite(this.scheduler?.lastTickTime) ? this.scheduler.lastTickTime : undefined
+        return pointStateOf(frame, this.scheduler, null, t)
     }
 
     _inkOf(frame) {
@@ -282,7 +610,9 @@ export class Turtle {
     }
 
     onAcceptedChange(fn) {
-        return this.scheduler?.onAcceptedChange(fn) ?? (() => {})
+        if (typeof fn !== 'function') return () => {}
+        this._acceptedWatchers.add(fn)
+        return () => this._acceptedWatchers.delete(fn)
     }
 
     fit({ dir = null } = {}) {
@@ -295,7 +625,9 @@ export class Turtle {
         return this._stateOf(frame).interaction.offered
     }
 
-    _drawPins() {
+    _drawPins(now = performance.now()) {
+        const clearance = this._clearance ??= createClearance()
+        clearance.reset()
         const overlay = this._overlay
         if (!overlay) {
             this._pinCandidates = []
@@ -310,7 +642,7 @@ export class Turtle {
             }
             return
         }
-        const now = performance.now()
+        const t = Number.isFinite(scheduler.lastTickTime) ? scheduler.lastTickTime : undefined
         if (this._ghost && now - this._ghost.at >= VERDICT_DECAY_MS) this._ghost = null
         if (this._handFlash && now - this._handFlash.at >= VERDICT_DECAY_MS) this._handFlash = null
 
@@ -323,6 +655,14 @@ export class Turtle {
         const guides = showHints ? (scheduler.contradictionGuides ?? []) : []
         const vectors = this.compositor?.vectorNames?.() ?? []
 
+        const pinLamps = new Map()
+        for (const cue of this._cues?.values() ?? []) {
+            const lamps = cue.pinState?.(now)
+            if (!lamps) continue
+            for (const id of lamps.fading ?? []) pinLamps.set(id, lamps.fade)
+            for (const id of lamps.pins ?? []) pinLamps.set(id, lamps.intensity)
+        }
+        const lampColor = pinLamps.size ? readCuePalette().sun : null
         let drew = false
         const drawCtx = () => {
             if (!drew) {
@@ -335,7 +675,7 @@ export class Turtle {
         let view = null
         const getView = () => (view ??= this._view())
         let read = null
-        const getRead = () => (read ??= preparePointRead(scheduler))
+        const getRead = () => (read ??= preparePointRead(scheduler, t))
 
         let heldFrame = this._handle?.grabbed?.frame ?? null
         if (heldFrame && (!getRead()(heldFrame).interaction.offered
@@ -345,6 +685,21 @@ export class Turtle {
         }
 
         const offerable = []
+        const reserveRing = (pts) => {
+            let sx = 0, sy = 0, n = 0, r = 0
+            for (const p of pts) {
+                if (!p) continue
+                sx += p.x
+                sy += p.y
+                n += 1
+            }
+            if (!n) return
+            const cx = sx / n, cy = sy / n
+            for (const p of pts) {
+                if (p) r = Math.max(r, Math.hypot(p.x - cx, p.y - cy))
+            }
+            clearance.reserveCircle({ x: cx, y: cy, r, kind: 'guide' })
+        }
 
         for (const [a, b] of guides) {
             const v = getView()
@@ -390,9 +745,16 @@ export class Turtle {
                 for (const p of marks.ghosts) {
                     if (Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]) <= 1e-6) continue
                     const s = v.project(p)
-                    if (s) drawGhostMark(drawCtx(), s.x, s.y)
+                    if (s) {
+                        clearance.reserveCircle({ x: s.x, y: s.y, r: 5, kind: 'guide' })
+                        drawGhostMark(drawCtx(), s.x, s.y)
+                    }
                 }
-                for (const ring of marks.rings) drawRim(drawCtx(), ring.map((p) => v.project(p)))
+                for (const ring of marks.rings) {
+                    const pts = ring.map((p) => v.project(p))
+                    reserveRing(pts)
+                    drawRim(drawCtx(), pts)
+                }
 
                 for (const [a, b] of [...marks.spokes, ...(state.truth.lengthSpans ?? [])]) drawSpan(drawCtx(), v.project(a), v.project(b), { alpha: 0.34 })
 
@@ -411,8 +773,8 @@ export class Turtle {
             if (state.private) continue
 
             const v = getView()
-            const head = frameWorldTransform(frame)
-            const pin = pinOf(frame, { world: worldTransform(frame), head,
+            const head = frameWorldTransform(frame, t)
+            const pin = pinOf(frame, { world: worldTransform(frame, t), head,
                 withHead: this.compositor?.renderOf(frame.id)?.visible ?? false })
             const at = v.project(pin.pose.position)
             if (!at) continue
@@ -430,17 +792,36 @@ export class Turtle {
                 ? { ...this._ghost, fade: verdictFade(now - this._ghost.at) } : null
 
             if (held) drawHeldSpokes(drawCtx(), v.project, state.truth.spokes,
-                worldTransform(frame.parent).position, pin.pose.position)
-            drawPin(drawCtx(), {
+                worldTransform(frame.parent, t).position, pin.pose.position)
+            const ctx = drawCtx()
+            const cue = gestureCue(readout ?? undefined)
+            const visibleHead = this.compositor?.renderOf(frame.id)?.visible ?? false
+            const label = pinLabelGeometry({
+                cx: at.x, cy: at.y, name: frame.name, kind: pin.kind, active: frame.done !== true,
+                withHead: visibleHead, touchable, held, accepted: frame.transform.deref().position,
+                cue, ghost: held ? null : ghost,
+            })
+            const box = nameBox(ctx, {
+                cx: at.x, cy: label.cy, right: overlay.right, lines: label.lines, gap: label.gap,
+            })
+            const labelDy = clearance.freeSlot(box, { step: 13, tries: 2, kinds: ['guide', 'pin', 'pin-label'] })
+            drawPin(ctx, {
                 cx: at.x, cy: at.y, right: overlay.right, name: frame.name,
                 ink: this._inkOf(frame),
+                lampIntensity: pinLamps.get(frame.id), lampColor,
                 kind: pin.kind, active: frame.done !== true,
-                withHead: this.compositor?.renderOf(frame.id)?.visible ?? false,
+                withHead: visibleHead,
                 touchable, held, accepted: frame.transform.deref().position,
                 facing: facing ? { x: facing.x - at.x, y: facing.y - at.y } : null,
-                cue: gestureCue(readout ?? undefined),
+                cue,
                 ghost: held ? null : ghost,
+                labelDy,
             })
+            clearance.reserveCircle({ x: at.x, y: at.y, r: label.radius, kind: 'pin' })
+            clearance.reserveBox(
+                { x0: box.x0, y0: box.y0 + labelDy, x1: box.x1, y1: box.y1 + labelDy },
+                'pin-label',
+            )
 
             const flash = this._handFlash
             if (flash?.id === frame.id && flash.landed && flash.requested) {
@@ -455,12 +836,17 @@ export class Turtle {
             const tip = v.project(mark.to)
             if (!tip) continue
             const anchor = nameAnchor(v.project(mark.from), tip)
-            drawName(drawCtx(), { cx: anchor.x, cy: anchor.y,
-                right: overlay.right, lines: [{ text: mark.name }], ink: mark.color ?? this.color })
+            const ctx = drawCtx()
+            const lines = [{ text: mark.name }]
+            const box = nameBox(ctx, { cx: anchor.x, cy: anchor.y, right: overlay.right, lines })
+            const dy = clearance.freeSlot(box, { step: 13, tries: 2, kinds: ['guide', 'pin-label', 'vector-label'] })
+            drawName(ctx, { cx: anchor.x, cy: anchor.y, right: overlay.right, dy, lines,
+                ink: mark.color ?? this.color })
+            clearance.reserveBox({ x0: box.x0, y0: box.y0 + dy, x1: box.x1, y1: box.y1 + dy }, 'vector-label')
         }
 
         const flash = this._handFlash
-        if (flash) for (const { id, landed } of flash.followed) {
+        if (flash && scheduler.ghosts.size === 0) for (const { id, landed } of flash.followed) {
             const follower = scheduler.registry.get(id)
             if (!follower) continue
             const at = getView().project(landed)
@@ -471,6 +857,163 @@ export class Turtle {
             this._overlayDirty = false
         }
         this._pinCandidates = offerable
+        return drew
+    }
+
+    get hasGpuCue() {
+        const renderer = this.stage?.renderer
+        return Boolean(this.compositor?.prepareCueScene && renderer && (renderer.capabilities?.maxVertexTextures ?? 0) > 0)
+    }
+
+    get hasGpuGuides() {
+        if (this._guideAblated) return false
+        return Boolean(this.compositor?.beginGuideCue && canUseGpuGuides(this.stage?.renderer))
+    }
+
+    setGuideAblation(force2d) {
+        this._guideAblated = force2d === true
+        this.requestRender()
+    }
+
+    _prepareGpuCues(now) {
+        const gpuStates = new Map()
+        if (!this.hasGpuCue) return gpuStates
+        const candidates = []
+        for (const cue of this._cues.values()) {
+            if (typeof cue.gpuState !== 'function') continue
+            const state = cue.gpuState(now)
+            if (state) candidates.push([cue, state])
+        }
+        if (candidates.length === 0) return gpuStates
+        const scheduler = this.scheduler
+        const renderer = this.stage.renderer
+        const { camera } = this.stage
+        const palette = readCuePalette()
+        const prevAutoClear = renderer.autoClear
+        try {
+            renderer.autoClear = false
+            for (const [cue, state] of candidates) {
+                let haloRgb = null
+                if (state.frameId != null) {
+                    const frame = scheduler.registry.get(state.frameId)
+                    const strokeInk = frame ? this._inkOf(frame) : null
+                    if (strokeInk && strokeInk !== 'silver') {
+                        const rgb = ColorConverter.toRGBArray(strokeInk)
+                        if (rgb) haloRgb = [Math.round(rgb[0] * 255), Math.round(rgb[1] * 255), Math.round(rgb[2] * 255)]
+                    }
+                }
+                const cueScene = this.compositor.prepareCueScene(state, palette, haloRgb)
+                if (!cueScene) continue
+                renderer.render(cueScene, camera)
+                gpuStates.set(cue, state)
+            }
+        } finally {
+            renderer.autoClear = prevAutoClear
+            this.compositor.clearCueScene?.()
+        }
+        return gpuStates
+    }
+
+    _drawCues(now = performance.now(), pinsDrew = false, clearance = null) {
+        this._lastGuideInstances = 0
+        const scheduler = this.scheduler
+        if (!scheduler || this._cues.size === 0) return
+        this._moonlight.reconcileEdge()
+
+        const renderer = this.stage?.renderer
+        const gpuStates = this._prepareGpuCues(now)
+
+        const overlay = this._overlay
+        if (!overlay) return
+        let drew = pinsDrew
+        const drawCtx = () => {
+            if (!drew) {
+                overlay.begin()
+                drew = true
+            }
+            this._overlayDirty = true
+            return overlay.ctx
+        }
+        const view = this._lastView
+        const useGpuGuides = this.hasGpuGuides && view?.status === 'ready' && view.width > 0 && view.height > 0
+        const guideSink = useGpuGuides ? this.compositor.beginGuideCue(canvas2dSink(drawCtx)) : null
+        const envSink = guideSink ?? (useGpuGuides ? null : canvas2dSink(drawCtx))
+        let segProj = null, pointProj = null
+        const getSegProj = () => (segProj ??= segmentProjector(view))
+        const ox = overlay.left, oy = overlay.top
+        const baseEnv = {
+            scheduler,
+            overlay,
+            view,
+            now,
+            drawCtx,
+            clearance,
+            ...(envSink ? { sink: envSink } : {}),
+            inkOf: (frameId) => {
+                const frame = frameId != null ? scheduler.registry.get(frameId) : null
+                return frame ? this._inkOf(frame) : null
+            },
+            headScaleOf: (frameId, worldPos) => {
+                if (frameId == null || !worldPos) return null
+                const info = this.compositor?.renderOf?.(frameId)
+                if (!info?.visible || !(info.headScale > 0)) return null
+                const frame = scheduler.registry.get(frameId)
+                if (!frame) return null
+                const live = frameWorldTransform(frame, this.compositor?.playhead)?.position
+                if (!live) return null
+                const dx = live[0] - worldPos[0], dy = live[1] - worldPos[1], dz = live[2] - worldPos[2]
+                return dx * dx + dy * dy + dz * dz <= 1e-4 ? info.headScale : null
+            },
+            project: (from, to) => {
+                const line = getSegProj()(from, to)
+                if (!line) return null
+                return [[line[0][0] + ox, line[0][1] + oy], [line[1][0] + ox, line[1][1] + oy]]
+            },
+            projectPoint: (world) => {
+                const pt = (pointProj ??= pointProjector(view))(world)
+                return pt ? [pt.x + ox, pt.y + oy] : null
+            },
+        }
+        try {
+            for (const [key, cue] of [...this._cues.entries()]) {
+                if (cue.active && !cue.active(now)) {
+                    if (cue.persistent !== true) this._cues.delete(key)
+                    continue
+                }
+                const gpuState = gpuStates.get(cue)
+                const env = gpuState
+                    ? {
+                        ...baseEnv,
+                        gpuStrokesActive: true,
+                        gpuActiveStrokes: gpuState.activeIntensity > 1e-3,
+                        gpuExhaleStrokes: gpuState.exhaleIntensity > 1e-3,
+                    }
+                    : baseEnv
+                cue.paint(env)
+            }
+            if (guideSink) {
+                const guideScene = this.compositor.prepareGuideScene({
+                    width: view.width,
+                    height: view.height,
+                    dpr: renderer.getPixelRatio?.() || view.dpr || 1,
+                    ox,
+                    oy,
+                })
+                if (guideScene) {
+                    this._lastGuideInstances = this.compositor.guideInstances ?? 0
+                    const { camera } = this.stage
+                    const prevAutoClear = renderer.autoClear
+                    try {
+                        renderer.autoClear = false
+                        renderer.render(guideScene, camera)
+                    } finally {
+                        renderer.autoClear = prevAutoClear
+                    }
+                }
+            }
+        } finally {
+            if (guideSink) this.compositor.clearGuideScene?.()
+        }
     }
 
     _ensureHandle() {
@@ -481,9 +1024,12 @@ export class Turtle {
         const controls = stage.controls
         let captured = null
         let damping = null
+        let handGhost = null
+        let cancelling = false
+        const playhead = () => (Number.isFinite(scheduler.lastTickTime) ? scheduler.lastTickTime : undefined)
         const handle = createGesture({
             candidates: () => {
-                const read = preparePointRead(scheduler)
+                const read = preparePointRead(scheduler, playhead())
                 return pointCandidates(scheduler.registry.values(), frame =>
                     exposed(frame) && read(frame).interaction.offered)
                     .map(frame => ({ name: frame.name, frame }))
@@ -491,8 +1037,9 @@ export class Turtle {
             canTouch: frame => this._touchable(frame),
 
             hoverCandidates: () => this._pinCandidates ?? [],
-            anchorOf: frame => frameWorldTransform(frame),
-            birthOf: frame => worldTransform(frame),
+            anchorOf: frame => scheduler.poseAt(frame, playhead()),
+            poseOf: frame => localPoseAt(frame, playhead()),
+            birthOf: frame => worldTransform(frame, playhead()),
             registered: frame => scheduler.registry.get(frame.id) === frame,
             requestMotion: (frame, pose, revision, ref, intent) => scheduler.requestMotion(frame, pose, revision, ref, intent),
             homeOf: frame => scheduler.handHome(frame),
@@ -503,22 +1050,54 @@ export class Turtle {
             rayAt: (x, y) => this._view().rayAt(x, y),
             facing: () => this._view().facing(),
 
-            locusOf: frame => this._handLocusOf ? this._handLocusOf(frame) : this._stateOf(frame).locus,
+            locusOf: frame => this._stateOf(frame).locus,
+            originOf: frame => findStandingOrigin(scheduler, frame.id, playhead()),
 
-            detents: { paper: true, poles: true },
+            detents: { paper: true, poles: true, origin: true },
             capture: ({ pointerId, frame }) => {
                 captured = pointerId
+                this._moonlight.setHandFocus(frame.id)
+                this._activeGrabHeld = this.compositor?.held === true
+                this._activeGrabPendingSeats = new Set()
                 try { canvas.setPointerCapture?.(pointerId) } catch {  }
                 damping = controls.enableDamping
                 controls.enableDamping = false
-                return scheduler.defer(frame)
+                const t = playhead()
+                const fallbackSpecs = this._activeGrabHeld ? this._moonlight.cachedPauseSpecs(frame, t) : null
+                handGhost = captureHandHoldGhosts(scheduler, frame, t, { fallbackSpecs })
+                const close = scheduler.defer(frame)
+                scheduler.cutEpochAt(frame, t)
+                if (this._activeGrabHeld && handGhost.promoteSpecs.length > 0) {
+                    this._moonlight.rememberPauseSpecs(frame, t, handGhost.promoteSpecs)
+                }
+                return close
             },
-            release: ({ pointerId }) => {
+            release: ({ pointerId, armed, docked }) => {
                 if (captured === pointerId) {
                     try { canvas.releasePointerCapture?.(pointerId) } catch {  }
                     captured = null
                 }
                 if (damping !== null) { controls.enableDamping = damping; damping = null }
+                const wasHeld = this._activeGrabHeld
+                const pendingSeats = this._activeGrabPendingSeats ?? new Set()
+                this._activeGrabHeld = false
+                this._activeGrabPendingSeats = null
+                if (handGhost) {
+                    const current = handGhost
+                    handGhost = null
+                    const promoted = endHandHoldGhosts(scheduler, current, { cancelled: cancelling, armed, docked })
+                    if (wasHeld) {
+                        this._moonlight.recordHandRelease({
+                            frame: current.frame,
+                            prePose: current.prePose,
+                            promoted,
+                            pendingSeats,
+                            docked,
+                            armed,
+                            cancelling,
+                        })
+                    }
+                }
             },
             setControls: enabled => { controls.enabled = enabled },
             controlsEnabled: () => controls.enabled,
@@ -548,31 +1127,71 @@ export class Turtle {
         const shape = cursor => {
             if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor
         }
-        const hover = event => {
-            if (!this._handRequested) return shape('default')
-            if (handle.grabbed) return shape('grabbing')
-            if (event.target !== canvas) return shape('default')
-            shape(handle.hoveredAt({ x: event.clientX, y: event.clientY }) ? 'grab' : 'default')
+        const capturePointer = (pointerId) => {
+            try { canvas.setPointerCapture?.(pointerId) } catch {}
         }
-        const leave = () => shape('default')
+        const releasePointer = (pointerId) => {
+            try { canvas.releasePointerCapture?.(pointerId) } catch {}
+        }
+        const hover = event => {
+            if (this._cuePick.activePointerId !== null) return
+            if (!this._handRequested) {
+                this._cuePick.leave(event)
+                return shape('default')
+            }
+            if (handle.grabbed) {
+                this._cuePick.leave(event)
+                return shape('grabbing')
+            }
+            if (event.target !== canvas) {
+                this._cuePick.leave(event)
+                return shape('default')
+            }
+            const overPin = handle.hoveredAt({ x: event.clientX, y: event.clientY })
+            if (overPin) {
+                shape('grab')
+                this._cuePick.leave(event)
+                return
+            }
+            const res = this._cuePick.hover([event.clientX, event.clientY], event)
+            if (res) shape(res.cursor)
+        }
+        const leave = event => {
+            if (!this._cuePick.leave(event)) return
+            shape('default')
+        }
         const down = event => {
             if (!this._handRequested || event.target !== canvas) return
             const answer = handle.pointerDown({ pointerId: event.pointerId, x: event.clientX, y: event.clientY })
-            if (!answer.claimed) return
-            shape('grabbing')
-            event.stopImmediatePropagation()
-            event.preventDefault()
-            this._lastRefusal = null
-            this._ghost = null
-            this._handFlash = null
-            this.requestRender()
+            if (answer.claimed) {
+                shape('grabbing')
+                event.stopImmediatePropagation()
+                event.preventDefault()
+                this._lastRefusal = null
+                this._ghost = null
+                this._handFlash = null
+                this._cuePick.leave(event)
+                this.requestRender()
+                return
+            }
+            const picked = this._cuePick.pointerDown([event.clientX, event.clientY], event, { capturePointer })
+            if (picked.claimed) {
+                shape(picked.cursor)
+                event.stopImmediatePropagation()
+                event.preventDefault()
+            }
         }
 
         const move = event => {
+            if (this._cuePick.pointerMove([event.clientX, event.clientY], event)) return
             if (event.target !== canvas && captured !== event.pointerId) return
             moveGesture(handle, event)
         }
         const end = event => {
+            if (this._cuePick.pointerUp(event.pointerId, event, { releasePointer })) {
+                hover(event)
+                return
+            }
             if (captured !== event.pointerId) return
             handle.pointerUp({ pointerId: event.pointerId, x: event.clientX, y: event.clientY })
             if (this._lastRefusal) {
@@ -582,17 +1201,48 @@ export class Turtle {
             hover(event)
             this.requestRender()
         }
-        const cancel = event => {
-            if (captured !== event.pointerId) return
-            handle.pointerCancel({ pointerId: event.pointerId })
+        const cancelGrab = () => {
+            if (captured === null) return
+            cancelling = true
+            this._moonlight.withRevertGuard(() => {
+                try {
+                    if (handGhost?.prePose && handle.grabbed?.frame === handGhost.frame) {
+                        scheduler.requestMotion(handGhost.frame, handGhost.prePose, scheduler.motionRevision)
+                    }
+                    handle.pointerCancel({ pointerId: captured })
+                } finally {
+                    cancelling = false
+                }
+            })
             shape('default')
             this.requestRender()
+        }
+        const cancel = event => {
+            if (this._cuePick.pointerCancel(event.pointerId, event, { releasePointer })) {
+                shape('default')
+                return
+            }
+            if (captured !== event.pointerId) return
+            cancelGrab()
+        }
+        const onKey = event => {
+            if (event.key !== 'Escape') return
+            if (captured !== null) {
+                event.preventDefault()
+                cancelGrab()
+                return
+            }
+            if (!this._moonlight.hasStage || event.defaultPrevented) return
+            if (this._foreignFocus(event.target)) return
+            event.preventDefault()
+            this.revertPauseComparison()
         }
         const handArena = this._hand = this._session.child()
         const api = this._handle = {
             get grabbed() { return handle.grabbed },
+            hoveredAt: (pt) => handle.hoveredAt(pt),
             cancel: () => {
-                if (captured !== null) handle.pointerCancel({ pointerId: captured })
+                cancelGrab()
                 this._lastRefusal = null
                 this._ghost = null
                 this._handFlash = null
@@ -605,25 +1255,27 @@ export class Turtle {
             if (this._hand === handArena) this._hand = null
             if (this._handle === api) this._handle = null
         })
-        handArena.add(() => handle.dispose())
+        handArena.add(() => {
+            cancelling = true
+            try { handle.dispose() } finally { cancelling = false }
+        })
         handArena.add(() => shape(''))
         handArena.on(window, 'pointerdown', down, { capture: true })
         handArena.on(window, 'pointermove', move, { capture: true })
         handArena.on(window, 'pointerup', end, { capture: true })
         handArena.on(window, 'pointercancel', cancel, { capture: true })
+        handArena.on(window, 'keydown', onKey, { capture: true })
         handArena.on(canvas, 'pointermove', hover)
         handArena.on(canvas, 'pointerleave', leave)
         handArena.on(canvas, 'lostpointercapture', cancel)
     }
 
-    attachHand({ locusOf = null } = {}) {
-        this._handLocusOf = locusOf
+    attachHand() {
         this._handRequested = true
         this._ensureHandle()
         const bound = this._handle
         return () => {
             this._handRequested = false
-            this._handLocusOf = null
             if (!bound || this._handle === bound) {
                 this._handle?.dispose()
                 this._handle = null
@@ -662,19 +1314,30 @@ export class Turtle {
                 this._onShout?.(sourceName, msg, payload)
             },
 
-            onHandInput: (slot) => this._onHandInput?.(slot),
+            onHandInput: (slot) => this._handInput(slot),
 
             ...labInputs(this._law),
         })
+        for (const fn of [...this._schedulerWatchers]) {
+            try { fn(scheduler) } catch (error) { console.error('scheduler watcher error:', error) }
+        }
         session.add(() => {
             let err = null
             for (const key of [...scheduler.root.children.keys()]) {
                 try { scheduler.removeChild(key) } catch (e) { err ??= e }
             }
+            for (const fn of [...this._schedulerWatchers]) {
+                try { fn(null) } catch (error) { console.error('scheduler watcher error:', error) }
+            }
             if (this.scheduler === scheduler) this.scheduler = null
             this.focus.bind(null)
             if (err) throw err
         })
+        session.add(scheduler.onAcceptedChange(() => {
+            for (const fn of [...this._acceptedWatchers]) {
+                try { fn() } catch (error) { console.error('accepted observer error:', error) }
+            }
+        }))
         this.focus.bind(scheduler)
 
         this._overlay ||= createOverlay({ onResize: () => this.requestRender(), space: this.stage.space, canvas: this.stage.canvas })
@@ -685,6 +1348,11 @@ export class Turtle {
             {
                 focus: this.focus,
                 onBeat: (beat) => this.onBeat?.(beat),
+                onPass: (done) => {
+                    for (const fn of [...this._passWatchers]) {
+                        try { fn(done) } catch (error) { console.error('pass observer error:', error) }
+                    }
+                },
                 createHead: (parent) => new Render.Head(parent),
                 createShapist: (parent) => new Render.Shape(parent, {
                     layerMethod: 'renderOrder',
@@ -699,6 +1367,48 @@ export class Turtle {
             if (this.compositor === compositor) this.compositor = null
             compositor.dispose()
         })
+        const playheadNow = () => (Number.isFinite(compositor.playhead)
+            ? compositor.playhead
+            : (Number.isFinite(scheduler.lastTickTime) ? scheduler.lastTickTime : 0))
+        const ghostCue = this._ghostCue = makeGhostCue({
+            ghosts: scheduler.ghosts,
+            readContinuations: (focusFrameId) => collectFlowContinuations(scheduler, playheadNow(), { focusId: focusFrameId }),
+            readClock: () => {
+                const grabbed = this._handle?.grabbed ?? null
+                const held = compositor.held === true
+                const continuationRev = scheduler.continuationRevision
+                const handFocusId = this._moonlight.focusId(continuationRev, { held, grabbed })
+                return {
+                    nowMs: playheadNow(),
+                    held,
+                    motionRevision: scheduler.motionRevision,
+                    continuationRevision: continuationRev,
+                    focusFrameId: grabbed?.frame?.id ?? handFocusId ?? null,
+                    dockedFrameId: grabbed?.docked ? grabbed.frame.id : null,
+                    heldFrameId: grabbed?.frame?.id ?? null,
+                }
+            },
+            readSubject: (frameId) => {
+                const f = scheduler.registry.get(frameId)
+                if (!f) return null
+                const t = Number.isFinite(compositor.playhead)
+                    ? compositor.playhead
+                    : (Number.isFinite(scheduler.lastTickTime) ? scheduler.lastTickTime : 0)
+                return scheduler.poseAt(f, t)?.position ?? null
+            },
+            reducedMotion: globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true,
+        })
+        const syncGhostCue = () => {
+            if (scheduler.ghosts.size === 0) this._ghostCue?.setHoverMs(null)
+            this._moonlight.notify()
+            this.requestRender()
+        }
+        session.add(scheduler.ghosts.watch(syncGhostCue))
+        session.add(() => {
+            if (this._ghostCue === ghostCue) this._ghostCue = null
+            if (this._cues.get('ghosts') === ghostCue) this._cues.delete('ghosts')
+        })
+        this._cues.set('ghosts', ghostCue)
         if (this._handRequested) this._ensureHandle()
 
         scheduler.root._onSeatChange = () => this.compositor?.verifyHold()
@@ -707,6 +1417,41 @@ export class Turtle {
 
     }
 
+    watchSeatDraw(seats, drawn) {
+        if (this._disposed) return null
+        const children = this.scheduler?.root.children
+        const plays = seats.flatMap(seat => {
+            const frame = children?.get(seat)
+            return frame ? [{ seat, frame, run: frame.run }] : []
+        })
+        if (!plays.length) return null
+        const watch = this._seatDraw = { plays, drawn }
+        this.requestRender()
+        return () => { if (this._seatDraw === watch) this._seatDraw = null }
+    }
+
+    _renderCompositorFrame() {
+        const { renderer, scene, camera } = this.stage
+        const watch = this._seatDraw
+        if (watch) {
+            const roots = new Set()
+            const children = this.scheduler?.root.children
+            for (const { seat, frame, run } of watch.plays) {
+                if (children?.get(seat) === frame && frame.run === run) roots.add(frame)
+            }
+            if (roots.size) {
+                const drew = witnessDraw(this.compositor.inkLayersOf(roots), renderer,
+                    () => renderer.render(scene, camera))
+                if (drew && this._seatDraw === watch) {
+                    this._seatDraw = null
+                    watch.drawn()
+                }
+                return
+            }
+        }
+        this._seatDraw = null
+        renderer.render(scene, camera)
+    }
     onFrame(t) {
         this._renderRequested = false
         let controlsChanged = false
@@ -722,7 +1467,7 @@ export class Turtle {
 
             if (this._disposed) return
             controlsChanged = this.stage.controls.update()
-            this.stage.renderer.render(this.stage.scene, this.stage.camera)
+            this._renderCompositorFrame()
 
             const rec = this.stage.recorder
             if (rec?.isRecording) rec.captureFrame()
@@ -742,8 +1487,9 @@ export class Turtle {
 
         this._lastView = this.viewSnapshot({ frame: ++this._frameSeq, time: t })
 
+        let pinsDrew = false
         try {
-            this._drawPins()
+            pinsDrew = this._drawPins(now) === true
         } catch (error) {
             console.error('overlay draw error:', error)
         }
@@ -767,11 +1513,21 @@ export class Turtle {
             this.hatch()
         }
 
+        try {
+            this._drawCues(now, pinsDrew, this._clearance)
+        } catch (error) {
+            console.error('cue draw error:', error)
+        }
+
         const recording = !!this.stage.recorder?.isRecording
         const controlsSettling = now < this._controlsActiveUntil
+        let cueAnimating = false
+        for (const cue of this._cues.values()) {
+            if (cue.animating?.(now)) { cueAnimating = true; break }
+        }
 
         this._keepRendering = (walking && !this.compositor?.held) || recording || controlsChanged || controlsSettling
-            || verdict.owed || this._snapOwed || this.stage.hatching || !!this._ghost || !!this._handFlash
+            || verdict.owed || this._snapOwed || this.stage.hatching || !!this._ghost || !!this._handFlash || cueAnimating
 
         this._sayProgress(now)
 
@@ -815,6 +1571,7 @@ export class Turtle {
 
     scrub(to) {
         if (this._disposed || !this.compositor) return false
+        this._moonlight.clearCutSpecs()
         if (!this.compositor.scrubTo(to)) return false
         this.compositor.flush()
         return true
@@ -850,7 +1607,7 @@ export class Turtle {
         })
     }
 
-    upsertAmbient(key, displayName, code, { hatch = true, vocab = null, nodes = null, vocabNodes = null, fresh = false, choices, preparePlay, source = null } = {}) {
+    upsertAmbient(key, displayName, code, { hatch = true, vocab = null, nodes = null, vocabNodes = null, fresh = false, choices, preparePlay, source = null, holdAt = null } = {}) {
         try {
 
             let instructions = nodes
@@ -862,7 +1619,7 @@ export class Turtle {
             }
             this._ensureScheduler()
 
-            if (fresh) this.compositor?.beginPlay()
+            if (fresh && holdAt == null) this.compositor?.beginPlay()
 
             const ns = vocab ? this.rehearseVocab(vocab, vocabNodes) : null
 
@@ -877,6 +1634,10 @@ export class Turtle {
             }
 
             const before = this.scheduler.root.children.get(key)
+            const repin = holdAt == null ? null : () => {
+                if (holdAt.keepMoon !== false) this.freezeMoonlight()
+                this.compositor?.beginPlay()
+            }
             const seat = this.scheduler.withSlice(this.compositor?.budgetMs ?? 4, () =>
                 this.scheduler.hotSwapChild(key, {
                     name: displayName,
@@ -884,7 +1645,7 @@ export class Turtle {
                     code: { ast: instructions, functions: ns?.functions ?? null },
                     style: { color: this.color },
                     env: ns?.userspace?.size ? { userspace: ns.userspace } : null
-                }, { fresh, choices, deferStart: fresh && !!preparePlay }))
+                }, { fresh, choices, deferStart: fresh && !!preparePlay, beforeReplace: repin }))
 
             if (seat !== before) this._hintsRevealed = false
 
@@ -894,9 +1655,12 @@ export class Turtle {
             if (before && seat === before) {
                 return { success: true, commandCount: sumCounts(seat) }
             }
-
             if (fresh && preparePlay && seat) preparePlay()
-            this.compositor.flush()
+            if (fresh || repin != null) this._moonlight.clearCutSpecs()
+            if (fresh || repin != null) this._moonlight.prunePauseStage()
+            const seeking = repin != null && seat !== before && seat != null && Number.isFinite(holdAt.atMs)
+            const seekOpts = holdAt?.settle === false ? { settle: false, publish: holdAt.publish ?? false } : undefined
+            if (!seeking || !this.compositor.seekTo(holdAt.atMs, seekOpts)) this.compositor.flush()
             if (this._disposed) return null
             this._lastReflectChange = performance.now()
 
@@ -945,6 +1709,7 @@ export class Turtle {
         this._lastReflectChange = performance.now()
 
         this.scheduler.removeChild(key)
+        this._moonlight.prunePauseStage()
 
         if (this.scheduler.root.children.size === 0) {
             this._closeSession()

@@ -42,7 +42,7 @@ export function clientContentBox({ visual, border, padding, layout }) {
     return { supported: true, ...content, layout: { width: layoutW, height: layoutH } }
 }
 
-export function withinClient(rect, x, y) {
+function withinClient(rect, x, y) {
     if (!rect || rect.supported === false) return false
     if (!(rect.width > 0) || !(rect.height > 0)) return false
     const right = Number.isFinite(rect.right) ? rect.right : rect.left + rect.width

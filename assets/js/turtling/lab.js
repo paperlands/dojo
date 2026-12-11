@@ -1,6 +1,4 @@
-export const LAB_STABILITY = "experimental"
-
-export const LAB_INPUTS = [
+const LAB_INPUTS = [
     'motionAdmission', 'motionAdmissionAsync', 'motionValidate', 'refusalStroke', 'observePureGoto',
 ]
 

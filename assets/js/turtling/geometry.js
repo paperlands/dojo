@@ -1,7 +1,7 @@
 import { DomainRefusal, KIND, asKind } from './mafs/tower.js'
-import { conditionOf, FINITE } from './numerics.js'
 import { toSpace } from './space.js'
-import { cross, dot, len, sub } from './laws/vec3.js'
+import { cross, dot, finite3 as finitePoint, len, sub } from './laws/vec3.js'
+import { dyadicUnits, dyadicValue, roundedDyadicRatio } from './mafs/dyadic.js'
 
 const RELATIVE = 1e-9
 
@@ -47,9 +47,6 @@ function declaredPlace(place) {
 const describe = (value) => isPath(value) ? 'a path'
     : isCrossing(value) ? 'a set of crossings'
         : Array.isArray(value) ? `[${value.map(String).join(', ')}]` : String(value)
-
-const finitePoint = (point) => Array.isArray(point) && point.length === 3 &&
-    point.every((component) => conditionOf(component) === FINITE)
 
 function sizeOf(origin, ...points) {
     let size = 0
@@ -156,6 +153,49 @@ export function spanCrossing(a, b) {
 
     if (len(sub(at, spanAt(b, screen))) > tol) return { kind: 'none' }
     return { kind: 'point', t: travel, s: screen, at }
+}
+
+const allZero = vector => vector.every(n => n === 0n)
+const endpoint = (numerator, denominator) => numerator === 0n ? 'from' : numerator === denominator ? 'to' : null
+const inSpan = (numerator, denominator) => denominator > 0n
+    ? numerator >= 0n && numerator <= denominator : numerator <= 0n && numerator >= denominator
+
+function occurrence(at, t, d, s, e) {
+    const bEnd = endpoint(s, e)
+    const bParam = Object.freeze(bEnd ? { num: bEnd === 'from' ? 0n : 1n, den: 1n }
+        : e < 0n ? { num: -s, den: -e } : { num: s, den: e })
+    return { kind: 'point', at, aEnd: endpoint(t, d), bEnd, bParam, t: roundedDyadicRatio(t, d) }
+}
+
+export function spanOccurrence(a, b) {
+    if (![a?.from, a?.to, b?.from, b?.to].every(finitePoint)) {
+        return { kind: 'unresolved', reason: 'a span endpoint is not a finite place' }
+    }
+    if (separated(a, b)) return { kind: 'none' }
+    const points = [a.from, a.to, b.from, b.to]
+    const [p, p1, q, q1] = points.map(point => point.map(dyadicUnits))
+    const d = sub(p1, p), e = sub(q1, q), offset = sub(q, p)
+    const normal = cross(d, e), axis = normal.findIndex(n => n !== 0n)
+    if (axis >= 0) {
+        if (dot(offset, normal) !== 0n) return { kind: 'none' }
+        const den = normal[axis], t = cross(offset, e)[axis], s = cross(offset, d)[axis]
+        if (!inSpan(t, den) || !inSpan(s, den)) return { kind: 'none' }
+        const at = p.map((x, i) => dyadicValue(x * den + d[i] * t, den) || 0)
+        return occurrence(at, t, den, s, den)
+    }
+
+    const direction = allZero(d) ? e : d
+    const along = direction.findIndex(n => n !== 0n)
+    if (along < 0) return occurrence([...a.from], 0n, 1n, 0n, 1n)
+    if (!allZero(cross(offset, direction))) return { kind: 'none' }
+    const [lo, hi] = [
+        Math.max(Math.min(a.from[along], a.to[along]), Math.min(b.from[along], b.to[along])),
+        Math.min(Math.max(a.from[along], a.to[along]), Math.max(b.from[along], b.to[along])),
+    ]
+    if (lo < hi) return { kind: 'overlap' }
+    const at = points.find(point => point[along] === lo)
+    const x = dyadicUnits(lo)
+    return occurrence([...at], x - p[along], d[along] || 1n, x - q[along], e[along] || 1n)
 }
 
 const spansOf = (path) => {

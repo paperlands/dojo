@@ -22,10 +22,10 @@ export function createExecution({ current, depends, onRelease = () => {} }) {
             if (!revisions.has(input)) revisions.set(input, new Set())
             const scopes = revisions.get(input)
             scopes.add(token)
-            return () => {
+            return opts => {
                 if (!scopes.delete(token)) return false
                 if (scopes.size === 0) revisions.delete(input)
-                if (current(input)) onRelease()
+                if (current(input)) onRelease(opts)
                 return true
             }
         },

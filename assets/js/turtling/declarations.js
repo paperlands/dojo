@@ -57,6 +57,8 @@ function pointEffect(name, source, owner) {
     return lawEffect('position', name, source, { owner })
 }
 
+const cueTag = state => state.stmtTag ? { tag: state.stmtTag, tagSpace: state.sourceAdmission.provenance } : null
+
 function vectorEffect(name, source, owner, state) {
     const value = source.initial.value, displacement = toSpace(value)
     if (!displacement) {
@@ -66,7 +68,7 @@ function vectorEffect(name, source, owner, state) {
     const pose = state.transform, style = state.style
     return { type: 'scalar', name, owner, initial: displacement,
         vector: { name, from: [...pose.position], rotation: pose.rotation, color: style.color,
-            thickness: style.thickness, textSize: style.label ?? 5 },
+            thickness: style.thickness, textSize: style.label ?? 5, ...cueTag(state) },
         read: source.read ?? (() => value) }
 }
 
@@ -74,7 +76,7 @@ function valueEffect(name, source, owner, state) {
     const value = source.initial.value
     if (isPath(value)) {
         return { type: 'parameter', name, owner, value,
-            path: { name, runs: value.runs, color: state.style.color, thickness: state.style.thickness } }
+            path: { name, runs: value.runs, color: state.style.color, thickness: state.style.thickness, ...cueTag(state) } }
     }
     return source.read
         ? { type: 'scalar', name, owner, read: source.read }
@@ -84,7 +86,7 @@ function valueEffect(name, source, owner, state) {
 const VALUE_EFFECTS = new Map([['point', pointEffect], ['vector', vectorEffect]])
 
 function birthEvent(name, state, owner, profile = null) {
-    return { type: 'birth', name, origin: SE3.clone(state.transform),
+    return { type: 'birth', name, origin: SE3.clone(state.transform), cue: cueTag(state),
         ...(profile ? { profile } : {}), owner }
 }
 
@@ -160,7 +162,7 @@ function* declareFigure(name, figure, owner, scope, state) {
     call.span = owner
     yield birthEvent(name, state, owner, 'derived')
     yield spawnEvent(state, scope, name, [call], state.functions, {
-        profile: 'derived', question: inputs, recipe: figure.recipe, argExprs: figure.args, owner,
+        profile: 'derived', question: inputs, recipe: figure.recipe, argExprs: figure.args, owner, parentTag: state.stmtTag,
     })
 }
 

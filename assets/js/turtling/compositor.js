@@ -1,15 +1,19 @@
 import {
     Group,
+    Scene,
     Vector3,
 } from '../utils/three-entry.js'
+import { Line2 } from '../utils/three-addons/lines/Line2.js'
 import { materialize, accumulateTrail, flushTrail, createLabels, syncLiveTip, hideLiveTip } from "./materializer.js"
 import { exposed } from "./laws/batch.js"
-import { worldTransform, frameWorldTransform, visitPostOrder, findReferenceFrame, takeSync } from "./scheduler.js"
-import { flowPositionAt, flowPoseAt } from "./flow.js"
+import { inkBasisOf, inkWorldTransform, frameWorldTransform, visitPostOrder } from "./frame_tree.js"
+import { takeSync } from "./scheduler.js"
+import { flowPositionAt, flowPoseAt, flowPolyline } from "./flow.js"
 import { SE3 } from "./se3.js"
 import { eyeCameraPose } from "./view.js"
 import { rebaseEpoch, idleFloorMs } from "./timeline.js"
 import { createPacer } from "./pacer.js"
+import { createGuideLayer } from "./render/line/cue-guide-material.js"
 
 const materialDefaults = new WeakMap()
 
@@ -73,7 +77,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
     }
 
     const verifyHold = () => {
-        if (holder != null && !holder.witness()) putHeld(false)
+        if (holder != null && holder.witness() !== true) putHeld(false)
         return held()
     }
 
@@ -87,6 +91,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
     const controls = opts.controls ?? null
 
     const onBeat = opts.onBeat ?? null
+    const onPass = opts.onPass ?? null
 
     const catchHandles = new Set()
     const activeCatch = () => catchHandles.values().next().value ?? null
@@ -189,7 +194,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
 
     const inFocusedSubtree = (ambient) => focus.inFocusedSubtree(ambient)
 
-    function drainAndMaterialize(beats) {
+    function drainAndMaterialize(beats, { quiet = false } = {}) {
         if (disposed) return false
         let produced = false
         for (const [id, ambient] of scheduler.registry) {
@@ -204,6 +209,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
             const visibleHead = poses.some(p => p.type === 'head' && p.headSize)
                 || events.some(e => e.type === 'head' && e.headSize)
             const layer = getOrCreateLayer(id, !isRoot && (!isPlace || visibleHead))
+            layer.sourceAdmission = (ambient.batch ?? ambient.actorState)?.sourceAdmission ?? null
 
             const camOn = ambient.isLens ? inFocusedSubtree(ambient) : focus.isFocused(ambient)
             const childCtx = {
@@ -225,13 +231,13 @@ export function createCompositor(scheduler, stage, opts = {}) {
             for (const event of events) {
                 if (event.type === 'error') continue
                 if (event.type === 'breakpoint') {
-                    for (const handle of catchHandles) {
+                    if (!quiet) for (const handle of catchHandles) {
                         try { handle.sink(ambient, event) } catch {  }
                     }
                     continue
                 }
                 if (event.type === 'beat') {
-                    if (event.type === 'beat') for (const handle of catchHandles) {
+                    if (!quiet) for (const handle of catchHandles) {
                         try { handle.sink(ambient, event) } catch {  }
                     }
                     if (onBeat) beats.push({ ambient, event })
@@ -243,7 +249,13 @@ export function createCompositor(scheduler, stage, opts = {}) {
 
                     materialize(event, childGroups, childCtx)
                 } else if (event.type === 'path') {
-                    accumulateTrail(event, layer, stage.materials)
+                    const ownerFrame = typeof event.sourceId === 'number'
+                        ? scheduler.registry.get(event.sourceId)
+                        : ambient
+                    const tagSpace = event.tagSpace ?? (ownerFrame?.batch ?? ownerFrame?.actorState)?.sourceAdmission?.provenance
+                        ?? (ownerFrame === ambient ? layer.sourceAdmission?.provenance : null)
+                        ?? null
+                    accumulateTrail(event, layer, stage.materials, tagSpace)
                 } else {
                     materialize(event, childGroups, childCtx)
                 }
@@ -306,7 +318,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
         return isIdentitySE3(eyeInv) ? null : eyeInv
     }
 
-    function viewReframe(t) {
+    function viewReframe(t = H) {
         const eyeInv = focusedEyeReframe(t)
         const offset = stage.viewOffset()
         if (isIdentitySE3(offset)) return eyeInv
@@ -314,14 +326,6 @@ export function createCompositor(scheduler, stage, opts = {}) {
         return eyeInv ? SE3.compose(offsetInv, eyeInv) : offsetInv
     }
 
-    function seatedWorld(ambient, t) {
-        let wt = worldTransform(ambient, t)
-        if (ambient.targetFrame) {
-            const target = findReferenceFrame(ambient, ambient.targetFrame)
-            if (target) wt = worldTransform(target, t)
-        }
-        return wt
-    }
 
     function updateInFlightVisuals(t) {
         let anyFlying = false
@@ -336,12 +340,25 @@ export function createCompositor(scheduler, stage, opts = {}) {
             const isRoot = ambient === scheduler.root
             const isPlace = !isRoot && exposed(ambient)
             const layer = getOrCreateLayer(id, !isRoot && (!isPlace || Boolean(flow.headSize)))
+            const owner = flow.owner ?? ambient
+            const tagSpace = (owner.batch ?? owner.actorState)?.sourceAdmission?.provenance ?? null
             const clampedT = Math.min(t, flow.t1)
-            const pos = flowPositionAt(flow, clampedT)
             if (flow.draw) {
-                const p0 = flow.frameTarget ? SE3.apply(flow.frameTransform, flow.q0) : flow.q0
-                const p1 = flow.frameTarget ? SE3.apply(flow.frameTransform, pos) : pos
-                syncLiveTip(layer, p0, p1, flow.color, flow.thickness, stage.materials)
+                let projection = flow.frameTransform
+                if (flow.frameTarget && inkBasisOf(ambient) !== inkBasisOf(flow.frameTarget)) {
+                    projection = SE3.compose(SE3.compose(SE3.invert(inkWorldTransform(ambient, t)),
+                        inkWorldTransform(flow.frameTarget, t)), projection)
+                }
+                if (flow.kind === 'linear') {
+                    const pos = flowPositionAt(flow, clampedT)
+                    const p0 = projection ? SE3.apply(projection, flow.q0) : flow.q0
+                    const p1 = projection ? SE3.apply(projection, pos) : pos
+                    syncLiveTip(layer, p0, p1, flow.color, flow.thickness, stage.materials, flow.tag ?? 0, tagSpace)
+                } else {
+                    const rawPts = flowPolyline(flow, clampedT)
+                    const pts = projection ? rawPts.map(p => SE3.apply(projection, p)) : rawPts
+                    syncLiveTip(layer, pts[0], pts[pts.length - 1], flow.color, flow.thickness, stage.materials, flow.tag ?? 0, tagSpace, pts)
+                }
             } else {
                 hideLiveTip(layer)
             }
@@ -367,7 +384,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
             setGroupOpacity(layer.group, opacityOf(ambient), stage.materials)
         }
         if (anyFlying) {
-            scheduler.refreshReadoutsAt?.(t)
+            scheduler.syncDisplayAt?.(t)
             stage.requestRender()
         }
     }
@@ -379,7 +396,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
             const layer = ambientLayers.get(id)
             if (!layer) continue
 
-            let wt = seatedWorld(ambient, t)
+            let wt = inkWorldTransform(ambient, t)
             if (eyeInv && !ambient.isLens) wt = SE3.compose(eyeInv, wt)
             const p = layer.group.position, q = layer.group.quaternion
             const pos = wt.position, r = wt.rotation
@@ -449,40 +466,40 @@ export function createCompositor(scheduler, stage, opts = {}) {
 
     const MAX_OVERRUN_TICKS = 64
 
-    function driveToRest(beats, outOfTime, now = scheduler.lastTickTime || 0, eligible = now) {
+    function driveToRest(beats, outOfTime, now = scheduler.lastTickTime || 0, eligible = now, force = false, quiet = false) {
         let left = MAX_OVERRUN_TICKS
 
         const wasPumping = pumping
         pumping = true
         try {
-            while (!held() && !disposed) {
+            while ((force || !held()) && !disposed) {
                 const progress = scheduler.tick(now, eligible)
                 if (scheduler.done) break
                 if (outOfTime() && !scheduler.atCut) {
 
                     if (--left <= 0) break
 
-                    if (!progress && !drainAndMaterialize(beats)) break
+                    if (!progress && !drainAndMaterialize(beats, { quiet })) break
                     continue
                 }
                 if (outOfTime()) break
-                if (!progress && (!scheduler.building || !drainAndMaterialize(beats))) break
+                if (!progress && (!scheduler.building || !drainAndMaterialize(beats, { quiet }))) break
             }
         } finally { pumping = wasPumping }
     }
 
-    function driveCatch(beats, outOfTime, now = H) {
+    function driveCatch(beats, outOfTime, now = H, force = false, quiet = false) {
         let left = MAX_OVERRUN_TICKS
         const wasPumping = pumping
         pumping = true
         try {
-            while (!held() && !disposed && activeCatch()) {
+            while ((force || !held()) && !disposed && activeCatch()) {
                 const handle = activeCatch()
                 const next = handle.eligible
 
                 if (!Number.isFinite(next) || next > now) break
                 const progress = scheduler.tick(now, next)
-                const produced = drainAndMaterialize(beats)
+                const produced = drainAndMaterialize(beats, { quiet })
                 const after = activeCatch()
                 if (after?.breakpointHit) break
                 if (after && after.instant != null && scheduler.isSettledThrough(after.instant) && scheduler.atCut) break
@@ -502,16 +519,21 @@ export function createCompositor(scheduler, stage, opts = {}) {
         }
     }
 
-    function finishPass(beats, scaleHeads = false) {
+    function finishPass(beats, scaleHeads = false, { publish = true, quiet = false } = {}) {
         if (!disposed) {
-            drainAndMaterialize(beats)
+            drainAndMaterialize(beats, { quiet })
             updateInFlightVisuals(H)
             updateGroupPositions(H)
             cleanupOrphanedLayers()
             if (scaleHeads) scaleChildHeads()
         }
         const done = scheduler.done
-        publishBeats(beats)
+        if (publish) {
+            publishBeats(beats)
+            if (!disposed && onPass) {
+                try { onPass(done) } catch (error) { console.error('Pass observer error:', error) }
+            }
+        }
         return done
     }
 
@@ -532,16 +554,115 @@ export function createCompositor(scheduler, stage, opts = {}) {
         }
     }
 
+    const cueScene = new Scene()
+    cueScene.matrixWorldAutoUpdate = false
+    const cueWrappers = new WeakMap()
+
+    function clearCueScene() {
+        cueScene.children.length = 0
+    }
+
+    function prepareCueScene(gpuState, palette, haloRgb = null) {
+        const targetSpace = gpuState?.provenance ?? gpuState?.sourceAdmission?.provenance ?? null
+        if (!gpuState || !targetSpace) {
+            clearCueScene()
+            return null
+        }
+        const cueMat = stage.materials.getCue?.()
+        if (!cueMat) return null
+        clearCueScene()
+        let opacity = 0
+        for (const [id, layer] of ambientLayers) {
+            if (!layer.group.visible) continue
+            const ambient = scheduler.registry.get(id)
+            const layerOpacity = ambient ? opacityOf(ambient) : defaultOpacity
+            if (layerOpacity <= 1e-3) continue
+            let worldUpdated = false
+            for (const child of layer.group.children) {
+                if (!child.isLine2 || !child.visible) continue
+                if (child._tagSpace !== targetSpace) continue
+                const geom = child.geometry
+                if (!geom?.attributes?.instanceTag || !(geom.instanceCount > 0)) continue
+                if (!worldUpdated) {
+                    layer.group.updateMatrixWorld(false)
+                    worldUpdated = true
+                }
+                if (layerOpacity > opacity) opacity = layerOpacity
+                let wrapper = cueWrappers.get(child)
+                if (!wrapper) {
+                    wrapper = new Line2(geom, cueMat)
+                    wrapper.frustumCulled = false
+                    wrapper.matrixAutoUpdate = false
+                    cueWrappers.set(child, wrapper)
+                }
+                if (wrapper.geometry !== geom) wrapper.geometry = geom
+                if (wrapper.material !== cueMat) wrapper.material = cueMat
+                wrapper.matrixWorld.copy(child.matrixWorld)
+                wrapper.parent = cueScene
+                cueScene.children.push(wrapper)
+            }
+        }
+        if (cueScene.children.length === 0) return null
+        cueMat.syncMask(gpuState.activeMask, gpuState.exhaleMask, targetSpace.size ?? 0)
+        cueMat.syncStyle({
+            activeIntensity: gpuState.activeIntensity * opacity,
+            exhaleIntensity: gpuState.exhaleIntensity * opacity,
+            palette,
+            haloRgb,
+            sunRgb: gpuState.sunRgb ?? null,
+        })
+        return cueScene
+    }
+
+    let guideLayer = null
+
+    function beginGuideCue(fallback = null) {
+        if (disposed) return null
+        guideLayer ??= createGuideLayer()
+        guideLayer.reset()
+        return guideLayer.createSink(fallback)
+    }
+
+    function prepareGuideScene(viewInfo) {
+        if (disposed || !guideLayer) return null
+        return guideLayer.sync(viewInfo)
+    }
+
+    function clearGuideScene() {
+        guideLayer?.reset()
+    }
+
     return {
         scheduler,
 
+        prepareCueScene,
+        clearCueScene,
+        beginGuideCue,
+        prepareGuideScene,
+        clearGuideScene,
+        get guideInstances() { return guideLayer?.count ?? 0 },
+
+        *inkLayersOf(roots) {
+            for (const [id, layer] of ambientLayers) {
+                let frame = scheduler.registry.get(id)
+                while (frame && !roots.has(frame)) frame = frame.parent
+                if (!frame || !layer.group.visible) continue
+                for (const child of layer.group.children) {
+                    if (child !== layer.head?.turtleGroup) yield child
+                }
+            }
+        },
         get budgetMs() { return pacer.budgetMs },
 
         get light() { return focus },
 
     renderOf(id) {
         const head = ambientLayers.get(id)?.head
-        return { visible: !!head?.turtleGroup?.visible, ink: head?.colors?.headkey ?? null }
+        return {
+            visible: !!head?.turtleGroup?.visible,
+            ink: head?.colors?.headkey ?? null,
+            headScale: head?.current?.scale > 0 ? head.current.scale * 0.9 : null,
+        }
     },
 
         vectorNames() {
@@ -550,7 +671,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
                 if (!layer.vectors || layer.vectors.size === 0) continue
                 const ambient = scheduler.registry.get(id)
                 if (!ambient) continue
-                const wt = seatedWorld(ambient, H)
+                const wt = inkWorldTransform(ambient, H)
                 for (const entry of layer.vectors.values()) {
                     const e = entry.event
                     if (!e?.from || !e?.to) continue
@@ -562,6 +683,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
         },
 
         viewReframe,
+        get playhead() { return H },
 
         probeLayerFor(id) {
             const layer = ambientLayers.get(id)
@@ -664,10 +786,12 @@ export function createCompositor(scheduler, stage, opts = {}) {
         },
 
         get holdOwner() { return holder },
+        get caughtUp() { return scheduler.done || scheduler.isSettledThrough(H) },
         verifyHold,
 
         beginPlay() {
             scheduler.held = false
+            scheduler.done = false
             holder = null
             epoch = null
             lastWallT = null
@@ -686,6 +810,46 @@ export function createCompositor(scheduler, stage, opts = {}) {
             H = to
             scheduler.lastTickTime = H
             stage.requestRender()
+            return true
+        },
+
+        seekTo(to, { budgetMs = 50, settle = true, publish = settle, lease = null, quiet = false } = {}) {
+            if (disposed || pumping || !Number.isFinite(to) || !(to >= H)) return false
+            if (quiet) {
+                settle = false
+                publish = false
+            }
+            verifyHold()
+            if (lease != null && (!holder || holder.id !== lease)) return false
+            sample = {}
+            lastNow = null
+            H = to
+            scheduler.lastTickTime = H
+            stage.requestRender()
+
+            const beats = []
+            const force = lease != null
+            const drive = outOfTime => (settle && activeCatch())
+                ? driveCatch(beats, outOfTime, H, force, quiet)
+                : driveToRest(beats, outOfTime, H, H, force, quiet)
+            const mayDrive = () => lease != null || !held()
+            const unsettled = () => mayDrive() && !disposed && !scheduler.done &&
+                !scheduler.isSettledThrough(H)
+            const run = () => {
+                if (!unsettled()) return
+                scheduler.withSlice(budgetMs, (outOfTime) => {
+                    if (unsettled()) drive(outOfTime)
+                    if (settle && activeCatch()?.breakpointHit) settleCatches()
+                    if (mayDrive()) scheduler.readouts.drain()
+                    if (unsettled()) drive(outOfTime)
+                })
+            }
+
+            if (lease != null) scheduler.withDrivePermit(run)
+            else run()
+            if (settle) settleCatches()
+            finishPass(beats, false, { publish, quiet })
+            if (lease != null) verifyHold()
             return true
         },
 
@@ -749,6 +913,9 @@ export function createCompositor(scheduler, stage, opts = {}) {
             disposed = true
             holder = null
 
+            clearCueScene()
+            guideLayer?.dispose()
+            guideLayer = null
             scheduler.held = false
             if (deliveringBeats) deliveringBeats.length = 0
             for (const [id, layer] of ambientLayers) {

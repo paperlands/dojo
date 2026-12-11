@@ -30,6 +30,7 @@ function makeWorld(opts = {}) {
     const scheduler = createScheduler(metaRoot(), {
         rootName: "world",
         createDeps: makeDeps,
+        clock: () => 0,
         execOpts: { color: "silver", traceGeometry: opts.trace === true, ...(opts.execOpts || {}) },
         onShout: () => {},
         motionAdmission: opts.motionAdmission || null,
@@ -136,10 +137,12 @@ describe("World 1 — The Halfway Witness (R0: Clock & Mid-Interval Truth)", () 
         assert.equal(w.compositor.probeLayerFor(walker.id).trails.length, 0, "Zero committed trail segments ahead of close")
         assert.deepEqual(w.compositor.probeLayerFor(walker.id).tip.to, [50, 0, 0], "Live tip reaches exactly H=500")
 
-        // Seam 5: Walker.path mid-flight reflects [0,0,0]->[50,0,0] without mutating committed trace.
-        const midPath = resolveBinding(w.scheduler.root, "Walker.path")
+        // Seam 5: Walker.path mid-flight reflects [0,0,0]->[50,0,0] at playhead without mutating committed trace.
+        const midPath = resolveBinding(w.scheduler.root, "Walker.path", undefined, 500)
         assert.deepEqual(midPath.runs, [[[0, 0, 0], [50, 0, 0]]])
-        assert.equal(walker.batch.trace.length, 0, "Reading .path mid-flight does not mutate committed trace")
+        assert.deepEqual(resolveBinding(w.scheduler.root, "Walker.path").runs, [], "committed .path stays empty while open")
+        assert.equal(walker.batch.traceBuilder.pointCount, 0, "Reading .path mid-flight does not mutate committed trace")
+        assert.equal(walker.batch.traceBuilder.materializeRuns().length, 0)
 
         w.compositor.scrubTo(1000)
         w.compositor.flush()
@@ -453,7 +456,7 @@ describe("World 4 — The Moving Carriage (Frame-Hierarchy & _worldCache Identit
         passenger.origin = null
         passenger._worldDirty = true
 
-        const space = storageSpace(() => worldTransform(passenger))
+        const space = storageSpace(() => worldTransform(passenger, w.scheduler.root._obsTime))
         const sampleAt0 = space.sample()
         nearVec(sampleAt0.toWorldPoint([0, 0, 0]), [0, 0, 0], 1e-9, "Train basis at t=0")
 

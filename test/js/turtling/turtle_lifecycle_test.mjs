@@ -72,8 +72,10 @@ const mocks = {
         ctx: {
             save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {},
             stroke() {}, fill() {}, fillText() {}, measureText: () => ({ width: 20 }),
-            arc() {}, closePath() {},
+            arc() {}, closePath() {}, setLineDash() {},
         },
+        left: 0,
+        top: 0,
         height: 600,
         right: 800,
         begin() { events.push(["overlay:begin"]) },
@@ -83,6 +85,7 @@ const mocks = {
     createCompositor: (_scheduler, _stage, opts) => ({
         budgetMs: 4,
         held: false,
+        playhead: 0,
         frameMs: opts.frameMs,
         advance() { events.push(["compositor:advance"]) },
         flush() {},
@@ -341,6 +344,129 @@ describe("Turtle arena lifecycle and single-shot arena.raf() coalescing", () => 
             turtle.dispose()
         } finally {
             mocks.vectors = []
+            env.restore()
+        }
+    })
+
+    test("ghost cue stays mounted through emptiness and exhale, orthogonal to lamp", () => {
+        const env = installGlobals()
+        events.length = 0
+        stageStubs.length = 0
+        try {
+            const turtle = new Turtle({})
+            turtle.upsertAmbient("tab-1", "a", "fw 1")
+            assert.equal(turtle._cues.has("ghosts"), true, "the ghosts cue is always mounted; it idles when empty")
+
+            const lampStub = { active: () => true, paint() {} }
+            turtle.setCue("lamp", lampStub)
+
+            turtle.compositor.held = true
+            turtle.compositor.playhead = 100
+            const id = turtle.scheduler.ghosts.add({
+                anchor: "from-here",
+                epoch: {
+                    t0: 0,
+                    t1: 2,
+                    sample: (tSec) => Object.freeze({ position: Object.freeze([tSec * 50, 0, 0]) }),
+                },
+            })
+            assert.equal(turtle._cues.has("ghosts"), true, "adding a ghost attaches the ghosts cue")
+            assert.equal(turtle._cues.get("lamp"), lampStub, "ghosts cue lives under its own key alongside lamp")
+            assert.equal(turtle.setGhostHover(500), true)
+            assert.equal(turtle.setGhostHover(500), false)
+
+            turtle._drawCues(1000, false)
+            assert.equal(turtle._cues.has("ghosts"), true)
+
+            assert.equal(turtle.scheduler.ghosts.dismiss(id), true)
+            turtle._drawCues(1300, false)
+            assert.equal(turtle._cues.has("ghosts"), true, "ghost cue stays attached during exhale")
+            turtle._drawCues(1700, false)
+            assert.equal(turtle._cues.has("ghosts"), true, "the idle cue stays mounted for the next moon")
+            assert.equal(turtle._cues.get("lamp"), lampStub, "exhaling ghosts leaves lamp untouched")
+
+            turtle.dispose()
+            assert.equal(turtle._ghostCue, null)
+            assert.equal(turtle.setGhostHover(100), false)
+            assert.equal(turtle.pickGhostTime([0, 0]), null)
+        } finally {
+            env.restore()
+        }
+    })
+
+    test("the moonlight pause-spec cache clears stale sibling entries when timestamp changes", () => {
+        const env = installGlobals()
+        events.length = 0
+        stageStubs.length = 0
+        try {
+            const turtle = new Turtle({})
+            const frameA = { id: 101 }
+            const frameB = { id: 202 }
+            const specsA = [{ subjectFrameId: 101, tag: "A@500" }]
+            const specsB = [{ subjectFrameId: 202, tag: "B@800" }]
+
+            turtle._moonlight.rememberPauseSpecs(frameA, 500, specsA)
+            assert.equal(turtle._moonlight.cachedPauseSpecs(frameA, 500), specsA)
+
+            turtle._moonlight.rememberPauseSpecs(frameB, 800, specsB)
+            assert.equal(turtle._moonlight.cachedPauseSpecs(frameB, 800), specsB)
+            assert.equal(turtle._moonlight.cachedPauseSpecs(frameA, 800), null, "stale sibling specs from 500ms must not be promoted to 800ms")
+
+            turtle.dispose()
+        } finally {
+            env.restore()
+        }
+    })
+
+    test("turtle.plug binds host getters, mounts ambients across scheduler swaps, preserves own properties, and cleans up on dispose", () => {
+        const env = installGlobals()
+        events.length = 0
+        stageStubs.length = 0
+        try {
+            const turtle = new Turtle({})
+            const seenSchedulers = []
+            const watched = []
+            let capturedHost = null
+            let disposed = 0
+            let ambientHandle = null
+
+            const offWatch = turtle.onAmbientChange((name, snap) => watched.push([name, snap.present]))
+            const handle = turtle.plug((host) => {
+                capturedHost = host
+                host.onScheduler((scheduler) => seenSchedulers.push(scheduler))
+                ambientHandle = host.mountAmbient("beacon", { detail: "ambient beacon", spatial: true })
+                return {
+                    get label() { return "beacon-plug" },
+                    dispose() { disposed++ },
+                }
+            })
+
+            assert.equal(capturedHost.canvas, turtle.stage.canvas)
+            assert.equal(capturedHost.scheduler, turtle.scheduler)
+            assert.equal(handle.label, "beacon-plug")
+            assert.ok(Object.keys(handle).includes("label"), "plug handle must preserve own properties")
+            assert.equal(turtle.ambientsSnapshot().some((a) => a.name === "beacon"), true)
+            assert.equal(turtle.spatialAmbient(), null)
+
+            ambientHandle.update({ position: [12, 34, 0], rotation: { w: 1, x: 0, y: 0, z: 0 } })
+            assert.equal(turtle.spatialAmbient()?.name, "beacon")
+            assert.deepEqual(watched, [["beacon", true]])
+
+            turtle.upsertAmbient("probe", "probe", "fw 10")
+            assert.equal(seenSchedulers.length, 1)
+            assert.equal(capturedHost.scheduler, turtle.scheduler)
+            assert.equal(turtle.scheduler.ambients.get("beacon").name, "beacon")
+            assert.equal(turtle.scheduler.ambients.read("beacon").present, true)
+
+            handle.dispose()
+            offWatch()
+            assert.equal(disposed, 1)
+            assert.equal(turtle.scheduler.ambients.get("beacon"), null)
+            turtle.upsertAmbient("probe", "probe", "fw 20")
+            assert.equal(seenSchedulers.length, 1, "disposed plug must not re-fire on future scheduler swaps")
+
+            turtle.dispose()
+        } finally {
             env.restore()
         }
     })

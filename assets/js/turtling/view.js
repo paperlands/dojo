@@ -1,8 +1,8 @@
 import { Versor } from "./mafs/versors.js"
 
-export const TURTLE_TO_CAMERA = Versor.raw(0.5, 0.5, -0.5, -0.5)
+const TURTLE_TO_CAMERA = Versor.raw(0.5, 0.5, -0.5, -0.5)
 
-export const CAMERA_TO_TURTLE = Versor.raw(0.5, -0.5, 0.5, 0.5)
+const CAMERA_TO_TURTLE = Versor.raw(0.5, -0.5, 0.5, 0.5)
 
 export function viewVectors(rotation) {
     return {
