@@ -125,27 +125,32 @@ async function fetchKept(ref, reading = null) {
     return res.json()
 }
 
-const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+function imageType(bytes) {
+    const head = String.fromCharCode(...bytes.subarray(0, 16))
+    if (head.startsWith("\x89PNG\r\n\x1a\n")) return "image/png"
+    if (head.startsWith("\xff\xd8\xff")) return "image/jpeg"
+    if (head.startsWith("RIFF") && /^WEBPVP8[ LX]/.test(head.slice(8))) return "image/webp"
+    return null
+}
 
 export async function pullImage(id, { fetchImpl = fetch } = {}) {
     if (!HEX64.test(id)) return null
     let res
     try {
-        res = await fetchImpl(`/keeps/${id}/image`, { headers: { accept: "image/png" } })
+        res = await fetchImpl(`/keeps/${id}/image`, { headers: { accept: "image/png, image/jpeg, image/webp" } })
     } catch {
         return null
     }
     if (!res?.ok) return null
-    const type = res.headers?.get?.("content-type") ?? ""
-    if (!/^image\/png(?:\s*;|$)/i.test(type)) return null
+    const type = res.headers?.get?.("content-type")?.split(";")[0].trim().toLowerCase()
+    if (!type?.startsWith("image/")) return null
     let bytes
     try {
         bytes = new Uint8Array(await res.arrayBuffer())
     } catch {
         return null
     }
-    if (bytes.length < PNG_SIG.length || !PNG_SIG.every((b, i) => bytes[i] === b)) return null
-    return { bytes, type }
+    return imageType(bytes) === type ? { bytes, type } : null
 }
 
 async function liveExact(id, { pull, image, check, needImage = true }) {

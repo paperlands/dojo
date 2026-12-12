@@ -87,6 +87,7 @@ function makeMockCm6() {
             }
             if (selection) this._state = { ...this._state, selection }
             const update = { docChanged: !!changes, selectionSet: !!selection, state: this._state, view: this }
+            update.transactions = [{ selection, isUserEvent: () => false }]
             for (const fn of listeners) fn(update)
         }
         setState(state) { this._state = state }

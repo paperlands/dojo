@@ -64,6 +64,32 @@ defmodule Dojo.Keep.PullTest do
     )
   end
 
+  test "an older writer beside an additive column preserves a future envelope and first picture" do
+    Repo.query!("ALTER TABLE keeps ADD COLUMN future_note TEXT")
+
+    bytes =
+      snap("fw 7")
+      |> Jason.decode!()
+      |> Map.merge(%{"v" => 99, "future" => %{"strokes" => [1, 2]}})
+      |> Jason.encode!()
+
+    id = Keep.hash(bytes)
+    picture = <<"RIFF", 12::little-32, "WEBPVP8L", 0::32>>
+    digest = Keep.hash(picture)
+    assert %{image_digest: ^digest} = ship(bytes, source: "fw 7", image: picture)
+    Repo.query!("UPDATE keeps SET future_note = 'held' WHERE id = ?", [id])
+
+    assert %{image_digest: ^digest} = ship(bytes, image: "different")
+    assert {:ok, ^picture} = Keep.image_of(id)
+    assert {:ok, %{message: ^bytes, source: "fw 7", proof: proof}} = Keep.get(id)
+    assert {:ok, _} = Keep.Auth.verify(bytes, @root, Jason.decode!(Jason.encode!(proof)))
+    assert [["held"]] = Repo.query!("SELECT future_note FROM keeps WHERE id = ?", [id]).rows
+
+    current = snap("fw 8")
+    assert %{image_digest: _} = ship(current, source: "fw 8")
+    assert {:ok, %{message: ^current}} = Keep.get(Keep.hash(current))
+  end
+
   test "a keep id answers the message, its source, and the row's fact" do
     bytes = snap("fw 50")
     %{at: at} = ship(bytes, source: "fw 50")

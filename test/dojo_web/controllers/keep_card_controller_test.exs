@@ -13,6 +13,7 @@ defmodule DojoWeb.KeepCardControllerTest do
 
   alias Dojo.Keep
   alias DojoWeb.{KeepAddress, KeepCard}
+  alias Phoenix.LiveView.Session, as: LiveSession
 
   @endpoint DojoWeb.Endpoint
 
@@ -104,7 +105,7 @@ defmodule DojoWeb.KeepCardControllerTest do
       assert conn.resp_body == @valid_png
     end
 
-    test "serves raw non-PNG bytes with no-cache instead of caching an empty plate" do
+    test "opaque fallback preserves the original without labelling or caching it as PNG" do
       id = insert_keep(image: "not-a-valid-png")
 
       conn =
@@ -113,7 +114,8 @@ defmodule DojoWeb.KeepCardControllerTest do
         |> get("/keeps/#{id}/card.png?v=#{KeepCard.version()}")
 
       assert conn.status == 200
-      assert get_resp_header(conn, "cache-control") == ["no-cache"]
+      assert get_resp_header(conn, "cache-control") == ["no-store"]
+      assert get_resp_header(conn, "content-type") == ["application/octet-stream"]
       assert conn.resp_body == "not-a-valid-png"
     end
 
@@ -137,6 +139,39 @@ defmodule DojoWeb.KeepCardControllerTest do
   end
 
   describe "GET /keeps/:id/image" do
+    test "the same stored raster answers raw, metadata and card fallback without transcoding" do
+      for {type, image} <- [
+            {"image/jpeg", <<0xFF, 0xD8, 0xFF, 0xE0, 0, 16, "JFIF">>},
+            {"image/webp", <<"RIFF", 12::little-32, "WEBPVP8L", 0::32>>}
+          ] do
+        id = insert_keep(title: type, image: image)
+        raw = get(build_conn(), "/keeps/#{id}/image")
+        assert raw.resp_body == image
+        assert get_resp_header(raw, "content-type") == [type]
+        assert hd(get_resp_header(raw, "cache-control")) =~ "immutable"
+
+        card = get(build_conn(), "/keeps/#{id}/card.png?v=#{KeepCard.version()}")
+        assert card.resp_body == image
+        assert get_resp_header(card, "content-type") == [type]
+        assert get_resp_header(card, "cache-control") == ["no-cache"]
+
+        html = get(build_conn(), "/shell?addr=/keeps/#{id}") |> html_response(200)
+        assert html =~ ~s(property="og:image:type" content="#{type}")
+        refute html =~ ~s(property="og:image:width")
+      end
+    end
+
+    test "unknown bytes remain retrievable, not an immutable raster or executable content" do
+      image = "<svg></svg>"
+      id = insert_keep(image: image)
+      raw = get(build_conn(), "/keeps/#{id}/image")
+      assert raw.resp_body == image
+      assert get_resp_header(raw, "content-type") == ["application/octet-stream"]
+      assert get_resp_header(raw, "cache-control") == ["no-store"]
+      assert get_resp_header(raw, "x-content-type-options") == ["nosniff"]
+      refute html_response(get(build_conn(), "/shell?addr=/keeps/#{id}"), 200) =~ "og:image:type"
+    end
+
     test "serves raw PNG bytes for Accept: image/png and 404 when absent" do
       with_img = insert_keep()
       without_img = insert_keep(title: "blank", image: nil)
@@ -204,6 +239,43 @@ defmodule DojoWeb.KeepCardControllerTest do
     end
   end
 
+  describe "shell renewal" do
+    test "a client without the update interceptor reaches a terminal page, never another join" do
+      conn = get(build_conn(), "/shell/update")
+      assert get_resp_header(conn, "cache-control") == ["no-store"]
+      html = html_response(conn, 200)
+      assert html =~ ~s(href="/shell")
+      refute html =~ "data-phx-main"
+      refute html =~ "<script"
+    end
+
+    test "the same LiveView topic gets new signatures, not a second desk" do
+      id = "phx-1234567812345678"
+      conn = build_conn() |> put_req_header("x-dojo-lv-id", id) |> get("/shell")
+      assert get_resp_header(conn, "cache-control") == ["private, no-store"]
+      assert get_resp_header(conn, "vary") == ["x-dojo-lv-id"]
+      html = html_response(conn, 200)
+      refute html =~ "coreshell"
+      refute html =~ "shell-first-splash"
+      doc = Floki.parse_document!(html)
+      assert [^id] = Floki.attribute(doc, "[data-phx-main]", "id")
+      assert [csrf] = Floki.attribute(doc, "meta[name=csrf-token]", "content")
+      assert csrf != ""
+      assert [session] = Floki.attribute(doc, "[data-phx-main]", "data-phx-session")
+      assert [static] = Floki.attribute(doc, "[data-phx-main]", "data-phx-static")
+
+      assert {:ok, %{id: ^id}} =
+               LiveSession.verify_session(DojoWeb.Endpoint, "lv:" <> id, session, static)
+    end
+
+    test "an arbitrary id cannot rename the LiveView root" do
+      conn = build_conn() |> put_req_header("x-dojo-lv-id", "coreshell") |> get("/shell")
+      doc = Floki.parse_document!(html_response(conn, 200))
+      assert ["phx-" <> _] = Floki.attribute(doc, "[data-phx-main]", "id")
+      assert [_] = Floki.find(doc, "#coreshell")
+    end
+  end
+
   describe "GET /shell?addr=/keeps/:id unfurl head" do
     test "emits keep canonical link, author, non-stuttering description, and versioned card meta" do
       id = insert_keep(room: "IgnoredRowClan")
@@ -237,7 +309,7 @@ defmodule DojoWeb.KeepCardControllerTest do
       assert {"loading", "eager"} in attrs
       assert {"width", "1"} in attrs
       assert {"height", "1"} in attrs
-      refute body =~ ~s(id="shell-first-splash")
+      assert body =~ ~s(id="shell-first-splash")
     end
 
     test "preserves non-default URL room in canonical link and description" do
@@ -282,12 +354,17 @@ defmodule DojoWeb.KeepCardControllerTest do
                  Floki.parse_document!(body),
                  "#shell-first-splash[data-phase=stillness][aria-hidden=true]"
                )
+
+      assert [{"link", preload_attrs, []}] =
+               Floki.find(Floki.parse_document!(body), "link[rel=modulepreload]")
+
+      assert {"href", DojoWeb.ShellArrival.cm6_preload_href()} in preload_attrs
     end
 
-    test "an unknown exact id never emits a preview" do
+    test "an unknown exact id opens at dawn without emitting a preview" do
       body = build_conn() |> get("/shell?addr=/keeps/#{@target}") |> html_response(200)
       refute body =~ ~s(id="keep-entry-preview")
-      refute body =~ ~s(id="shell-first-splash")
+      assert body =~ ~s(id="shell-first-splash")
     end
   end
 end

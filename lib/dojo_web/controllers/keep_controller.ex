@@ -3,7 +3,7 @@ defmodule DojoWeb.KeepController do
 
   alias DojoWeb.{KeepAddress, KeepCard}
 
-  @immutable_png "public, max-age=31536000, immutable"
+  @immutable "public, max-age=31536000, immutable"
   @unversioned_png "public, max-age=300"
   @fallback_png "no-cache"
 
@@ -135,13 +135,12 @@ defmodule DojoWeb.KeepController do
   @doc """
   The picture, on the walk (id:kb-13, id:ka-seat).
 
-  Immutable forever: the id IS the hash of the message this picture belongs to,
-  so these bytes can never change under this URL (id:kc-p-naming reaching HTTP).
+  First insert wins. The keep id names the message, not a digest of the picture.
   """
   def image(conn, %{"id" => id}) do
     case Dojo.Keep.image_of(id) do
       {:ok, bytes} ->
-        send_png(conn, bytes, @immutable_png)
+        send_picture(conn, bytes, @immutable)
 
       :none ->
         send_resp(conn, 404, "")
@@ -149,14 +148,13 @@ defmodule DojoWeb.KeepController do
   end
 
   @doc """
-  Rendered 1200×630 social unfurl card for a keep, or raw PNG fallback when
-  `KeepCard` is gated off (e.g. `:local`), overloaded, or the blob is not a PNG.
+  Rendered PNG when available; otherwise the original bytes with their own type.
   """
   def card(conn, %{"id" => id} = params) do
     case Dojo.Keep.card_image(id) do
       {:ok, card, png_bytes} ->
         {bytes, cache} = render_card(card, png_bytes, params["v"])
-        send_png(conn, bytes, cache)
+        send_picture(conn, bytes, cache)
 
       :none ->
         send_resp(conn, 404, "")
@@ -166,7 +164,7 @@ defmodule DojoWeb.KeepController do
   defp render_card(%{picture: %{width: _, height: _}} = card, png_bytes, requested_v) do
     with true <- KeepCard.available?(),
          {:ok, card_png} when is_binary(card_png) <- KeepCard.fetch(card, png_bytes) do
-      cache = if requested_v == KeepCard.version(), do: @immutable_png, else: @unversioned_png
+      cache = if requested_v == KeepCard.version(), do: @immutable, else: @unversioned_png
       {card_png, cache}
     else
       _ -> {png_bytes, @fallback_png}
@@ -175,10 +173,13 @@ defmodule DojoWeb.KeepController do
 
   defp render_card(_card, png_bytes, _requested_v), do: {png_bytes, @fallback_png}
 
-  defp send_png(conn, bytes, cache_control) do
+  defp send_picture(conn, bytes, cache_control) do
+    type = Dojo.Keep.image_type(bytes)
+
     conn
-    |> put_resp_content_type("image/png")
-    |> put_resp_header("cache-control", cache_control)
+    |> put_resp_content_type(type || "application/octet-stream", nil)
+    |> put_resp_header("x-content-type-options", "nosniff")
+    |> put_resp_header("cache-control", if(type, do: cache_control, else: "no-store"))
     |> send_resp(200, bytes)
   end
 end

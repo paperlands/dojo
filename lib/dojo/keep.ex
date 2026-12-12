@@ -735,6 +735,14 @@ defmodule Dojo.Keep do
   @card_png <<0x89, "PNG\r\n", 0x1A, "\n">>
   @card_head 24
 
+  def image_type(<<@card_png, _::binary>>), do: "image/png"
+  def image_type(<<0xFF, 0xD8, 0xFF, _::binary>>), do: "image/jpeg"
+
+  def image_type(<<"RIFF", _::32, "WEBPVP8", kind, _::binary>>) when kind in [32, ?L, ?X],
+    do: "image/webp"
+
+  def image_type(_), do: nil
+
   @doc """
   One keep as an unfurl sees it, or `:none` (id:la-fork-pull).
 
@@ -896,7 +904,7 @@ defmodule Dojo.Keep do
   defp card_picture(_bytes, head) do
     case png_dimensions(head) do
       {:ok, {w, h}} -> %{width: w, height: h}
-      :error -> :unknown
+      :error -> if type = image_type(head), do: %{type: type}, else: :unknown
     end
   end
 

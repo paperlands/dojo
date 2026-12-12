@@ -1,6 +1,6 @@
 import { createArena } from "../../kernel/arena.js"
 import { attach } from "../../kernel/attach.js"
-import { link, liveForkRef, pullHistory, pullKeep } from "../../link.js"
+import { link, liveForkRef, pullHistory, pullImage, pullKeep } from "../../link.js"
 import { name, read } from "../../keep/entry.js"
 import { originRoot } from "../../keep/mint-verdict.js"
 import { REACH } from "../../keep/page.js"
@@ -410,12 +410,8 @@ function mountRiver(hook) {
     }
 
     async function roomFace(id) {
-        try {
-            const res = await fetch(`/keeps/${id}/image`, { headers: { accept: "image/png" } })
-            return res.ok ? await res.blob() : null
-        } catch {
-            return null
-        }
+        const picture = await pullImage(id)
+        return picture && new Blob([picture.bytes], { type: picture.type })
     }
 
     async function openFace() {

@@ -111,6 +111,7 @@ defmodule DojoWeb.KeepMeta do
 
     %{
       url: origin <> ~p"/keeps/#{id}/card.png" <> "?v=#{version}",
+      type: "image/png",
       width: width,
       height: height
     }
@@ -121,7 +122,10 @@ defmodule DojoWeb.KeepMeta do
 
     case pic do
       %{width: w, height: h} when is_integer(w) and is_integer(h) ->
-        Map.merge(base, %{width: w, height: h})
+        Map.merge(base, %{width: w, height: h, type: "image/png"})
+
+      %{type: type} ->
+        Map.put(base, :type, type)
 
       _ ->
         base
@@ -143,10 +147,12 @@ defmodule DojoWeb.KeepMeta do
   defp picture(%{url: url} = img, alt) do
     [
       {:property, "og:image", url},
-      {:property, "og:image:type", "image/png"},
       {:property, "og:image:alt", alt}
-    ] ++ size(img)
+    ] ++ image_type(img) ++ size(img)
   end
+
+  defp image_type(%{type: type}), do: [{:property, "og:image:type", type}]
+  defp image_type(_), do: []
 
   defp size(%{width: width, height: height}) when is_integer(width) and is_integer(height) do
     [
