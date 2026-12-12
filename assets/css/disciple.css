@@ -16,6 +16,7 @@
    IN @layer components ON PURPOSE (as river.css): unlayered utility classes
    at the call site must still win. */
 
+
 /* Registered so the hours INTERPOLATE — unregistered, every one of these
    steps and a 900ms crossing becomes a snap. Outside the layer, as river.css.
    Five, not the board's eight: --work-sepia and --work-hue were declared and
@@ -118,8 +119,9 @@
      because the spill renders 22px outside the box. */
   .disciple-strip .win {
     position: relative;
+    display: block;
     width: 162px;
-    height: 108px;
+    height: var(--disciple-window-height, 108px);
     flex-shrink: 0;
     overflow: visible;
     /* A native button, painted as a window: UA chrome and hand both go, the
@@ -143,7 +145,7 @@
   @media (max-width: 640px) {
     .disciple-strip .win {
       width: 140px;
-      height: 94px;
+      height: var(--disciple-window-height, 94px);
     }
   }
 

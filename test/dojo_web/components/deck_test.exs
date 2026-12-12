@@ -29,38 +29,32 @@ defmodule DojoWeb.Components.DeckTest do
     end
   end
 
-  test "a click and an Enter in a field write the same command", %{html: html} do
-    clicks = html |> js_ops("phx-click") |> Enum.filter(&(length(&1) == 3))
-    keys = html |> js_ops("phx-keydown")
+  test "each card owns one command for its icon and all its fields", %{html: html} do
+    doc = Floki.parse_document!(html)
+    cards = Floki.find(doc, ".deck-card[data-write]")
+    assert length(cards) == length(Floki.find(doc, ".deck-card"))
+    assert length(cards) > 0
 
-    icons = html |> scan(~r/id="cmdicon-[^"]+"/) |> length()
-    assert length(clicks) == icons, "every card has one wake and one icon to light"
-    assert keys != [], "the fields lost their Enter"
+    for card <- cards do
+      [encoded] = Floki.attribute(card, "data-write")
+      detail = Jason.decode!(encoded)
+      cmd = detail["command"] || detail["control"]
+      assert Floki.attribute(Floki.find(card, ".deck-icon"), "id") == ["cmdicon-#{cmd}"]
 
-    clicked = clicks |> Enum.map(&detail/1) |> MapSet.new()
-
-    for ops <- keys do
-      assert MapSet.member?(clicked, detail(ops)),
-             "Enter in a field must write what a click on its card writes"
-    end
-
-    # One beat for one action: the fade's class and the timer must agree, or the
-    # icon is torn out of its transition halfway.
-    for ops <- clicks ++ keys do
-      ["remove_class", %{"transition" => [[_, "duration-" <> n] | _], "time" => ms}] =
-        List.last(ops)
-
-      assert String.to_integer(n) == ms, "the fade's duration class disagrees with its timer"
+      for id <- Floki.attribute(card, "input, select", "id") do
+        assert String.starts_with?(id, "cmdparam-#{cmd}-")
+      end
     end
   end
 
   test "every argument the shell reads back has a field to read", %{html: html} do
     details =
-      for ops <- js_ops(html, "phx-click") ++ js_ops(html, "phx-keydown"),
-          ["dispatch", %{"detail" => detail}] <- [hd(ops)],
-          do: detail
+      html
+      |> Floki.parse_document!()
+      |> Floki.attribute(".deck-card", "data-write")
+      |> Enum.map(&Jason.decode!/1)
 
-    assert details != [], "no dispatch payloads to check"
+    assert details != []
 
     for %{"args" => args} = detail <- details,
         cmd = detail["command"] || detail["control"],
@@ -90,18 +84,6 @@ defmodule DojoWeb.Components.DeckTest do
     assert html =~ ~s(data-deck-group="control")
     assert html =~ "control-keyselector"
     assert html =~ "command-keyselector"
-  end
-
-  defp detail(ops) do
-    [["dispatch", %{"detail" => detail}], add, remove] = ops
-    assert add |> hd() == "add_class" and remove |> hd() == "remove_class"
-    detail
-  end
-
-  defp js_ops(html, attr) do
-    ~r/#{attr}="([^"]*)"/
-    |> Regex.scan(html, capture: :all_but_first)
-    |> Enum.map(fn [js] -> js |> String.replace("&quot;", "\"") |> Jason.decode!() end)
   end
 
   defp scan(html, regex), do: Regex.scan(regex, html) |> List.flatten()

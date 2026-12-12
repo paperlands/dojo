@@ -169,8 +169,10 @@ defmodule DojoWeb.ShellLive.DiscipleWindow do
 
   defp title_of(_), do: "untitled"
 
-  defp now_of(%{meta: %{path: path, state: state}} = dis) when is_binary(path),
-    do: %{src: "//#{Map.get(dis, :addr)}/#{path}", state: state}
+  defp now_of(%{meta: %{path: path, state: state}} = dis) when is_binary(path) do
+    origin = if Map.get(dis, :node) == :partisan.node(), do: "", else: "//#{Map.get(dis, :addr)}"
+    %{src: origin <> "/" <> String.trim_leading(path, "/"), state: state}
+  end
 
   defp now_of(_dis), do: %{src: nil, state: nil}
 

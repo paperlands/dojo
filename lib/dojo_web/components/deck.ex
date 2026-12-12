@@ -10,9 +10,6 @@ defmodule DojoWeb.DeckLive do
   @forms_data @forms_path |> File.read!() |> Jason.decode!()
   @law_attrs @forms_data["law_attrs"]
 
-  @wake "fill-secondary-content drop-shadow-md drop-shadow-secondary-content"
-  @wake_fade "ease-out duration-1200"
-
   @primitives %{
     command:
       for %{"deck" => true, "role" => "command"} = form <- @forms_data["forms"] do
@@ -84,8 +81,9 @@ defmodule DojoWeb.DeckLive do
     ~H"""
     <div
       id="commanddeck"
+      data-desk-wake="deck"
       data-deck-mode="command"
-      class="rightthird fixed right-0 deck font-mono mt-[15dvh] h-3/5 lg:h-4/5 select-none animate-fade"
+      class="rightthird fixed right-0 deck font-mono mt-[15dvh] h-3/5 lg:h-4/5 select-none"
     >
       <div class="h-5/6 md:h-full transition-all duration-100 ease-in-out transform scrollbar-hide dark-scrollbar">
         <div class="flex flex-row pl-5 pt-4 justify-between">
@@ -116,9 +114,7 @@ defmodule DojoWeb.DeckLive do
                       "keyselector",
                       "border-0 rounded-t-lg border-t-2 border-accent hover:border-primary"
                     ]}
-                    phx-click={
-                      JS.set_attribute({"data-deck-mode", to_string(key)}, to: "#commanddeck")
-                    }
+                    data-deck-select={key}
                   >
                     <a>{Session.t(@locale, String.capitalize(to_string(key)))}</a>
                   </li>
@@ -133,7 +129,7 @@ defmodule DojoWeb.DeckLive do
 
           <div
             class="z-50 pointer-events-auto group pt-1 pr-5 ml-2 md:ml-4"
-            phx-click={JS.dispatch("phx:writeShell", detail: %{"command" => "undo"})}
+            data-write={Jason.encode!(%{command: "undo"})}
           >
             <div class="relative">
               <button class="flex items-center focus-within:border-accent-content justify-center w-8 h-8 rounded-full border-2 border-accent backdrop-blur-sm transform transition-all duration-300 hover:scale-110 hover:rotate-[-45deg] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100 disabled:hover:rotate-0">
@@ -169,11 +165,14 @@ defmodule DojoWeb.DeckLive do
             >
               <%= for {cmd, desc, line} <- spec do %>
                 <div
-                  phx-click={write_shell(key, cmd, line)}
+                  data-write={Jason.encode!(%{key => cmd, "args" => args(line)})}
                   class="deck-card flex duration-500 animate-fade items-center p-2 transition-colors rounded pointer-events-auto hover:bg-accent/50 group cursor-pointer"
                 >
                   <%!-- Icon --%>
-                  <div id={"cmdicon-#{cmd}"} class="deck-icon mr-3 fill-primary">
+                  <div
+                    id={"cmdicon-#{cmd}"}
+                    class="deck-icon mr-3 fill-primary transition duration-1200"
+                  >
                     <.cmd_icon command={cmd} class="w-8 h-8 " />
                   </div>
                   <div class="grow">
@@ -184,7 +183,6 @@ defmodule DojoWeb.DeckLive do
                       {cmd}
                       <%= case line do %>
                         <% {:law, options, vals} -> %>
-                          <% write = write_shell(key, cmd, line) %>
                           <span class="deck-let">
                             <.well>
                               <input
@@ -195,8 +193,6 @@ defmodule DojoWeb.DeckLive do
                                 class="deck-field"
                                 placeholder="name"
                                 phx-update="ignore"
-                                phx-keydown={write}
-                                phx-key="Enter"
                                 onclick="event.stopPropagation()"
                               />
                             </.well>
@@ -228,8 +224,6 @@ defmodule DojoWeb.DeckLive do
                                 class="deck-field"
                                 placeholder="eq"
                                 phx-update="ignore"
-                                phx-keydown={write}
-                                phx-key="Enter"
                                 onclick="event.stopPropagation()"
                               />
                             </.well>
@@ -243,8 +237,6 @@ defmodule DojoWeb.DeckLive do
                                 class="deck-field"
                                 placeholder="number"
                                 phx-update="ignore"
-                                phx-keydown={write}
-                                phx-key="Enter"
                                 onclick="event.stopPropagation()"
                               />
                             </.well>
@@ -260,8 +252,6 @@ defmodule DojoWeb.DeckLive do
                                 class="deck-field"
                                 placeholder={arg}
                                 phx-update="ignore"
-                                phx-keydown={write_shell(key, cmd, line)}
-                                phx-key="Enter"
                                 onclick="event.stopPropagation()"
                               />
                             </.well>
@@ -310,10 +300,4 @@ defmodule DojoWeb.DeckLive do
 
   defp args({:law, _options, vals}), do: Keyword.keys(vals)
   defp args(vals), do: Keyword.keys(vals || [])
-
-  defp write_shell(key, cmd, line) do
-    JS.dispatch("phx:writeShell", detail: %{key => cmd, "args" => args(line)})
-    |> JS.add_class(@wake, to: "#cmdicon-#{cmd}")
-    |> JS.remove_class(@wake, to: "#cmdicon-#{cmd}", transition: @wake_fade, time: 1200)
-  end
 end

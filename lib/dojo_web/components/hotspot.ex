@@ -83,7 +83,7 @@ defmodule DojoWeb.HotspotLive do
 
   def render(assigns) do
     ~H"""
-    <div class="relative inline-block">
+    <div class="relative inline-block" data-hotspot>
       <%!-- Loading skeleton --%>
       <div
         :if={@status == :loading}
