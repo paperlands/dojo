@@ -846,7 +846,7 @@ export class Turtle {
         }
 
         const flash = this._handFlash
-        if (flash && scheduler.ghosts.size === 0) for (const { id, landed } of flash.followed) {
+        if (flash && scheduler.ghosts.ungroupedSize === 0) for (const { id, landed } of flash.followed) {
             const follower = scheduler.registry.get(id)
             if (!follower) continue
             const at = getView().project(landed)
@@ -1399,7 +1399,7 @@ export class Turtle {
             reducedMotion: globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true,
         })
         const syncGhostCue = () => {
-            if (scheduler.ghosts.size === 0) this._ghostCue?.setHoverMs(null)
+            if (scheduler.ghosts.ungroupedSize === 0) this._ghostCue?.setHoverMs(null)
             this._moonlight.notify()
             this.requestRender()
         }

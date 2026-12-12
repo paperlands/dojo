@@ -2,7 +2,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createGhostLedger } from '../../../assets/js/turtling/ghost_ledger.js'
 import { createMoonlight } from '../../../assets/js/turtling/moonlight.js'
-import {  } from '../../../assets/js/turtling/hand_ghost.js'
+import { freezeMoonlightForReplay } from '../../../assets/js/turtling/hand_ghost.js'
 import { polylineEpoch } from '../../../assets/js/turtling/epoch.js'
 
 function makeHost({ held = true } = {}) {
@@ -220,5 +220,37 @@ describe('Moonlight — pause comparison staging, cut-spec cache, and hold-edge 
         assert.equal(moon.dismiss(), true)
         assert.equal(ghosts.size, 0)
         assert.equal(moon.dismiss(), false)
+    })
+
+    test('grouped leased overlays never count as moonlight and survive dismiss, clear, and freeze', () => {
+        const { moon, ghosts, scheduler } = makeHost({ held: false })
+        const epoch = polylineEpoch([[0, 0, 0], [80, 0, 0]], { t0Sec: 0, durationSec: 1 })
+        const peerId = ghosts.add({ voice: 'peer', pick: 'inspect', mode: 'detached', group: 'peer:/keeps/abc', epoch })
+
+        assert.equal(ghosts.size, 1)
+        assert.equal(ghosts.ungroupedSize, 0)
+        assert.equal(moon.state.count, 0, 'a peer lease must never light up moonlight on the dial')
+        assert.equal(moon.dismiss(), false, 'dismiss refuses when only leased overlays exist')
+        assert.equal(ghosts.has(peerId), true)
+
+        assert.equal(freezeMoonlightForReplay(scheduler, { tMs: 500 }), 0)
+        assert.equal(ghosts.has(peerId), true, 'freeze never dismisses or rewrites a peer lease')
+        assert.equal(ghosts.sampleSpan(0, 1000)[0].mode, 'detached')
+        assert.equal(ghosts.sampleSpan(0, 1000)[0].group, 'peer:/keeps/abc')
+
+        const moonId = ghosts.add({ mode: 'previous-walk', epoch })
+        assert.equal(ghosts.size, 2)
+        assert.equal(ghosts.ungroupedSize, 1)
+        assert.equal(moon.state.count, 1)
+
+        assert.equal(moon.dismiss(), true)
+        assert.equal(ghosts.has(moonId), false, 'dismiss removes ungrouped moonlight')
+        assert.equal(ghosts.has(peerId), true, 'dismiss preserves grouped peer lease')
+        assert.equal(moon.state.count, 0)
+
+        const moonId2 = ghosts.add({ mode: 'counterfactual', epoch })
+        moon.clear()
+        assert.equal(ghosts.has(moonId2), false, 'clear removes ungrouped moonlight')
+        assert.equal(ghosts.has(peerId), true, 'clear preserves grouped peer lease')
     })
 })

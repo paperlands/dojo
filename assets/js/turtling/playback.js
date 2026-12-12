@@ -40,16 +40,27 @@ export function playOf(turtle, seat) {
     let fault = false
     let unresolved = false
     let maxEventAt = null
+    let settledAt = null
     walkPlay(frame, (node) => {
         if (node.elapsedTime > 0 || node.awaitingFlow != null) waited = true
         if (quiescent && node.done && node.error) fault = true
         if (quiescent && node.done && node.unresolved) unresolved = true
-        if (quiescent && Number.isFinite(node.lastEventAt)) {
-            if (maxEventAt == null || node.lastEventAt > maxEventAt) maxEventAt = node.lastEventAt
+        if (quiescent) {
+            if (Number.isFinite(node.lastEventAt) && (maxEventAt == null || node.lastEventAt > maxEventAt)) {
+                maxEventAt = node.lastEventAt
+            }
+            const nodeEnd = Number.isFinite(node.lastEventAt)
+                ? node.lastEventAt
+                : (Number.isFinite(node.resumeAt) ? node.resumeAt : null)
+            if (nodeEnd != null && (settledAt == null || nodeEnd > settledAt)) settledAt = nodeEnd
         }
     })
+    const birth = frame.logicalBirth ?? 0
     const naturalEndMs = quiescent && !fault && !unresolved && maxEventAt != null
-        ? Math.max(0, maxEventAt - (frame.logicalBirth ?? 0))
+        ? Math.max(0, maxEventAt - birth)
+        : null
+    const settledEndMs = quiescent && settledAt != null
+        ? Math.max(0, settledAt - birth)
         : null
     return {
         seat,
@@ -59,7 +70,7 @@ export function playOf(turtle, seat) {
 
         waited,
         fault,
-        ms: Math.max(0, (stage.end ?? scheduler.lastTickTime) - frame.logicalBirth),
+        ms: settledEndMs != null ? settledEndMs : Math.max(0, (stage.end ?? scheduler.lastTickTime) - birth),
         naturalEndMs,
         alone: stage.alone,
 

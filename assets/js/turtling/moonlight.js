@@ -83,7 +83,7 @@ export function createMoonlight(host) {
         },
         get state() {
             return Object.freeze({
-                count: host.scheduler?.()?.ghosts?.size ?? 0,
+                count: host.scheduler?.()?.ghosts?.ungroupedSize ?? 0,
                 comparing: Boolean(pauseStage && pauseStage.frames.size > 0),
                 hoverMs: host.ghostCue?.()?.hoverMs ?? null,
                 grabbing: Boolean(host.handGrabbing?.()),
@@ -214,8 +214,8 @@ export function createMoonlight(host) {
         dismiss() {
             if (pauseStage) return false
             const ghosts = host.scheduler?.()?.ghosts
-            if (!ghosts?.size) return false
-            ghosts.clear()
+            if (!ghosts?.ungroupedSize) return false
+            ghosts.clearUngrouped()
             setHover(null)
             notify()
             host.requestRender?.()
@@ -224,7 +224,7 @@ export function createMoonlight(host) {
         clear() {
             pauseStage = null
             pauseCutSpecs = null
-            host.scheduler?.()?.ghosts?.clear()
+            host.scheduler?.()?.ghosts?.clearUngrouped()
             setHover(null)
             notify()
             host.requestRender?.()
@@ -232,7 +232,7 @@ export function createMoonlight(host) {
         freeze({ durationSec, force = false } = {}) {
             const scheduler = host.scheduler?.()
             if (!scheduler) return 0
-            if (!force && baselineRange() != null) return scheduler.ghosts.size
+            if (!force && baselineRange() != null) return scheduler.ghosts.ungroupedSize
             const compositor = host.compositor?.()
             const tMs = Number.isFinite(compositor?.playhead)
                 ? compositor.playhead

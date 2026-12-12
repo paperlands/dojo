@@ -20,13 +20,15 @@ import { GrowLine } from './render/line/GrowLine.js'
 
 export { createMaterialCache } from './render/line/material-cache.js'
 
-const LABEL_FONT = '/fonts/paperLang.ttf'
+function labelFont() {
+    return globalThis.document?.querySelector?.('meta[name="dojo-label-font"]')?.content ?? '/fonts/paperLang.ttf'
+}
 
 export function createLabels(group, opts = {}) {
     if (typeof opts.createText !== "function") {
         throw new TypeError("createLabels: opts.createText is required (the stage owns the Text constructor)")
     }
-    return createLabelPool(group, { createText: opts.createText, font: opts.font ?? LABEL_FONT })
+    return createLabelPool(group, { createText: opts.createText, font: opts.font ?? labelFont() })
 }
 
 export const MATERIALIZERS = {

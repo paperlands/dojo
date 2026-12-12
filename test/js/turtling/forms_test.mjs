@@ -231,9 +231,11 @@ describe('blockHeaderJumpAt', () => {
 
         const populated = 'loop 8 do\n  fw 50\nend'
         const j3 = blockHeaderJumpAt(populated, 6)
-        assert.equal(j3.kind, 'jump')
+        assert.equal(j3.kind, 'insert-body')
+        assert.equal(j3.at, 9)
+        assert.equal(j3.insert, '\n  ')
         assert.equal(j3.targetOffset, 12)
-        assert.equal(j3.bodyEmpty, false)
+        assert.equal(j3.bodyEmpty, true)
 
         const spaced = 'def petal  do\n  \nend'
         const j4 = blockHeaderJumpAt(spaced, 10)

@@ -64,6 +64,39 @@ describe("the reading is derived, not remembered", () => {
         assert.equal(playOf(turtle, "A").phase, "fault")
     })
 
+    test("a finished play keeps its elapsed time while a sibling seats, ticks, and leaves", () => {
+        const { turtle, scheduler } = rig("fw 10\nwait 0.2\nfw 5")
+        scheduler.tick(0)
+        scheduler.tick(200)
+        assert.equal(playOf(turtle, "A").phase, "finished")
+        assert.equal(playOf(turtle, "A").ms, 200)
+
+        scheduler.hotSwapChild("B", fork("B", "wait 1.6\nfw 100"))
+        scheduler.tick(1000)
+        assert.equal(playOf(turtle, "A").phase, "finished")
+        assert.equal(playOf(turtle, "A").ms, 200, "a running sibling cannot advance a settled play's clock")
+        assert.equal(playOf(turtle, "A").alone, false, "shared stage still gates stage-wide holds")
+
+        scheduler.tick(2000)
+        scheduler.removeChild("B")
+        scheduler.tick(2000)
+        assert.equal(playOf(turtle, "A").ms, 200, "closing the sibling leaves the settled play at its own end")
+    })
+
+    test("a faulted play keeps its fault instant while a sibling runs", () => {
+        const { turtle, scheduler } = rig("wait 0.1\nnope")
+        scheduler.tick(0)
+        scheduler.tick(100)
+        assert.equal(playOf(turtle, "A").phase, "fault")
+        assert.equal(playOf(turtle, "A").ms, 100)
+
+        scheduler.hotSwapChild("B", fork("B", "wait 1.5\nfw 50"))
+        scheduler.tick(900)
+        assert.equal(playOf(turtle, "A").phase, "fault")
+        assert.equal(playOf(turtle, "A").ms, 100, "a sibling cannot advance a faulted play's clock")
+        assert.equal(playOf(turtle, "A").naturalEndMs, null, "faulted play still withholds naturalEndMs")
+    })
+
     test("a descendant's wait makes the play timed, and a sibling's does not", () => {
         const { turtle, scheduler } = rig("as Kid do\n wait 1\n fw 1\nend\nfw 5")
         assert.equal(playOf(turtle, "A").waited, true, "the root never waits; the kid does")

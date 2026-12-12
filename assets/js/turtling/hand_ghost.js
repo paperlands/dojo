@@ -335,11 +335,12 @@ export function collectFlowContinuations(scheduler, tMs, { focusId = null } = {}
 }
 
 export function findStandingOrigin(scheduler, frameId, tMs) {
-    if (!scheduler?.ghosts || scheduler.ghosts.size === 0 || frameId == null) return null
+    if (!scheduler?.ghosts || scheduler.ghosts.ungroupedSize === 0 || frameId == null) return null
     const nowMs = Number.isFinite(tMs) ? tMs : (Number.isFinite(scheduler.lastTickTime) ? scheduler.lastTickTime : 0)
     const spans = scheduler.ghosts.sampleSpan(0, Math.max(60_000, nowMs + 60_000), { steps: 1, stillSteps: 1 })
     for (let i = 0; i < spans.length; i++) {
         const s = spans[i]
+        if (s.group != null) continue
         if (s.subjectFrameId !== frameId) continue
         if (s.mode !== 'counterfactual' && s.mode !== 'hand-hold') continue
         if (s.anchor !== 'from-here' && s.anchor != null) continue
@@ -354,11 +355,12 @@ export function captureHandHoldGhosts(scheduler, frame, tMs, { fallbackSpecs = n
     const prePose = clonePose(localPoseAt(frame, nowMs))
     const compIds = componentOf(scheduler.laws.active(), [frame.id]).frames
 
-    if (scheduler.ghosts.size > 0) {
+    if (scheduler.ghosts.ungroupedSize > 0) {
         const existing = scheduler.ghosts.sampleSpan(0, Math.max(60_000, nowMs + 60_000), { steps: 1, stillSteps: 1 })
         const standingIds = []
         for (let i = 0; i < existing.length; i++) {
             const s = existing[i]
+            if (s.group != null) continue
             if (s.mode === 'counterfactual' && s.subjectFrameId != null && compIds.has(s.subjectFrameId)) {
                 standingIds.push(s.id)
             }
@@ -507,15 +509,15 @@ export function endHandHoldGhosts(scheduler, capture, { cancelled = false, armed
 export function freezeMoonlightForReplay(scheduler, { tMs = null, durationSec = 2 } = {}) {
     if (!scheduler?.ghosts) return 0
     const nowMs = Number.isFinite(tMs) ? tMs : (Number.isFinite(scheduler.lastTickTime) ? scheduler.lastTickTime : 0)
-    if (scheduler.ghosts.size === 0) {
+    if (scheduler.ghosts.ungroupedSize === 0) {
         const specs = capturePreviousWalkSpecs(scheduler, { tMs: nowMs, durationSec })
         for (const spec of specs) scheduler.ghosts.add(spec)
-        return scheduler.ghosts.size
+        return scheduler.ghosts.ungroupedSize
     }
     const spans = scheduler.ghosts.sampleSpan(0, Math.max(120_000, nowMs + 60_000), { steps: 28, stillSteps: 2 })
     for (let i = 0; i < spans.length; i++) {
         const s = spans[i]
-        if (s.mode === 'previous-walk') continue
+        if (s.group != null || s.mode === 'previous-walk') continue
         if (s.timed === true) {
             scheduler.ghosts.freeze(s.id, { mode: 'previous-walk' })
             continue
@@ -535,7 +537,7 @@ export function freezeMoonlightForReplay(scheduler, { tMs = null, durationSec = 
             scheduler.ghosts.dismiss(s.id)
         }
     }
-    return scheduler.ghosts.size
+    return scheduler.ghosts.ungroupedSize
 }
 
 export function capturePreviousWalkSpecs(scheduler, { tMs = null, durationSec = 2, targetBirthMs = 0 } = {}) {
