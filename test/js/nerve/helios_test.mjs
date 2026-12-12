@@ -262,6 +262,26 @@ describe("createHeliosWalk — the run, not the phase edge", () => {
         w.set({ phase: "building", run: 2 })
         assert.deepEqual(w.drive([2000]), [0])
     })
+
+    test("an empty settled place stays silent on boot and on close, then rises cleanly on the next run", () => {
+        const w = world({ phase: "settled", lines: 0, commands: 0, run: null })
+        assert.deepEqual(w.drive(clock(400)), [])
+        assert.equal(w.walk.isAnimating(), false)
+        assert.equal(w.walk.mode, "idle")
+
+        w.set({ phase: "building", commands: 10, run: 2 })
+        assert.deepEqual(w.drive([500]), [0])
+        w.set({ phase: "settled", commands: 10, run: 2 })
+        assert.deepEqual(w.drive(clock(400).map((t) => t + 500)), [0, 1, 2, "noon", "success"])
+
+        w.set({ phase: "settled", commands: 0, run: null })
+        assert.deepEqual(w.drive(clock(400).map((t) => t + 1000)), [], "closing a place never triggers a sunrise")
+        assert.equal(w.walk.isAnimating(), false)
+        assert.equal(w.walk.mode, "idle")
+
+        w.set({ phase: "settled", commands: 12, run: 3 })
+        assert.deepEqual(w.drive([1500]), [0], "opening a new run after close still rises east")
+    })
 })
 
 describe("createHeliosWalk — speaks on edges, so no caller diffs glyphs", () => {

@@ -45,8 +45,14 @@ export function buildSlot(signal, ch, { showSource, fade, onSourceClick }) {
 }
 
 function paintMessage(msg, count, signal) {
-    if (msg) msg.textContent = count ? (signal.msg ?? '') : statusText(signal)
-    if (count) count.textContent = signal.payload ?? ''
+    if (msg) {
+        const text = count ? String(signal.msg ?? '') : statusText(signal)
+        if (msg.textContent !== text) msg.textContent = text
+    }
+    if (count) {
+        const text = String(signal.payload ?? '')
+        if (count.textContent !== text) count.textContent = text
+    }
 }
 
 export function makeSlot(signal, ch, opts) {
@@ -65,7 +71,8 @@ export function makeSlot(signal, ch, opts) {
                     tally.className = 'nerve-tally'
                     el.appendChild(tally)
                 }
-                tally.textContent = `○ ${next.tally}`
+                const text = `○ ${next.tally}`
+                if (tally.textContent !== text) tally.textContent = text
             } else if (tally) {
                 tally.remove()
             }

@@ -58,6 +58,7 @@ class Host {
                 setAttribute(k, v) { attrs.set(k, v) },
                 getAttribute(k) { return attrs.get(k) ?? null },
                 removeAttribute(k) { attrs.delete(k) },
+                toggleAttribute(k, on) { if (on) attrs.set(k, ''); else attrs.delete(k) },
                 getAnimations() { return [] },
                 getBoundingClientRect() { return { left: 0, width: 176, top: 0, height: 28 } },
                 setPointerCapture() {},
@@ -78,8 +79,8 @@ class Host {
         const winder = node(), dial = node(), band = node(), coronaMask = node(), wave = node()
         const coronaTurn = node(), faceTurn = node(), time = node(), unit = node()
         const railWrap = node(), rail = node(), railTicksMajor = node(), railTicksMinor = node()
-        const railBaseline = node(), railPin = node(), railPinCut = node(), railPinRing = node()
-        const railHover = node(), railCut = node(), railCue = node()
+        const railBaseline = node(), railTrack = node(), railRest = node()
+        const railHover = node(), railSelection = node(), railEnd = node()
         const revert = node(), clearRef = node()
         unit.textContent = 's'
         this._nodes = {
@@ -88,9 +89,8 @@ class Host {
             '.sill-time span': time, '.sill-time small': unit,
             '.sill-rail-wrap': railWrap, '.sill-rail': rail,
             '.sill-rail-ticks-major': railTicksMajor, '.sill-rail-ticks-minor': railTicksMinor,
-            '.sill-rail-baseline': railBaseline, '.sill-rail-pin': railPin,
-            '.sill-rail-pin-cut': railPinCut, '.sill-rail-pin-ring': railPinRing,
-            '.sill-rail-hover': railHover, '.sill-rail-cut': railCut, '.sill-rail-cue': railCue,
+            '.sill-rail-baseline': railBaseline, '.sill-rail-track': railTrack, '.sill-rail-rest': railRest,
+            '.sill-rail-hover': railHover, '.sill-rail-selection': railSelection, '.sill-rail-end': railEnd,
             '.sill-revert': revert, '.sill-clear-ref': clearRef,
         }
         this._lists = { '.sill-turn': [coronaTurn, faceTurn] }
@@ -653,7 +653,7 @@ test('the sundial rail unfurls only on paused and stays hidden on running and fi
     sill.paint()
     assert.equal(host.classList.contains('has-rail'), true)
     assert.equal(host.querySelector('.sill-rail-wrap').hidden, false)
-    assert.equal(host.querySelector('.sill-rail-baseline').hidden, false)
+    assert.equal(host.querySelector('.sill-rail-baseline').getAttribute('x2'), '114.4')
     assert.ok(host.querySelector('.sill-rail-ticks-major').getAttribute('d').length > 0)
 
     current = { ...current, phase: 'finished', canScrub: false }
@@ -666,7 +666,7 @@ test('pointer drag and keyboard arrows on the unfurled rail drive scrubTo', () =
     const host = new Host()
     const scrubbed = []
     const reading = {
-        ms: 1000, tMs: 1000, pinMs: 1000, endMs: 1000, phase: 'paused', caught: false, key: 'A:1',
+        ms: 1000, tMs: 1000, pinMs: 1000, phase: 'paused', caught: false, key: 'A:1',
         can: { hold: false, resume: true, replay: true },
         canScrub: true, handGrabbing: false,
         baseline: { t0Ms: 0, t1Ms: 2000 },
@@ -677,20 +677,133 @@ test('pointer drag and keyboard arrows on the unfurled rail drive scrubTo', () =
     sill.paint()
 
     const rail = host.querySelector('.sill-rail')
-    // horizon for peak 2000ms is ceil(2500/100)*100 = 2500ms; span is x in [8..170] (width 162)
-    rail.dispatch('pointerdown', { button: 0, pointerId: 1, clientX: 8 + 162 / 2, preventDefault() {} })
-    assert.equal(scrubbed[0], 1250)
+    const ticks = host.querySelector('.sill-rail-ticks-major')
+    const initial = ticks.getAttribute('d')
+    rail.dispatch('pointerdown', { button: 0, pointerId: 1, clientX: 90, preventDefault() {} })
+    assert.equal(rail.getAttribute('data-rail-contact'), '', 'touch lights the contact before time moves')
+    assert.equal(rail.getAttribute('data-rail-pointer-focus'), '')
+    assert.deepEqual(scrubbed, [], 'taking hold does not jump the time')
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 68 })
+    assert.deepEqual(scrubbed, [1500], 'pulling the ruler left brings later time under the marker')
+    assert.notEqual(ticks.getAttribute('d'), initial)
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 79 })
+    assert.deepEqual(scrubbed, [1500, 1250])
+    rail.dispatch('pointerup', { pointerId: 1, clientX: 79 })
 
-    rail.dispatch('pointermove', { pointerId: 1, clientX: 8 + 162 * 0.8 })
-    assert.equal(scrubbed[1], 2000)
+    rail.dispatch('keydown', { key: 'ArrowLeft' })
+    rail.dispatch('keydown', { key: 'ArrowUp', shiftKey: true })
+    rail.dispatch('keydown', { key: 'Home' })
+    assert.deepEqual(scrubbed, [1500, 1250, 1050, 2050, 0])
+    assert.equal(rail.getAttribute('data-rail-contact'), null)
+    assert.equal(rail.getAttribute('data-rail-pointer-focus'), null, 'keyboard restores its own focus affordance')
 
-    rail.dispatch('pointerup', { pointerId: 1 })
-    rail.dispatch('keydown', { key: 'ArrowLeft', shiftKey: false, preventDefault() {} })
-    assert.equal(scrubbed[2], 1900)
-    rail.dispatch('keydown', { key: 'ArrowRight', shiftKey: true, preventDefault() {} })
-    assert.equal(scrubbed[3], 2400)
-    rail.dispatch('keydown', { key: 'Home', preventDefault() {} })
-    assert.equal(scrubbed[4], 0)
+    rail.dispatch('pointerdown', { button: 0, pointerId: 2, clientX: 132 })
+    rail.dispatch('pointerup', { pointerId: 2, clientX: 132 })
+    assert.equal(scrubbed.at(-1), 1000, 'a tap brings that mark to the center')
+    rail.dispatch('wheel', { deltaX: 22, deltaY: 2 })
+    assert.equal(scrubbed.at(-1), 1500)
+    rail.dispatch('wheel', { deltaX: 2, deltaY: 20, preventDefault() { assert.fail('vertical scroll is not captured') } })
+    assert.equal(scrubbed.length, 7)
+})
+
+test('a short drag retains its scale even when a much longer end becomes known', () => {
+    const host = new Host()
+    const view = {
+        ms: 400, tMs: 400, pinMs: 400, phase: 'paused', key: 'A', canScrub: true,
+        scrubTo(ms) { view.tMs = view.pinMs = ms; view.endMs = 120_000; return true },
+    }
+    const sill = mountSill(host, { read: () => view })
+    sill.paint()
+    const rail = host.querySelector('.sill-rail')
+    const time = host.querySelector('.sill-time span')
+    assert.equal(time.textContent, '0.40')
+    rail.dispatch('pointerdown', { pointerId: 1, clientX: 88 })
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 66 })
+    assert.equal(view.pinMs, 500)
+    assert.equal(time.textContent, '0.50')
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 44 })
+    assert.equal(view.pinMs, 600, 'same drag distance still moves by the same amount of time')
+    rail.dispatch('pointerup', { pointerId: 1, clientX: 44 })
+    assert.equal(view.pinMs, 600, 'regrading the ruler does not move the selected time')
+    assert.equal(time.textContent, '0.6')
+    rail.dispatch('keydown', { key: 'ArrowRight' })
+    assert.equal(view.pinMs, 10_600, 'the arrow key moves by one minor interval on the new scale')
+    sill.destroy()
+})
+
+test('holding a single drag at either edge rolls time until release or loss of authority', (t) => {
+    const frames = new Map()
+    let id = 0
+    globalThis.requestAnimationFrame = (fn) => { frames.set(++id, fn); return id }
+    globalThis.cancelAnimationFrame = (frame) => frames.delete(frame)
+    t.after(() => {
+        delete globalThis.requestAnimationFrame
+        delete globalThis.cancelAnimationFrame
+    })
+    const frame = (now) => {
+        const queued = [...frames.values()]
+        frames.clear()
+        queued.forEach(fn => fn(now))
+    }
+    const host = new Host()
+    const view = {
+        ms: 1000, pinMs: 1000, tMs: 1000, phase: 'paused', key: 'A', canScrub: true,
+        scrubTo(ms) { view.pinMs = view.tMs = ms; view.key += 'A'; return true },
+    }
+    const sill = mountSill(host, { read: () => view })
+    sill.paint()
+    const rail = host.querySelector('.sill-rail')
+    const pointer = (type, clientX) => rail.dispatch(type, { pointerId: 1, clientX })
+    pointer('pointerdown', 88)
+    pointer('pointermove', 0)
+    const pulled = view.pinMs
+    frame(0); frame(33); frame(66)
+    assert.ok(view.pinMs > pulled + 300, 'further time rolls in with no more pointer movement')
+    pointer('pointerup', 0)
+    assert.equal(frames.size, 0)
+    const forward = view.pinMs
+
+    pointer('pointerdown', 156)
+    pointer('pointermove', 176)
+    const rewound = view.pinMs
+    assert.ok(rewound < forward)
+    frame(100); frame(133)
+    assert.ok(view.pinMs < rewound, 'the other edge rolls the ruler backward')
+    const beforeReplacement = view.pinMs
+    view.key = 'successor'
+    sill.paint()
+    frame(166)
+    assert.equal(view.pinMs, beforeReplacement, 'a queued frame cannot steer a replacement')
+    assert.equal(frames.size, 0)
+    sill.destroy()
+})
+
+test('the measured finish stops a drag and leaves no live track to the right', () => {
+    const host = new Host()
+    const end = 100_000 / 24
+    const calls = []
+    const view = {
+        ms: 4000, tMs: 4000, pinMs: 4000, endMs: end, phase: 'paused', key: 'A', canScrub: true,
+        scrubTo(ms) { calls.push(ms); view.pinMs = view.tMs = ms; return true },
+    }
+    const sill = mountSill(host, { read: () => view })
+    sill.paint()
+    const rail = host.querySelector('.sill-rail')
+    rail.dispatch('pointerdown', { pointerId: 1, clientX: 88 })
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 0 })
+    assert.deepEqual(calls, [end])
+    assert.equal(host.querySelector('.sill-rail-track').getAttribute('x2'), '88')
+    assert.equal(rail.getAttribute('aria-valuemax'), String(end / 1000))
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 0 })
+    assert.deepEqual(calls, [end])
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 10 })
+    assert.ok(view.pinMs < end, 'reversing direction leaves the end immediately')
+    rail.dispatch('pointerup', { pointerId: 1, clientX: 10 })
+    rail.dispatch('keydown', { key: 'End' })
+    assert.equal(view.pinMs, end)
+    rail.dispatch('keydown', { key: 'ArrowRight' })
+    assert.equal(calls.length, 3, 'the keyboard also stops at the finish')
+    sill.destroy()
 })
 
 test('a stolen pointer capture releases the rail drag', () => {
@@ -708,14 +821,16 @@ test('a stolen pointer capture releases the rail drag', () => {
     sill.paint()
     const rail = host.querySelector('.sill-rail')
 
-    rail.dispatch('pointerdown', { button: 0, pointerId: 1, clientX: 8 + 162 / 2, preventDefault() {} })
+    rail.dispatch('pointerdown', { button: 0, pointerId: 1, clientX: 88 })
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 70 })
     assert.equal(scrubbed.length, 1)
     rail.dispatch('lostpointercapture', { pointerId: 1 })
-    rail.dispatch('pointermove', { pointerId: 1, clientX: 8 + 162 * 0.8 })
+    assert.equal(rail.getAttribute('data-rail-contact'), null, 'lost capture also extinguishes contact')
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 140 })
     assert.equal(scrubbed.length, 1, 'a stolen capture ends the drag; a stray move cannot scrub')
 })
 
-test('ghost pin tick appears when shortened endMs sits below pinMs, and handGrabbing dims the rail', () => {
+test('the rail distinguishes a selected time beyond playback end and dims for the hand', () => {
     const host = new Host()
     const scrubbed = []
     const reading = {
@@ -727,14 +842,21 @@ test('ghost pin tick appears when shortened endMs sits below pinMs, and handGrab
     }
     const sill = mountSill(host, { read: () => reading })
     sill.paint()
-    assert.equal(host.querySelector('.sill-rail-pin').hidden, false)
-    assert.ok(Number(host.querySelector('.sill-rail-pin-ring').getAttribute('cx')) > Number(host.querySelector('.sill-rail-cue').getAttribute('cx')))
+    const rail = host.querySelector('.sill-rail')
+    assert.equal(rail.getAttribute('data-beyond-end'), '')
+    assert.equal(rail.getAttribute('aria-valuetext'), '1.8 seconds; playback ends at 0.5 seconds')
+    assert.equal(host.querySelector('.sill-rail-rest').getAttribute('x1'), '30.8')
+    assert.equal(host.querySelector('.sill-rail-end').getAttribute('x'), '30.8')
+    assert.equal(host.querySelector('.sill-rail-selection').textContent, '1.8s')
+    assert.equal(host.querySelector('.sill-time span').textContent, '0.5')
 
     reading.handGrabbing = true
     sill.paint()
     assert.equal(host.classList.contains('is-hand-grabbing'), true)
     assert.equal(host.querySelector('.sill-rail').getAttribute('aria-disabled'), 'true')
-    host.querySelector('.sill-rail').dispatch('pointerdown', { button: 0, pointerId: 1, clientX: 80, preventDefault() {} })
+    rail.dispatch('pointerdown', { button: 0, pointerId: 1, clientX: 80 })
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 120 })
+    rail.dispatch('pointerup', { pointerId: 1, clientX: 120 })
     assert.deepEqual(scrubbed, [], 'rail refuses scrubbing while Thoth Hand grabs a pin')
 })
 

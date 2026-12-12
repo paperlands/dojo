@@ -494,14 +494,18 @@
 }
 
 .nerve-sill .sill-rail {
-  position: relative;
-  width: 176px;
-  height: 28px;
+  --rail-accent: var(--sill-held);
+  --rail-limb: .42;
+  --rail-rake: 0;
+  --rail-halo: 0;
+  width: clamp(92px, calc(100vw - 210px), 176px);
+  height: 44px;
   display: inline-flex;
   align-items: center;
-  cursor: ew-resize;
+  cursor: grab;
   pointer-events: auto;
-  touch-action: none;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
   outline: none;
 }
 
@@ -510,97 +514,124 @@
   opacity: .55;
 }
 
-.nerve-sill .sill-rail:focus-visible {
-  outline: 2px solid color-mix(in oklch, var(--helios-sun) 72%, transparent);
-  outline-offset: 2px;
-  border-radius: 3px;
-}
-
-.nerve-sill .sill-rail svg {
-  width: 176px;
-  height: 28px;
-  overflow: visible;
-}
-
-.nerve-sill .sill-rail-track {
-  stroke: color-mix(in oklch, var(--sill-cold) 58%, transparent);
-  stroke-width: 1;
-  stroke-linecap: round;
-}
-
-.nerve-sill .sill-rail-ticks-minor {
-  stroke: color-mix(in oklch, var(--sill-cold) 45%, transparent);
-  stroke-width: .9;
-  stroke-linecap: round;
-  fill: none;
-}
-
-.nerve-sill .sill-rail-ticks-major {
-  stroke: color-mix(in oklch, var(--sill-held) 68%, transparent);
-  stroke-width: 1.05;
-  stroke-linecap: round;
-  fill: none;
-}
-
-.nerve-sill .sill-rail-baseline {
-  stroke: color-mix(in oklch, var(--sill-held) 52%, transparent);
-  stroke-width: 1.5;
-  stroke-linecap: round;
-}
-
-.nerve-sill .sill-rail-baseline[hidden],
-.nerve-sill .sill-rail-pin[hidden],
-.nerve-sill .sill-rail-hover[hidden] {
-  display: none;
-}
-
-.nerve-sill .sill-rail-pin-cut {
-  stroke: color-mix(in oklch, var(--sill-held) 55%, transparent);
-  stroke-width: 1;
-  stroke-dasharray: 2 2;
-  stroke-linecap: round;
-}
-
-.nerve-sill .sill-rail-pin-ring {
-  fill: var(--color-base-100);
-  stroke: color-mix(in oklch, var(--sill-held) 72%, transparent);
-  stroke-width: 1.1;
-}
-
-.nerve-sill .sill-rail-hover {
-  stroke: color-mix(in oklch, var(--sill-held) 58%, transparent);
-  stroke-width: 1;
-  stroke-linecap: round;
-}
-
-.nerve-sill .sill-rail-cut {
-  stroke: var(--sill-held);
-  stroke-width: 1.25;
-  stroke-linecap: round;
-}
-
-.nerve-sill .sill-rail-cue {
-  fill: var(--color-base-100);
-  stroke: var(--sill-held);
-  stroke-width: 1.5;
-}
-
 @media (hover: hover) {
-  .nerve-sill .sill-rail:not([aria-disabled="true"]):hover .sill-rail-cue {
-    stroke: var(--helios-sun);
+  .nerve-sill .sill-rail:where(:hover:not([aria-disabled="true"])) {
+    --rail-accent: var(--helios-sun);
+    --rail-limb: .76;
+    --rail-rake: .5;
+    --rail-halo: .13;
   }
 }
 
-.nerve-sill.is-caught .sill-rail-cut {
-  stroke: var(--helios-sun);
+.nerve-sill.is-caught .sill-rail {
+  --rail-accent: var(--helios-sun);
+  --rail-limb: .94;
+  --rail-rake: .64;
+  --rail-halo: .19;
 }
 
-.nerve-sill.is-caught .sill-rail-cue {
-  stroke: var(--helios-sun);
-  filter:
-    drop-shadow(0 0 3px var(--helios-glow-55))
-    drop-shadow(0 0 8px var(--helios-glow-28));
+.nerve-sill .sill-rail:focus-visible:not([data-rail-pointer-focus]) {
+  --rail-accent: var(--helios-sun);
+  --rail-limb: .94;
+  --rail-rake: .64;
+  outline: 1px solid var(--helios-ink);
+  outline-offset: 2px;
+  border-radius: 5px;
 }
+
+.nerve-sill .sill-rail[data-rail-contact] {
+  --rail-accent: var(--helios-sun);
+  --rail-limb: 1;
+  --rail-rake: .94;
+  --rail-halo: .28;
+  cursor: grabbing;
+}
+
+.nerve-sill .sill-rail svg {
+  width: 100%;
+  height: 36px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.nerve-sill .sill-rail :is(line, path) {
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.nerve-sill .sill-rail-track {
+  stroke: color-mix(in oklch, var(--sill-held) 24%, transparent);
+  stroke-width: .65;
+}
+
+.nerve-sill .sill-rail-ticks-minor {
+  stroke: color-mix(in oklch, var(--sill-held) 40%, transparent);
+  stroke-width: .85;
+  fill: none;
+}
+
+.nerve-sill .sill-rail-engraving {
+  stroke: color-mix(in oklch, var(--sill-held) 76%, transparent);
+  stroke-width: 1.05;
+  fill: none;
+}
+
+.nerve-sill .sill-rail-graze {
+  stroke: var(--rail-accent);
+  stroke-width: 1.15;
+  fill: none;
+  opacity: var(--rail-rake);
+}
+
+.nerve-sill .sill-rail-label {
+  fill: var(--helios-caption);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  text-anchor: middle;
+}
+
+.nerve-sill .sill-rail-selection { fill: var(--rail-accent); }
+
+.nerve-sill .sill-rail-baseline {
+  stroke: color-mix(in oklch, var(--sill-held) 54%, transparent);
+  stroke-width: 1.5;
+}
+
+.nerve-sill .sill-rail svg [hidden] { display: none; }
+
+.nerve-sill .sill-rail-rest {
+  stroke: var(--sill-held);
+  stroke-width: 1.25;
+  stroke-dasharray: 2 2;
+}
+
+.nerve-sill .sill-rail-hover {
+  stroke: color-mix(in oklch, var(--sill-held) 60%, transparent);
+  stroke-width: 1;
+}
+
+.nerve-sill .sill-rail-cut {
+  stroke: color-mix(in oklch, var(--sill-held) 69%, transparent);
+  stroke-width: 1.1;
+}
+
+.nerve-sill .sill-rail-cue {
+  fill: color-mix(in oklch, var(--sill-held) 77%, var(--color-base-100));
+  stroke: var(--sill-held);
+  stroke-width: .75;
+}
+
+.nerve-sill .sill-rail-limb {
+  fill: none;
+  stroke: var(--rail-accent);
+  stroke-width: 1.1;
+  opacity: var(--rail-limb);
+}
+
+.nerve-sill .sill-rail-halo-ink { stop-color: var(--helios-sun); }
+.nerve-sill .sill-rail-halo { opacity: var(--rail-halo); }
+.nerve-sill .sill-rail[data-beyond-end] .sill-rail-cut { stroke-dasharray: 2 2; }
+.nerve-sill .sill-rail[data-beyond-end] .sill-rail-cue { fill: var(--color-base-100); }
 
 .nerve-sill.is-hand-grabbing .sill-rail-wrap {
   opacity: .32;
@@ -666,20 +697,15 @@
   color: var(--sill-held);
 }
 
-:root[data-theme="light"] .nerve-sill.is-caught .sill-rail-cue {
-  filter: none;
-}
+:root[data-theme="light"] .nerve-sill .sill-rail-halo { display: none; }
 
 @media (prefers-reduced-motion: no-preference) {
+  .nerve-sill .sill-rail:not([data-rail-contact]) .sill-rail-halo {
+    transition: opacity 160ms ease-out;
+  }
   @keyframes sill-rail-unfurl {
-    from {
-      opacity: 0;
-      transform: translateX(-8px);
-    }
-    to {
-      opacity: 1;
-      transform: translateX(0);
-    }
+    from { opacity: 0; }
+    to { opacity: 1; }
   }
   .nerve-sill.has-rail .sill-rail-wrap:not([hidden]) {
     animation: sill-rail-unfurl var(--helios-light-in) both;

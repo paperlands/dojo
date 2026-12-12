@@ -21,8 +21,8 @@ const stage = () => ({
     requestRender() {}, viewOffset: () => SE3.identity(),
 })
 
-function rig(source = "fw 10\nwait 1\nfw 5") {
-    const scheduler = buildWorld()
+function rig(source = "fw 10\nwait 1\nfw 5", opts) {
+    const scheduler = buildWorld(opts)
     const compositor = createCompositor(scheduler, stage(), {
         focus: createFocus(scheduler),
         createText() { throw Error("fixture has no labels") },
@@ -300,6 +300,8 @@ describe("a paused local edit keeps its instant and its lease", () => {
         assert.equal(frozen.pinMs, 800, "a shortened walk cannot un-forget the pin")
         assert.equal(frozen.endMs, 100, "the frame reports the walk's natural end, not the seek that landed here")
         assert.equal(frozen.tMs, 100, "the frame clamps to the end it actually has")
+        assert.equal(frozen.scrubTo(5000), true)
+        assert.equal(dial.read().pinMs, 800, "the rail can still reach the longer reference, but not beyond it")
 
         let asked = null
         dial.holdAcross("A", (holdAt) => {
@@ -417,7 +419,7 @@ describe("the paused comparison has one lifetime", () => {
         assert.equal(dial.read().pinMs, 300)
         assert.equal(dial.read().phase, "paused")
 
-        assert.equal(dial.read().scrubTo(1200), true)
+        assert.equal(dial.scrubTo(1200), true)
         const past = dial.read()
         assert.equal(past.pinMs, 1200, "the pin remembers where you asked to stand")
         assert.equal(past.phase, "paused", "scrubbing never leaves the pause stance")
@@ -442,6 +444,41 @@ describe("the paused comparison has one lifetime", () => {
         assert.ok(past.endMs < 1200, "the end is the walk's, not the cursor's")
         assert.equal(past.tMs, past.endMs, "the frame clamps to the end it actually has")
         assert.equal(past.authority, "frozen", "a finished walk cannot be held")
+
+        assert.equal(dial.scrubTo(10_000), true, 'explicit reference requests need no replay of the completed walk')
+        assert.equal(dial.scrubTo(5_000), true, 'moving back through empty reference time keeps the same walk')
+        assert.equal(dial.read().key, past.key)
+        assert.equal(dial.read().pinMs, 5_000)
+        assert.equal(dial.read().tMs, past.endMs)
+    })
+
+    test("the rail learns the 100-step loop's end and keeps it across a backward seek", () => {
+        const source = "loop 100 do\n  fw 100\n  rt 91\n  wait 1/24\nend"
+        const r = rig(source, { clock: () => 0 })
+        const reseat = (code) => {
+            r.compositor.beginPlay()
+            r.scheduler.hotSwapChild("A", fork("A", code), { fresh: true })
+        }
+        const { dial } = dialFor(r, {
+            prepareReplay: () => () => { reseat(source); return true },
+        })
+        r.compositor.seekTo(2000)
+        assert.equal(dial.read().pause(), true)
+        assert.equal(dial.read().railEndMs, null, "an unfinished run has no measured end")
+        assert.equal(dial.read().scrubTo(8000), true)
+        const end = dial.read().endMs
+        assert.ok(Math.abs(end - 100_000 / 24) < 0.001)
+        assert.equal(dial.read().pinMs, end, "the first crossing lands at the measured end")
+
+        assert.equal(dial.read().scrubTo(1500), true)
+        assert.equal(dial.read().endMs, null, "the newly replayed run is not yet finished")
+        assert.equal(dial.read().railEndMs, end, "backing up does not erase the rail's known extent")
+        assert.equal(dial.read().scrubTo(15_000), true)
+        assert.equal(dial.read().pinMs, end)
+        assert.equal(dial.read().scrubTo(1500), true)
+        reseat("wait 20")
+        assert.equal(dial.read().railEndMs, null, "an unrelated replacement cannot inherit the old stop")
+        dial.close()
     })
 
     test("a leased scrub drives without dropping the hold", () => {

@@ -94,7 +94,10 @@ describe("worldProgress — scoped by seat", () => {
 
     test("a seat with no frame is silent, never a throw", () => {
         assert.equal(worldProgress(twoShells(), []).commands, 0)
+        assert.equal(worldProgress(twoShells(), []).run, null)
         assert.equal(worldProgress(twoShells(), ["coreshell:gone"]).commands, 0)
+        assert.equal(worldProgress(twoShells(), ["coreshell:gone"]).run, null)
+        assert.equal(worldProgress(null).run, null)
     })
 
     test("a place builds on its OWN unfinished work, not the world's", () => {

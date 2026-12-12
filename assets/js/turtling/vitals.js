@@ -28,15 +28,15 @@ export function frameVitals(scheduler, name) {
 }
 
 export function worldProgress(scheduler, seats = null) {
-    if (!scheduler) return { phase: 'settled', lines: 0, commands: 0, ambients: 0, run: 0 }
+    if (!scheduler) return { phase: 'settled', lines: 0, commands: 0, ambients: 0, run: null }
 
     const lines = scheduler.stock?.resident ?? 0
     let commands = 0
     let ambients = 0
-    let run = 0
+    let run = null
     const count = (frame) => {
         commands += commandsOf(frame)
-        if (frame.run > run) run = frame.run
+        if (frame.run != null && (run == null || frame.run > run)) run = frame.run
 
         if (frame !== scheduler.root && !frame.done) ambients++
     }

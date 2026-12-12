@@ -1,82 +1,86 @@
 export const RAIL_WIDTH = 176
-export const RAIL_PAD_LEFT = 8
-const RAIL_PAD_RIGHT = 6
-export const RAIL_SPAN = RAIL_WIDTH - RAIL_PAD_LEFT - RAIL_PAD_RIGHT
+export const RAIL_CENTER = RAIL_WIDTH / 2
+const MAJOR_PX = 44
+export const RAIL_LABEL_COUNT = Math.floor(RAIL_WIDTH / MAJOR_PX) + 1
 
-const MAJOR_STEPS = Object.freeze([500, 1000, 2000, 5000, 10000, 30000, 60000, 120000])
+const SECOND = 1000
+const MINUTE = 60 * SECOND
+const HOUR = 60 * MINUTE
+const INTERVALS = [
+    [50, 5], [100, 5], [200, 4], [250, 5], [500, 5],
+    [SECOND, 5], [2 * SECOND, 4], [2.5 * SECOND, 5], [5 * SECOND, 5], [10 * SECOND, 5],
+    [15 * SECOND, 3], [30 * SECOND, 6], [45 * SECOND, 3],
+    [MINUTE, 6], [2 * MINUTE, 4], [3 * MINUTE, 3], [5 * MINUTE, 5], [10 * MINUTE, 5], [15 * MINUTE, 3], [30 * MINUTE, 6],
+    [HOUR, 6], [2 * HOUR, 4], [6 * HOUR, 6], [12 * HOUR, 6], [24 * HOUR, 6],
+]
 
-const finiteOr = (v, fallback = 0) => (Number.isFinite(v) && v >= 0 ? v : fallback)
-const clamp01 = (v) => (v <= 0 ? 0 : v >= 1 ? 1 : v)
+const finiteTime = (ms) => Number.isFinite(ms) && ms >= 0
+export const railTime = (r) => finiteTime(r.pinMs) ? r.pinMs : (r.tMs ?? r.ms)
+const baselineEnd = (r) => r.baselineEndMs ?? r.baseline?.t1Ms
+export const railEndMs = (r) => r.railEndMs ?? r.endMs
+export const railLimitMs = (r) => {
+    const end = railEndMs(r)
+    return finiteTime(end) ? Math.max(end, baselineEnd(r) ?? 0) : Infinity
+}
+const onRail = (x) => x >= 0 && x <= RAIL_WIDTH
 
-export function railHorizonMs({ tMs = 0, pinMs = null, endMs = null, baselineEndMs = null } = {}) {
-    const peak = Math.max(
-        0,
-        finiteOr(tMs, 0),
-        finiteOr(pinMs, 0),
-        finiteOr(endMs, 0),
-        finiteOr(baselineEndMs, 0),
-    )
-    const expanded = Math.ceil((peak * 1.25) / 100) * 100
-    return Math.max(2000, expanded)
+export function railScale(r) {
+    const extent = Math.max(railTime(r), railEndMs(r) ?? 0, baselineEnd(r) ?? 0)
+    const minimum = extent * MAJOR_PX / RAIL_CENTER
+    const [majorMs, divisions] = INTERVALS.find(([ms]) => ms >= minimum)
+        ?? [24 * HOUR * 10 ** Math.ceil(Math.log10(minimum / (24 * HOUR))), 5]
+    return { majorMs, minorMs: majorMs / divisions, divisions, msPerPx: majorMs / MAJOR_PX }
 }
 
-function railMajorStepMs(horizonMs) {
-    const h = Math.max(1000, finiteOr(horizonMs, 2000))
-    for (let i = 0; i < MAJOR_STEPS.length; i++) {
-        if (h / MAJOR_STEPS[i] <= 6) return MAJOR_STEPS[i]
-    }
-    return MAJOR_STEPS[MAJOR_STEPS.length - 1]
+export function railLabel(ms) {
+    if (ms < MINUTE) return `${ms / SECOND}s`
+    const hours = Math.floor(ms / HOUR)
+    const minutes = Math.floor(ms % HOUR / MINUTE)
+    const seconds = (ms % MINUTE) / SECOND
+    const minute = String(minutes).padStart(2, '0')
+    if (hours && seconds === 0) return minutes ? `${hours}h${minute}` : `${hours}h`
+    return `${hours ? `${hours}:${minute}` : minutes}:${seconds < 10 ? '0' : ''}${seconds}`
 }
 
-export function railX(ms, horizonMs) {
-    const h = Math.max(1, finiteOr(horizonMs, 2000))
-    const u = clamp01(finiteOr(ms, 0) / h)
-    return Math.round((RAIL_PAD_LEFT + u * RAIL_SPAN) * 100) / 100
+export function railMsAt(x, centerMs, scale) {
+    return Math.max(0, Math.round(centerMs + (x - RAIL_CENTER) * scale.msPerPx))
 }
 
-export function railMsFromFraction(fraction, horizonMs) {
-    const h = Math.max(1, finiteOr(horizonMs, 2000))
-    return Math.max(0, Math.round(clamp01(Number.isFinite(fraction) ? fraction : 0) * h))
+export function railEdgeRate(x) {
+    const edge = 28
+    const strength = Math.min(1, Math.max(0, (Math.abs(x - RAIL_CENTER) - (RAIL_CENTER - edge)) / edge))
+    return Math.sign(RAIL_CENTER - x) * .48 * strength ** 2
 }
 
-export function railLayout(reading, { lockedHorizonMs = null, hoverMs = null } = {}) {
-    const tMs = finiteOr(reading?.tMs ?? reading?.ms, 0)
-    const pinMs = Number.isFinite(reading?.pinMs) && reading.pinMs >= 0 ? reading.pinMs : null
-    const endMs = Number.isFinite(reading?.endMs) && reading.endMs >= 0 ? reading.endMs : null
-    const baseline = reading?.baseline ?? null
-    const baselineEndMs = Number.isFinite(reading?.baselineEndMs)
-        ? reading.baselineEndMs
-        : (Number.isFinite(baseline?.t1Ms) ? baseline.t1Ms : null)
-    const baselineT0Ms = Number.isFinite(reading?.baselineT0Ms)
-        ? reading.baselineT0Ms
-        : (Number.isFinite(baseline?.t0Ms) ? baseline.t0Ms : null)
-
-    const horizonMs = Number.isFinite(lockedHorizonMs) && lockedHorizonMs >= 1000
-        ? lockedHorizonMs
-        : railHorizonMs({ tMs, pinMs, endMs, baselineEndMs })
-    const majorStepMs = railMajorStepMs(horizonMs)
-    const minorStepMs = majorStepMs / 2
-
+export function railLayout(r, hoverMs, scale = railScale(r)) {
+    const centerMs = railTime(r)
+    const landedMs = r.tMs ?? r.ms
+    const limitMs = railLimitMs(r)
+    const xAt = (ms) => Math.round((RAIL_CENTER + (ms - centerMs) / scale.msPerPx) * 100) / 100
+    const first = Math.max(0, Math.ceil((centerMs - RAIL_CENTER * scale.msPerPx) / scale.minorMs))
     const ticks = []
-    for (let ms = 0; ms <= horizonMs + 1e-6; ms += minorStepMs) {
-        const major = Math.abs((ms % majorStepMs)) < 1e-6
-        ticks.push(Object.freeze({ ms, x: railX(ms, horizonMs), major }))
+    for (let i = 0; i <= (RAIL_WIDTH / MAJOR_PX) * scale.divisions; i++) {
+        const index = first + i
+        const ms = index * scale.minorMs
+        if (ms > limitMs) break
+        const x = xAt(ms)
+        if (!onRail(x)) break
+        ticks.push({ x, ms, major: index % scale.divisions === 0 })
     }
 
-    const showPinGhost = pinMs != null && endMs != null && endMs < pinMs - 1
-    const baselineSpan = baselineT0Ms != null && baselineEndMs != null && baselineEndMs >= baselineT0Ms
-        ? Object.freeze({ x0: railX(baselineT0Ms, horizonMs), x1: railX(baselineEndMs, horizonMs) })
-        : null
-    const effectiveHover = Number.isFinite(hoverMs) && hoverMs >= 0 ? hoverMs : null
-
-    return Object.freeze({
-        horizonMs,
-        majorStepMs,
-        ticks: Object.freeze(ticks),
-        nowX: railX(tMs, horizonMs),
-        showPinGhost,
-        pinX: showPinGhost ? railX(pinMs, horizonMs) : null,
-        baselineSpan,
-        hoverX: effectiveHover != null ? railX(effectiveHover, horizonMs) : null,
-    })
+    const x0 = Math.max(0, xAt(r.baselineT0Ms ?? r.baseline?.t0Ms))
+    const x1 = Math.min(RAIL_WIDTH, xAt(baselineEnd(r)))
+    const end = railEndMs(r)
+    const endX = finiteTime(end) ? xAt(end) : null
+    const hoverX = finiteTime(hoverMs) && hoverMs <= limitMs ? xAt(hoverMs) : null
+    const beyondEnd = centerMs > landedMs
+    return {
+        ticks,
+        trackStart: Math.max(0, xAt(0)),
+        trackEnd: Math.min(RAIL_WIDTH, Math.max(0, xAt(limitMs))),
+        beyondEnd,
+        endX: endX != null && onRail(endX) ? endX : null,
+        baselineSpan: x1 >= x0 ? { x0, x1 } : null,
+        hoverX: hoverX != null && onRail(hoverX) ? hoverX : null,
+    }
 }

@@ -1,7 +1,7 @@
 import { createEffect, pulse, whenDone } from '../kernel/motion.js'
 import { controlsOf, moonControlsOf, sameVerb } from './controls.js'
 import { CLOSED, LAP_MS, OPEN, START_DEG, TRACK, dialAngle, nearestAngle, openAt, radians, sealAt } from './ring.js'
-import { RAIL_PAD_LEFT, RAIL_SPAN, RAIL_WIDTH, railLayout, railMsFromFraction } from './sill-rail.js'
+import { RAIL_CENTER, RAIL_LABEL_COUNT, RAIL_WIDTH, railEdgeRate, railEndMs, railLabel, railLayout, railLimitMs, railMsAt, railScale, railTime } from './sill-rail.js'
 
 const EXIT_MS = 700
 const SEAL_MS = 620
@@ -12,16 +12,16 @@ let FACES = 0
 
 let CALM = null, CALM_SRC = null
 
-function reading(step) {
-    const sec = step / 10
-    if (sec < 60) return [sec.toFixed(1), 's']
-    if (sec < 3600) return [`${Math.floor(sec / 60)}:${(sec % 60).toFixed(1).padStart(4, '0')}`, '']
-    return [(sec / 3600).toFixed(1), 'h']
+function reading(step, digits = 1) {
+    const sec = step / 10 ** digits
+    if (sec < 60) return [sec.toFixed(digits), 's']
+    if (sec < 3600) return [`${Math.floor(sec / 60)}:${(sec % 60).toFixed(digits).padStart(3 + digits, '0')}`, '']
+    return [`${Math.floor(sec / 3600)}h${String(Math.floor(sec / 60) % 60).padStart(2, '0')}`, 'm']
 }
 
 function ticksPath(ticks, major) {
-    const y1 = major ? 9.5 : 11.5
-    const y2 = major ? 18.5 : 16.5
+    const y1 = major ? 9 : 14
+    const y2 = 21
     let d = ''
     for (let i = 0; i < ticks.length; i++) {
         if (ticks[i].major !== major) continue
@@ -41,6 +41,10 @@ export function mountSill(el, { read }) {
     const ink = `sill-ink-${n}`
     const railFade = `sill-rail-fade-${n}`
     const railMask = `sill-rail-mask-${n}`
+    const railMajor = `sill-rail-major-${n}`
+    const railLight = `sill-rail-light-${n}`
+    const railBeam = `sill-rail-beam-${n}`
+    const railHalo = `sill-rail-halo-${n}`
     el.innerHTML = `
       <button type="button" class="sill-winder" aria-label="Restart from beginning">
         <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.4 13.6A6.35 6.35 0 1 0 3.25 6.35M2.55 3.65 3.25 6.35 6.05 5.55"/><path class="sill-hands" d="M9 5.65V9L11.4 10.25"/></svg>
@@ -89,35 +93,53 @@ export function mountSill(el, { read }) {
       </button>
       <span class="sill-time"><span></span><small>s</small></span>
       <span class="sill-rail-wrap" hidden>
-        <div class="sill-rail" role="slider" tabindex="0" aria-label="Scrub time" aria-valuemin="0" aria-valuenow="0">
-          <svg viewBox="0 0 ${RAIL_WIDTH} 28" aria-hidden="true">
+        <span class="sill-rail" role="spinbutton" tabindex="0" aria-label="Scrub time" aria-valuemin="0" aria-valuenow="0">
+          <svg viewBox="0 0 ${RAIL_WIDTH} 36" preserveAspectRatio="none" aria-hidden="true">
             <defs>
               <linearGradient id="${railFade}" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0" stop-color="white" stop-opacity="1"/>
-                <stop offset="0.72" stop-color="white" stop-opacity="1"/>
+                <stop offset="0" stop-color="white" stop-opacity="0"/>
+                <stop offset="0.17" stop-color="white" stop-opacity="1"/>
+                <stop offset="0.83" stop-color="white" stop-opacity="1"/>
                 <stop offset="1" stop-color="white" stop-opacity="0"/>
               </linearGradient>
-              <mask id="${railMask}" maskUnits="userSpaceOnUse" x="0" y="0" width="${RAIL_WIDTH}" height="28">
-                <rect x="0" y="0" width="${RAIL_WIDTH}" height="28" fill="url(#${railFade})"/>
+              <mask id="${railMask}" maskUnits="userSpaceOnUse" x="0" y="0" width="${RAIL_WIDTH}" height="36">
+                <rect width="${RAIL_WIDTH}" height="36" fill="url(#${railFade})"/>
               </mask>
+              <path id="${railMajor}" class="sill-rail-ticks-major" d=""/>
+              <linearGradient id="${railLight}" gradientUnits="userSpaceOnUse" x1="${RAIL_CENTER - 12}" x2="${RAIL_CENTER + 10}" y1="0" y2="0">
+                <stop offset="0" stop-color="white" stop-opacity="0"/>
+                <stop offset=".45" stop-color="white"/>
+                <stop offset=".62" stop-color="white" stop-opacity=".62"/>
+                <stop offset="1" stop-color="white" stop-opacity="0"/>
+              </linearGradient>
+              <mask id="${railBeam}" maskUnits="userSpaceOnUse" x="0" y="0" width="${RAIL_WIDTH}" height="36">
+                <rect width="${RAIL_WIDTH}" height="36" fill="url(#${railLight})"/>
+              </mask>
+              <radialGradient id="${railHalo}">
+                <stop class="sill-rail-halo-ink" offset="0"/>
+                <stop class="sill-rail-halo-ink" offset="1" stop-opacity="0"/>
+              </radialGradient>
             </defs>
-            <g class="sill-rail-body" mask="url(#${railMask})">
-              <line class="sill-rail-track" x1="${RAIL_PAD_LEFT}" y1="14" x2="${RAIL_WIDTH - 2}" y2="14"/>
-              <path class="sill-rail-ticks-major" d=""/>
+            <g mask="url(#${railMask})">
+              <line class="sill-rail-track" x1="${RAIL_CENTER}" y1="21" x2="${RAIL_WIDTH}" y2="21"/>
+              <use class="sill-rail-engraving" href="#${railMajor}"/>
               <path class="sill-rail-ticks-minor" d=""/>
-              <line class="sill-rail-baseline" x1="0" y1="20.5" x2="0" y2="20.5" hidden/>
+              <use class="sill-rail-graze" href="#${railMajor}" mask="url(#${railBeam})"/>
+              ${'<text class="sill-rail-label sill-rail-mark" y="33" hidden></text>'.repeat(RAIL_LABEL_COUNT)}
+              <text class="sill-rail-label sill-rail-end" y="33" hidden>end</text>
+              <line class="sill-rail-baseline" x1="0" y1="24" x2="0" y2="24" hidden/>
+              <line class="sill-rail-rest" x1="0" y1="6" x2="0" y2="21" hidden/>
+              <line class="sill-rail-hover" x1="0" y1="8" x2="0" y2="21" hidden/>
             </g>
-            <g class="sill-rail-pin" hidden>
-              <line class="sill-rail-pin-cut" x1="0" y1="6.5" x2="0" y2="21.5"/>
-              <circle class="sill-rail-pin-ring" cx="0" cy="14" r="2.2"/>
-            </g>
-            <line class="sill-rail-hover" x1="0" y1="5.5" x2="0" y2="22.5" hidden/>
             <g class="sill-rail-cursor">
-              <line class="sill-rail-cut" x1="${RAIL_PAD_LEFT}" y1="4.5" x2="${RAIL_PAD_LEFT}" y2="23.5"/>
-              <circle class="sill-rail-cue" cx="${RAIL_PAD_LEFT}" cy="14" r="3.4"/>
+              <ellipse class="sill-rail-halo" cx="${RAIL_CENTER - 1}" cy="8" rx="14" ry="9" fill="url(#${railHalo})"/>
+              <line class="sill-rail-cut" x1="${RAIL_CENTER}" y1="5" x2="${RAIL_CENTER}" y2="21"/>
+              <circle class="sill-rail-cue" cx="${RAIL_CENTER}" cy="5" r="2.4"/>
+              <path class="sill-rail-limb" d="M${RAIL_CENTER - 2.4} 5.1A2.4 2.4 0 0 1 ${RAIL_CENTER + .65} 2.69"/>
+              <text class="sill-rail-label sill-rail-selection" x="${RAIL_CENTER}" y="33" hidden></text>
             </g>
           </svg>
-        </div>
+        </span>
         <span class="sill-rail-actions">
           <button type="button" class="sill-revert" aria-label="Revert to baseline" title="Revert to baseline (Esc)" hidden>
             <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M5.2 6.6H11a3.9 3.9 0 0 1 0 7.8H7.6"/><path d="M7.6 4 5.2 6.6 7.6 9.2"/></svg>
@@ -134,12 +156,12 @@ export function mountSill(el, { read }) {
     const railTicksMajor = el.querySelector('.sill-rail-ticks-major')
     const railTicksMinor = el.querySelector('.sill-rail-ticks-minor')
     const railBaseline = el.querySelector('.sill-rail-baseline')
-    const railPin = el.querySelector('.sill-rail-pin')
-    const railPinCut = el.querySelector('.sill-rail-pin-cut')
-    const railPinRing = el.querySelector('.sill-rail-pin-ring')
+    const railTrack = el.querySelector('.sill-rail-track')
+    const railRest = el.querySelector('.sill-rail-rest')
     const railHover = el.querySelector('.sill-rail-hover')
-    const railCut = el.querySelector('.sill-rail-cut')
-    const railCue = el.querySelector('.sill-rail-cue')
+    const railLabels = [...(el.querySelectorAll?.('.sill-rail-mark') ?? [])]
+    const railEnd = el.querySelector('.sill-rail-end')
+    const railSelection = el.querySelector('.sill-rail-selection')
     const revertBtn = el.querySelector('.sill-revert')
     const clearRefBtn = el.querySelector('.sill-clear-ref')
     const band = el.querySelector('.sill-band')
@@ -151,10 +173,10 @@ export function mountSill(el, { read }) {
     let painted = null
     let angle = null
     let lapOffset = 0
-    let railDragPointer = null
-    let dragHorizonMs = null
-    let railHoverMs = null
-    let lastRailHorizon = null
+    let drag = null
+    let edgeFrame = null
+    let edgeTime = null
+    let railHoverX = null
 
     let faceKey = null
     let seal = 0, sealGoal = 0, sealing = false
@@ -242,20 +264,26 @@ export function mountSill(el, { read }) {
         return CALM?.matches === true
     }
 
-    function resetRailDrag({ clearHorizon = false } = {}) {
-        if (railDragPointer !== null) {
-            try { rail?.releasePointerCapture?.(railDragPointer) } catch {}
+    function stopEdge() {
+        if (edgeFrame !== null) cancelAnimationFrame(edgeFrame)
+        edgeFrame = edgeTime = null
+    }
+
+    function resetRailDrag() {
+        const active = drag
+        drag = null
+        railHoverX = null
+        stopEdge()
+        if (active) {
+            rail.removeAttribute('data-rail-contact')
+            try { rail.releasePointerCapture?.(active.id) } catch {}
         }
-        railDragPointer = null
-        dragHorizonMs = null
-        railHoverMs = null
-        if (clearHorizon) lastRailHorizon = null
     }
 
     function vanish() {
         sunset.end()
         settle.end()
-        resetRailDrag({ clearHorizon: true })
+        resetRailDrag()
         if (!owned()) return
         el.classList.remove(...STATE_CLASSES)
         el.removeAttribute('inert')
@@ -278,7 +306,7 @@ export function mountSill(el, { read }) {
 
     function hide() {
         painted = null
-        resetRailDrag({ clearHorizon: true })
+        resetRailDrag()
 
         if (el.classList.contains('is-rewinding')) {
             beat.end()
@@ -326,53 +354,72 @@ export function mountSill(el, { read }) {
         for (const t of turns) t.style.transform = rot
     }
 
-    function paintRail(r, paused, moon, hoverMs) {
+    const canScrubNow = (r) =>
+        r?.phase === 'paused' && r.handGrabbing !== true &&
+        r.canScrub === true && typeof r.scrubTo === 'function'
+
+    function lineSpan(line, span) {
+        if (!line) return
+        if (!span) { line.setAttribute('hidden', ''); return }
+        line.removeAttribute('hidden')
+        line.setAttribute('x1', String(span.x0))
+        line.setAttribute('x2', String(span.x1))
+    }
+
+    function pointLine(line, x) {
+        lineSpan(line, x == null ? null : { x0: x, x1: x })
+    }
+
+    function paintRail(r, moon, hoverMs, scale, digits) {
         if (revertBtn) revertBtn.hidden = moon.revert == null
         if (clearRefBtn) clearRefBtn.hidden = moon.clearReference == null
         if (!railWrap) return
-        railWrap.hidden = !paused
-        if (!paused) return
+        railWrap.hidden = !scale
+        if (!scale) return
 
-        const layout = railLayout(r, { lockedHorizonMs: dragHorizonMs, hoverMs })
-        if (layout.horizonMs !== lastRailHorizon) {
-            lastRailHorizon = layout.horizonMs
-            railTicksMajor?.setAttribute('d', ticksPath(layout.ticks, true))
-            railTicksMinor?.setAttribute('d', ticksPath(layout.ticks, false))
+        const layout = railLayout(r, hoverMs, scale)
+        railTrack?.setAttribute('x1', String(layout.trackStart))
+        railTrack?.setAttribute('x2', String(layout.trackEnd))
+        railTicksMajor?.setAttribute('d', ticksPath(layout.ticks, true))
+        railTicksMinor?.setAttribute('d', ticksPath(layout.ticks, false))
+        const endX = layout.endX
+        const endLabelX = endX >= 18 && endX <= RAIL_WIDTH - 18 &&
+            (!layout.beyondEnd || Math.abs(endX - RAIL_CENTER) >= 28) ? endX : null
+        const marks = layout.ticks.filter((tick) => tick.major &&
+            (!layout.beyondEnd || Math.abs(tick.x - RAIL_CENTER) >= 24) &&
+            (endLabelX == null || Math.abs(tick.x - endLabelX) >= 20))
+        if (railEnd) {
+            railEnd.toggleAttribute('hidden', endLabelX == null)
+            if (endLabelX != null) railEnd.setAttribute('x', String(endLabelX))
         }
-        if (railBaseline) {
-            railBaseline.hidden = !layout.baselineSpan
-            if (layout.baselineSpan) {
-                railBaseline.setAttribute('x1', String(layout.baselineSpan.x0))
-                railBaseline.setAttribute('x2', String(layout.baselineSpan.x1))
+        railLabels.forEach((label, i) => {
+            const mark = marks[i]
+            label.toggleAttribute('hidden', !mark)
+            if (!mark) return
+            label.setAttribute('x', String(mark.x))
+            const text = railLabel(mark.ms)
+            if (label.textContent !== text) label.textContent = text
+        })
+        lineSpan(railBaseline, layout.baselineSpan)
+        pointLine(railRest, endX != null && Math.abs(endX - RAIL_CENTER) >= 4 ? endX : null)
+        pointLine(railHover, layout.hoverX)
+        const now = railTime(r)
+        if (railSelection) {
+            railSelection.toggleAttribute('hidden', !layout.beyondEnd)
+            if (layout.beyondEnd) {
+                const text = reading(Math.round(now / 1000 * 10 ** digits), digits).join('')
+                if (railSelection.textContent !== text) railSelection.textContent = text
             }
         }
-        if (railPin) {
-            railPin.hidden = !layout.showPinGhost
-            if (layout.showPinGhost) {
-                const px = String(layout.pinX)
-                railPinCut?.setAttribute('x1', px)
-                railPinCut?.setAttribute('x2', px)
-                railPinRing?.setAttribute('cx', px)
-            }
-        }
-        if (railHover) {
-            railHover.hidden = layout.hoverX == null
-            if (layout.hoverX != null) {
-                const hx = String(layout.hoverX)
-                railHover.setAttribute('x1', hx)
-                railHover.setAttribute('x2', hx)
-            }
-        }
-        const nx = String(layout.nowX)
-        railCut?.setAttribute('x1', nx)
-        railCut?.setAttribute('x2', nx)
-        railCue?.setAttribute('cx', nx)
         if (rail) {
-            const nowMs = Math.round(Number.isFinite(r.tMs) ? r.tMs : r.ms)
-            const scrubbable = r.canScrub === true && typeof r.scrubTo === 'function' && r.handGrabbing !== true
-            rail.setAttribute('aria-valuemax', String(layout.horizonMs))
-            rail.setAttribute('aria-valuenow', String(nowMs))
-            rail.setAttribute('aria-disabled', scrubbable ? 'false' : 'true')
+            rail.toggleAttribute?.('data-beyond-end', layout.beyondEnd)
+            rail.setAttribute('aria-valuenow', String(now / 1000))
+            const text = `${Math.round(now) / 1000} seconds`
+            rail.setAttribute('aria-valuetext', layout.beyondEnd ? `${text}; playback ends at ${Math.round(r.tMs ?? r.ms) / 1000} seconds` : text)
+            const limit = railLimitMs(r)
+            if (Number.isFinite(limit) && now <= limit) rail.setAttribute('aria-valuemax', String(limit / 1000))
+            else rail.removeAttribute('aria-valuemax')
+            rail.setAttribute('aria-disabled', String(!canScrubNow(r)))
         }
     }
 
@@ -385,10 +432,13 @@ export function mountSill(el, { read }) {
         revive()
         const paused = r.phase === 'paused'
         const grabbing = r.handGrabbing === true
-        if (!paused || grabbing) resetRailDrag({ clearHorizon: !paused })
+        if (!canScrubNow(r)) resetRailDrag()
 
         const moon = moonControlsOf(r)
-        const hoverMs = Number.isFinite(railHoverMs) ? railHoverMs : moon.hoverMs
+        const scale = paused ? (drag?.scale ?? railScale(r)) : null
+        const digits = scale?.majorMs < 1000 ? 2 : 1
+        const railHoverMs = paused && railHoverX !== null ? railMsAt(railHoverX, railTime(r), scale) : null
+        const hoverMs = railHoverMs != null && railHoverMs <= railLimitMs(r) ? railHoverMs : moon.hoverMs
         const dialMs = paused && Number.isFinite(r.tMs) ? r.tMs : r.ms
 
         el.classList.toggle('has-moon', moon.hasMoon)
@@ -399,9 +449,9 @@ export function mountSill(el, { read }) {
         el.classList.toggle('is-hand-grabbing', grabbing)
 
         const shownMs = Number.isFinite(hoverMs) ? hoverMs : dialMs
-        const step = Math.round(shownMs / 100)
-        if (painted?.step !== step) {
-            const [value, suffix] = reading(step)
+        const step = Math.round(shownMs / 1000 * 10 ** digits)
+        if (painted?.step !== step || painted.digits !== digits) {
+            const [value, suffix] = reading(step, digits)
             time.textContent = value
             if (unit && unit.textContent !== suffix) unit.textContent = suffix
         }
@@ -416,7 +466,7 @@ export function mountSill(el, { read }) {
             winder.setAttribute('aria-label', restartVerb)
             winder.title = restartVerb
         }
-        paintRail(r, paused, moon, hoverMs)
+        paintRail(r, moon, hoverMs, scale, digits)
 
         const beam = angle
         const light = renderedDeg(beam ?? START_DEG) // must precede turnTo: a read taken after its own retarget can answer mid-glide (D079)
@@ -427,7 +477,7 @@ export function mountSill(el, { read }) {
         if (!sameVerb(painted?.toggle, shown.toggle)) dial.disabled = shown.toggle == null
         if (!sameVerb(painted?.restart, shown.restart)) winder.disabled = shown.restart == null
         painted = {
-            step, ms: dialMs, key: r.key, phase: r.phase, caught: r.caught,
+            step, digits, ms: dialMs, key: r.key, phase: r.phase, caught: r.caught,
             toggle: shown.toggle, restart: shown.restart, name: shown.name, restartVerb,
         }
         if (el.hidden) el.hidden = false
@@ -476,89 +526,158 @@ export function mountSill(el, { read }) {
     const revert = moonAction((moon) => moon.revert)
     const clearRef = moonAction((moon) => moon.clearReference)
 
-    const canScrubNow = (r) =>
-        r?.phase === 'paused' && r.handGrabbing !== true &&
-        r.canScrub === true && typeof r.scrubTo === 'function'
+    function railReading() {
+        if (dead || !owned() || !painted) return null
+        const r = read()
+        return canScrubNow(r) && r.key === (drag ? drag.key : painted.key) ? r : null
+    }
 
-    function fractionFromClientX(clientX) {
-        const rect = rail?.getBoundingClientRect?.()
-        if (!rect || !rect.width) return 0
-        const left = rect.left + (RAIL_PAD_LEFT / RAIL_WIDTH) * rect.width
-        const span = (RAIL_SPAN / RAIL_WIDTH) * rect.width
-        if (span <= 0) return 0
-        return (clientX - left) / span
+    function railPoint(clientX) {
+        const rect = rail.getBoundingClientRect()
+        return rect.width > 0 && Number.isFinite(clientX)
+            ? Math.min(RAIL_WIDTH, Math.max(0, (clientX - rect.left) * RAIL_WIDTH / rect.width))
+            : RAIL_CENTER
+    }
+
+    const railTarget = (r, target, limit) => target === railEndMs(r) || target >= limit
+        ? Math.min(limit, target)
+        : Math.min(limit, Math.max(0, Math.round(target)))
+
+    function scrubRail(r, target) {
+        const now = railTime(r)
+        const limit = railLimitMs(r)
+        const next = railTarget(r, target, limit)
+        const active = drag
+        const moved = (now <= limit || target < now) && next !== now && r.scrubTo(next) === true
+        if (moved && active && drag === active) {
+            const after = read()
+            active.key = after?.key
+            if (after) {
+                active.limit = railLimitMs(after)
+                active.time = Math.min(active.time, active.limit)
+            }
+        }
+        paint()
+        return moved
+    }
+
+    function scrubDrag(r, px) {
+        const active = drag
+        const now = railTime(r)
+        active.limit = railLimitMs(r)
+        active.time = Math.min(Math.max(now, active.limit), Math.max(0, active.time + px * active.scale.msPerPx))
+        if ((now <= active.limit && railTarget(r, active.time, active.limit) === now) || scrubRail(r, active.time)) return true
+        active.time = railTime(r)
+        active.rate = 0
+        return false
+    }
+
+    const canRollEdge = () => drag != null && (drag.rate > 0 ? drag.time < drag.limit : drag.rate < 0 && drag.time > 0)
+
+    function scrollEdge(now) {
+        edgeFrame = null
+        const r = railReading()
+        if (!r || !drag) {
+            resetRailDrag()
+            paint()
+            return
+        }
+        if (edgeTime === null) edgeTime = now
+        if (now - edgeTime >= 32) {
+            const elapsed = Math.min(64, now - edgeTime)
+            edgeTime = now
+            if (!scrubDrag(r, drag.rate * elapsed)) return stopEdge()
+        }
+        if (canRollEdge()) startEdge()
+        else stopEdge()
+    }
+
+    function startEdge() {
+        if (edgeFrame === null && typeof requestAnimationFrame === 'function') {
+            edgeFrame = requestAnimationFrame(scrollEdge)
+        }
     }
 
     function onRailPointerDown(e) {
-        if (dead || !owned()) return
-        if (e.button != null && e.button !== 0) return
-        const r = read()
-        if (!canScrubNow(r)) return
-        dragHorizonMs = lastRailHorizon ?? railLayout(r).horizonMs
-        railDragPointer = e.pointerId ?? 0
-        try { rail.setPointerCapture?.(railDragPointer) } catch {}
+        if (drag || (e.button != null && e.button !== 0)) return
+        const r = railReading()
+        if (!r) return
+        drag = { id: e.pointerId, key: r.key, x: railPoint(e.clientX), time: railTime(r), scale: railScale(r), moved: false, rate: 0 }
+        try { rail.setPointerCapture?.(drag.id) } catch {}
+        rail.setAttribute('data-rail-contact', '')
+        rail.setAttribute('data-rail-pointer-focus', '')
+        rail.focus?.({ preventScroll: true })
         e.preventDefault?.()
-        railHoverMs = null
-        r.scrubTo(railMsFromFraction(fractionFromClientX(e.clientX), dragHorizonMs))
+        railHoverX = null
         paint()
     }
 
     function onRailPointerMove(e) {
-        if (dead || !owned()) return
-        const r = read()
-        if (!canScrubNow(r)) {
-            if (railDragPointer !== null || railHoverMs !== null) {
-                resetRailDrag()
-                paint()
-            }
+        if (drag && e.pointerId !== drag.id) return
+        const r = railReading()
+        if (!r) {
+            if (drag || railHoverX !== null) { resetRailDrag(); paint() }
             return
         }
-        if (railDragPointer !== null && (e.pointerId ?? 0) === railDragPointer) {
-            const horizon = dragHorizonMs ?? lastRailHorizon ?? railLayout(r).horizonMs
-            r.scrubTo(railMsFromFraction(fractionFromClientX(e.clientX), horizon))
-            paint()
+        const x = railPoint(e.clientX)
+        if (!drag) {
+            if (railHoverX !== x) { railHoverX = x; paint() }
             return
         }
-        if (railDragPointer === null) {
-            const horizon = lastRailHorizon ?? railLayout(r).horizonMs
-            const ms = railMsFromFraction(fractionFromClientX(e.clientX), horizon)
-            if (railHoverMs !== ms) {
-                railHoverMs = ms
-                paint()
-            }
-        }
+        const dx = drag.x - x
+        if (!drag.moved && Math.abs(dx) < 4) return
+        drag.moved = true
+        drag.x = x
+        const edge = railEdgeRate(x)
+        if (dx !== 0) drag.rate = Math.sign(edge) === Math.sign(dx) ? edge : 0
+        if (scrubDrag(r, dx) && canRollEdge()) startEdge()
+        else stopEdge()
     }
 
-    function onRailPointerUp(e) {
-        if (railDragPointer === null || (e.pointerId ?? 0) !== railDragPointer) return
-        try { rail.releasePointerCapture?.(railDragPointer) } catch {}
-        railDragPointer = null
-        dragHorizonMs = null
-        paint()
+    function finishRailPointer(e) {
+        if (!drag || e.pointerId !== drag.id) return
+        const r = e.type === 'pointerup' && !drag.moved ? railReading() : null
+        const next = r ? railMsAt(railPoint(e.clientX), railTime(r), drag.scale) : null
+        resetRailDrag()
+        if (r) scrubRail(r, next)
+        else paint()
     }
 
     function onRailPointerLeave() {
-        if (railDragPointer === null && railHoverMs !== null) {
-            railHoverMs = null
-            paint()
-        }
+        if (!drag && railHoverX !== null) { railHoverX = null; paint() }
     }
 
+    function clearRailPointerFocus() { rail.removeAttribute('data-rail-pointer-focus') }
     function onRailKeyDown(e) {
-        if (dead || !owned()) return
-        const r = read()
-        if (!canScrubNow(r)) return
-        const nowMs = Number.isFinite(r.tMs) ? r.tMs : r.ms
-        const step = e.shiftKey ? 500 : 100
-        let next = null
-        if (e.key === 'ArrowLeft') next = Math.max(0, Math.round(nowMs - step))
-        else if (e.key === 'ArrowRight') next = Math.max(0, Math.round(nowMs + step))
+        clearRailPointerFocus()
+        const r = railReading()
+        if (!r) return
+        const now = railTime(r)
+        const scale = drag?.scale ?? railScale(r)
+        const step = e.shiftKey ? scale.majorMs : scale.minorMs
+        let next
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = now - step
+        else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = now + step
         else if (e.key === 'Home') next = 0
+        else if (e.key === 'End' && Number.isFinite(railEndMs(r))) next = railEndMs(r)
         else return
         e.preventDefault?.()
-        railHoverMs = null
-        r.scrubTo(next)
-        paint()
+        resetRailDrag()
+        scrubRail(r, next)
+    }
+
+    function onRailWheel(e) {
+        if (drag || e.ctrlKey || e.metaKey) return
+        const r = railReading()
+        if (!r) return
+        const mode = e.deltaMode
+        const dx = e.deltaX ?? 0, dy = e.deltaY ?? 0
+        const pixels = Math.abs(dx) > Math.abs(dy) ? dx : e.shiftKey ? dy : 0
+        if (!pixels) return
+        const scale = mode === 1 ? 16 : mode === 2 ? RAIL_WIDTH : 1
+        e.preventDefault?.()
+        railHoverX = null
+        scrubRail(r, railTime(r) + pixels * scale * railScale(r).msPerPx)
     }
 
     winder.addEventListener('click', replay)
@@ -567,11 +686,13 @@ export function mountSill(el, { read }) {
     clearRefBtn?.addEventListener('click', clearRef)
     rail?.addEventListener('pointerdown', onRailPointerDown)
     rail?.addEventListener('pointermove', onRailPointerMove)
-    rail?.addEventListener('pointerup', onRailPointerUp)
-    rail?.addEventListener('pointercancel', onRailPointerUp)
-    rail?.addEventListener('lostpointercapture', onRailPointerUp)
+    rail?.addEventListener('pointerup', finishRailPointer)
+    rail?.addEventListener('pointercancel', finishRailPointer)
+    rail?.addEventListener('lostpointercapture', finishRailPointer)
     rail?.addEventListener('pointerleave', onRailPointerLeave)
     rail?.addEventListener('keydown', onRailKeyDown)
+    rail?.addEventListener('blur', clearRailPointerFocus)
+    rail?.addEventListener('wheel', onRailWheel, { passive: false })
 
     return {
         paint,
@@ -581,18 +702,20 @@ export function mountSill(el, { read }) {
             beat.end()
             sunset.end()
             settle.end()
-            resetRailDrag({ clearHorizon: true })
+            resetRailDrag()
             winder.removeEventListener('click', replay)
             dial.removeEventListener('click', toggle)
             revertBtn?.removeEventListener('click', revert)
             clearRefBtn?.removeEventListener('click', clearRef)
             rail?.removeEventListener('pointerdown', onRailPointerDown)
             rail?.removeEventListener('pointermove', onRailPointerMove)
-            rail?.removeEventListener('pointerup', onRailPointerUp)
-            rail?.removeEventListener('pointercancel', onRailPointerUp)
-            rail?.removeEventListener('lostpointercapture', onRailPointerUp)
+            rail?.removeEventListener('pointerup', finishRailPointer)
+            rail?.removeEventListener('pointercancel', finishRailPointer)
+            rail?.removeEventListener('lostpointercapture', finishRailPointer)
             rail?.removeEventListener('pointerleave', onRailPointerLeave)
             rail?.removeEventListener('keydown', onRailKeyDown)
+            rail?.removeEventListener('blur', clearRailPointerFocus)
+            rail?.removeEventListener('wheel', onRailWheel)
 
             if (!owned()) return
             el.classList.remove(...STATE_CLASSES)

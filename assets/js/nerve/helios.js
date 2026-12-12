@@ -104,6 +104,11 @@ export function createHeliosWalk(opts = {}) {
         const truth = heliosView(progress)
         const run = progress.run ?? null
 
+        if (run == null && truth.phase === 'settled') {
+            reset()
+            return null
+        }
+
         if (run !== lastRun || (truth.phase === 'building' && mode === 'idle')) {
             lastRun = run
             step = null
