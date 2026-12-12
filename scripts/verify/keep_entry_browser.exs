@@ -53,6 +53,12 @@ Keep.Repo.insert_all("keeps", [Keep.row(cols, "PaperLand", 1_700_000_000_000, "f
   on_conflict: :nothing
 )
 
+Keep.Repo.insert_all(
+  "clan_keeps",
+  [%{clan: "PaperLand", id: id, at: 1_700_000_000_000, node: "fixture"}],
+  on_conflict: :nothing
+)
+
 {_, status} =
   System.cmd("node", ["scripts/verify/keep_entry_browser.mjs"],
     env: [{"DOJO_KEEP_URL", "http://127.0.0.1:#{port}/shell?addr=/keeps/#{id}"}],

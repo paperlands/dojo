@@ -1,187 +1,268 @@
-.shell-arrival {
-  --arrival-ground: var(--color-base-100);
-  --arrival-sun: #ff9933;
-  --arrival-horizon: min(82%, calc(100% - 3rem));
-  --arrival-width: min(clamp(108px, 12.5vw, 152px), 28dvh);
-  --arrival-card-height: min(216px, 32dvh, 52vw);
-  --arrival-rise: 370px;
-  --arrival-rise-time: 680ms;
-  --arrival-light: 0.12;
-  --arrival-light-scale: 0.62;
-  --arrival-ink: 0.62;
-  position: fixed;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
-}
+/* The cut is a transition, not a blink: both documents name the same sun,
+   horizon and sky, so the swap morphs instead of repainting
+   (id:shell-bare-first-splash). The opt-in rides the seam's own head. */
+.shell-arrival-sun { view-transition-name: arrival-sun; }
+.shell-arrival-horizon { view-transition-name: arrival-horizon; }
+.shell-arrival-dawn { view-transition-name: arrival-sky; }
 
-.shell-arrival-bare {
-  --arrival-horizon: 66%;
-  --arrival-width: min(clamp(146px, 15.5vw, 190px), 34dvh);
-}
-
-:root[data-theme="light"] .shell-arrival {
-  --arrival-sun: oklch(64% 0.155 58);
-  --arrival-light-gain: 0.55;
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) { animation: none !important; }
 }
 
 details.shell-arrival:not([open]) { display: none; }
 
-.shell-arrival[data-phase="assembly"] {
-  --arrival-rise: 210px;
-  --arrival-light: 0.38;
-  --arrival-light-scale: 0.88;
-  --arrival-ink: 0.88;
+.shell-arrival-desk[data-phase="clearing"] {
+  --dip-time: 540ms;
+  --arrival-air-time: 580ms;
 }
 
-.shell-arrival:is([data-phase="kindle"], [data-phase="clearing"]) {
-  --arrival-rise: 0px;
-  --arrival-rise-time: 350ms;
-  --arrival-ink: 1;
+.shell-arrival-desk[data-phase="clearing"] :is(.shell-arrival-dawn::before, .shell-arrival-dawn > span, .shell-arrival-sun) {
+  transition: none;
 }
 
-.shell-arrival[data-phase="kindle"] {
-  --arrival-light: 0.76;
-  --arrival-light-scale: 1.12;
+.shell-arrival-desk[data-phase="clearing"] .shell-arrival-lift {
+  transform-box: view-box;
+  animation: dusk-dip var(--dip-time) cubic-bezier(0.32, 0.04, 0.22, 1) both;
 }
 
-.shell-arrival[data-phase="clearing"] {
-  --arrival-light: 0;
-  --arrival-light-scale: 1.2;
+.shell-arrival-desk[data-phase="clearing"] .shell-arrival-dawn > span {
+  animation: dusk-fade var(--arrival-warm-time) ease-in-out both;
 }
 
-.shell-arrival-veil {
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(ellipse 49% 17% at 50% var(--arrival-horizon), oklch(71% 0.083 239 / 0.12), transparent 84%),
-    var(--arrival-ground);
-  transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
+.shell-arrival-desk[data-phase="clearing"] .shell-arrival-dawn::before {
+  animation: dusk-fade var(--arrival-air-time) ease-in-out both;
 }
 
-.shell-arrival-dawn {
-  position: absolute;
-  inset: var(--arrival-horizon) 0 auto;
-  height: clamp(85px, 16dvh, 144px);
-  translate: 0 -83%;
-  mask-image: linear-gradient(black 76%, transparent 90%);
-  opacity: calc(var(--arrival-light) * var(--arrival-light-gain, 1));
-  transition: opacity 470ms ease-out;
+.shell-arrival-desk[data-phase="clearing"] .shell-arrival-sun {
+  animation: dusk-ink 100ms ease-in-out var(--dip-time) both;
 }
 
-.shell-arrival-dawn > span {
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(ellipse min(28vw, 160px) 72% at 50% 91%, #ffda9ac9, #ff9a437e 28%, #ff792b36 54%, transparent 100%);
-  transform-origin: 50% 91%;
-  transform: scale(var(--arrival-light-scale));
-  transition: transform 520ms cubic-bezier(0.2, 0.85, 0.25, 1);
+.shell-arrival-desk[data-phase="clearing"] .shell-arrival-ray {
+  animation:
+    dusk-out 180ms ease-out var(--dusk-lag) both,
+    dusk-fold 220ms cubic-bezier(0.32, 0.04, 0.22, 1) var(--dusk-lag) both;
 }
 
-.shell-arrival-horizon {
-  position: absolute;
-  inset: var(--arrival-horizon) 0 auto;
-  height: 1px;
-  background: linear-gradient(90deg, transparent 18%, color-mix(in oklab, var(--arrival-sun) 36%, transparent), transparent 82%);
-  transition: opacity 320ms ease-out;
+/* Layers only exist for the exit; the held dawn stays a still painting. */
+.shell-arrival-desk[data-phase="clearing"] :is(.shell-arrival-lift, .shell-arrival-sun, .shell-arrival-dawn > span, .shell-arrival-dawn::before) {
+  will-change: transform, opacity;
 }
 
-.shell-arrival-sun {
-  position: absolute;
-  inset: var(--arrival-horizon) auto auto 50%;
-  width: var(--arrival-width);
-  height: auto;
-  overflow: visible;
-  translate: -50% calc(-100% * (1010 - 80) / 1080);
-  color: var(--arrival-sun);
-  opacity: var(--arrival-ink);
-  filter: drop-shadow(0 0 7px color-mix(in oklab, var(--arrival-sun) 29%, transparent));
-  transition: opacity 190ms ease-out;
+@keyframes dusk-dip {
+  from { transform: translateY(0); }
+  to { transform: translateY(calc(100% * (1010 - 564) / 1080)); }
+}
+/* The dawn parts fade from the value they are already carrying, so the seam
+   keeps the phase's own warmth where it starts. */
+@keyframes dusk-fade {
+  to { opacity: 0; }
 }
 
-.shell-arrival-lift {
-  transform: translateY(var(--arrival-rise));
-  transition: transform var(--arrival-rise-time) cubic-bezier(0.22, 0.66, 0.29, 1);
+@keyframes dusk-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes dusk-ink {
+  from { opacity: 0.96; }
+  to { opacity: 0; }
+}
+
+@keyframes dusk-fold {
+  from { transform: none; }
+  to { transform: scale(0.92); }
 }
 
 .shell-arrival-ray {
+  --dusk-lag: 0ms;
   transform-box: fill-box;
   transform-origin: var(--hinge);
-  transform: var(--fold) scale(0.74);
-  opacity: 0;
-  transition: var(--ray-motion);
+  transform: none;
+  opacity: 1;
 }
 
-.shell-arrival:is([data-phase="kindle"], [data-phase="clearing"]) .shell-arrival-ray {
-  opacity: 1;
-  transform: none;
-}
+.shell-arrival-ray:is(.ray-ul, .ray-ur) { --dusk-lag: 40ms; }
+.shell-arrival-ray.ray-t { --dusk-lag: 80ms; }
 
 .shell-arrival-card {
+  --keep-sky: calc(var(--arrival-horizon) - var(--arrival-width) / 2);
+  --keep-mist: color-mix(in srgb, var(--arrival-lilac) 23%, transparent);
+  --keep-light: color-mix(in srgb, var(--helios-moon) 17%, transparent);
   position: absolute;
-  z-index: 1;
-  top: min(41%, calc(var(--arrival-horizon) - var(--arrival-width) * 0.48 - var(--arrival-card-height) / 2 - 20px));
+  top: calc(var(--keep-sky) * 0.53 - 1rem);
   left: 50%;
   translate: -50% -50%;
-  width: min(324px, 78vw, var(--arrival-card-height) * 1.5);
-  height: var(--arrival-card-height);
+  height: min(266px, 38dvh, 56vw, var(--keep-sky) - 4rem);
+  aspect-ratio: 1;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   list-style: none;
-  cursor: pointer;
   pointer-events: auto;
+  cursor: pointer;
   transform-origin: top left;
-  border-radius: 7px;
-  background: radial-gradient(ellipse at 50% 44%, var(--color-base-200), var(--arrival-ground));
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--color-base-content) 24%, transparent);
-  transition: opacity 230ms ease-out, box-shadow 300ms ease-out;
+  border-radius: 50%;
+  color: var(--helios-moon);
+  font: 0.8rem/1.4 var(--font-mono, monospace);
+  transition: opacity 230ms ease-out;
+}
+
+.shell-arrival-card::before,
+.shell-arrival-card::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.shell-arrival-card::before {
+  inset: -18% -85%;
+  background:
+    radial-gradient(ellipse 46% 14% at 43% 67%, var(--keep-light), transparent),
+    radial-gradient(ellipse 48% 29% at 55% 57%, var(--keep-mist), transparent),
+    radial-gradient(ellipse 24% 10% at 54% 85%, var(--keep-light), transparent);
+}
+
+.shell-arrival-card::after {
+  inset: 0;
+  border-radius: inherit;
+  border: 1px solid transparent;
+  background:
+    radial-gradient(ellipse 75% 62% at 56% 109%, var(--keep-light), transparent) padding-box,
+    linear-gradient(var(--arrival-ground), var(--color-base-200)) padding-box,
+    conic-gradient(transparent 16%, var(--keep-mist) 34%, var(--arrival-sun) 45%,
+      var(--helios-moon) 47%, var(--keep-light) 59%, transparent 83%) border-box;
 }
 
 .shell-arrival-card::-webkit-details-marker { display: none; }
 .shell-arrival-card:focus-visible { outline: 2px solid var(--arrival-sun); outline-offset: 3px; }
-.shell-arrival-card > img { width: 72%; height: 72%; object-fit: contain; }
-
-.shell-arrival-title,
-.shell-arrival-author {
-  position: absolute;
-  font-family: var(--font-mono, monospace);
-  font-size: 0.7rem;
-  color: var(--color-base-content);
-}
-
-.shell-arrival-author {
-  inset: 8px 10px auto;
-  text-align: end;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  opacity: 0.68;
-}
+.shell-arrival-card > img { width: 70%; height: 70%; object-fit: contain; }
 
 .shell-arrival-title {
-  inset: auto 0 0;
-  padding: 6px 10px;
+  position: absolute;
   display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  border-radius: inherit;
-  background: linear-gradient(to top, var(--arrival-ground), transparent);
+  align-items: center;
+  justify-content: center;
+  width: 85%;
+  gap: 0.7em;
+  letter-spacing: 0.06em;
 }
 
-.shell-arrival-title > :first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.shell-arrival[data-phase="kindle"] .shell-arrival-card {
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--arrival-sun) 50%, transparent);
+.shell-arrival-card > img + .shell-arrival-title {
+  top: 100%;
+  padding-top: 0.85rem;
+  width: 115%;
 }
 
-.shell-arrival[data-phase="clearing"] :is(.shell-arrival-veil, .shell-arrival-horizon, .shell-arrival-sun, .shell-arrival-card) {
+.shell-arrival-title > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shell-arrival-author {
+  opacity: 0.74;
+  font-size: 0.9em;
+}
+
+.shell-arrival-author::before {
+  content: "·";
+  margin-right: 0.7em;
+}
+
+.shell-arrival-close {
+  position: absolute;
+  top: 0;
+  right: 0;
+  font-size: 1rem;
+  opacity: 0.58;
+}
+
+.shell-arrival-card:is(:hover, :focus-visible) .shell-arrival-close { opacity: 1; }
+.shell-arrival[data-phase="clearing"] :is(.shell-arrival-horizon, .shell-arrival-sun, .shell-arrival-card) {
   opacity: 0;
+  pointer-events: none;
 }
 
 .shell-arrival[data-phase="clearing"][data-glide] .shell-arrival-card {
   transform: var(--keep-arrival-glide);
-  transition: transform 530ms cubic-bezier(0.22, 1, 0.36, 1) 90ms, opacity 260ms ease-out 335ms;
+  transition: transform 345ms cubic-bezier(0.25, 0.75, 0.23, 1), opacity 160ms ease-out 220ms;
+}
+
+.shell-arrival[data-phase="clearing"][data-glide] .shell-arrival-card > span {
+  opacity: 0;
+  transition: opacity 130ms ease-out;
+}
+
+#shell-desk #runenv { position: relative; }
+
+@media (prefers-reduced-motion: no-preference) and (scripting: enabled) {
+  [data-desk-wake="editor"] { --wake-offset: -6px 0; --wake-delay: 80ms; }
+  [data-desk-wake="deck"] { --wake-offset: 6px 0; }
+  [data-desk-wake="session"] { --wake-offset: 0 -5px; --wake-delay: 165ms; }
+  [data-desk-wake="instruments"] { --wake-offset: 0 5px; --wake-delay: 195ms; }
+  [data-desk-wake="pane"] { --wake-delay: 220ms; }
+
+  :root[data-arrival="clearing"] #shell-desk [data-desk-wake="deck"] { --wake-delay: 130ms; }
+  :root[data-arrival="clearing"] #shell-desk [data-desk-wake="strip"] { --wake-delay: 220ms; }
+
+  :root:is([data-arrival="stillness"], [data-arrival="assembly"], [data-arrival="kindle"]) #shell-desk [data-desk-wake] {
+    opacity: 0;
+  }
+
+  :root:is([data-arrival="stillness"], [data-arrival="assembly"], [data-arrival="kindle"]) #shell-desk :is(.outershell, [data-desk-wake="deck"], [data-desk-wake="strip"]) {
+    animation-play-state: paused;
+  }
+
+  #shell-desk :is([data-desk-wake="deck"], [data-desk-wake="strip"]),
+  :root:is([data-arrival="clearing"], [data-arrival="living"]) #shell-desk [data-desk-wake] {
+    animation: desk-takes-light 400ms cubic-bezier(0.22, 1, 0.36, 1) var(--wake-delay, 0ms) backwards;
+  }
+
+  #shell-desk :is([data-desk-wake="deck"], [data-desk-wake="strip"]):is(:hover, :focus-within),
+  :root[data-arrival]:not([data-arrival="living"]) #shell-desk [data-desk-wake]:hover,
+  :root[data-arrival]:not([data-arrival="living"]) #shell-desk [data-desk-wake]:not([data-desk-wake="editor"]):focus-within,
+  :root[data-arrival]:not([data-arrival="living"]) #shell-desk [data-desk-wake="editor"]:has(:is(a, button, input):focus-visible) {
+    opacity: 1 !important;
+    translate: none !important;
+  }
+
+  :root:is([data-arrival="clearing"], [data-arrival="living"]) #shell-desk #runenv::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: inset 0 1px 0 color-mix(in oklab, var(--color-warning) 39%, transparent),
+      inset 0 10px 24px -17px color-mix(in oklab, var(--color-warning) 40%, transparent);
+    animation: desk-first-light 520ms ease-out 80ms both;
+  }
+
+  :root[data-theme="light"]:is([data-arrival="clearing"], [data-arrival="living"]) #shell-desk #runenv::before {
+    box-shadow: inset 0 1px 0 color-mix(in oklab, var(--color-primary) 34%, transparent);
+  }
+}
+
+:root[data-theme="light"] .shell-arrival-card {
+  --keep-mist: color-mix(in srgb, var(--arrival-lilac) 11%, transparent);
+  --keep-light: color-mix(in srgb, var(--helios-moon) 9%, transparent);
+}
+@keyframes desk-takes-light {
+  from { opacity: 0; translate: var(--wake-offset, none); }
+  to { opacity: 1; translate: none; }
+}
+
+@keyframes desk-first-light {
+  0%, 100% { opacity: 0; }
+  23% { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .shell-arrival, .shell-arrival * { transition: none !important; }
+  .shell-arrival, .shell-arrival *, .shell-arrival-dawn::before { transition: none !important; }
+  .shell-arrival-desk .shell-arrival-ray { opacity: 1; transform: none; }
+  /* The exit is an animation now; a still frame takes the phase's own values. */
+  .shell-arrival-desk[data-phase="clearing"] { --arrival-warm: 0; --arrival-air: 0; }
+  .shell-arrival-desk[data-phase="clearing"] .shell-arrival-ray { opacity: 0; transform: scale(0.92); }
 }
