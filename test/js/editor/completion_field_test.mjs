@@ -267,14 +267,14 @@ describe('createCompletionField', () => {
         assert.ok(result.options.some((option) => option.label === 'pulse'))
     })
 
-    test('Enter on blank iconic palette or exact 0-arg command closes and returns false for newline', () => {
+    test('Enter on blank statement palette or exact 0-arg command closes and returns false for newline', () => {
         const harness = makeHarness()
-        const iconic = harness.runSource('', 0, true)
-        assert.ok(iconic)
-        assert.ok(iconic.options.some((o) => o.label === 'fw'))
-        assert.ok(iconic.options.some((o) => o.label === 'loop'))
-        assert.equal(iconic.options.some((o) => o.label === 'limitRecurse'), false)
-        assert.equal(harness.config.tooltipClass(), 'cm-completion-iconic')
+        const palette = harness.runSource('', 0, true)
+        assert.ok(palette)
+        assert.ok(palette.options.some((o) => o.label === 'fw'))
+        assert.ok(palette.options.some((o) => o.label === 'loop'))
+        assert.equal(palette.options.some((o) => o.label === 'limitRecurse'), false)
+        assert.equal(harness.config.tooltipClass(), '')
         harness.select('fw')
         assert.equal(harness.previews.length, 0)
         assert.equal(harness.key('Enter'), false)
@@ -287,20 +287,20 @@ describe('createCompletionField', () => {
         assert.equal(exactZero.closed, true)
     })
 
-    test('Enter on filtered verb commits form; ArrowRight navigates iconic strip and Enter accepts', () => {
+    test('Enter on filtered verb commits form; a blank statement palette stays a plain list', () => {
         const harness = makeHarness()
         harness.runSource('f', 1)
         harness.select('fw')
         assert.equal(harness.key('Enter'), true)
         assert.equal(harness.accepted, 'fw')
 
-        const iconic = makeHarness()
-        iconic.runSource('loop 5 do\n  ', 12, true)
-        assert.ok(iconic.options.some((o) => o.label === 'end'))
-        iconic.select('fw')
-        assert.equal(iconic.key('ArrowRight'), true)
-        assert.equal(iconic.key('Enter'), true)
-        assert.equal(iconic.accepted, 'fw')
+        const palette = makeHarness()
+        palette.runSource('loop 5 do\n  ', 12, true)
+        assert.ok(palette.options.some((o) => o.label === 'end'))
+        assert.equal(palette.config.tooltipClass(), '')
+        palette.select('fw')
+        assert.equal(palette.key('Enter'), false)
+        assert.equal(palette.closed, true)
     })
 
     test('Enter delegates to onFallbackEnter when completion menu is closed', () => {

@@ -550,6 +550,14 @@ describe('clearing completion arbitration', () => {
         harness.clearing.dispose()
     })
 
+    test('Enter on a populated block header opens a fresh body line above the work already there', () => {
+        const harness = makeHarness('loop 8 do\n  fw 50\nend', 9)
+        assert.equal(harness.pressKey('Enter'), true)
+        assert.equal(harness.view.state.doc.toString(), 'loop 8 do\n  \n  fw 50\nend')
+        assert.equal(harness.view.state.selection.main.head, 12)
+        harness.clearing.dispose()
+    })
+
     test('pointer movement repaints spatial ghosts, and identical quantized poses are deduped', () => {
         const harness = makeHarness('fw ', 3)
         harness.setPointer({ present: true, position: [10, 0, 0], rotation: { w: 1, x: 0, y: 0, z: 0 }, engaged: null })

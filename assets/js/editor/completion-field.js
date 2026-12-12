@@ -346,19 +346,16 @@ export function createCompletionField(cm6, {
     }
 
     const makeOption = (item, mode, basis = null) => {
-        const iconic = mode === 'iconic'
         const branch = mode === 'branch'
-        const detail = iconic
-            ? undefined
-            : branch
-                ? (item.kind === 'color' ? undefined : item.detail)
-                : (item.readout
-                    ? (item.detail ? `${item.readout} · ${item.detail}` : item.readout)
-                    : item.detail)
+        const detail = branch
+            ? (item.kind === 'color' ? undefined : item.detail)
+            : (item.readout
+                ? (item.detail ? `${item.readout} · ${item.detail}` : item.readout)
+                : item.detail)
         const option = {
             label: item.label,
             detail,
-            section: (iconic || branch) ? undefined : sectionSpec(item.section),
+            section: branch ? undefined : sectionSpec(item.section),
             type: item.kind,
             boost: item.boost,
             apply(view, completion, from, to) {
@@ -514,12 +511,12 @@ export function createCompletionField(cm6, {
                 }
             }
             const allItems = buildCompletions(docText, cx.pos, { witness, context, ambients })
-            const iconic = context.kind === 'statement' && context.prefix.length === 0
-            const items = iconic
+            const palette = context.kind === 'statement' && context.prefix.length === 0
+            const items = palette
                 ? allItems.filter((item) => item.core || (context.inBlock && item.label === 'end') || item.kind === 'def')
                 : allItems
             if (items.length === 0) return null
-            popupMode = iconic ? 'iconic' : 'list'
+            popupMode = 'list'
             const options = items.map((item) => makeOption(item, popupMode))
             return {
                 from: context.from, to: context.to, options,
@@ -540,7 +537,7 @@ export function createCompletionField(cm6, {
     }
 
     const moveHorizontal = (forward) => (view) => {
-        if ((popupMode !== 'iconic' && popupMode !== 'branch') || statusOf(cm6, view.state) !== ACTIVE) return false
+        if (popupMode !== 'branch' || statusOf(cm6, view.state) !== ACTIVE) return false
         navigated = true
         cm6.moveCompletionSelection?.(forward, 'option')?.(view)
         return true
@@ -730,7 +727,7 @@ export function createCompletionField(cm6, {
         const context = branch
             ? { ...rawContext, from: branch.from, to: branch.to, prefix: branch.prefix, indent: branch.indent }
             : rawContext
-        if (mode === 'iconic' && context.prefix.length === 0 && !navigated) return null
+        if (context.prefix.length === 0 && !navigated) return null
 
         const spliced = spliceCompletionCandidate(docText, context, item)
         const ghostText = spliced.ghostText.includes('\n')
@@ -834,13 +831,6 @@ export function createCompletionField(cm6, {
             swatch.setAttribute('aria-hidden', 'true')
             return swatch
         }
-        if (popupMode === 'iconic' && (item.kind === 'def' || item.label === 'end')) {
-            const glyph = document.createElement('span')
-            glyph.className = 'cm-dojo-icon cm-dojo-glyph'
-            glyph.textContent = item.label === 'end' ? '┘' : '◇'
-            glyph.setAttribute('aria-hidden', 'true')
-            return glyph
-        }
         return null
     }
 
@@ -853,11 +843,7 @@ export function createCompletionField(cm6, {
             closeOnBlur: true,
             icons: false,
             maxRenderedOptions: 12,
-            tooltipClass: () => (
-                popupMode === 'iconic'
-                    ? 'cm-completion-iconic'
-                    : (popupMode === 'branch' ? 'cm-completion-branch' : '')
-            ),
+            tooltipClass: () => (popupMode === 'branch' ? 'cm-completion-branch' : ''),
             optionClass,
             addToOptions: [{ render: renderIcon, position: 20 }],
         }),

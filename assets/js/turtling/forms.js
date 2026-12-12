@@ -427,31 +427,22 @@ export function bareCommandSlotAt(docText, offset) {
 const bodyJumpBelow = (docText, info, baseIndent, trim) => {
     const excess = trim ? trim.to - trim.from : 0
     const bodyIndent = baseIndent + 2
+    const openBody = () => Object.freeze({
+        kind: "insert-body",
+        at: info.lineEnd,
+        insert: `\n${" ".repeat(bodyIndent)}`,
+        targetOffset: info.lineEnd - excess + 1 + bodyIndent,
+        indent: bodyIndent,
+        bodyEmpty: true,
+        trim,
+    })
     const nextLine = info.lines[info.lineIndex + 1]
-    if (nextLine === undefined) {
-        return Object.freeze({
-            kind: "insert-body",
-            at: info.lineEnd,
-            insert: `\n${" ".repeat(bodyIndent)}`,
-            targetOffset: info.lineEnd - excess + 1 + bodyIndent,
-            indent: bodyIndent,
-            bodyEmpty: true,
-            trim,
-        })
-    }
+    if (nextLine === undefined) return openBody()
     const nextLineStart = info.lineEnd + (
         docText[info.lineEnd] === "\r" && docText[info.lineEnd + 1] === "\n" ? 2 : 1
     )
     if (/^[ \t]*end\b/.test(nextLine)) {
-        return Object.freeze({
-            kind: "insert-body",
-            at: info.lineEnd,
-            insert: `\n${" ".repeat(bodyIndent)}`,
-            targetOffset: info.lineEnd - excess + 1 + bodyIndent,
-            indent: bodyIndent,
-            bodyEmpty: true,
-            trim,
-        })
+        return openBody()
     }
     if (nextLine.trim() === "") {
         if (nextLine.length < bodyIndent) {
@@ -474,14 +465,7 @@ const bodyJumpBelow = (docText, info, baseIndent, trim) => {
             trim,
         })
     }
-    const nextInd = indentLen(nextLine)
-    return Object.freeze({
-        kind: "jump",
-        targetOffset: nextLineStart - excess + nextInd,
-        indent: nextInd,
-        bodyEmpty: false,
-        trim,
-    })
+    return openBody()
 }
 
 export function blockHeaderJumpAt(docText, offset) {
