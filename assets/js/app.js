@@ -4,25 +4,24 @@ import { Socket } from "phoenix";
 import { LiveSocket } from "phoenix_live_view";
 import {hooks as colocatedHooks} from "phoenix-colocated/dojo"
 import  Hooks  from "./hooks/index.js";
+import { startDesk } from "./hooks/shell.js";
 
-let csrfToken = document
-  .querySelector("meta[name='csrf-token']")
-  .getAttribute("content");
+import { connectDesk } from "./desk-connection.js";
+import { readSession } from "./hooks/shell/session-name.js";
+import wire from "../../priv/shell/wire.json" with { type: "json" };
+
+const desk = startDesk(document.getElementById("coreshell"));
+const csrf = document.querySelector("meta[name='csrf-token']");
 
 let liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 5000,
 
   heartbeatIntervalMs: 5000,
   params: () => {
-    let stored = {};
-    try {
-      stored = JSON.parse(localStorage.getItem("session") || "{}") || {};
-    } catch (_) {
-      stored = {};
-    }
-    let session = {...stored, active: true};
+    const session = { ...readSession(), active: true };
     return {
-      _csrf_token: csrfToken,
+      _csrf_token: csrf.content,
+      dojo_room: wire.room,
       locale: (session.settings && session.settings.locale) ||
               Intl.NumberFormat().resolvedOptions().locale,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -66,7 +65,8 @@ window.addEventListener("dojo:yoink", (event) => {
   }
 });
 
-liveSocket.connect();
+if (desk) connectDesk(liveSocket, csrf, desk.arena);
+else liveSocket.connect();
 
 liveSocket.enableDebug();
 

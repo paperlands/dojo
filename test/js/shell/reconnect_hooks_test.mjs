@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs"
 
 import { ConnectionDot } from "../../../assets/js/hooks/shell/connection-dot.js"
 import DiscipleWindow from "../../../assets/js/hooks/disciplewindow.js"
-import Box from "../../../assets/js/hooks/box.js"
+import Box, { bindName } from "../../../assets/js/hooks/box.js"
 
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -193,6 +193,7 @@ describe("Box — offline #change-name persistence and resilient localStorage", 
 
         const listeners = []
         const el = {
+            querySelector: () => null,
             addEventListener: (type, fn, capture) => listeners.push({ type, fn, capture }),
             removeEventListener: (type, fn, capture) => {
                 const idx = listeners.findIndex((l) => l.type === type && l.fn === fn && l.capture === capture)
@@ -207,6 +208,7 @@ describe("Box — offline #change-name persistence and resilient localStorage", 
         try {
             store.set("session", "{corrupt")
             hook.mounted()
+            bindName(el, hook.arena)
             assert.equal(listeners.length, 1)
 
             // Unrelated blur does nothing

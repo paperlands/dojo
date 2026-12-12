@@ -173,11 +173,11 @@ defmodule DojoWeb.ShellLive.OuterShell do
 
   @wire_path Path.expand("../../../../priv/shell/wire.json", __DIR__)
   @external_resource @wire_path
-  @payload_keys @wire_path
-                |> File.read!()
-                |> Jason.decode!()
-                |> get_in(["events", "seeOuterShell", "keys"])
-                |> Enum.map(&String.to_atom/1)
+  @wire @wire_path |> File.read!() |> Jason.decode!()
+  @payload_keys Enum.map(@wire["events"]["seeOuterShell"]["keys"], &String.to_atom/1)
+  @room Map.fetch!(@wire, "room")
+
+  def room_protocol, do: @room
 
   @doc "The seeOuterShell contract (atoms), sourced from priv/shell/wire.json."
   def payload_keys, do: @payload_keys

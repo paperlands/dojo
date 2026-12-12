@@ -4,7 +4,8 @@ import { test, describe } from "node:test"
 import assert from "node:assert/strict"
 
 import { makeShellHook } from "../../../assets/js/hooks/shell/lifecycle.js"
-import { mountFirstSplash, STIRRING_CADENCE } from "../../../assets/js/hooks/shell/arrival.js"
+import { makeLocalShell } from "../../../assets/js/hooks/shell/local.js"
+import { mountFirstSplash, DESK_CADENCE } from "../../../assets/js/hooks/shell/arrival.js"
 
 const tick = () => new Promise((resolve) => setImmediate(resolve))
 
@@ -62,6 +63,13 @@ function splashElement() {
 test('bare splash waits for the editor installation, not a server event or a draw', async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] })
     const splash = splashElement()
+    const dip = deferred()
+    const fade = deferred()
+    splash.getAnimations = options => {
+        assert.deepEqual(options, { subtree: true })
+        assert.equal(splash.dataset.phase, 'clearing')
+        return [{ finished: dip.promise }, { finished: fade.promise }]
+    }
     const boot = deferred()
     const { surface, record } = makeSurface(['writeShell'])
     const hook = makeHook(makeShellHook({
@@ -80,12 +88,305 @@ test('bare splash waits for the editor installation, not a server event or a dra
     await tick()
     assert.deepEqual(record.seen, [['birth', null], ['writeShell', { command: 'fd' }]])
     assert.equal(splash.dataset.phase, 'kindle')
-    t.mock.timers.tick(STIRRING_CADENCE.kindle)
+    t.mock.timers.tick(DESK_CADENCE.kindle)
     assert.equal(splash.dataset.phase, 'clearing')
-    t.mock.timers.tick(STIRRING_CADENCE.clearing)
+    t.mock.timers.tick(5000)
+    assert.equal(splash.isConnected, true)
+    dip.resolve()
+    await tick()
+    assert.equal(splash.isConnected, true)
+    fade.resolve()
+    await tick()
     assert.equal(splash.isConnected, false)
     hook.reconnected()
     assert.equal(splash.dataset.phase, 'living')
+})
+
+test('adaptive dwell compensates fast boot to minimum poise and adds zero hold on slow boot', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const makeSplash = ({ fcp = null, now } = {}) => ({
+        dataset: { phase: 'stillness' },
+        ownerDocument: {
+            hidden: false,
+            defaultView: {
+                matchMedia: () => ({ matches: false }),
+                performance: now ? {
+                    now,
+                    getEntriesByType: type => (type === 'paint' && fcp != null
+                        ? [{ name: 'first-contentful-paint', startTime: fcp }]
+                        : []),
+                } : undefined,
+            },
+        },
+        isConnected: true,
+        remove() { this.isConnected = false },
+    })
+
+    // Fast boot (60ms since mount): holds only the remaining poise (DESK_CADENCE.kindle - 60)
+    let clock = 100
+    const fast = makeSplash({ now: () => clock })
+    const fastBoot = deferred()
+    const fastHook = makeHook(makeShellHook({
+        boot: () => fastBoot.promise,
+        surfaces: { coreshell: makeSurface([]).surface },
+        firstSplash: (_, arena) => mountFirstSplash(fast, arena),
+    }), 'coreshell')
+    t.after(() => fastHook.destroyed())
+    fastHook.mounted()
+    clock = 160
+    fastBoot.resolve({})
+    await tick()
+    assert.equal(fast.dataset.phase, 'kindle')
+    t.mock.timers.tick(DESK_CADENCE.kindle - 61)
+    assert.equal(fast.dataset.phase, 'kindle')
+    t.mock.timers.tick(1)
+    assert.equal(fast.dataset.phase, 'living')
+
+    // Slow boot (240ms since FCP, even if mount->ready was 30ms): zero extra poise
+    clock = 300
+    const slow = makeSplash({ fcp: 90, now: () => clock })
+    const slowBoot = deferred()
+    const slowHook = makeHook(makeShellHook({
+        boot: () => slowBoot.promise,
+        surfaces: { coreshell: makeSurface([]).surface },
+        firstSplash: (_, arena) => mountFirstSplash(slow, arena),
+    }), 'coreshell')
+    t.after(() => slowHook.destroyed())
+    slowHook.mounted()
+    clock = 330
+    slowBoot.resolve({})
+    await tick()
+    assert.equal(slow.dataset.phase, 'living', 'without animations there is no clearing delay')
+    assert.equal(slow.isConnected, false)
+})
+
+test('exit clock listens only to dusk-* animations, gates pending on Animation.ready, and syncs html[data-arrival]', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const root = { dataset: { arrival: 'stillness' } }
+    const splash = {
+        dataset: { phase: 'stillness' },
+        ownerDocument: {
+            documentElement: root,
+            hidden: false,
+            defaultView: {
+                matchMedia: () => ({ matches: false }),
+                performance: { now: () => 500, getEntriesByType: () => [{ name: 'first-contentful-paint', startTime: 100 }] },
+            },
+        },
+        isConnected: true,
+        remove() { this.isConnected = false },
+    }
+    const duskReady = deferred()
+    const duskDone = deferred()
+    const never = new Promise(() => {})
+    splash.getAnimations = () => [
+        { animationName: 'dawn-rise', ready: Promise.resolve(), finished: never },
+        { animationName: 'poise-breath', ready: Promise.resolve(), finished: never },
+        { animationName: 'dusk-dip', ready: duskReady.promise, finished: duskDone.promise },
+    ]
+
+    const boot = deferred()
+    const { surface, record } = makeSurface(['writeShell'])
+    const hook = makeHook(makeShellHook({
+        boot: () => boot.promise,
+        surfaces: { coreshell: surface },
+        firstSplash: (_, arena) => mountFirstSplash(splash, arena),
+    }), 'coreshell')
+    t.after(() => hook.destroyed())
+    hook.mounted()
+    assert.equal(root.dataset.arrival, 'assembly')
+    hook.fire('writeShell', { command: 'fd' })
+
+    boot.resolve({})
+    await tick()
+    assert.equal(splash.dataset.phase, 'clearing')
+    assert.equal(root.dataset.arrival, 'clearing')
+    assert.deepEqual(record.seen, [['birth', null]], 'pending replay waits for dusk Animation.ready')
+
+    duskReady.resolve()
+    await tick()
+    assert.deepEqual(record.seen, [['birth', null], ['writeShell', { command: 'fd' }]])
+    assert.equal(splash.isConnected, true)
+
+    duskDone.resolve()
+    await tick()
+    assert.equal(splash.isConnected, false, 'in-flight dawn-* and infinite poise-* cannot stall retirement')
+    assert.equal(root.dataset.arrival, 'living')
+})
+
+test('non-dusk animations alone retire immediately and failed boot releases html[data-arrival]', async t => {
+    const rootA = { dataset: { arrival: 'stillness' } }
+    const onlyInhale = {
+        dataset: { phase: 'stillness' },
+        ownerDocument: {
+            documentElement: rootA,
+            hidden: false,
+            defaultView: {
+                matchMedia: () => ({ matches: false }),
+                performance: { now: () => 500, getEntriesByType: () => [{ name: 'first-contentful-paint', startTime: 100 }] },
+            },
+        },
+        isConnected: true,
+        remove() { this.isConnected = false },
+        getAnimations: () => [{ animationName: 'dawn-rise', finished: new Promise(() => {}) }],
+    }
+    const bootA = deferred()
+    const hookA = makeHook(makeShellHook({
+        boot: () => bootA.promise,
+        surfaces: { coreshell: makeSurface([]).surface },
+        firstSplash: (_, arena) => mountFirstSplash(onlyInhale, arena),
+    }), 'coreshell')
+    t.after(() => hookA.destroyed())
+    hookA.mounted()
+    bootA.resolve({})
+    await tick()
+    assert.equal(onlyInhale.isConnected, false)
+    assert.equal(rootA.dataset.arrival, 'living')
+
+    const rootB = { dataset: { arrival: 'stillness' } }
+    const failed = {
+        dataset: { phase: 'stillness' },
+        ownerDocument: {
+            documentElement: rootB,
+            hidden: false,
+            defaultView: { matchMedia: () => ({ matches: false }) },
+        },
+        isConnected: true,
+        remove() { this.isConnected = false },
+    }
+    const hookB = makeHook(makeShellHook({
+        boot: () => Promise.resolve(null),
+        surfaces: { coreshell: makeSurface([]).surface },
+        firstSplash: (_, arena) => mountFirstSplash(failed, arena),
+    }), 'coreshell')
+    t.after(() => hookB.destroyed())
+    hookB.mounted()
+    assert.equal(rootB.dataset.arrival, 'assembly')
+    await tick()
+    assert.equal(failed.isConnected, false)
+    assert.equal(rootB.dataset.arrival, 'living')
+})
+
+test('a local desk receives events without a room, joins in place and never queues pushes', async () => {
+    const boot = deferred()
+    const calls = []
+    let shell
+    const desk = makeLocalShell({
+        boot: () => boot.promise,
+        program: {
+            events: ['opBuffer'],
+            mount(context) {
+                shell = context
+                return {
+                    birth: () => calls.push('birth'),
+                    events: { opBuffer: n => calls.push(n) },
+                    reconnected: () => shell.pushEvent('seatHand', {}),
+                }
+            },
+        },
+        firstSplash: () => () => calls.push('ready'),
+    })
+    const view = new EventTarget()
+    const el = { ownerDocument: { defaultView: view } }
+    const room = Object.assign(Object.create(desk.room), {
+        el,
+        pushEvent(name) { assert.equal(this.el, el); calls.push(name) },
+    })
+    const type = n => view.dispatchEvent(new CustomEvent('phx:opBuffer', { detail: n }))
+
+    desk.start(el)
+    type('early edit')
+    boot.resolve({})
+    await tick()
+    shell.pushEvent('offline edit')
+    // The splash is released by the local surface's birth, before any queued
+    // event replays: a load screen may not wait on the room, and the room's
+    // work may not run inside the sun's beat.
+    assert.deepEqual(calls, ['birth', 'ready', 'early edit'])
+
+    room.mounted()
+    room.reconnected()
+    type('joined edit')
+    room.disconnected()
+    shell.pushEvent('dropped')
+    room.reconnected()
+    room.destroyed()
+    type('retired')
+    assert.deepEqual(calls, ['birth', 'ready', 'early edit', 'seatHand', 'joined edit', 'seatHand'])
+})
+
+function localDesk(boot) {
+    const calls = []
+    let shell
+    const desk = makeLocalShell({
+        boot: () => boot.promise,
+        program: {
+            events: ['opBuffer'],
+            mount(context) {
+                shell = context
+                return {
+                    events: { opBuffer: () => {} },
+                    reconnected() {
+                        calls.push('seat')
+                        shell.pushEvent('seatHand', {})
+                    },
+                }
+            },
+        },
+        firstSplash: () => () => calls.push('ready'),
+    })
+    const el = { ownerDocument: { defaultView: new EventTarget() } }
+    const room = (id) => Object.assign(Object.create(desk.room), {
+        el,
+        id,
+        pushEvent(name) { calls.push(`${id}:${name}`) },
+    })
+    return { desk, el, room, calls, shell: () => shell }
+}
+
+test('a room that leaves during boot is not owed the installed surface', async () => {
+    const boot = deferred()
+    const { desk, el, room, calls } = localDesk(boot)
+    const a = room('A')
+
+    desk.start(el)
+    a.mounted()
+    a.disconnected()
+    boot.resolve({})
+    await tick()
+    assert.deepEqual(calls, ['ready'])
+})
+
+test('the room attached at activation is seated once, whichever room arrived', async () => {
+    const boot = deferred()
+    const { desk, el, room, calls } = localDesk(boot)
+    const a = room('A')
+    const b = room('B')
+
+    desk.start(el)
+    a.mounted()
+    a.disconnected()
+    b.mounted()
+    boot.resolve({})
+    await tick()
+    assert.deepEqual(calls, ['ready', 'seat', 'B:seatHand'])
+})
+
+test('the reconnect witness is read once and only for the room it names', async () => {
+    const boot = deferred()
+    const { desk, el, room, calls, shell } = localDesk(boot)
+    const a = room('A')
+
+    desk.start(el)
+    boot.resolve({})
+    await tick()
+    let reads = 0
+    shell()._reconnected(() => { reads++; return false })
+    assert.equal(reads, 1)
+    assert.deepEqual(calls, ['ready'])
+
+    a.mounted()
+    assert.deepEqual(calls, ['ready', 'seat', 'A:seatHand'])
 })
 
 test('an installation that stands down releases the splash without claiming Kindle', async () => {

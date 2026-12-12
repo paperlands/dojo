@@ -1,44 +1,19 @@
 defmodule DojoWeb.BootLive do
   use DojoWeb, :live_shell
 
+  embed_templates "boot_live_*.html"
+
   def mount(params, _session, socket) do
-    {:ok,
-     socket
-     |> assign(:params, params)
-     |> boot(3600)}
+    {:ok, assign(socket, :welcome_destination, ~p"/shell?#{params}")}
   end
 
-  def boot(socket, time \\ 200)
-
-  def boot(%{assigns: %{session: %DojoWeb.Session{name: name}}} = socket, time)
-      when is_binary(name) do
-    Process.send_after(self(), :boot, time)
-    socket
-  end
-
-  def boot(socket, _time) do
-    socket
-  end
-
-  def handle_info(:boot, %{assigns: %{params: params}} = socket) do
-    {:noreply,
-     socket
-     |> redirect(to: ~p"/shell?#{params}")}
-  end
-
-  def handle_event(
-        "login",
-        %{"username" => name},
-        %{assigns: %{session: sess}} = socket
-      )
-      when is_binary(name) do
-    {with_id, _} = DojoWeb.Session.ensure_author_id(sess)
-    login_sess = %{with_id | name: name, active: true}
+  def handle_event("login", %{"username" => name}, socket) when is_binary(name) do
+    {session, _} = DojoWeb.Session.ensure_author_id(socket.assigns.session)
+    session = %{session | name: name, active: true}
 
     {:noreply,
      socket
-     |> assign(:session, login_sess)
-     |> push_event("initSession", login_sess)
-     |> boot()}
+     |> assign(:session, session)
+     |> push_event("initSession", session)}
   end
 end

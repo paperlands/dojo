@@ -1,39 +1,37 @@
 import { makeHook } from "../kernel/hook.js"
+import { readSession, sessionName } from "./shell/session-name.js"
 
-const Box = makeHook({
-  mounted(arena) {
-    this.on("initSession", (sess) => this.initSession(sess));
-    this.on("mutateSession", (patch) => this.mutateSession(patch));
-    this.onBlur = (e) => {
-      if (e.target?.id !== "change-name") return;
-      const name = e.target.value.trim();
-      if (!name) return;
-      this.mutateSession({ name });
-    };
-    if (this.el) arena.on(this.el, "blur", this.onBlur, true);
-  },
+function save(session) {
+    localStorage.setItem("session", JSON.stringify(session))
+}
 
-  initSession(sess) {
-    localStorage.setItem("session", JSON.stringify(sess));
-  },
-
-  mutateSession(patch) {
-    let session = {};
-    try {
-      session = JSON.parse(localStorage.getItem("session") || "{}") || {};
-    } catch {
-      session = {};
+function mutateSession(patch) {
+    const session = readSession()
+    for (const [key, value] of Object.entries(patch)) {
+        session[key] = value && typeof value === "object" && !Array.isArray(value) &&
+            session[key] && typeof session[key] === "object" ? { ...session[key], ...value } : value
     }
-    for (const [key, val] of Object.entries(patch)) {
-      if (val && typeof val === "object" && !Array.isArray(val) &&
-          session[key] && typeof session[key] === "object") {
-        session[key] = { ...session[key], ...val };
-      } else {
-        session[key] = val;
-      }
-    }
-    localStorage.setItem("session", JSON.stringify(session));
-  },
-});
+    save(session)
+}
 
-export default Box;
+export function bindName(box, arena) {
+    const input = box.querySelector("#change-name")
+    const name = sessionName()
+    if (input && !input.value && name) input.defaultValue = input.value = name
+    arena.on(box, "blur", ({ target }) => {
+        if (target.id !== "change-name") return
+        const name = target.value.trim()
+        if (name) {
+            target.defaultValue = name
+            mutateSession({ name })
+        } else target.value = target.defaultValue
+    }, true)
+}
+
+export default makeHook({
+    mounted() {
+        this.on("initSession", save)
+        this.on("mutateSession", mutateSession)
+    },
+    mutateSession,
+})

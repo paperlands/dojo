@@ -21,8 +21,6 @@ defmodule DojoWeb.RiverComponent do
 
   import DojoWeb.SVGComponents
 
-  alias Phoenix.LiveView.JS
-
   @doc """
   The strip. `phx-update="ignore"` because the paint is the client's — a
   server diff over these seats would wipe a fold the server cannot recompute.
@@ -35,7 +33,7 @@ defmodule DojoWeb.RiverComponent do
     <div
       id={@id}
       class={["river-sky", @class]}
-      phx-hook="Shell"
+      phx-hook="RiverRoom"
       phx-update="ignore"
       data-target="river"
       data-mood="rest"
@@ -102,7 +100,7 @@ defmodule DojoWeb.RiverComponent do
       ]}
       title="share"
       aria-label="share"
-      phx-click={JS.toggle_class("is-open", to: "#river-state")}
+      type="button"
     >
       <.share class="w-6 h-6" />
     </button>

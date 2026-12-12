@@ -1,17 +1,19 @@
-import Shell from "./shell.js";
+import Shell, { ShellRoom, RiverRoom } from "./shell.js";
 import Box from "./box.js";
+import WelcomeSettle from "./welcome-settle.js";
 import DiscipleWindow from "./disciplewindow.js";
 import NerveHook from "./nerve.js";
 import { ConnectionDot } from "./shell/connection-dot.js";
-import { KeepEntry } from "./shell/keep-preview.js";
 
 const Hooks = {
   Shell,
   Box,
+  WelcomeSettle,
   DiscipleWindow,
   NerveHook,
   ConnectionDot,
-  KeepEntry
+  ShellRoom,
+  RiverRoom,
 };
 
 export default Hooks;

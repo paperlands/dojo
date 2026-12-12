@@ -20,6 +20,18 @@ function socketUp() {
     }
 }
 
+export function showConnection(el, state) {
+    const update = state === 'incompatible'
+    if (update) state = 'offline'
+    document.documentElement.dataset.conn = state
+    if (!el) return
+    if (update) {
+        el.dataset.update = 'required'
+        el.title = 'Update required to rejoin the room'
+    }
+    el.dataset.conn = state
+    el.setAttribute('aria-label', update ? el.title : LABEL[state])
+}
 export const ConnectionDot = makeHook({
     mounted(arena) {
         this.channelDown = false
@@ -31,11 +43,7 @@ export const ConnectionDot = makeHook({
                     : !this.channelDown && socketUp()
                       ? "online"
                       : "connecting"
-            if (this.el.dataset.conn === state) return
-            this.el.dataset.conn = state
-            this.el.setAttribute("aria-label", LABEL[state])
-
-            document.documentElement.dataset.conn = state
+            if (this.el.dataset.conn !== state && !this.el.dataset.update) showConnection(this.el, state)
         }
 
         this.onPageStop = () => {

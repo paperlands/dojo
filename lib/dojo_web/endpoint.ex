@@ -15,6 +15,14 @@ defmodule DojoWeb.Endpoint do
   plug Plug.Static,
     at: "/",
     from: :dojo,
+    only: ~w(sw.js),
+    headers: %{"cache-control" => "no-cache, no-store, must-revalidate"}
+
+  plug DojoWeb.WebManifest
+
+  plug Plug.Static,
+    at: "/",
+    from: :dojo,
     gzip: false,
     only: DojoWeb.static_paths()
 

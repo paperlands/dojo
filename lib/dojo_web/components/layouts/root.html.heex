@@ -1,9 +1,58 @@
 <!DOCTYPE html>
-<html lang="en">
-  <head>
+<html lang="en" data-arrival={assigns[:cm6_preload] && "stillness"}>
+  <% files = DojoWeb.ShellArrival.files() %>
+  <head data-desk-template={assigns[:cm6_preload] && DojoWeb.ShellArrival.template_stamp()}>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+    <%!-- First paint is the room, not the engine's white: the ground is stated
+         ahead of the stylesheet, mirroring --color-secondary
+         (id:shell-bare-first-splash). --%>
+    <style>
+      <%= Phoenix.HTML.raw("""
+      html { background-color: oklch(0.088 0.0413 315.13); }
+      html[data-theme="light"] { background-color: oklch(0.992 0.015 100); }
+      """) %>
+    </style>
+    <%!-- The theme has to be known before the first paint, so this runs ahead of
+         the stylesheet rather than waiting on it. --%>
+    <script>
+      (() => {
+        const setTheme = (theme) => {
+          if (theme === "system") {
+            localStorage.removeItem("phx:theme");
+            document.documentElement.removeAttribute("data-theme");
+          } else {
+            localStorage.setItem("phx:theme", theme);
+            document.documentElement.setAttribute("data-theme", theme);
+          }
+        };
+        if (!document.documentElement.hasAttribute("data-theme")) {
+          setTheme(localStorage.getItem("phx:theme") || "dark");
+        }
+        window.addEventListener("storage", (e) => e.key === "phx:theme" && setTheme(e.newValue || "system"));
+        window.addEventListener("phx:set-theme", ({ detail: { theme } }) => setTheme(theme));
+        const nav = performance.getEntriesByType && performance.getEntriesByType("navigation")[0];
+        if (/\/welcome(\?|$)/.test(document.referrer) && (!nav || nav.type !== "reload")) {
+          document.documentElement.setAttribute("data-arrival-seated", "");
+        }
+      })();
+    </script>
+    <%!-- The welcome→shell cut is one picture: name the sun, horizon and sky on
+         both sides and let the document swap morph (id:shell-bare-first-splash). --%>
+    <style :if={assigns[:welcome_destination] || assigns[:cm6_preload]}>
+      <%= Phoenix.HTML.raw("@view-transition { navigation: auto; }") %>
+    </style>
+    <style :if={assigns[:cm6_preload] || assigns[:welcome_destination]}>
+      <%= Phoenix.HTML.raw(DojoWeb.ShellArrival.dawn_css()) %>
+    </style>
+    <!--dojo:head-->
     <meta name="csrf-token" content={get_csrf_token()} />
+    <meta
+      :if={assigns[:cm6_preload]}
+      name="dojo-assets"
+      content={DojoWeb.ShellArrival.assets(files)}
+      data-boot={DojoWeb.ShellArrival.boot_assets(files)}
+    />
     <%!-- A shared keep's card (id:la-fork-pull): the shell's own address, so
          the meta rides the page the person lands on. Meta stays above the
          bundle: a crawler reads the head and stops. --%>
@@ -26,22 +75,47 @@
       property="og:image"
       content={DojoWeb.KeepAddress.default_og_image()}
     />
-    <link rel="icon" type="image/png" href="/favicon/favicon-96x96.png" sizes="96x96" />
-    <link rel="icon" type="image/svg+xml" href="/favicon/favicon.svg" />
-    <link rel="shortcut icon" href="/favicon/favicon.ico" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/favicon/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" href={files.png} sizes="96x96" />
+    <link rel="icon" type="image/svg+xml" href={files.svg} />
+    <link rel="shortcut icon" href={files.ico} />
+    <link rel="apple-touch-icon" sizes="180x180" href={files.touch} />
     <meta name="apple-mobile-web-app-title" content="PaperLand" />
-    <meta name="theme-color" content="#ff9933" />
-    <link rel="manifest" href="/favicon/site.webmanifest" />
+    <meta name="theme-color" content="#050009" />
+    <link rel="manifest" href={files.manifest} />
 
     <.live_title suffix=" · Dojo">
       {assigns[:page_title] || "PaperLand"}
     </.live_title>
-    <link phx-track-static rel="stylesheet" href={~p"/assets/css/app.css"} />
     <%!-- keep journal worker — digested path for the durability door (id:kb-6).
          IIFE cannot resolve import.meta.url; the door reads this meta. --%>
-    <meta name="keep-journal-worker" content={~p"/assets/js/keep/journal.worker.js"} />
-    <meta name="dojo-video" content={~p"/assets/js/video.js"} />
+    <meta name="keep-journal-worker" content={files.boot.journal} />
+    <meta name="dojo-editor" content={files.boot.editor} />
+    <meta name="dojo-video" content={files.video} />
+    <meta name="dojo-label-font" content={files.label} />
+    <style>
+      <%= Phoenix.HTML.raw("""
+      @font-face {
+        font-family: "paperLang";
+        src: url("#{files.paper}") format("woff2"),
+             url("#{files.paper_woff}") format("woff"),
+             url("#{files.label}") format("truetype");
+      }
+      @font-face {
+        font-family: "FiraCode";
+        src: url("#{files.mono}") format("truetype");
+        font-display: swap;
+      }
+      """) %>
+    </style>
+    <!--dojo:assets-->
+    <script>
+      const head = document.getElementById("dojo-head");
+      if (head) {
+        document.head.append(head.content);
+        head.remove();
+      }
+    </script>
+    <link phx-track-static rel="stylesheet" href={files.boot.css} />
     <%!-- id:assets-boot-witness · a bundle that cannot parse never runs, so the
          only witness left is this listener. ES5 only: it must survive the engines
          the bundle rejects. Writes one plausible event, then gets out of the way. --%>
@@ -57,6 +131,7 @@
         function notice(message, url) {
           if (seen) return;
           seen = true;
+          document.documentElement.setAttribute("data-arrival", "living");
           window.plausible("js-boot-failure", {
             props: {
               url: String(url || ""),
@@ -102,32 +177,18 @@
       fetchpriority="high"
       phx-track-static
       type="text/javascript"
-      src={~p"/assets/js/app.js"}
+      src={files.boot.app}
     >
+    </script>
+    <link :if={assigns[:cm6_preload]} rel="modulepreload" href={files.boot.editor} />
+    <script :if={assigns[:welcome_destination]} type="speculationrules">
+      <%= Phoenix.HTML.raw(Jason.encode!(%{prefetch: [%{urls: [@welcome_destination]}]}, escape: :html_safe)) %>
     </script>
     <script>
       (() => {
         const sess = JSON.parse(localStorage.getItem("session") || "{}");
         const locale = sess.settings && sess.settings.locale;
         if (locale) document.documentElement.lang = locale;
-      })();
-    </script>
-    <script>
-      (() => {
-        const setTheme = (theme) => {
-          if (theme === "system") {
-            localStorage.removeItem("phx:theme");
-            document.documentElement.removeAttribute("data-theme");
-          } else {
-            localStorage.setItem("phx:theme", theme);
-            document.documentElement.setAttribute("data-theme", theme);
-          }
-        };
-        if (!document.documentElement.hasAttribute("data-theme")) {
-          setTheme(localStorage.getItem("phx:theme") || "dark");
-        }
-        window.addEventListener("storage", (e) => e.key === "phx:theme" && setTheme(e.newValue || "system"));
-        window.addEventListener("phx:set-theme", ({ detail: { theme } }) => setTheme(theme));
       })();
     </script>
     <script
@@ -138,6 +199,8 @@
     </script>
   </head>
   <body class="">
+    <DojoWeb.ShellArrival.first_splash :if={assigns[:cm6_preload]} />
+    <!--dojo:shell-tail-->
     {@inner_content}
   </body>
 </html>

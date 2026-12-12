@@ -1,6 +1,8 @@
 defmodule Dojo.MixProject do
   use Mix.Project
 
+  def cli, do: [preferred_envs: ["verify.desk": :test]]
+
   def project do
     [
       app: :dojo,
@@ -42,7 +44,7 @@ defmodule Dojo.MixProject do
       {:phoenix, "~> 1.8"},
       {:phoenix_ecto, "~> 4.4"},
       {:ecto_sql, "~> 3.10"},
-      {:ecto_sqlite3, "~> 0.26.0"},
+      {:ecto_sqlite3, "~> 0.27.0"},
       {:phoenix_html, "~> 4.0"},
       {:phoenix_live_reload, "~> 1.5", only: :dev},
       {:phoenix_live_view, "~> 1.2.0"},
@@ -157,6 +159,12 @@ defmodule Dojo.MixProject do
       "press.codex": &press_codex/1,
       # verify.assets wraps the deploy build (id:assets-bundle-boundary).
       "verify.assets": &verify_assets/1,
+      "verify.desk": [
+        "compile",
+        "verify.assets",
+        "tailwind dojo --minify",
+        "run --no-start scripts/verify/desk_assets.exs"
+      ],
       "assets.build": [
         "press.codex",
         "tailwind dojo",

@@ -33,6 +33,35 @@ defmodule DojoWeb.ShellLive do
   defp local_network?, do: Application.get_env(:dojo, :discovery) == :local
 
   def mount(_params, _session, socket) do
+    socket = assign_new(socket, :renew_id, fn -> nil end)
+
+    cond do
+      id = socket.assigns.renew_id ->
+        {:ok, render_with(%{socket | id: id}, &renewal/1), layout: false}
+
+      not connected?(socket) ->
+        mount_desk(socket)
+
+      Map.get(get_connect_params(socket), "dojo_room", 1) != OuterShell.room_protocol() ->
+        {:ok, socket |> announce_assets() |> redirect(to: ~p"/shell/update")}
+
+      true ->
+        mount_desk(if(static_changed?(socket), do: announce_assets(socket), else: socket))
+    end
+  end
+
+  defp announce_assets(socket) do
+    push_event(socket, "deskAssets", %{assets: DojoWeb.ShellArrival.assets()})
+  end
+
+  defp renewal(assigns) do
+    ~H"""
+    <meta name="csrf-token" content={Plug.CSRFProtection.get_csrf_token()} />
+    <meta name="dojo-assets" content={DojoWeb.ShellArrival.assets()} />
+    """
+  end
+
+  defp mount_desk(socket) do
     {:ok,
      socket
      |> assign(
@@ -42,13 +71,29 @@ defmodule DojoWeb.ShellLive do
        outershell: %OuterShell{},
        class: nil,
        pending_keep: nil,
-       first_splash?: false,
+       cm6_preload: if(not connected?(socket), do: DojoWeb.ShellArrival.cm6_preload_href()),
        disciples: %{},
        pre_snapshot_leaves: MapSet.new(),
        lanterns: [],
        visible_disciples: MapSet.new()
      )}
   end
+
+  defp connection_dot(assigns) do
+    ~H"""
+    <span
+      id="conn-dot"
+      phx-hook="ConnectionDot"
+      class="ms-1 align-middle pointer-events-auto"
+      role="status"
+      aria-label="connecting"
+      data-conn="connecting"
+    ></span>
+    """
+  end
+
+  def handle_params(_, _, %{assigns: %{renew_id: id}} = socket) when not is_nil(id),
+    do: {:noreply, socket}
 
   def handle_params(params, _url, socket) do
     clan = params["clan"] || "PaperLand"
@@ -61,14 +106,9 @@ defmodule DojoWeb.ShellLive do
 
     {:noreply,
      socket
-     |> assign(:first_splash?, first_splash?(socket, params))
      |> seat_keep(params["addr"])
      |> unfurl(params["addr"], clan)
      |> join_clan(clan)}
-  end
-
-  defp first_splash?(socket, params) do
-    not connected?(socket) and params["addr"] in [nil, ""] and params["fork"] in [nil, ""]
   end
 
   defp seat_keep(socket, "/keeps/" <> _ = addr) do

@@ -7,7 +7,10 @@ let cm6 = null;
 export async function bootShell(hook) {
     const arena = hook.arena;
 
-    if (!cm6) cm6 = await import(location.origin + "/vendor/cm6.js?v=6.43.7-4be8bf4c");
+    if (!cm6) {
+        const url = hook.el.ownerDocument.querySelector('meta[name="dojo-editor"]').content;
+        cm6 = await import(location.origin + url);
+    }
     if (!arena.alive) return null;
     const term = new Terminal(hook.el, cm6);
     const release = () => term.destroy();
@@ -122,7 +125,7 @@ export const listeners = {
                 if (deck) deck.dataset.deckMode = hasSelection ? 'control' : 'command';
             };
 
-            const handler = (selection) => {
+            const handler = ({ selection }) => {
                 if (!selection || selection.ranges.length !== 1) return setMode(false);
                 const range = selection.ranges[0];
                 setMode(range.from !== range.to);

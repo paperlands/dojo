@@ -1,6 +1,22 @@
 defmodule DojoWeb.Router do
   use DojoWeb, :router
 
+  defp shell_renewal(%{request_path: "/shell"} = conn, _) do
+    conn = put_resp_header(conn, "vary", "x-dojo-lv-id")
+
+    with [id] <- get_req_header(conn, "x-dojo-lv-id"),
+         true <- Regex.match?(~r/\Aphx-[a-zA-Z0-9_-]{16}\z/, id) do
+      conn
+      |> assign(:renew_id, id)
+      |> put_root_layout(false)
+      |> put_resp_header("cache-control", "private, no-store")
+    else
+      _ -> conn
+    end
+  end
+
+  defp shell_renewal(conn, _), do: conn
+
   pipeline :browser do
     plug :accepts, ["html"]
     plug :fetch_session
@@ -8,6 +24,7 @@ defmodule DojoWeb.Router do
     plug :put_root_layout, html: {DojoWeb.Layouts, :root}
     plug :protect_from_forgery
     plug :put_secure_browser_headers
+    plug :shell_renewal
   end
 
   pipeline :api do
@@ -27,6 +44,7 @@ defmodule DojoWeb.Router do
     pipe_through :browser
 
     get "/", PageController, :home
+    get "/shell/update", PageController, :desk_update
 
     live_session :dojo_session,
       on_mount: [{DojoWeb.Session, :anon}] do

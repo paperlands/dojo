@@ -1,5 +1,7 @@
 {
+  "room": 1,
   "events": {
+    "deskAssets": { "dir": "s->c", "offline": "best-effort" },
     "seeOuterShell": {
       "dir": "hybrid",
       "offline": "local",
