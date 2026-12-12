@@ -378,7 +378,7 @@ test("peer tone paints calm diaphanous tint with zero bloom on paper and full GP
     const untintedPaperStroke = recordSink()
     makeStrokeLayer({ segments: segs, tone: "peer", envelope: env })
         .paint({ ...ortho, sink: untintedPaperStroke.sink, now: 100, palette: paperPalette })
-    assert.equal(untintedPaperStroke.ops.polylines[0].bands[0].paint.color, paperPalette.ink, "untinted peer falls back to calm ink, never hearth sun")
+    assert.deepEqual(untintedPaperStroke.ops.polylines[0].bands[0].paint.rgb, [114, 85, 138], "paper keeps a muted violet distinct from hearth")
 
     const paperHead = recordSink()
     makeHeadLayer({ heads: [head], tone: "peer", color: peerColor, envelope: env })

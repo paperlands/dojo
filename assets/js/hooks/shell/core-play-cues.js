@@ -3,25 +3,42 @@ import { diffWalkCoverage, diffTerminalPose } from "../../turtling/walk_diff.js"
 import { makeLiveWalkLampCue, makeChangeFlashCue } from "../../turtling/play_cue_paint.js"
 import { indexWalkCursor, resolveSelection } from "./walk-cursor.js"
 
-export function liveEditorSelection(viewOf, idOf) {
-    let lastDoc = null, text = ""
-    return () => {
+export function createReaderSelection(viewOf, idOf) {
+    let lastDoc = null, text = "", chosen = null
+
+    function body() {
         const id = idOf(), view = viewOf()
-        if (id == null || !view || view.destroyed) return null
-        const { doc, selection } = view.state ?? {}
-        if (typeof doc?.lineAt !== "function" || !selection) return null
+        const doc = view?.state?.doc
+        if (id == null || view?.destroyed || typeof doc?.lineAt !== "function") return null
         if (doc !== lastDoc) { lastDoc = doc; text = doc.toString() }
-        const selections = (selection.ranges ?? [selection.main]).filter(Boolean).map((range) => {
-            const from = range.from ?? range.head, to = range.to ?? from
-            const line = doc.lineAt(from).number
-            const end = to > from && doc.lineAt(to).from === to ? to - 1 : to
-            return { line, endLine: doc.lineAt(end).number }
-        })
-        return { id, text, selections }
+        return { id, doc, text }
+    }
+
+    return {
+        select({ selection, doc: basis }) {
+            const live = body()
+            if (!live || live.doc !== basis || !selection) return
+            const { doc, id } = live
+            const ranges = (selection.ranges ?? [selection.main]).filter(Boolean).map((range) => {
+                const from = range.from ?? range.head, to = range.to ?? from
+                const line = doc.lineAt(from).number
+                const end = to > from && doc.lineAt(to).from === to ? to - 1 : to
+                return { line, endLine: doc.lineAt(end).number }
+            })
+            chosen = { id, doc, ranges }
+        },
+        read() {
+            const live = body()
+            if (!live) return null
+            const { id, doc, text } = live
+            const selections = chosen?.id === id && chosen.doc === doc ? chosen.ranges : []
+            return { id, text, selections }
+        },
+        clear() { chosen = null },
     }
 }
 export function createPlayCues({
-    turtle, core, controls = core, treeOf, readLiveDoc, key = "core", voiceOf = () => "hearth",
+    turtle, core, controls = core, treeOf, readLiveDoc, key = "core",
     isLampSuppressed = null,
     now = () => performance.now(),
     reducedMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true,
@@ -31,12 +48,12 @@ export function createPlayCues({
     },
 }) {
     const lampKey = `${key}-walk-lamp`, flashKey = `${key}-change-flash`
-    let alive = true, lamp = null, fading = false, ticket = null, cancelFlash = null
+    let alive = true, lamp = null, fading = false, voice = "hearth", ticket = null, cancelFlash = null
     let indexedAst = null, index = null
 
     const observe = (admitted, intent) => createSeatCueObserver(turtle.scheduler, admitted.slot, admitted.source, intent)
     const admittedFor = (live) => {
-        const admitted = controls.admitted?.()
+        const admitted = controls.admitted?.(live)
         return live != null && admitted?.source && admitted.addr === live.id && admitted.code === live.text ? admitted : null
     }
 
@@ -45,7 +62,7 @@ export function createPlayCues({
         const at = now(), exhaling = gentle ? lamp.cue.snapshotForExhale(at) : null
         lamp = null
         fading = exhaling != null
-        turtle.setCue?.(lampKey, exhaling ? makeLiveWalkLampCue({ startedAt: at, exhaling, tone: exhaling.tone ?? voiceOf() }) : null)
+        turtle.setCue?.(lampKey, exhaling ? makeLiveWalkLampCue({ startedAt: at, exhaling, tone: exhaling.tone ?? "hearth" }) : null)
     }
 
     function clearFlash() {
@@ -59,12 +76,16 @@ export function createPlayCues({
         const live = readLiveDoc(), admitted = admittedFor(live)
         if (!admitted) return clearLamp()
         if (isLampSuppressed?.(admitted) === true) return clearLamp()
-        const ast = treeOf(admitted.addr, admitted.place)
+        const nextVoice = live.voice ?? "hearth"
+        if (nextVoice !== voice) clearLamp()
+        voice = nextVoice
+        const selection = live.selections?.length ? live.selections : live.line
+        if (selection == null) return clearLamp(true)
+        const ast = admitted.nodes ?? treeOf(admitted.addr, admitted.place)
         if (ast !== indexedAst) { indexedAst = ast; index = ast ? indexWalkCursor(ast) : null }
-        const intent = index && resolveSelection(index, live.selections?.length ? live.selections : live.line)
+        const intent = index && resolveSelection(index, selection)
         if (!intent) return clearLamp(true)
 
-        const voice = voiceOf()
         const sig = JSON.stringify([admitted.slot, admitted.source.docId, admitted.source.sourceRev, intent.signature, voice])
         if (lamp?.sig === sig && lamp.scheduler === turtle.scheduler) return
         const observer = observe(admitted, intent)

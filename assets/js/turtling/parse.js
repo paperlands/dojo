@@ -95,14 +95,30 @@ const OPENS_BRACKET = { '[': 1, '(': 1 };
 
 const BLOCK_KW = { for: 1, loop: 1, def: 1, draw: 1, when: 1, as: 1 };
 
-export function blockDelta(lineText) {
-    if (lineText == null || lineText === '') return 0;
-    const [code] = splitComment(lineText);
+const splitCodeStatements = (code) => (code.includes('end') ? code.replace(/\bend\b(?!$)/g, 'end\n') : code).split('\n');
+
+const statementBlockDelta = (code) => {
     const t = code.trim();
-    if (!t) return 0;
     if (/^end\b/.test(t)) return -1;
     if (/\bdo\s*$/.test(t)) return 1;
     return 0;
+};
+
+export function blockDelta(lineText) {
+    const [code] = splitComment(lineText ?? '');
+    return statementBlockDelta(code);
+}
+
+export function isBalancedBlockRange(lines, fromLine, toLine) {
+    let depth = 0;
+    for (let i = fromLine; i <= toLine; i++) {
+        const [code] = splitComment(lines[i]);
+        for (const part of splitCodeStatements(code)) {
+            depth += statementBlockDelta(part);
+            if (depth < 0) return false;
+        }
+    }
+    return depth === 0;
 }
 
 export const ROLE = {
@@ -597,7 +613,7 @@ export function tokenizeRange(rawLines, from, to, state) {
 
     const pushCode = (raw, line, at) => {
         const [code, comment] = splitComment(raw);
-        const split = (code.includes('end') ? code.replace(/\bend\b(?!$)/g, 'end\n') : code).split('\n');
+        const split = splitCodeStatements(code);
         const parts = split.map((p) => p.trim()).filter(Boolean);
         const recs = (parts.length ? parts : ['']).map((text) => ({ text, line }));
         if (split.length === 1) codeColumns.set(recs[0], code.length - code.trimStart().length);

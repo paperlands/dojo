@@ -10,7 +10,7 @@ import { makeProposalCue } from "../../turtling/play_cue_paint.js"
 import { nearestSightingProjected } from "../../turtling/witness.js"
 import { classifyCursor, collectDocScope } from "../../turtling/vocabulary.js"
 import { blockDelta, classify, ROLE, splitLines } from "../../turtling/parse.js"
-import { requiredSlotsOf, openSlotAt, blockHeaderJumpAt, blockOpenAt, POINT_COMMANDS } from "../../turtling/forms.js"
+import { bareCommandSlotAt, requiredSlotsOf, openSlotAt, blockHeaderJumpAt, blockOpenAt, POINT_COMMANDS } from "../../turtling/forms.js"
 import { extractRhythm, solveSlotGhost, supportsPointer, supportsRayOccurrence } from "../../turtling/pointer_field.js"
 import { HIT_RADIUS } from "../../turtling/laws/feel.js"
 import { isTextTarget } from "../../utils/focus.js"
@@ -499,18 +499,21 @@ export function createClearing({
             return false
         }
         const main = view.state.selection?.main
-        if (!main || !(main.empty ?? (main.from === main.to))) {
-            setAmbientWatch(false)
-            slotAudition?.retire()
+        if (!main || main.from !== main.to) {
+            clear()
             return false
         }
-        if (!forceAfterAccept && completionField?.isOpen(view) === true) {
+        const head = main.head
+        const docText = view.state.doc.toString()
+        const open = openSlotAt(docText, head, { allowBareCommand: true })
+        const bare = open?.needsLeadingSpace && !open.optional
+        if (!bare && !forceAfterAccept && completionField?.isOpen(view) === true) {
             clear()
             return false
         }
         const state = proposalField?.state
         if (!state) return false
-        if (forceAfterAccept && state.proposal?.kind === "completion") proposalField.clear()
+        if ((bare || forceAfterAccept) && state.proposal?.kind === "completion") proposalField.clear()
         const curState = proposalField?.state
         if (curState.phase !== "idle" && curState.proposal?.kind !== "spatial") {
             setAmbientWatch(false)
@@ -518,14 +521,11 @@ export function createClearing({
             return false
         }
 
-        const head = main.head
-        const docText = view.state.doc.toString()
         const context = classifyCursor(docText, head)
         if (context.kind === "inert") {
             clear()
             return false
         }
-        const open = openSlotAt(docText, head)
         if (!open) {
             const blockOpen = blockOpenAt(docText, head)
             if (blockOpen?.kind === "pair-end") {
@@ -553,10 +553,6 @@ export function createClearing({
                     },
                     meta: {
                         mode: "block-pair",
-                        advance: "body",
-                        indent: blockOpen.indent,
-                        optional: false,
-                        variadic: false,
                         canArmPointer: false,
                         blockOpen,
                     },
@@ -591,7 +587,7 @@ export function createClearing({
             slotAudition?.retire()
         }
 
-        const canUsePointerSlot = !raySlot && slotSupportsPointer(open)
+        const canUsePointerSlot = !bare && !raySlot && slotSupportsPointer(open)
         setAmbientWatch(canUsePointerSlot)
         const scope = collectDocScope(blankLine(docText, open.line), open.line)
         const beings = turtle?.liveBeings?.() ?? []
@@ -616,12 +612,13 @@ export function createClearing({
             clear()
             return false
         }
+        const text = bare ? ` ${ghost.text}` : ghost.text
         const optional = ghost.optional === true
         const variadic = Array.isArray(open.slot?.variadic)
         const fillsAll = ghost.fillsAll === true || open.isLastSlot
-        const advance = !fillsAll
+        const advance = !optional && !fillsAll
             ? "next-slot"
-            : open.inBlockHeader ? "body" : "newline"
+            : "stay"
         const isPointerDriven = ghost.mode === "pointer" || ghost.mode === "engaged"
         const showArmed = pointerArmed && isPointerDriven
         const canArmPointer = canUsePointerSlot && ghost.mode !== "param" && !isPointerDriven
@@ -635,7 +632,6 @@ export function createClearing({
         const baseMeta = {
             mode: ghost.mode,
             advance,
-            indent: open.indent,
             optional,
             variadic,
             canArmPointer,
@@ -648,8 +644,8 @@ export function createClearing({
             id: `spatial:${open.command}:${open.argIndex}:${docRevision}:${head}`,
             kind: "spatial",
             anchor: { from: head, to: head },
-            ghostText: ghost.text,
-            replacement: ghost.text,
+            ghostText: text,
+            replacement: text,
             context: {
                 docRevision,
                 selectionSignature: `${head}-${head}`,
@@ -658,7 +654,7 @@ export function createClearing({
             meta,
         }
         const extraTail = fillsAll ? "" : remainingSlotSeeds(open.form, open.argIndex)
-        const evalInsert = extraTail ? `${ghost.text} ${extraTail}` : ghost.text
+        const evalInsert = extraTail ? `${text} ${extraTail}` : text
         const candidateDoc = `${docText.slice(0, head)}${evalInsert}${docText.slice(head)}`
         const reply = proposalField?.proposeCandidate(
             candidateDoc,
@@ -721,6 +717,7 @@ export function createClearing({
 
     const handleFallbackEnter = (view) => {
         if (!alive || !view || view.destroyed || view.state.readOnly) return false
+        if (bareCommandSlotAt(view.state.doc.toString(), view.state.selection.main.head)) refreshSpatialGhost()
         const state = proposalField?.state
         if (state?.phase === "proposed" && state.proposal?.kind === "spatial") {
             if (state.proposal.meta?.optional === true) {
@@ -735,6 +732,9 @@ export function createClearing({
     }
 
     const fallbackTab = (view) => {
+        const activeView = view ?? viewOf?.()
+        if (!alive || !activeView || activeView.destroyed || activeView.state.readOnly) return false
+        if (bareCommandSlotAt(activeView.state.doc.toString(), activeView.state.selection.main.head)) refreshSpatialGhost()
         const state = proposalField?.state
         if (
             state?.phase === "proposed" &&
@@ -749,9 +749,7 @@ export function createClearing({
                 return true
             }
         }
-        if (proposalField?.handleTab() === true) return true
-        const activeView = view ?? viewOf?.()
-        if (!alive || !activeView || activeView.destroyed || activeView.state.readOnly) return false
+        if (state?.proposal?.kind !== "completion" && proposalField?.handleTab() === true) return true
         return handleBlockOpenOrJump(activeView)
     }
 
@@ -808,38 +806,8 @@ export function createClearing({
             refreshSpatialGhost()
         },
         onSnippetClear: () => refreshSpatialGhost({ allowAfterExhale: true }),
-        onAcceptForm: (view, item, { via } = {}) => {
+        onAcceptForm: (view, item) => {
             if (item?.wrapControl === true) return
-            if (item?.branchAction) {
-                if (via === "enter" && item.branchAction === "body") {
-                    const main = view.state.selection?.main
-                    if (main) {
-                        const jump = blockHeaderJumpAt(view.state.doc.toString(), main.head)
-                        if (jump) {
-                            jumpIntoBlockBody(view, jump)
-                            return
-                        }
-                    }
-                }
-                if (via === "enter" && item.branchAction === "newline") {
-                    const main = view.state.selection?.main
-                    if (main) {
-                        const lineText = view.state.doc.lineAt(main.head).text
-                        const indentMatch = /^[ \t]*/.exec(lineText)
-                        const pad = indentMatch ? indentMatch[0] : ""
-                        const insert = `\n${pad}`
-                        view.dispatch({
-                            changes: { from: main.head, to: main.head, insert },
-                            selection: { anchor: main.head + insert.length },
-                            scrollIntoView: true,
-                        })
-                        completionField?.open(view)
-                        return
-                    }
-                }
-                refreshSpatialGhost({ allowAfterExhale: true, forceAfterAccept: true })
-                return
-            }
             if (item?.branching === true) {
                 if (proposalField?.state?.proposal?.kind === "completion") proposalField.clear()
                 if (slotInstrument?.syncAuto(view, { forceOpen: true }) === true) return
@@ -926,66 +894,15 @@ export function createClearing({
                 return
             }
 
-            if (source === "enter" && proposal?.kind === "spatial") {
-                const advance = proposal.meta?.advance ?? "newline"
-                if (advance === "next-slot") {
-                    const inserted = `${replacement} `
-                    view.dispatch({
-                        changes: { from, to, insert: inserted },
-                        selection: { anchor: from + inserted.length },
-                        scrollIntoView: true,
-                    })
-                    refreshSpatialGhost({ allowAfterExhale: true })
-                    return
-                }
-                if (advance === "body") {
-                    const nextDoc = docText.slice(0, from) + replacement + docText.slice(to)
-                    const afterOffset = from + replacement.length
-                    const jump = blockHeaderJumpAt(nextDoc, afterOffset)
-                    if (jump?.kind === "jump") {
-                        view.dispatch({
-                            changes: { from, to, insert: replacement },
-                            selection: { anchor: jump.targetOffset },
-                            scrollIntoView: true,
-                        })
-                    } else if (jump) {
-                        const delta = replacement.length - (to - from)
-                        const origAt = jump.at - delta
-                        view.dispatch({
-                            changes: [
-                                { from, to, insert: replacement },
-                                { from: origAt, to: origAt, insert: jump.insert },
-                            ],
-                            selection: { anchor: jump.targetOffset },
-                            scrollIntoView: true,
-                        })
-                    } else {
-                        view.dispatch({
-                            changes: { from, to, insert: replacement },
-                            selection: { anchor: afterOffset },
-                            scrollIntoView: true,
-                        })
-                    }
-                    if (jump?.bodyEmpty) completionField?.open(view)
-                    return
-                }
-                const pad = " ".repeat(Math.max(0, proposal.meta?.indent ?? 0))
-                const inserted = `${replacement}\n${pad}`
-                view.dispatch({
-                    changes: { from, to, insert: inserted },
-                    selection: { anchor: from + inserted.length },
-                    scrollIntoView: true,
-                })
-                completionField?.open(view)
-                return
-            }
+            const nextSlot = proposal?.kind === "spatial" && proposal?.meta?.advance === "next-slot"
+            const insert = nextSlot ? `${replacement} ` : replacement
 
             view.dispatch({
-                changes: { from, to, insert: replacement },
-                selection: { anchor: from + replacement.length },
+                changes: { from, to, insert },
+                selection: { anchor: from + insert.length },
                 scrollIntoView: true,
             })
-            if (source === "tab" && proposal?.kind === "spatial" && proposal.meta?.variadic === true) {
+            if (nextSlot || (source === "tab" && proposal?.kind === "spatial" && proposal.meta?.variadic === true)) {
                 refreshSpatialGhost({ allowAfterExhale: true })
             }
         },

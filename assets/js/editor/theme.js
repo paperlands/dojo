@@ -226,17 +226,6 @@ const completionStyles = ({ shadow, facetColor, boldKeywords }) => ({
         fontSize: '0.78em',
         opacity: '0.72',
     },
-    '.cm-tooltip.cm-tooltip-autocomplete.cm-completion-wrap': {
-        borderColor: 'color-mix(in oklch, var(--helios-sun, var(--color-primary)) 64%, transparent)',
-    },
-    '.cm-tooltip-autocomplete.cm-completion-wrap .cm-dojo-icon': {
-        marginRight: '0',
-        color: 'var(--helios-sun, var(--color-primary))',
-    },
-    '.cm-tooltip-autocomplete.cm-completion-wrap > ul > li[aria-selected]': {
-        backgroundColor: 'color-mix(in oklch, var(--helios-sun, var(--color-primary)) 22%, transparent)',
-        boxShadow: 'inset 0 0 0 1px color-mix(in oklch, var(--helios-sun, var(--color-primary)) 76%, transparent)',
-    },
     '.cm-proposal-ghost': {
         color: 'var(--well-ink)',
         opacity: '0.78',

@@ -30,55 +30,28 @@ function makeHarness(tracks = []) {
     }
 }
 
-describe('Cue Pick — ordered canvas hit-test stack (witness > potential > peer > past)', () => {
-    test('enforces strict priority order witness > potential > peer > past on overlapping tracks', () => {
-        assert.deepEqual(PICK_ORDER, ['witness', 'potential', 'peer', 'past'])
-        const pot = { ghostId: 1, tMs: 100, voice: 'potential', pick: 'accept', group: 'unveil', meta: { cmd: 'fw 50' } }
-        const peer = { ghostId: 2, tMs: 200, voice: 'peer', pick: 'inspect', group: 'peer:alice', meta: { peerId: 'alice' } }
-        const past = { ghostId: 3, tMs: 300, voice: 'past', pick: 'scrub', group: 'pause-baseline', meta: null }
+describe('Cue Pick — ordered canvas hit-test stack (witness > potential > past)', () => {
+    test('a coincident peer mark cannot steal a canvas gesture', () => {
+        assert.deepEqual(PICK_ORDER, ['witness', 'potential', 'past'])
+        const peer = { ghostId: 2, tMs: 200, voice: 'peer', pick: 'inspect' }
+        const empty = makeHarness([peer])
+        assert.throws(() => empty.pick.setHandler('peer', () => {}), RangeError)
+        assert.equal(empty.pick.hover([50, 50]).cursor, 'default')
+        assert.equal(empty.pick.pointerDown([50, 50], { pointerId: 1 }).claimed, false)
 
-        const h = makeHarness([past, peer, pot])
+        const past = { ghostId: 3, tMs: 300, voice: 'past', pick: 'scrub' }
+        const pot = { ghostId: 1, tMs: 100, voice: 'potential', pick: 'accept' }
+        const h = makeHarness([peer, past, pot])
         const calls = []
-        const offPot = h.pick.setHandler('potential', {
-            onHover: (hit) => calls.push(['pot-hover', hit?.ghostId ?? null]),
-            onDown: (hit) => calls.push(['pot-down', hit.ghostId]),
-        })
-        const offPeer = h.pick.setHandler('peer', {
-            onHover: (hit) => calls.push(['peer-hover', hit?.ghostId ?? null]),
-            onDown: (hit) => calls.push(['peer-down', hit.ghostId]),
-        })
-        const offPast = h.pick.setMoonScrubHandler((tMs) => calls.push(['past-scrub', tMs]))
-
-        const hov1 = h.pick.hover([50, 50])
-        assert.equal(hov1.hit.ghostId, 1, 'potential beats peer and past on hover')
-        assert.equal(hov1.cursor, 'pointer')
-        assert.equal(h.hoverMs, null, 'non-past hover clears scrub time-bead')
-
-        const down1 = h.pick.pointerDown([50, 50], { pointerId: 1 })
-        assert.equal(down1.claimed, true)
-        assert.equal(down1.hit.ghostId, 1)
-        assert.equal(h.pick.activePointerId, null, 'non-drag accept does not lock drag capture')
-
+        const offPot = h.pick.setHandler('potential', hit => calls.push(hit.ghostId))
+        h.pick.setMoonScrubHandler(tMs => calls.push(tMs))
+        assert.equal(h.pick.hover([50, 50]).hit, pot)
+        assert.equal(h.pick.pointerDown([50, 50], { pointerId: 1 }).hit, pot)
         offPot()
-        const hov2 = h.pick.hover([50, 50])
-        assert.equal(hov2.hit.ghostId, 2, 'peer beats past when no potential handler is registered')
-        const down2 = h.pick.pointerDown([50, 50], { pointerId: 2 })
-        assert.equal(down2.claimed, true)
-        assert.equal(down2.hit.ghostId, 2)
-
-        offPeer()
-        const hov3 = h.pick.hover([50, 50])
-        assert.equal(hov3.hit.ghostId, 3, 'past wins when potential and peer are absent')
-        assert.equal(hov3.cursor, 'ew-resize')
-        assert.equal(h.hoverMs, 300)
-
-        assert.deepEqual(calls, [
-            ['pot-hover', 1],
-            ['pot-down', 1],
-            ['peer-hover', 2],
-            ['peer-down', 2],
-        ])
-        offPast()
+        assert.equal(h.pick.hover([50, 50]).hit, past)
+        assert.equal(h.pick.pointerDown([50, 50], { pointerId: 2 }).hit, past)
+        h.pick.pointerUp(2, {})
+        assert.deepEqual(calls, [1, 300])
     })
 
     test('custom pick source works with zero ghosts, beats overlapping potential only when active, and never reranks an active drag', () => {
@@ -115,7 +88,7 @@ describe('Cue Pick — ordered canvas hit-test stack (witness > potential > peer
 
         witnessActive = false
         assert.equal(h.pick.pointerDown([5, 5], { pointerId: 3 }).claimed, true)
-        assert.deepEqual(hits, ['witness', 'potential'], 'idle witness leaves potential > peer > past untouched')
+        assert.deepEqual(hits, ['witness', 'potential'], 'idle witness leaves potential > past untouched')
 
         const hDrag = makeHarness([past])
         let witnessDuringDrag = false
@@ -124,7 +97,7 @@ describe('Cue Pick — ordered canvas hit-test stack (witness > potential > peer
             pick: () => ({ kind: 'sighting' }),
             onDown: () => dragEvents.push('witness-down'),
         }, { canPick: () => witnessDuringDrag })
-        hDrag.pick.setMoonScrubHandler((tMs) => dragEvents.push(`scrub:${tMs}`))
+        hDrag.pick.setHandler('past', (hit) => dragEvents.push(`scrub:${hit.tMs}`))
 
         assert.equal(hDrag.pick.pointerDown([10, 10], { pointerId: 11 }).claimed, true)
         witnessDuringDrag = true
@@ -150,51 +123,69 @@ describe('Cue Pick — ordered canvas hit-test stack (witness > potential > peer
         assert.equal(downCalls, 0)
     })
 
-    test('past moon scrub captures drag pointer, moves with drag radius, and releases cleanly on up or cancel', () => {
+    test('hover previews a ghost time; a click or tap lands there once on release', () => {
         const past = { ghostId: 5, tMs: 420, voice: 'past', pick: 'scrub' }
         const h = makeHarness([past])
-        const scrubbed = []
-        const captured = []
-        const released = []
-        h.pick.setMoonScrubHandler((tMs) => scrubbed.push(tMs))
+        const jumped = [], captured = [], released = []
+        h.pick.setMoonScrubHandler((tMs) => jumped.push(tMs))
+        assert.equal(h.pick.hover([10, 10]).cursor, 'pointer')
+        assert.equal(h.hoverMs, 420)
+        assert.deepEqual(jumped, [])
 
         const down = h.pick.pointerDown([10, 10], { pointerId: 7 }, {
             capturePointer: (id) => captured.push(id),
         })
         assert.equal(down.claimed, true)
-        assert.equal(down.cursor, 'grabbing')
-        assert.equal(h.pick.activePointerId, 7)
+        assert.equal(down.cursor, 'pointer')
         assert.deepEqual(captured, [7])
-        assert.equal(h.hoverMs, 420)
-        assert.equal(h.pick.hover([20, 20]), null, 'hover yields while drag is active')
-        assert.equal(h.pick.leave(), false, 'leave does not break an active drag')
-
-        past.tMs = 680
-        assert.equal(h.pick.pointerMove([30, 30], { pointerId: 7 }), true)
-        assert.equal(h.hoverMs, 680)
-        assert.deepEqual(scrubbed, [420, 680])
-
-        assert.equal(h.pick.pointerUp(7, { pointerId: 7 }, {
+        assert.deepEqual(jumped, [], 'press does not seek')
+        h.pick.pointerMove([12, 10], { pointerId: 7 })
+        assert.equal(h.pick.pointerUp(7, { clientX: 12, clientY: 10 }, {
             releasePointer: (id) => released.push(id),
         }), true)
-        assert.equal(h.pick.activePointerId, null)
+        assert.deepEqual(jumped, [420])
         assert.deepEqual(released, [7])
-
-        h.pick.pointerDown([10, 10], { pointerId: 9 }, { capturePointer: (id) => captured.push(id) })
-        assert.equal(h.pick.pointerCancel(9, { pointerId: 9 }, {
-            releasePointer: (id) => released.push(id),
-        }), true)
         assert.equal(h.pick.activePointerId, null)
-        assert.equal(h.hoverMs, null, 'cancel clears hover bead')
+    })
+
+    test('dragging or cancelling a ghost press never scrubs or lands', () => {
+        const h = makeHarness([{ ghostId: 5, tMs: 420, voice: 'past', pick: 'scrub' }])
+        const jumped = []
+        h.pick.setMoonScrubHandler((tMs) => jumped.push(tMs))
+        h.pick.pointerDown([10, 10], { pointerId: 7 })
+        assert.equal(h.pick.pointerMove([30, 30], { pointerId: 7 }), true)
+        assert.equal(h.hoverMs, null)
+        h.pick.pointerMove([10, 10], { pointerId: 7 })
+        h.pick.pointerUp(7, { clientX: 10, clientY: 10 })
+        h.pick.pointerDown([10, 10], { pointerId: 8 })
+        assert.equal(h.pick.pointerCancel(8, {}), true)
+        assert.equal(h.hoverMs, null)
+        assert.equal(h.pick.pointerUp(8, {}), false)
+        assert.deepEqual(jumped, [])
+    })
+
+    test('a ghost click must release over the same target and still own the paused action', () => {
+        const tracks = [{ ghostId: 5, tMs: 420, voice: 'past', pick: 'scrub' }]
+        const h = makeHarness(tracks)
+        const jumped = []
+        h.pick.setMoonScrubHandler((tMs) => jumped.push(tMs))
+        assert.equal(h.pick.pointerDown([10, 10], { pointerId: 7, button: 2 }).claimed, false)
+        h.pick.pointerDown([10, 10], { pointerId: 7 })
+        tracks[0] = { ...tracks[0], ghostId: 6, tMs: 300 }
+        h.pick.pointerUp(7, {})
+        h.pick.pointerDown([10, 10], { pointerId: 8 })
+        h.setHeld(false)
+        h.pick.pointerUp(8, {})
+        assert.deepEqual(jumped, [])
     })
 
     test('validates voice names and keeps disposers idempotent', () => {
-        const h = makeHarness([{ ghostId: 1, tMs: 50, voice: 'peer', pick: 'inspect' }])
+        const h = makeHarness([{ ghostId: 1, tMs: 50, voice: 'potential', pick: 'accept' }])
         assert.throws(() => h.pick.setHandler('unknown', () => {}), RangeError)
 
         const seen = []
-        const off1 = h.pick.setHandler('peer', () => seen.push('first'))
-        const off2 = h.pick.setHandler('peer', () => seen.push('second'))
+        const off1 = h.pick.setHandler('potential', () => seen.push('first'))
+        const off2 = h.pick.setHandler('potential', () => seen.push('second'))
         off1()
         h.pick.pointerDown([0, 0], { pointerId: 1 })
         assert.deepEqual(seen, ['second'], 'stale disposer does not clobber newer registration')

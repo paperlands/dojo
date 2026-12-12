@@ -197,8 +197,9 @@ test("the outer binder changes peer seats without taking replay authority", () =
         shell: { state: { selection: { ranges: [{ from: 0, to: 0 }] } } },
         selectionBridge: { sub(fn) { watchers.add(fn); return () => watchers.delete(fn) } },
     }
-    const controls = selected => b.playback.controls("outer", selected, { peerCues: true })
+    const controls = selected => b.playback.controls("outer", selected, { passiveCues: true })
     const outer = createOuterPlayback(b.turtle, {
+        attended: () => true,
         terminals: { get: () => mount, watch: () => () => {} }, controls,
         treeOf: addr => b.turtle.programFor(`outer/${addr}`),
     })
@@ -206,7 +207,9 @@ test("the outer binder changes peer seats without taking replay authority", () =
         b.playback.perform({ gone: [], source: code, runs: [{ slot: `outer/${addr}`, name: addr, code }] },
             { addr, witness: PEER })
         mount.shell.state.doc = { toString: () => code, lineAt: () => ({ number: 1, from: 0 }) }
-        return outer.port.bind({ addr, mount })
+        const binding = outer.port.bind({ addr, mount })
+        for (const notify of watchers) notify({ selection: mount.shell.state.selection, doc: mount.shell.state.doc, reader: true })
+        return binding
     }
     const a = bind("Ada", "fw 13")
     const first = b.cues.get("outer-walk-lamp")

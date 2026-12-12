@@ -52,7 +52,7 @@ const makeHarness = (options = {}) => {
         return real.EditorState.create({
             doc,
             selection,
-            extensions: readOnly ? [real.EditorState.readOnly.of(true)] : [],
+            extensions: [real.history(), real.EditorState.readOnly.of(readOnly)],
         })
     }
 
@@ -160,11 +160,11 @@ const makeHarness = (options = {}) => {
     }
 
     const field = createCompletionField(cm6, {
-        ...options,
         schedule: (run) => {
             run()
             return null
         },
+        ...options,
         onPreview: (preview) => previews.push(preview),
         onPreviewClear: () => clears.push(1),
     })
@@ -322,7 +322,7 @@ describe('createCompletionField', () => {
 
     test('Tab priority: completion, then snippet field, then fallback, then false', () => {
         const harness = makeHarness({ onFallbackTab: () => true })
-        harness.runSource('arc', 3)
+        harness.runSource('ar', 2)
         harness.select('arc')
         assert.equal(harness.key('Tab'), true)
         assert.equal(harness.accepted, 'arc')
@@ -339,17 +339,30 @@ describe('createCompletionField', () => {
         assert.equal(harness.key('Tab'), true)
 
         const quiet = makeHarness({ onFallbackTab: () => false })
-        quiet.runSource('fw', 2)
+        quiet.runSource('  ', 2)
         assert.equal(quiet.key('Tab'), false)
+    })
+
+    test('an exact command immediately retires the menu left over from its prefix', () => {
+        const harness = makeHarness()
+        harness.runSource('fw 50\nr')
+        harness.select('rt')
+        assert.equal(harness.previews.length, 1)
+        harness.setDoc('fw 50\nrt')
+        harness.status = 'pending'
+        harness.notify({ docChanged: true, selectionSet: true })
+        assert.equal(harness.status, null)
+        assert.equal(harness.clears.length, 1)
+        assert.equal(harness.previews.length, 1)
     })
 
     test('preview carries the exact splice, compact ghost, focus, and readout', () => {
         const harness = makeHarness()
-        harness.runSource('fw', 2)
+        harness.runSource('f', 1)
         harness.select('fw')
         const preview = harness.previews.at(-1)
         assert.equal(preview.candidateDoc, 'fw 50')
-        assert.equal(preview.ghostText, ' 50')
+        assert.equal(preview.ghostText, 'w 50')
         assert.deepEqual(preview.focus, { line: 1, endLine: 1 })
         assert.equal(preview.item.label, 'fw')
         assert.equal(preview.readout, null)
@@ -381,18 +394,18 @@ describe('createCompletionField', () => {
 
     test('preview clears on close, blur, and dispose', () => {
         const harness = makeHarness()
-        harness.runSource('fw', 2)
+        harness.runSource('f', 1)
         harness.select('fw')
         assert.equal(harness.previews.length, 1)
         harness.field.close(harness.view)
         assert.equal(harness.clears.length, 1)
 
-        harness.runSource('fw', 2)
+        harness.runSource('f', 1)
         harness.select('fw')
         harness.blur()
         assert.equal(harness.clears.length, 2)
 
-        harness.runSource('fw', 2)
+        harness.runSource('f', 1)
         harness.select('fw')
         harness.field.dispose()
         assert.equal(harness.clears.length, 3)
@@ -400,7 +413,7 @@ describe('createCompletionField', () => {
 
     test('the face reports open and snippet state', () => {
         const harness = makeHarness()
-        harness.runSource('arc', 3)
+        harness.runSource('ar', 2)
         harness.select('arc')
         assert.equal(harness.field.isOpen(harness.view), true)
         assert.equal(harness.field.isSnippetActive(harness.view), false)
@@ -617,7 +630,7 @@ describe('createCompletionField', () => {
         assert.equal(clsOf('color g', 7, 'gold'), 'cm-dojo-opt cm-dojo-kind-color')
     })
 
-    test('nested expression snippets preserve outer tabstops, Backspace exits empty single-slot snippet, and Enter commits whole line', () => {
+    test('nested expression snippets preserve outer tabstops, Backspace exits empty single-slot snippet, and Enter confirms in place', () => {
         const snippetClears = []
         const fallbackEnters = []
         const makeReal = (doc, pos, opts = {}) => {
@@ -757,7 +770,7 @@ describe('createCompletionField', () => {
         assert.equal(composed.snippetActive(), false)
         composed.dispose()
 
-        const back = makeReal('fw', 2, { onSnippetClear: () => snippetClears.push('cleared') })
+        const back = makeReal('f', 1, { onSnippetClear: () => snippetClears.push('cleared') })
         back.pick('fw')
         assert.equal(back.doc(), 'fw 50')
         assert.equal(back.snippetActive(), true)
@@ -772,7 +785,7 @@ describe('createCompletionField', () => {
         enterLine.type('si')
         enterLine.pick('sin')
         assert.equal(enterLine.key('Enter'), true)
-        assert.equal(enterLine.doc(), 'arc sin(30) 90\n')
+        assert.equal(enterLine.doc(), 'arc sin(30) 90')
         assert.equal(enterLine.snippetActive(), false)
         enterLine.dispose()
 
@@ -784,7 +797,7 @@ describe('createCompletionField', () => {
         })
         enterBlock.pick('def')
         assert.equal(enterBlock.key('Enter'), true)
-        assert.deepEqual(fallbackEnters, ['body'])
+        assert.deepEqual(fallbackEnters, [])
         assert.equal(enterBlock.snippetActive(), false)
         enterBlock.dispose()
     })
@@ -792,7 +805,7 @@ describe('createCompletionField', () => {
     test('branching chip strip opens at discrete holes, navigates horizontally, and falls back on non-matching prefix', () => {
         const accepted = []
         const harness = makeHarness({
-            onAcceptForm: (_view, item, meta) => accepted.push({ label: item.label, via: meta?.via, action: item.branchAction }),
+            onAcceptForm: (_view, item, meta) => accepted.push({ label: item.label, via: meta?.via }),
         })
 
         const loopBranch = harness.runSource('loop  do\n  \nend', 5)
@@ -836,7 +849,7 @@ describe('createCompletionField', () => {
         }
         assert.equal(harness.key('Enter'), true)
         assert.equal(state.doc.toString(), 'loop forever do\n  \nend')
-        assert.deepEqual(accepted.at(-1), { label: 'forever', via: 'enter', action: 'body' })
+        assert.deepEqual(accepted.at(-1), { label: 'forever', via: 'enter' })
     })
 
     test('source stays quiet on block-opening do and numeric literals, and unnavigated Enter rejects non-prefix fuzzy matches', () => {
@@ -895,6 +908,26 @@ describe('createCompletionField', () => {
         assert.ok(selectionWrapEligibility(meadow, codeStart, codeEnd))
     })
 
+    test('the menu and the wrap transform both refuse a selection that crosses a block boundary', () => {
+        const doc = 'loop 2 do # open\n  fw 50\nend loop 3 do\n  rt 90\nend'
+        const body = doc.indexOf('  fw')
+        const sharedLine = doc.indexOf('end loop')
+        const partial = [
+            { from: 5, to: 6 },
+            { from: sharedLine, to: sharedLine + 3 },
+            { from: 0, to: doc.indexOf('  rt') },
+        ]
+        const harness = makeHarness()
+        for (const range of partial) {
+            assert.equal(harness.runSource(doc, { anchor: range.from, head: range.to }), null)
+            assert.equal(applyControlWrap(doc, range, 'loop'), null)
+        }
+        assert.ok(selectionWrapEligibility(doc, body, sharedLine))
+        assert.ok(applyControlWrap(doc, { from: body, to: sharedLine }, 'loop'))
+        assert.ok(selectionWrapEligibility(doc, 0, doc.length))
+        assert.ok(applyControlWrap(doc, { from: 0, to: doc.length }, 'loop'))
+    })
+
     test('headerSeedSelection targets the editable header seed of wrapped control blocks', () => {
         const doc = 'fw 50\nrt 90'
         for (const [id, expectedSeed] of [['loop', '5'], ['def', 'name'], ['when', '2>1']]) {
@@ -906,16 +939,21 @@ describe('createCompletionField', () => {
         }
     })
 
-    test('selection wrap source returns filter:false control pills and yields to active snippets or shouldYield', () => {
+    test('selection uses the regular autocomplete list filtered to controls and yields to active snippets or shouldYield', () => {
         const doc = 'fw 50\nrt 90'
         const harness = makeHarness()
+        const typed = harness.runSource('lo').options.find(option => option.label === 'loop')
+        const typedClass = harness.config.tooltipClass()
         const result = harness.runSource(doc, { anchor: 0, head: doc.length })
         assert.ok(result)
         assert.equal(result.filter, false)
         assert.equal(result.from, 0)
         assert.equal(result.to, doc.length)
         assert.deepEqual(result.options.map((o) => o.label), ['loop', 'def', 'as', 'when'])
-        assert.equal(harness.config.tooltipClass(), 'cm-completion-branch cm-completion-wrap')
+        assert.equal(typedClass, '')
+        assert.equal(harness.config.tooltipClass(), typedClass)
+        assert.equal(result.options[0].detail, typed.detail)
+        assert.deepEqual(result.options[0].section, typed.section)
 
         const backward = harness.runSource(doc, { anchor: doc.length, head: 0 })
         assert.ok(backward)
@@ -959,36 +997,52 @@ describe('createCompletionField', () => {
         assert.equal(harness.status, 'active')
     })
 
-    test('wrap mode is keyboard-safe: unnavigated Enter passes through, arrows preview on canvas only, apply wraps and suppresses seed re-open', () => {
+    test('redraws keep one pending preview and an obsolete frame cannot publish', () => {
+        const frames = []
+        const harness = makeHarness({ schedule: run => { frames.push(run) } })
         const doc = 'fw 50\nrt 90'
+        harness.runSource(doc, { anchor: 0, head: doc.length })
+        harness.select('loop')
+        harness.notify()
+        harness.notify()
+        assert.equal(frames.length, 1)
+
+        harness.select('when')
+        assert.equal(frames.length, 2)
+        frames[0]()
+        assert.equal(harness.previews.length, 0)
+        frames[1]()
+        assert.deepEqual(harness.previews.map(preview => preview.item.label), ['when'])
+        harness.notify()
+        assert.equal(frames.length, 2)
+    })
+
+    test('the selected control previews immediately, and Enter applies exactly that wrap', () => {
+        const doc = 'fw 50\n\nrt 90'
         const accepted = []
         const harness = makeHarness({
             onAcceptForm: (_view, item, meta) => accepted.push({ label: item.label, wrapControl: item.wrapControl, via: meta?.via }),
         })
         const res = harness.runSource(doc, { anchor: 0, head: doc.length })
-        harness.select('loop')
-        assert.equal(harness.previews.length, 0)
-
-        assert.equal(harness.key('Enter'), false)
-        assert.equal(harness.closed, true)
-        assert.equal(harness.accepted, null)
-
-        harness.closed = false
-        harness.runSource(doc, { anchor: 0, head: doc.length })
         const loopOpt = harness.select('loop')
-        assert.equal(harness.key('ArrowRight'), true)
-        assert.deepEqual(harness.moved, { forward: true, by: 'option' })
-        harness.notify()
         const preview = harness.previews.at(-1)
         assert.ok(preview)
         assert.equal(preview.ghostText, null)
-        assert.equal(preview.candidateDoc, 'loop 5 do\n  fw 50\n  rt 90\nend')
+        assert.equal(preview.candidateDoc, 'loop 5 do\n  fw 50\n\n  rt 90\nend')
         assert.deepEqual(preview.context, { kind: 'wrap', from: 0, to: doc.length })
+        assert.equal(harness.view.state.doc.toString(), doc)
 
+        assert.equal(harness.key('ArrowRight'), false)
+        assert.equal(harness.key('ArrowDown'), true)
+        assert.deepEqual(harness.moved, { forward: true, by: 'option' })
+        harness.select('when')
+        assert.match(harness.previews.at(-1).candidateDoc, /^when 2>1 do/)
+        assert.equal(harness.view.state.doc.toString(), doc)
+        harness.select('loop')
         let dispatchedMeta = null
         harness.view.dispatch = (tr) => {
             dispatchedMeta = tr
-            harness.view.state = harness.view.state.update(tr).state
+            harness.view.state = (tr.startState ? tr : harness.view.state.update(tr)).state
             harness.notify({ docChanged: true, selectionSet: true })
         }
         harness.cm6.acceptCompletion = () => {
@@ -999,10 +1053,11 @@ describe('createCompletionField', () => {
         }
 
         assert.equal(harness.key('Enter'), true)
-        assert.equal(harness.view.state.doc.toString(), 'loop 5 do\n  fw 50\n  rt 90\nend')
+        assert.equal(harness.view.state.doc.toString(), preview.candidateDoc)
         const main = harness.view.state.selection.main
         assert.equal(harness.view.state.doc.toString().slice(main.from, main.to), '5')
         assert.equal(dispatchedMeta.userEvent, 'input.wrap')
+        assert.equal(dispatchedMeta.changes, preview.change)
         assert.deepEqual(accepted.at(-1), { label: 'loop', wrapControl: true, via: 'enter' })
 
         const startsAfterWrap = harness.starts
@@ -1013,11 +1068,163 @@ describe('createCompletionField', () => {
             null,
         )
 
+        assert.equal(real.undo(harness.view), true)
+        assert.equal(harness.view.state.doc.toString(), doc)
+        assert.equal(real.undo(harness.view), false)
+        loopOpt.apply(harness.view, loopOpt, res.from, res.to)
+        assert.equal(harness.view.state.doc.toString(), doc)
+        assert.equal(real.redo(harness.view), true)
+        assert.equal(harness.view.state.doc.toString(), preview.candidateDoc)
+
         const tabHarness = makeHarness()
         tabHarness.runSource(doc, { anchor: 0, head: doc.length })
         tabHarness.select('def')
         assert.equal(tabHarness.key('Tab'), true)
         assert.equal(tabHarness.accepted, 'def')
+    })
+
+    test('a control option cannot wrap a selection that changed before acceptance', () => {
+        const doc = 'fw 50\nrt 90'
+        const harness = makeHarness()
+        const result = harness.runSource(doc, { anchor: 0, head: doc.length })
+        const initial = harness.view.state
+        harness.view.state = initial.update({ selection: { anchor: 0, head: 5 } }).state
+        let dispatched = false
+        harness.view.dispatch = () => { dispatched = true }
+        const [loop] = result.options
+        loop.apply(harness.view, loop, result.from, result.to)
+        assert.equal(dispatched, false)
+
+        harness.notify({ selectionSet: true })
+        harness.view.state = initial
+        loop.apply(harness.view, loop, result.from, result.to)
+        assert.equal(dispatched, false)
+    })
+
+    test('a change outside the highlight invalidates the rehearsed wrap', () => {
+        const doc = 'fw 50\nrt 90'
+        const harness = makeHarness()
+        const result = harness.runSource(doc, { anchor: 0, head: 5 })
+        const loop = harness.select('loop')
+        assert.ok(harness.previews.at(-1).candidateDoc.endsWith('rt 90'))
+
+        harness.view.state = harness.view.state.update({ changes: { from: 9, to: 11, insert: '45' } }).state
+        assert.equal(harness.view.state.sliceDoc(0, 5), 'fw 50')
+        let applied = false
+        harness.view.dispatch = () => { applied = true }
+        loop.apply(harness.view, loop, result.from, result.to)
+        assert.equal(applied, false)
+    })
+
+    test('a wrap cannot outlive a buffer close, nor open a new buffer from a queued wake', () => {
+        const callbacks = []
+        const harness = makeHarness({ schedule: run => { callbacks.push(run) } })
+        const doc = 'fw 50\nrt 90'
+        const result = harness.runSource(doc, { anchor: doc.length, head: 0 })
+        const oldLoop = harness.select('loop')
+        assert.equal(callbacks.length, 1)
+
+        harness.field.close(harness.view)
+        callbacks.shift()()
+        assert.deepEqual(harness.previews, [])
+        harness.notify({ selectionSet: true })
+        assert.equal(callbacks.length, 1)
+        harness.field.close(harness.view)
+        callbacks.shift()()
+        assert.equal(harness.starts, 0)
+
+        const { state } = harness.view
+        const fresh = harness.source({ state, pos: state.selection.main.head, explicit: true })
+        const [freshLoop] = fresh.options
+        const changes = []
+        harness.view.dispatch = tr => changes.push(tr.changes)
+        oldLoop.apply(harness.view, oldLoop, result.from, result.to)
+        assert.deepEqual(changes, [])
+        freshLoop.apply(harness.view, freshLoop, fresh.from, fresh.to)
+        assert.deepEqual(changes, [{ from: 0, to: doc.length, insert: 'loop 5 do\n  fw 50\n  rt 90\nend' }])
+    })
+
+    test('Tab and Enter do not edit code while its wrap menu is queued or pending', () => {
+        const doc = 'fw 50\nrt 90'
+        const callbacks = []
+        const harness = makeHarness({ schedule: run => { callbacks.push(run) } })
+        harness.setSelection(doc, 0, doc.length)
+        let dispatched = false
+        harness.view.dispatch = () => { dispatched = true }
+
+        assert.equal(harness.field.isOpen(harness.view), true)
+        assert.equal(harness.key('Enter'), true)
+        assert.equal(harness.key('Tab'), true)
+        assert.equal(dispatched, false)
+        callbacks.shift()()
+        harness.status = 'pending'
+        assert.equal(harness.key('Enter'), true)
+        assert.equal(harness.key('Tab'), true)
+        assert.equal(dispatched, false)
+        assert.equal(harness.view.state.doc.toString(), doc)
+
+        harness.status = 'pending'
+        harness.field.close(harness.view, { dismissWrap: true })
+        assert.equal(harness.field.isOpen(harness.view), false)
+        assert.equal(harness.key('Enter'), false)
+        assert.equal(harness.key('Tab'), false)
+        harness.status = null
+        harness.setSelection(doc, 0, doc.length)
+        const startsBeforeClose = harness.starts
+        harness.status = null
+        harness.setSelection(doc, 0, doc.length)
+        callbacks.pop()()
+        assert.equal(harness.starts, startsBeforeClose)
+    })
+
+    test('Tab and Enter keep a wrapped header seed; text input can still replace it', () => {
+        for (const key of ['Tab', 'Enter', 'type']) {
+            const harness = makeHarness()
+            const result = harness.runSource('fw 50', { anchor: 0, head: 5 })
+            const loop = harness.select('loop')
+            const updates = []
+            harness.view.dispatch = spec => {
+                const tr = harness.view.state.update(spec)
+                updates.push(tr)
+                harness.view.state = tr.state
+                harness.notify({ docChanged: tr.docChanged, selectionSet: !!tr.selection })
+            }
+            loop.apply(harness.view, loop, result.from, result.to)
+            const { from, to } = harness.view.state.selection.main
+            assert.equal(harness.view.state.sliceDoc(from, to), '5')
+            if (key === 'type') {
+                harness.view.dispatch({ changes: { from, to, insert: '3' }, selection: { anchor: to } })
+                assert.equal(harness.view.state.doc.toString(), 'loop 3 do\n  fw 50\nend')
+            } else {
+                assert.equal(harness.key(key), true)
+                assert.equal(harness.view.state.doc.toString(), 'loop 5 do\n  fw 50\nend')
+                assert.equal(harness.view.state.selection.main.from, to)
+                assert.equal(harness.view.state.selection.main.to, to)
+                assert.equal(updates.filter(tr => tr.docChanged).length, 1)
+            }
+        }
+    })
+
+    test('fast Tab can accept the current wrap before its canvas frame', () => {
+        const frames = []
+        const harness = makeHarness({ schedule: run => { frames.push(run) } })
+        const doc = 'hide\nfw 50\n\nrt 90\nshow'
+        const start = doc.indexOf('fw')
+        const end = doc.indexOf('show')
+        const result = harness.runSource(doc, { anchor: end, head: start })
+        const loop = harness.select('loop')
+        harness.view.dispatch = tr => {
+            harness.view.state = harness.view.state.update(tr).state
+            harness.notify({ docChanged: true, selectionSet: true })
+        }
+        harness.cm6.acceptCompletion = view => {
+            loop.apply(view, loop, result.from, result.to)
+            return true
+        }
+        assert.equal(harness.key('Tab'), true)
+        assert.equal(harness.view.state.doc.toString(), 'hide\nloop 5 do\n  fw 50\n\n  rt 90\nend\nshow')
+        for (const frame of frames) frame()
+        assert.deepEqual(harness.previews, [])
     })
 })
 

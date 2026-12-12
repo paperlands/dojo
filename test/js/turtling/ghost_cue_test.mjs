@@ -629,7 +629,7 @@ describe('Ghost Cue — declarative voices, voice-filtered picking, and per-grou
         assert.ok(peerHit)
         assert.equal(peerHit.ghostId, peerId)
         assert.equal(peerHit.voice, 'peer')
-        assert.equal(peerHit.pick, 'inspect')
+        assert.equal(peerHit.pick, null)
         assert.equal(peerHit.group, 'peer:alice')
         assert.deepEqual(peerHit.meta, { peerId: 'alice', line: 3 })
     })

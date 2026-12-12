@@ -21,6 +21,8 @@ const HEAD_PX_PER_UNIT_FALLBACK = 2.15
 const HEAD_HEIGHT_RATIO = 0.0031177
 const HEAD_BLOOM = 0.6
 const SAME_POS_EPS_SQ = 1e-8
+const PIVOT_VERTEX_EPS = 1e-6
+const TURN_RING_PITCH = 0.25
 
 const HEAD_CONTOUR = Object.freeze([
     Object.freeze([6, 0, 0.5]),
@@ -142,9 +144,13 @@ function resolveHalo(palette, frameId, inkOf) {
     return strokeInk && strokeInk !== 'silver' ? strokeInk : palette.sun
 }
 
+const PEER_LILAC = Object.freeze([222, 201, 236])
+const PEER_PLUM = Object.freeze([114, 85, 138])
+export const peerCueRgb = palette => palette.light ? PEER_PLUM : PEER_LILAC
+
 function resolvePeerTint(palette, tint) {
-    const fallbackRgb = palette.light ? paletteRgb(palette, 'ink') : paletteRgb(palette, 'moon')
-    const fallbackColor = palette.light ? palette.ink : palette.moon
+    const fallbackRgb = peerCueRgb(palette)
+    const fallbackColor = rgbStr(fallbackRgb)
     if (!tint) return { rgb: fallbackRgb, color: fallbackColor }
     return { rgb: resolveColorRgb(tint, fallbackRgb), color: tint }
 }
@@ -994,12 +1000,7 @@ export function makeStrokeLayer({ segments, tone = 'hearth', envelope, frameId =
                 solve,
                 build: (e) => admitStrokes(projectSegments(list, e.project)),
                 draw: (items, parts) => {
-                    const resolvedHalo = tone === 'peer'
-                        ? (explicitTint ?? (() => {
-                            const strokeInk = frameId != null ? parts.env.inkOf?.(frameId) : null
-                            return strokeInk && strokeInk !== 'silver' ? strokeInk : null
-                        })())
-                        : (explicitTint ?? resolveHalo(parts.palette, frameId, parts.env.inkOf))
+                    const resolvedHalo = explicitTint ?? (tone === 'peer' ? null : resolveHalo(parts.palette, frameId, parts.env.inkOf))
                     paintRadiantSegments(parts.sink, items, parts.palette, {
                         intensity: parts.intensity,
                         halo: resolvedHalo,
@@ -1284,6 +1285,57 @@ function stopSpokes(visible, stops) {
     return spokes
 }
 
+const dot3 = (a, b) => a && b ? a[0] * b[0] + a[1] * b[1] + a[2] * b[2] : 0
+
+// Position is where an accumulation lives: contiguity merges it, coincidence never does. (id:play-cues-turn-pivots)
+const turnAxis = (t) => normalizeVec3(cross3(t.start, t.tangent))
+
+const continues = (a, b) => {
+    if (a.rollOnly !== b.rollOnly) return false
+    if (!(dot3(a.end, b.start) > 1 - 1e-9)) return false
+    if (!(Math.abs(a.angleRad + b.angleRad) <= Math.PI * 2 + 1e-9)) return false
+    const axisA = turnAxis(a)
+    const axisB = turnAxis(b)
+    return axisA !== null && axisB !== null && dot3(axisA, axisB) > 1 - 1e-6
+}
+
+const composedTurn = (a, b) => ({ ...a, end: b.end, angleRad: a.angleRad + b.angleRad, forward: b.forward, up: b.up, seq: b.seq })
+
+const vertexKey = (p) => `${Math.round(p[0] / PIVOT_VERTEX_EPS)},${Math.round(p[1] / PIVOT_VERTEX_EPS)},${Math.round(p[2] / PIVOT_VERTEX_EPS)}`
+
+function pivotStacks(visible) {
+    const stacks = []
+    const byVertex = new Map()
+    for (let i = 0; i < visible.length; i++) {
+        const v = visible[i]
+        const key = vertexKey(v.turn.position)
+        let stack = byVertex.get(key)
+        if (!stack) {
+            stack = { origin: v.origin, pivots: [] }
+            byVertex.set(key, stack)
+            stacks.push(stack)
+        }
+        stack.pivots.push(v.turn)
+    }
+    for (let i = 0; i < stacks.length; i++) {
+        const turns = stacks[i].pivots.sort((a, b) => a.seq - b.seq)
+        const pivots = []
+        for (let j = 0; j < turns.length; j++) {
+            const last = pivots[pivots.length - 1]
+            if (last && continues(last.turn, turns[j])) last.turn = composedTurn(last.turn, turns[j])
+            else pivots.push({ turn: turns[j] })
+        }
+        stacks[i].pivots = pivots
+    }
+    return stacks
+}
+
+function pivotFans(stacks) {
+    const fans = []
+    for (let i = 0; i < stacks.length; i++) for (let k = 0; k < stacks[i].pivots.length; k++) fans.push(stacks[i].pivots[k])
+    return fans
+}
+
 function solveTurnGuides(turns, env, { frameId, arrivals, tone = null }) {
     const stops = arrivals ?? []
     const visible = []
@@ -1297,27 +1349,40 @@ function solveTurnGuides(turns, env, { frameId, arrivals, tone = null }) {
     const radius = isGhostTone && visible.length <= 4 ? GHOST_TURN_RADIUS : radiusForTurnCount(visible.length)
     const headScale = headScaleForCount(visible.length)
     const beamScale = isGhostTone ? GHOST_BEAM_SCALE : BEAM_SCALE
+    const stacks = pivotStacks(visible)
     // one head per stop: turns stack on a vertex, and each one blooming its own wears the wrong heading
-    const spokes = stopSpokes(visible, stops)
-    const admitted = admitPoints(visible, { at: (v) => v.origin, gapPx: radius * 2 })
+    const spokes = stopSpokes(pivotFans(stacks), stops)
+    const admitted = admitPoints(stacks, { at: (s) => s.origin, gapPx: radius * 2 })
     const kept = new Set(admitted)
-    for (let i = 0; i < visible.length; i++) if (spokes.has(visible[i]) && !kept.has(visible[i])) admitted.push(visible[i])
+    for (let i = 0; i < stacks.length; i++) {
+        const stack = stacks[i]
+        if (kept.has(stack)) continue
+        for (let k = 0; k < stack.pivots.length; k++) {
+            if (!spokes.has(stack.pivots[k])) continue
+            admitted.push(stack)
+            kept.add(stack)
+            break
+        }
+    }
     const items = []
     for (let i = 0; i < admitted.length; i++) {
-        const v = admitted[i]
-        const { turn, origin } = v
-        const stop = spokes.get(v)
-        const arrival = stop !== undefined
-        const crowded = !arrival && stops.some(s => samePos(s.position, turn.position))
-        items.push(projectTurnGuide(turn, origin, radius, arrival ? 1 : headScale, env.projectPoint, {
-            view: env.view ?? null,
-            frameId,
-            headScaleOf: env.headScaleOf,
-            arrival,
-            pose: arrival ? stop : (crowded ? null : undefined),
-            beamScale,
-            showZeroBeam: isGhostTone,
-        }))
+        const { origin, pivots } = admitted[i]
+        const step = pivots.length > 1 ? Math.min(TURN_RING_PITCH, 1 / (pivots.length - 1)) : 0
+        for (let k = 0; k < pivots.length; k++) {
+            const { turn } = pivots[k]
+            const stop = spokes.get(pivots[k])
+            const arrival = stop !== undefined
+            const crowded = stops.some(s => samePos(s.position, turn.position))
+            items.push(projectTurnGuide(turn, origin, radius * (1 + k * step), arrival ? 1 : headScale, env.projectPoint, {
+                view: env.view ?? null,
+                frameId,
+                headScaleOf: env.headScaleOf,
+                arrival,
+                pose: arrival ? stop : (crowded || k < pivots.length - 1 ? null : undefined),
+                beamScale,
+                showZeroBeam: isGhostTone,
+            }))
+        }
     }
     return items
 }

@@ -183,14 +183,11 @@ describe('buildBranchCompletions', () => {
         const plain = buildBranchCompletions('loop  do\n  \nend', 5)
         assert.ok(plain)
         assert.deepEqual(plain.items.map((item) => item.label), ['5', 'forever', 'until', 'when'])
-        assert.equal(find(plain.items, 'forever').branchAction, 'body')
-        assert.equal(find(plain.items, 'until').branchAction, 'continue')
 
         const inDef = 'def star n size do\n  loop  do\n    \n  end\nend'
         const offset = inDef.indexOf('loop  do') + 5
         const scoped = buildBranchCompletions(inDef, offset)
         assert.equal(scoped.items[0].label, 'n')
-        assert.equal(scoped.items[0].branchAction, 'body')
     })
 
     test('let offers fresh being, value, being law, and relation', () => {
@@ -199,8 +196,6 @@ describe('buildBranchCompletions', () => {
             fresh.items.map((item) => item.label),
             ['A', 'size =', 'A.distance =', 'distance(A, B) ='],
         )
-        assert.equal(find(fresh.items, 'A').branchAction, 'newline')
-        assert.equal(find(fresh.items, 'size =').branchAction, 'continue')
 
         const withA = buildBranchCompletions('let A\nlet ', 10)
         assert.deepEqual(
@@ -217,7 +212,6 @@ describe('buildBranchCompletions', () => {
             branch.items.map((item) => item.label),
             ['2 > 1', "'hello'", 'A.distance < 50', 'pointer.present'],
         )
-        for (const item of branch.items) assert.equal(item.branchAction, 'body')
     })
 
     test('color offers live unquoted color words and continuous verbs return null', () => {

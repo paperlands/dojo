@@ -528,7 +528,6 @@ const makeItem = (item) => Object.freeze({
     opensSlot: item.opensSlot === true,
     isBlock: item.isBlock === true,
     branching: item.branching === true,
-    branchAction: item.branchAction ?? null,
     applySpec: item.applySpec ?? null,
     swatch: item.swatch ?? null,
 })
@@ -942,7 +941,6 @@ export function buildBranchCompletions(docText, offset, { ambients = undefined }
                 detail: 'parameter',
                 snippet: param,
                 previewText: param,
-                branchAction: 'body',
                 boost: 50,
             })
         }
@@ -953,7 +951,6 @@ export function buildBranchCompletions(docText, offset, { ambients = undefined }
             detail: 'times',
             snippet: '5',
             previewText: '5',
-            branchAction: 'body',
             boost: 40,
         })
         add({
@@ -964,7 +961,6 @@ export function buildBranchCompletions(docText, offset, { ambients = undefined }
             detail: 'keep going',
             snippet: 'forever',
             previewText: 'forever',
-            branchAction: 'body',
             boost: 30,
         })
         add({
@@ -977,7 +973,6 @@ export function buildBranchCompletions(docText, offset, { ambients = undefined }
             previewText: 'until 2 > 1',
             opensSlot: false,
             applySpec: Object.freeze({ text: 'until 2 > 1', cursorOffset: 11, opensSlot: false, snippet: 'until ${1:2 > 1}${}' }),
-            branchAction: 'continue',
             boost: 20,
         })
         add({
@@ -990,7 +985,6 @@ export function buildBranchCompletions(docText, offset, { ambients = undefined }
             previewText: 'when 2 > 1',
             opensSlot: false,
             applySpec: Object.freeze({ text: 'when 2 > 1', cursorOffset: 10, opensSlot: false, snippet: 'when ${1:2 > 1}${}' }),
-            branchAction: 'continue',
             boost: 10,
         })
     } else if (branch.command === 'let') {
@@ -1008,7 +1002,6 @@ export function buildBranchCompletions(docText, offset, { ambients = undefined }
             detail: 'new being',
             snippet: fresh,
             previewText: fresh,
-            branchAction: 'newline',
             boost: 40,
         })
         add({
@@ -1019,7 +1012,6 @@ export function buildBranchCompletions(docText, offset, { ambients = undefined }
             snippet: '${1:size} = ${2:50}${}',
             previewText: 'size = 50',
             applySpec: Object.freeze({ text: 'size = 50', cursorOffset: 9, opensSlot: false, snippet: '${1:size} = ${2:50}${}' }),
-            branchAction: 'continue',
             boost: 30,
         })
         add({
@@ -1030,7 +1022,6 @@ export function buildBranchCompletions(docText, offset, { ambients = undefined }
             snippet: lawSnippet,
             previewText: lawText,
             applySpec: Object.freeze({ text: lawText, cursorOffset: lawText.length, opensSlot: false, snippet: lawSnippet }),
-            branchAction: 'continue',
             boost: 20,
         })
         add({
@@ -1041,7 +1032,6 @@ export function buildBranchCompletions(docText, offset, { ambients = undefined }
             snippet: relSnippet,
             previewText: relText,
             applySpec: Object.freeze({ text: relText, cursorOffset: relText.length, opensSlot: false, snippet: relSnippet }),
-            branchAction: 'continue',
             boost: 10,
         })
     } else if (branch.command === 'when') {
@@ -1052,7 +1042,6 @@ export function buildBranchCompletions(docText, offset, { ambients = undefined }
             detail: 'if true',
             snippet: '2 > 1',
             previewText: '2 > 1',
-            branchAction: 'body',
             boost: 40,
         })
         add({
@@ -1062,7 +1051,6 @@ export function buildBranchCompletions(docText, offset, { ambients = undefined }
             detail: 'on shout',
             snippet: "'hello'",
             previewText: "'hello'",
-            branchAction: 'body',
             boost: 30,
         })
         if (scope.beings.length > 0) {
@@ -1074,7 +1062,6 @@ export function buildBranchCompletions(docText, offset, { ambients = undefined }
                 detail: 'when near',
                 snippet: expr,
                 previewText: expr,
-                branchAction: 'body',
                 boost: 25,
             })
         }
@@ -1086,7 +1073,6 @@ export function buildBranchCompletions(docText, offset, { ambients = undefined }
                 detail: 'on canvas',
                 snippet: 'pointer.present',
                 previewText: 'pointer.present',
-                branchAction: 'body',
                 boost: 20,
             })
         }
@@ -1099,7 +1085,6 @@ export function buildBranchCompletions(docText, offset, { ambients = undefined }
                 detail: 'ink color',
                 snippet: word,
                 previewText: word,
-                branchAction: 'newline',
                 swatch: colorSwatchOf(word),
                 boost: 35,
             })

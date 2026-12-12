@@ -1,5 +1,5 @@
 import FORMS_DATA from "../../../priv/lang/forms.json" with { type: "json" }
-import { blockDelta, classify, ROLE, splitLines } from "./parse.js"
+import { blockDelta, classify, isBalancedBlockRange, ROLE, splitLines } from "./parse.js"
 
 const freezeSlot = (slot) => Object.freeze({
     ...slot,
@@ -231,7 +231,7 @@ const tokenizeArgs = (segment) => {
 const isPointToken = (token) =>
     typeof token === "string" && (token.startsWith("[") || /\.position$/i.test(token))
 
-const extractStatementPrefix = (before) => {
+const extractStatementPrefix = (before, allowBareCommand = false) => {
     const doInline = /^(.*\bdo[ \t]+)([A-Za-z_][\w-]*)([ \t]+.*)$/.exec(before)
     if (doInline) {
         return { cmd: doInline[2], argSlice: doInline[3], inline: true }
@@ -240,7 +240,9 @@ const extractStatementPrefix = (before) => {
     if (lineHead) {
         return { cmd: lineHead[2], argSlice: lineHead[3], inline: false }
     }
-    return null
+    if (!allowBareCommand) return null
+    const bare = /^(\s*|.*\bdo[ \t]+)([A-Za-z_][\w-]*)$/.exec(before)
+    return bare ? { cmd: bare[2], argSlice: "", inline: bare[1].trim() !== "" } : null
 }
 
 const QUOTED_TOKEN = /^(['"`]).*\1$/
@@ -289,14 +291,16 @@ export function branchSlotAt(docText, offset) {
     })
 }
 
-export function openSlotAt(docText, offset) {
+export function openSlotAt(docText, offset, { allowBareCommand = false } = {}) {
     const info = lineInfoAt(docText, offset)
     const before = info.lineText.slice(0, info.col)
     const after = info.lineText.slice(info.col)
-    const parsed = extractStatementPrefix(before)
+    const parsed = extractStatementPrefix(before, allowBareCommand && (!after || /^[ \t]+#/.test(after)))
     if (!parsed) return null
     const form = formOf(parsed.cmd)
     if (!form) return null
+    const bareCommand = parsed.argSlice === ""
+    if (bareCommand && (form.branching || form.wrap)) return null
 
     const trailingSpace = /[ \t]$/.test(before)
     const hasDoTail = Boolean(form.wrap && /^[ \t]*do(?:[ \t]*(?:#.*)?)?$/.test(after))
@@ -360,7 +364,7 @@ export function openSlotAt(docText, offset) {
 
     const argIndex = filled.length
     if (argIndex < required.length) {
-        if (!trailingSpace) return null
+        if (!trailingSpace && !bareCommand) return null
         const slot = required[argIndex]
         const isLastSlot = argIndex === required.length - 1
         return Object.freeze({
@@ -377,7 +381,7 @@ export function openSlotAt(docText, offset) {
             from: info.at,
             to: info.at,
             optional: false,
-            needsLeadingSpace: false,
+            needsLeadingSpace: bareCommand,
             isBranching: form.branching === true && argIndex === 0,
         })
     }
@@ -413,6 +417,11 @@ export function openSlotAt(docText, offset) {
         needsLeadingSpace: !trailingSpace,
         isBranching: false,
     })
+}
+
+export function bareCommandSlotAt(docText, offset) {
+    const open = openSlotAt(docText, offset, { allowBareCommand: true })
+    return open?.needsLeadingSpace && !open.optional ? open : null
 }
 
 const bodyJumpBelow = (docText, info, baseIndent, trim) => {
@@ -597,6 +606,25 @@ const lineStartsOf = (text, lines) => {
     return starts
 }
 
+function checkedWrapTarget(lines, start, end) {
+    const fromLine = start.lineIndex
+    const toLine = end.col === 0 && end.lineIndex > fromLine ? end.lineIndex - 1 : end.lineIndex
+    const rows = classify(lines, toLine + 1)
+    for (let line = fromLine; line <= toLine; line++) {
+        if (rows[line]?.role !== ROLE.code) return null
+    }
+    if (!isBalancedBlockRange(lines, fromLine, toLine)) return null
+    return Object.freeze({ from: start.at, to: end.at, fromLine, toLine })
+}
+
+export function controlWrapTarget(docText, from, to) {
+    if (typeof docText !== "string" || !Number.isFinite(from) || !Number.isFinite(to)) return null
+    const start = lineInfoAt(docText, from)
+    const end = lineInfoAt(docText, Math.max(from, to))
+    if (!docText.slice(start.at, end.at).trim()) return null
+    return checkedWrapTarget(start.lines, start, end)
+}
+
 export function applyControlWrap(docText, selection, formOrId, values = []) {
     const text = String(docText ?? "")
     const form = typeof formOrId === "string" ? formOf(formOrId) : formOrId
@@ -623,22 +651,21 @@ export function applyControlWrap(docText, selection, formOrId, values = []) {
     const argText = argList.length > 0 ? ` ${argList.join(" ")}` : ""
 
     if (hasSelection) {
-        const fromLine = fromInfo.lineIndex
-        let toLine = toInfo.lineIndex
-        if (toInfo.col === 0 && toLine > fromLine) toLine -= 1
+        const target = checkedWrapTarget(lines, fromInfo, toInfo)
+        if (!target) return null
+        const { fromLine, toLine } = target
 
-        const bodyLines = []
-        for (let ln = fromLine; ln <= toLine; ln++) {
-            if (lines[ln].trim()) bodyLines.push(lines[ln])
-        }
+        const bodyLines = lines.slice(fromLine, toLine + 1)
         const from = starts[fromLine]
         const to = starts[toLine] + lines[toLine].length
-        const baseIndent = bodyLines.length > 0
-            ? Math.min(...bodyLines.map(indentLen))
-            : structuralIndentAt(lines, fromLine)
-        const pad = " ".repeat(baseIndent)
+        let baseIndent = Infinity
+        const indentedBody = bodyLines.map(line => {
+            if (!line.trim()) return line
+            baseIndent = Math.min(baseIndent, indentLen(line))
+            return `  ${line}`
+        })
+        const pad = " ".repeat(Number.isFinite(baseIndent) ? baseIndent : structuralIndentAt(lines, fromLine))
         const head = `${pad}${form.id}${argText} ${open}`
-        const indentedBody = bodyLines.map((l) => `  ${l}`)
         const structure = [head, ...indentedBody, `${pad}${close}`]
         if (form.wrap?.callTail && argList.length > 0) {
             structure.push(`${pad}${argList.join(" ")}`)

@@ -435,9 +435,22 @@ describe('slot audition (Cut 3A + 3B)', () => {
         hEnter.canvas.emit('pointermove', { target: hEnter.canvas, clientX: pt72.x, clientY: pt72.y, buttons: 0 })
         hEnter.flushFrames()
         hEnter.canvas.emit('pointermove', { target: hEnter.canvas, clientX: pt45.x, clientY: pt45.y, buttons: 0 })
-        assert.equal(hEnter.pressKey('Enter'), true, 'real Enter keymap binding must commit displayed audition sample with newline advance')
+        assert.equal(hEnter.pressKey('Enter'), true, 'real Enter keymap binding must commit displayed audition sample in place')
         assert.equal(hEnter.docChanges.length, 1, 'Enter accept must produce exactly one undoable CM6 edit')
-        assert.equal(hEnter.view.state.doc.toString(), 'loop 5 do\n  fw 100\n  rt 72\n  \nend')
+        assert.equal(hEnter.view.state.doc.toString(), 'loop 5 do\n  fw 100\n  rt 72\nend')
+    })
+
+    test('a bare turn previews and commits the same audition, including its argument separator', () => {
+        const src = 'loop 5 do\n  fw 100\n  rt\nend'
+        const h = makeAuditionHarness(src, src.indexOf('rt') + 2)
+        h.clearing.faces.spatial.refresh()
+        const pt = h.clientForRightTurn(72)
+        h.canvas.emit('pointermove', { target: h.canvas, clientX: pt.x, clientY: pt.y, buttons: 0 })
+        h.flushFrames()
+        assert.equal(h.clearing.faces.audition.read().lastText, ' 72')
+        assert.equal(h.pressKey('Enter'), true)
+        assert.equal(h.view.state.doc.toString(), 'loop 5 do\n  fw 100\n  rt 72\nend')
+        assert.equal(h.docChanges.length, 1)
     })
 
     test('delayed rAF from session A cannot clobber session B rafId/pendingPoint or publish stale cues', () => {

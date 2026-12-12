@@ -2619,9 +2619,12 @@ palette. Admission is one seam for all four cue kinds —
 live head scale owns the solve), =admitStrokes= (1.5px floor, so a sub-pixel
 ghost never becomes a 4.2px blob), =admitPoints= (screen-cell quota, newest owns
 a crowded cell) — used by =makeStrokeLayer=/=makeGlideLayer=, =makeHeadLayer= and
-=makeTurnLayer= alike. Turn guides pack through =admitPoints= before
-=projectTurnGuide=, so nearby guides share a representative until zoom separates
-them. Per-kind *form* (bands, contour, =radiusForTurnCount=) stays per kind;
+=makeTurnLayer= alike. Turn guides compose per vertex *before* admission
+(=cue_primitives.js::pivotStacks=, =composedTurn=): contiguous turns fold into one pivot
+whose sweep is the sum, and repeats that return to the vertex nest outward as rings. So
+=admitPoints= spends its cell budget *between* vertices, and a vertex's accumulated
+rotation is never collapsed to its last increment ([[id:play-cues-turn-pivots]]).
+Per-kind *form* (bands, contour, =radiusForTurnCount=) stays per kind;
 *policy* (project, admit, memo) lives in the surface. The ledger keeps ordered
 travel geometry (=collectGlides= over a 4096 ring) and never samples it —
 =Turtle._drawCues= prepares
@@ -3340,8 +3343,26 @@ Single canonical JSON lexicon (=priv/lang/forms.json=) compiled into =deck.ex= (
 :PATH: test/js/turtling/vocabulary_test.mjs
 :PATH: test/js/editor/completion_field_test.mjs
 :PATH: test/js/shell/clearing_completion_test.mjs
+:PATH: specs/turtle/authoring-transform-inquiry.org
 :END:
-What is previewed is what gets inserted: non-branching commands, non-branching blocks, user =def=/=fn= calls, and math/color builtins (=fw 50=, =arc 50 90=, =def name do\n  \nend=, =sin(30)=, =mod(10, 3)=, =mix(coral, indigo, 0.5)=) autofill their previewed arguments via =cm6.snippetCompletion= with ordered tabstops so arity, shape, and live 3D canvas feedback stay immediately visible; =completion-field.js= maintains an outer-snippet stop stack (=parseSnippetStops= + =update.changes.mapPos=) so nested expression composition (=arc [50] 90= → =arc sin(mod([10], 3)) 90=) preserves outer tabstops across =Tab=, while =Backspace= deleting a single-slot snippet to an empty required slot (=fw [50]= → =fw |=) clears the snippet and wakes spatial ghosts / ray audition, and =Enter= during an active snippet commits the whole line (or jumps into a block body). Branching forms stay open for discovery widgets: =color |= yields via =shouldYield= to the Slot Instrument seam ([[id:nav-color-ink-tray][Color Ink & Ink Tray]]), while =let |=, =loop | do=, and =when | do= open compact horizontal chip strips (=cm-completion-branch=, =ArrowLeft=/=ArrowRight= navigable, with law/condition chips autofilling previewed tabstops). Freehand open slots (=fw |=, =goto |=, =arc |=) keep stateless inline Ghost Offers (=clearing.js= + =pointer_field.js::solveSlotGhost=, precedence Engaged Being > Ghost Pointer > Semantic-Affinity Enclosing =def= Param > Doc Rhythm > Canonical Deck Seed, with pointer arming =⌖= gated to live =canvas=-zone pointers), optional invitations (=def petal| do= → = size=, =as sky| do= → = A=, =when 'hi'| do= → = msg=, =let A|= → =.distance = 50=) render softly (=cm-proposal-ghost-optional=), and freehand =do=-terminated headers (=forms.js::blockOpenAt=) pair =\n  \nend= or jump into the body. Inline completion readouts (=⟨→ 0.5⟩=) render on standalone end-of-line slots and stay suppressed mid-composition (=fw 100 * s=, =fw sin(m)=) where the 3D canvas cue shows the composed result. Pure headless =vocabulary.js= (=classifyCursor=, =collectDocScope= with =enclosingParams=, =buildCompletions= including inline =fn= params, =buildBranchCompletions=, =spliceCompletionCandidate=) derives canonical forms single-source from =forms.js= (=priv/lang/forms.json=). [[id:clearing-foundation][Clearing foundation]].
+=completion-field.js= owns the CodeMirror menu, snippet stops, and key priority.
+=bareCommandSlotAt= hands an exact required-argument command (=rt|=) to the
+same inline offer as =rt |= in =clearing.js=; the menu no longer competes for
+that caret. =Tab= or =Enter= confirms to =rt 30|=; the next =Enter= moves on.
+Selecting code uses the same dropdown with only controls. The selected row
+(=loop= first) previews the wrapped lines on canvas; =Tab= or =Enter= writes
+[[id:authoring-transform-wrap-cut][the same checked splice]] while its source and selection are still current.
+[[id:clearing-foundation][Clearing foundation]] covers key arbitration; the
+[[id:authoring-transform-inquiry][authoring transform inquiry]] traces the edit/rehearsal boundary.
+
+=spliceCompletionCandidate= pairs prefix discovery with its source and canvas
+preview. =parseSnippetStops= maps nested expression stops across edits;
+=Backspace= at an emptied required slot releases the snippet to the inline offer.
+Branch chips stay open for =let |=, =loop | do=, and =when | do=; =color |= can
+yield to the [[id:nav-color-ink-tray][Ink Tray]]. =pointer_field.js::solveSlotGhost=
+chooses inline values; =slot-audition.js= carries the same replacement through
+ray sampling and confirmation. Pure =vocabulary.js= reads canonical forms from
+=forms.js= (=priv/lang/forms.json=).
 
 ** color ink, tactile slot instruments & the ink tray — OKLCH paint-box, translucent 3D ink, and live audition
 :PROPERTIES:
@@ -3370,7 +3391,7 @@ A small corner marks the source slot; the tray shades away from it above or belo
 :PATH: test/js/turtling/pointer_plug_test.mjs
 :PATH: test/js/turtling/pointer_field_test.mjs
 :END:
-Two generic extensibility seams with zero =pointer= hardcoding across core runtime/renderer modules: (1) =ambient_beings.js= (=createAmbientStore=, =formatAmbientSnapshot=) mounted as =scheduler.ambients= — any named ambient being (=pointer=, =beacon=, =stylus=, =clock=, etc.) resolves through encapsulated store methods (=observe=, =delegateOf=, =forEachPresent=) via =frame_tree.js::resolveReserved=, evaluates to =false= when absent (=when <name> do= / =as <name> do= skip quietly in =executor.js= / =numerics.js=), spawns non-mutating inertial children on =as <name> do ... end= (unless declarative =spawn: false=), inherits properties via cycle-safe =delegate= forwarding, exposes custom plugged =facets=/=facetMeta=/=readout= (with narrow ={ extra, delegate, args, mayAddress }= facet context) to both =scheduler.js= and =vocabulary.js=, keeps pure serializable data in =detached_eval.js= basis + hashes =facetNames= into digests, and incurs zero tree/spatial revision churn when unobserved; (2) =turtle.js::plug(factory)= exposes a narrow frozen host facade (=canvas=, =arena=, =view=, =scheduler=, =onScheduler=, =mountAmbient=, =hasAmbientWatchers=, =activePose=, =beings=, =handFocus=, =requestRender=) plus =ambientsSnapshot()=, =spatialAmbient()=, and =onAmbientChange(fn)=. =plugs/pointer_plug.js= (=createPointerPlug=) is a self-contained plug mounted in =hooks/shell/inner.js= that stores only coordinates on idle =pointermove= (zero reflows/walks), coalesces active updates to 1x per rAF when observed or watched, lazily resolves on demand via =sync()=, projects onto the active eye-perpendicular plane (=laws/handle.js::facingPlane= + =touchPlane=), engages hovered hands (=pointer.engaged=), and feeds =pointer_field.js= (=resolvePointerPose=, =extractRhythm=, =solveSpatialGhost=, =solveSlotGhost=) for sub-millisecond analytic inline + 3D moonlight ghosts in =clearing.js= (=kind: 'spatial'= ephemeral proposals with strict precedence Engaged Being > Ghost Pointer > Doc Rhythm > Canonical Deck Seed from =forms.js=, demand-gated =onAmbientChange= watch, ambient-keyed witness cache, quantized scalar dedupe, =Tab= in-place commit, =Enter= commit-and-advance, and =Escape= exhale). [[id:clearing-foundation][Clearing foundation]].
+Two generic extensibility seams with zero =pointer= hardcoding across core runtime/renderer modules: (1) =ambient_beings.js= (=createAmbientStore=, =formatAmbientSnapshot=) mounted as =scheduler.ambients= — any named ambient being (=pointer=, =beacon=, =stylus=, =clock=, etc.) resolves through encapsulated store methods (=observe=, =delegateOf=, =forEachPresent=) via =frame_tree.js::resolveReserved=, evaluates to =false= when absent (=when <name> do= / =as <name> do= skip quietly in =executor.js= / =numerics.js=), spawns non-mutating inertial children on =as <name> do ... end= (unless declarative =spawn: false=), inherits properties via cycle-safe =delegate= forwarding, exposes custom plugged =facets=/=facetMeta=/=readout= (with narrow ={ extra, delegate, args, mayAddress }= facet context) to both =scheduler.js= and =vocabulary.js=, keeps pure serializable data in =detached_eval.js= basis + hashes =facetNames= into digests, and incurs zero tree/spatial revision churn when unobserved; (2) =turtle.js::plug(factory)= exposes a narrow frozen host facade (=canvas=, =arena=, =view=, =scheduler=, =onScheduler=, =mountAmbient=, =hasAmbientWatchers=, =activePose=, =beings=, =handFocus=, =requestRender=) plus =ambientsSnapshot()=, =spatialAmbient()=, and =onAmbientChange(fn)=. =plugs/pointer_plug.js= (=createPointerPlug=) is a self-contained plug mounted in =hooks/shell/inner.js= that stores only coordinates on idle =pointermove= (zero reflows/walks), coalesces active updates to 1x per rAF when observed or watched, lazily resolves on demand via =sync()=, projects onto the active eye-perpendicular plane (=laws/handle.js::facingPlane= + =touchPlane=), engages hovered hands (=pointer.engaged=), and feeds =pointer_field.js= (=resolvePointerPose=, =extractRhythm=, =solveSpatialGhost=, =solveSlotGhost=) for sub-millisecond analytic inline + 3D moonlight ghosts in =clearing.js= (=kind: 'spatial'= ephemeral proposals with strict precedence Engaged Being > Ghost Pointer > Doc Rhythm > Canonical Deck Seed from =forms.js=, demand-gated =onAmbientChange= watch, ambient-keyed witness cache, quantized scalar dedupe, =Tab= and =Enter= confirm in place, and =Escape= exhale). [[id:clearing-foundation][Clearing foundation]].
 
 ** witness clearing — pull-only recursion/variable ladder and bidirectional Drawing↔Code inspection
 :PROPERTIES:

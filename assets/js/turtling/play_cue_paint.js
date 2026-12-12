@@ -1,5 +1,6 @@
 import {
     readCuePalette,
+    peerCueRgb,
     kindleEnvelope,
     exhaleEnvelope,
     pulseEnvelope,
@@ -44,7 +45,7 @@ function buildActionLayers({
     headScale = null,
 }) {
     const layers = []
-    if (glides?.length) layers.push(makeGlideLayer({ glides, envelope, frameId }))
+    if (glides?.length) layers.push(makeStrokeLayer({ segments: glides, envelope, frameId, tone: tone === 'peer' ? 'peer' : 'ash' }))
     if (segments?.length) layers.push(makeStrokeLayer({ segments, tone, envelope, frameId }))
     const { freeHeads, arrivals } = filterMovementHeads(heads, turns)
     if (freeHeads.length) {
@@ -267,10 +268,6 @@ export function makeWalkHighlightCue({
 
 const EMPTY_SEGS = Object.freeze([])
 
-const peerSunRgb = () => {
-    const palette = readCuePalette()
-    return palette.light ? palette.inkRgb : palette.moonRgb
-}
 
 const EMPTY_LIVE = Object.freeze({
     provenance: null,
@@ -395,7 +392,7 @@ export function makeLiveWalkLampCue({
                 exhaleMask: exhaleIntensity > 1e-3 ? exhaling.matchMask : null,
                 exhaleIntensity,
                 frameId: data.frameId ?? frameId,
-                sunRgb: tone === 'peer' ? peerSunRgb() : null,
+                sunRgb: tone === 'peer' ? peerCueRgb(readCuePalette()) : null,
             }
         },
         snapshotForExhale(now, { includeSegments = true } = {}) {

@@ -1,7 +1,7 @@
 import { classifyCursor, buildCompletions, buildBranchCompletions, spliceCompletionCandidate } from '../turtling/vocabulary.js'
-import { applyControlWrap, branchSlotAt, FORM_LIST, openSlotAt, requiredSlotsOf } from '../turtling/forms.js'
-import { classify, ROLE, splitLines } from '../turtling/parse.js'
+import { applyControlWrap, bareCommandSlotAt, branchSlotAt, controlWrapTarget as selectionWrapEligibility, FORM_LIST, openSlotAt, requiredSlotsOf } from '../turtling/forms.js'
 import { isMetalInk, parseColor } from '../turtling/color_ink.js'
+import { applyCheckedSplice, createSourceSnapshot } from '../turtling/trial_reading.js'
 
 const ACTIVE = 'active'
 const NOOP = Object.freeze({
@@ -23,6 +23,7 @@ const WRAP_ITEMS = Object.freeze(
         label: form.id,
         kind: 'keyword',
         role: 'control',
+        section: form.section,
         icon: form.icon ?? null,
         detail: form.gloss ?? null,
         form,
@@ -30,49 +31,7 @@ const WRAP_ITEMS = Object.freeze(
     })),
 )
 
-function lineColAt(docText, offset) {
-    let line = 0
-    let lastNl = -1
-    for (let i = 0; i < offset; i++) {
-        if (docText[i] === '\n') {
-            line += 1
-            lastNl = i
-        }
-    }
-    return { line, col: offset - lastNl - 1 }
-}
-
-export function selectionWrapEligibility(docText, from, to) {
-    if (typeof docText !== 'string' || !Number.isFinite(from) || !Number.isFinite(to)) return null
-    const selFrom = Math.max(0, Math.min(docText.length, Math.floor(from)))
-    const selTo = Math.max(selFrom, Math.min(docText.length, Math.floor(to)))
-    if (selTo <= selFrom) return null
-    if (docText.slice(selFrom, selTo).trim().length === 0) return null
-
-    const lines = splitLines(docText)
-    const rows = classify(lines)
-    const startPos = lineColAt(docText, selFrom)
-    const endPos = lineColAt(docText, selTo)
-    const fromLine = startPos.line
-    let toLine = endPos.line
-    if (endPos.col === 0 && toLine > fromLine) toLine -= 1
-
-    let codeLineCount = 0
-    for (let ln = fromLine; ln <= toLine; ln++) {
-        const lineText = lines[ln] ?? ''
-        if (lineText.trim().length === 0) continue
-        if ((rows[ln]?.role ?? ROLE.code) !== ROLE.code) return null
-        codeLineCount += 1
-    }
-    if (codeLineCount === 0) return null
-
-    return Object.freeze({
-        from: selFrom,
-        to: selTo,
-        fromLine,
-        toLine,
-    })
-}
+export { selectionWrapEligibility }
 
 export function headerSeedSelection(wrapped, form) {
     if (!wrapped) return null
@@ -96,6 +55,24 @@ export function headerSeedSelection(wrapped, form) {
     return Object.freeze({
         anchor: wrapped.cursorOffset,
         head: wrapped.cursorOffset,
+    })
+}
+
+const sameWrapSite = (basis, state) => basis.doc === state.doc &&
+    basis.anchor === state.selection.main.anchor && basis.head === state.selection.main.head
+
+function prepareControlWrap(snapshot, target, form) {
+    const wrapped = applyControlWrap(snapshot.source, target, form)
+    if (!wrapped) return null
+    const { from, to, insert } = wrapped
+    const change = Object.freeze({ from, to, insert })
+    const checked = applyCheckedSplice(snapshot, { ...change, expectedText: snapshot.source.slice(from, to) })
+    if (!checked.ok) return null
+    return Object.freeze({
+        change,
+        candidateDoc: checked.toSnapshot.source,
+        selection: headerSeedSelection(wrapped, form),
+        focus: Object.freeze({ line: wrapped.flashFromLine + 1, endLine: wrapped.flashToLine + 1 }),
     })
 }
 
@@ -216,20 +193,23 @@ export function createCompletionField(cm6, {
 
     const { EditorView } = cm6
     const vocab = new WeakMap()
+    const selectedItemOf = (state) => vocab.get(optionAt(cm6, state))
+    const wraps = new WeakMap()
+    let wrapBasis = null
+    let wrapSeed = null
+    const isCurrentWrap = (basis, state) => basis != null && basis === wrapBasis && sameWrapSite(basis, state)
+    const wrapOpen = (state) => statusOf(cm6, state) === ACTIVE && isCurrentWrap(wraps.get(optionAt(cm6, state))?.basis, state)
     let alive = true
     let navigated = false
     let popupMode = 'list'
     let acceptVia = null
-    let previewToken = 0
-    let scheduled = null
-    let previewActive = false
-    let lastPublished = null
-    let lastResult = null
+    let pendingPreview = null
+    let publishedPreview = null
     let activeFrame = null
     let outerFrames = []
     let snippetDispatching = false
     let dismissedWrapSig = null
-    let wrapSyncPending = false
+    let wrapSyncPending = null
     let pointerSelecting = false
     let pointerWin = null
     let pointerUpHandler = null
@@ -239,6 +219,42 @@ export function createCompletionField(cm6, {
     const isCm6SnippetActive = (state) => Boolean(
         state && (cm6.hasNextSnippetField?.(state) || cm6.hasPrevSnippetField?.(state))
     )
+
+    const wrapSelectionOf = (state, docText) => {
+        const main = state.selection?.main
+        if (!main || main.from === main.to || state.readOnly || pointerSelecting ||
+            isCm6SnippetActive(state) || outerFrames.length > 0 ||
+            shouldYield?.(docText, main.from, { selection: main }) === true) return null
+        return main
+    }
+
+    const wrapTargetOf = (state, docText) => {
+        const main = wrapSelectionOf(state, docText)
+        return main && selectionWrapEligibility(docText, main.from, main.to)
+    }
+
+    const wrapPending = (state) => {
+        if ((!wrapSyncPending && statusOf(cm6, state) !== 'pending') || wrapOpen(state)) return false
+        const docText = state.doc.toString()
+        const target = wrapTargetOf(state, docText)
+        return !!target && wrapSigOf(docText, target.from, target.to) !== dismissedWrapSig
+    }
+
+    const finishWrapSeed = (view) => {
+        if (!wrapSeed || !sameWrapSite(wrapSeed, view.state)) return false
+        wrapSeed = null
+        view.dispatch({ selection: { anchor: view.state.selection.main.to } })
+        return true
+    }
+
+    const wrapPlanOf = (state, completion) => {
+        const choice = wraps.get(completion)
+        if (!alive || !isCurrentWrap(choice?.basis, state)) return null
+        const { snapshot, target } = choice.basis
+        if (!wrapSelectionOf(state, snapshot.source)) return null
+        if (choice.plan === undefined) choice.plan = prepareControlWrap(snapshot, target, choice.form)
+        return choice.plan
+    }
 
     const clearPointerWait = () => {
         if (pointerWin && pointerUpHandler) {
@@ -280,43 +296,59 @@ export function createCompletionField(cm6, {
     }
 
     const cancelScheduled = () => {
-        previewToken += 1
-        if (scheduled != null) {
-            if (typeof scheduled === 'function') scheduled()
-            else if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(scheduled)
-        }
-        scheduled = null
+        const pending = pendingPreview
+        pendingPreview = null
+        pending?.cancel?.()
     }
 
     const clearPreview = () => {
         cancelScheduled()
-        lastPublished = null
-        if (!previewActive) return
-        previewActive = false
+        if (!publishedPreview) return
+        publishedPreview = null
         onPreviewClear?.()
     }
 
-    const schedulePreview = (view, docText, head, completion, run) => {
+    const matchesPreview = (job, view, state, completion) =>
+        job?.view === view && job.doc === state.doc && job.completion === completion &&
+        job.anchor === state.selection.main.anchor && job.head === state.selection.main.head
+
+    const schedulePreview = (view, state, completion, build) => {
+        if (matchesPreview(pendingPreview, view, state, completion)) return
         cancelScheduled()
-        const token = previewToken
+        if (matchesPreview(publishedPreview, view, state, completion)) return
+
+        const { anchor, head } = state.selection.main
+        const job = { view, doc: state.doc, completion, anchor, head, cancel: null }
+        pendingPreview = job
         const fire = () => {
-            scheduled = null
-            if (!alive || token !== previewToken || view.destroyed) return
-            const state = view.state
-            if (state.readOnly || state.doc.toString() !== docText ||
-                state.selection.main.head !== head || optionAt(cm6, state) !== completion) return
-            run()
+            if (pendingPreview !== job) return
+            pendingPreview = null
+            const current = view.state
+            if (!alive || view.destroyed || current.readOnly ||
+                !matchesPreview(job, view, current, optionAt(cm6, current))) return
+            const preview = build(current)
+            if (!preview) {
+                clearPreview()
+                return
+            }
+            publishedPreview = job
+            onPreview?.(preview)
         }
-        if (typeof schedule === 'function') scheduled = schedule(fire) ?? null
-        else if (typeof requestAnimationFrame !== 'function') fire()
-        else scheduled = requestAnimationFrame(fire)
+        if (typeof schedule === 'function') {
+            const cancel = schedule(fire)
+            if (typeof cancel === 'function') job.cancel = cancel
+        } else if (typeof requestAnimationFrame === 'function') {
+            const id = requestAnimationFrame(fire)
+            job.cancel = () => cancelAnimationFrame(id)
+        } else {
+            fire()
+        }
     }
 
-    const makeOption = (item, mode) => {
+    const makeOption = (item, mode, basis = null) => {
         const iconic = mode === 'iconic'
         const branch = mode === 'branch'
-        const wrap = mode === 'wrap'
-        const detail = (iconic || wrap)
+        const detail = iconic
             ? undefined
             : branch
                 ? (item.kind === 'color' ? undefined : item.detail)
@@ -326,33 +358,30 @@ export function createCompletionField(cm6, {
         const option = {
             label: item.label,
             detail,
-            section: (iconic || branch || wrap) ? undefined : sectionSpec(item.section),
+            section: (iconic || branch) ? undefined : sectionSpec(item.section),
             type: item.kind,
             boost: item.boost,
             apply(view, completion, from, to) {
                 const via = acceptVia
-                if (item.wrapControl && item.form) {
-                    const docText = view.state.doc.toString()
-                    const main = view.state.selection?.main
-                    const selFrom = main && main.from !== main.to ? main.from : from
-                    const selTo = main && main.from !== main.to ? main.to : to
-                    const wrapped = applyControlWrap(docText, { from: selFrom, to: selTo }, item.form)
-                    if (!wrapped) return
-                    const nextSel = headerSeedSelection(wrapped, item.form)
-                    const targetSel = nextSel ?? { anchor: wrapped.cursorOffset, head: wrapped.cursorOffset }
-                    const nextDoc = docText.slice(0, wrapped.from) + wrapped.insert + docText.slice(wrapped.to)
-                    const nextFrom = Math.min(targetSel.anchor, targetSel.head ?? targetSel.anchor)
-                    const nextTo = Math.max(targetSel.anchor, targetSel.head ?? targetSel.anchor)
-                    dismissedWrapSig = nextTo > nextFrom ? wrapSigOf(nextDoc, nextFrom, nextTo) : null
+                if (basis) {
+                    if (view.destroyed || basis.target.from !== from || basis.target.to !== to) return
+                    const state = view.state
+                    const plan = wrapPlanOf(state, option)
+                    if (!plan || view.state !== state || wrapBasis !== basis) return
+                    const { change, selection, candidateDoc } = plan
+                    const nextFrom = Math.min(selection.anchor, selection.head)
+                    const nextTo = Math.max(selection.anchor, selection.head)
+                    dismissedWrapSig = nextTo > nextFrom ? wrapSigOf(candidateDoc, nextFrom, nextTo) : null
+                    wrapBasis = null
                     const completeMeta = cm6.pickedCompletion
                         ? { userEvent: 'input.wrap', annotations: cm6.pickedCompletion.of(completion) }
                         : { userEvent: 'input.wrap' }
-                    view.dispatch({
-                        changes: { from: wrapped.from, to: wrapped.to, insert: wrapped.insert },
-                        selection: targetSel,
-                        scrollIntoView: true,
-                        ...completeMeta,
-                    })
+                    view.dispatch({ changes: change, selection, scrollIntoView: true, ...completeMeta })
+                    const landed = view.state
+                    const seed = { doc: landed.doc, ...selection }
+                    if (nextFrom !== nextTo && sameWrapSite(seed, landed) && landed.doc.toString() === candidateDoc) {
+                        wrapSeed = seed
+                    }
                     onAcceptForm?.(view, item, { via })
                     return
                 }
@@ -393,6 +422,7 @@ export function createCompletionField(cm6, {
             },
         }
         vocab.set(option, item)
+        if (basis) wraps.set(option, { basis, form: item.form, plan: undefined })
         return option
     }
 
@@ -403,31 +433,34 @@ export function createCompletionField(cm6, {
             dismissedWrapSig = null
             return false
         }
-        if (isCm6SnippetActive(view.state) || outerFrames.length > 0) return false
         const docText = view.state.doc.toString()
-        if (typeof shouldYield === 'function' && shouldYield(docText, main.from, { selection: main }) === true) return false
-        const eligible = selectionWrapEligibility(docText, main.from, main.to)
-        if (!eligible) {
-            dismissedWrapSig = null
-            return false
-        }
+        const eligible = wrapTargetOf(view.state, docText)
+        if (!eligible) return false
         const sig = wrapSigOf(docText, eligible.from, eligible.to)
         if (dismissedWrapSig === sig) return false
         if (dismissedWrapSig !== null && dismissedWrapSig !== sig) dismissedWrapSig = null
-        if (statusOf(cm6, view.state) === ACTIVE && popupMode === 'wrap') return false
+        if (wrapOpen(view.state)) return false
         return cm6.startCompletion?.(view) === true
     }
 
     const scheduleSelectionWrap = (view) => {
         if (!alive || !view || view.destroyed || wrapSyncPending) return
-        wrapSyncPending = true
         const run = () => {
-            wrapSyncPending = false
+            if (wrapSyncPending !== run) return
+            wrapSyncPending = null
             syncSelectionWrap(view)
         }
+        wrapSyncPending = run
         if (typeof schedule === 'function') schedule(run)
         else if (typeof queueMicrotask === 'function') queueMicrotask(run)
         else Promise.resolve().then(run)
+    }
+
+    const hasBareCommandOffer = (state, pos = state.selection.main.head, docText = state.doc.toString()) => {
+        const main = state.selection.main
+        return !state.readOnly && main.from === main.to &&
+            !isCm6SnippetActive(state) && outerFrames.length === 0 && bareCommandSlotAt(docText, pos) !== null &&
+            classifyCursor(docText, pos).kind === 'statement'
     }
 
     const source = (cx) => {
@@ -436,20 +469,26 @@ export function createCompletionField(cm6, {
             const docText = cx.state.doc.toString()
             const main = cx.state.selection?.main
             if (main && main.from !== main.to) {
-                if (pointerSelecting || isCm6SnippetActive(cx.state) || outerFrames.length > 0) return null
-                if (typeof shouldYield === 'function' && shouldYield(docText, main.from, { selection: main }) === true) return null
-                const eligible = selectionWrapEligibility(docText, main.from, main.to)
+                const eligible = wrapTargetOf(cx.state, docText)
                 if (!eligible) return null
                 const sig = wrapSigOf(docText, eligible.from, eligible.to)
                 if (dismissedWrapSig === sig) return null
-                popupMode = 'wrap'
-                const options = WRAP_ITEMS.map((item) => makeOption(item, 'wrap'))
-                lastResult = { from: eligible.from, to: eligible.to, options }
-                return { ...lastResult, filter: false }
+                popupMode = 'list'
+                const basis = {
+                    doc: cx.state.doc,
+                    anchor: main.anchor,
+                    head: main.head,
+                    target: eligible,
+                    snapshot: createSourceSnapshot(docText),
+                }
+                wrapBasis = basis
+                const options = WRAP_ITEMS.map((item) => makeOption(item, 'list', basis))
+                return { from: eligible.from, to: eligible.to, options, filter: false }
             }
             if (typeof shouldYield === 'function' && shouldYield(docText, cx.pos) === true) return null
             const context = classifyCursor(docText, cx.pos)
             if (context.kind === 'inert' || context.kind === 'block-open') return null
+            if (context.kind === 'statement' && hasBareCommandOffer(cx.state, cx.pos, docText)) return null
             const ambients = typeof getAmbients === 'function' ? getAmbients() : undefined
             const branch = buildBranchCompletions(docText, cx.pos, { ambients })
             if (branch && branch.items.length > 0) {
@@ -460,8 +499,7 @@ export function createCompletionField(cm6, {
                 if (matching.length > 0) {
                     popupMode = 'branch'
                     const options = matching.map((item) => makeOption(item, 'branch'))
-                    lastResult = { from: branch.from, to: branch.to, options }
-                    return { ...lastResult, validFor: /^[\w.'"-]*$/ }
+                    return { from: branch.from, to: branch.to, options, validFor: /^[\w.'"-]*$/ }
                 }
             }
             if (context.kind === 'statement' && /\s/.test(context.prefix)) return null
@@ -483,8 +521,12 @@ export function createCompletionField(cm6, {
             if (items.length === 0) return null
             popupMode = iconic ? 'iconic' : 'list'
             const options = items.map((item) => makeOption(item, popupMode))
-            lastResult = { from: context.from, to: context.to, options }
-            return { ...lastResult, validFor: /^[\w-]*$/ }
+            return {
+                from: context.from, to: context.to, options,
+                validFor: context.kind === 'statement'
+                    ? (text, _from, to, state) => /^[\w-]*$/.test(text) && !hasBareCommandOffer(state, to)
+                    : /^[\w-]*$/,
+            }
         } catch {
             return null
         }
@@ -498,7 +540,7 @@ export function createCompletionField(cm6, {
     }
 
     const moveHorizontal = (forward) => (view) => {
-        if ((popupMode !== 'iconic' && popupMode !== 'branch' && popupMode !== 'wrap') || statusOf(cm6, view.state) !== ACTIVE) return false
+        if ((popupMode !== 'iconic' && popupMode !== 'branch') || statusOf(cm6, view.state) !== ACTIVE) return false
         navigated = true
         cm6.moveCompletionSelection?.(forward, 'option')?.(view)
         return true
@@ -509,15 +551,23 @@ export function createCompletionField(cm6, {
         clearPreview()
         acceptVia = via
         try {
-            cm6.acceptCompletion?.(view)
+            return cm6.acceptCompletion?.(view) === true
         } finally {
             acceptVia = null
         }
-        return true
     }
 
     const fallbackTab = (view) => {
-        if (statusOf(cm6, view.state) === ACTIVE) return accept(view, 'tab')
+        if (view.state.readOnly) return false
+        if (finishWrapSeed(view) || wrapPending(view.state)) return true
+        if (hasBareCommandOffer(view.state)) {
+            cm6.closeCompletion?.(view)
+            onFallbackTab?.(view)
+            return true
+        }
+        if (statusOf(cm6, view.state) === ACTIVE) {
+            if (accept(view, 'tab')) return true
+        }
         if (cm6.hasNextSnippetField?.(view.state)) {
             snippetDispatching = true
             try {
@@ -556,21 +606,22 @@ export function createCompletionField(cm6, {
             }
         }
         if (onFallbackTab?.(view) === true) return true
-        return false
+        const main = view.state.selection.main
+        const line = view.state.doc.lineAt(main.head)
+        return main.from === main.to && /\S/.test(line.text.slice(0, main.head - line.from)) &&
+            classifyCursor(view.state.doc.toString(), main.head).kind !== 'inert'
     }
 
     const handleEnter = (view) => {
+        if (view.state.readOnly) return false
+        if (finishWrapSeed(view) || wrapPending(view.state)) return true
+        if (hasBareCommandOffer(view.state)) {
+            cm6.closeCompletion?.(view)
+            return onFallbackEnter?.(view) === true
+        }
         if (statusOf(cm6, view.state) === ACTIVE) {
-            if (popupMode === 'wrap') {
-                if (navigated) return accept(view, 'enter')
-                cm6.closeCompletion?.(view)
-                clearPreview()
-                return false
-            }
-            if (popupMode === 'branch') return accept(view, 'enter')
-            if (navigated) return accept(view, 'enter')
-            const completion = optionAt(cm6, view.state)
-            const item = completion ? vocab.get(completion) : null
+            const item = selectedItemOf(view.state)
+            if (item?.wrapControl || popupMode === 'branch' || navigated) return accept(view, 'enter')
             const context = classifyCursor(view.state.doc.toString(), view.state.selection.main.head)
             const isBlank = context.prefix.length === 0
             const isExactComplete = Boolean(
@@ -581,7 +632,7 @@ export function createCompletionField(cm6, {
                 context.prefix.length > 0 &&
                 item.label.toLowerCase().startsWith(context.prefix.toLowerCase())
             )
-            if (isBlank || isExactComplete || !completion || !isPrefixMatch) {
+            if (isBlank || isExactComplete || !isPrefixMatch) {
                 cm6.closeCompletion?.(view)
                 clearPreview()
                 return false
@@ -595,17 +646,6 @@ export function createCompletionField(cm6, {
             if (main && main.from !== main.to) {
                 view.dispatch({ selection: { anchor: main.to }, scrollIntoView: true })
             }
-            if (onFallbackEnter?.(view) === true) return true
-            const head = view.state.selection?.main?.head ?? 0
-            const line = view.state.doc.lineAt(head)
-            const pad = lineIndentAt(view.state, head)
-            const insert = `\n${pad}`
-            view.dispatch({
-                changes: { from: line.to, to: line.to, insert },
-                selection: { anchor: line.to + insert.length },
-                scrollIntoView: true,
-            })
-            cm6.startCompletion?.(view)
             return true
         }
         if (onFallbackEnter?.(view) === true) return true
@@ -645,7 +685,7 @@ export function createCompletionField(cm6, {
             if (event.target?.closest?.('.cm-tooltip-autocomplete')) return false
             clearPointerWait()
             pointerSelecting = true
-            if (statusOf(cm6, view.state) === ACTIVE && popupMode === 'wrap') {
+            if (wrapOpen(view.state)) {
                 cm6.closeCompletion?.(view)
                 clearPreview()
             }
@@ -664,6 +704,40 @@ export function createCompletionField(cm6, {
             return false
         },
     })
+
+    const previewOption = (state, completion, item, mode) => {
+        const { from, to, head } = state.selection.main
+        if (item.wrapControl) {
+            const plan = wrapPlanOf(state, completion)
+            if (!plan) return null
+            return Object.freeze({
+                candidateDoc: plan.candidateDoc,
+                change: plan.change,
+                focus: plan.focus,
+                ghostText: null,
+                ghostAnchor: Object.freeze({ from, to }),
+                mentionsRandom: false,
+                item,
+                context: Object.freeze({ kind: 'wrap', from, to }),
+                readout: null,
+            })
+        }
+
+        const docText = state.doc.toString()
+        const rawContext = classifyCursor(docText, head)
+        if (rawContext.kind === 'inert' || rawContext.kind === 'block-open') return null
+        const branch = mode === 'branch' ? branchSlotAt(docText, head) : null
+        const context = branch
+            ? { ...rawContext, from: branch.from, to: branch.to, prefix: branch.prefix, indent: branch.indent }
+            : rawContext
+        if (mode === 'iconic' && context.prefix.length === 0 && !navigated) return null
+
+        const spliced = spliceCompletionCandidate(docText, context, item)
+        const ghostText = spliced.ghostText.includes('\n')
+            ? `${spliced.ghostText.split('\n')[0]} … end`
+            : spliced.ghostText
+        return Object.freeze({ ...spliced, ghostText, item, context, readout: item.readout ?? null })
+    }
 
     const updateListener = EditorView.updateListener?.of((update) => {
         if (update.docChanged && typeof update.changes?.mapPos === 'function') {
@@ -689,8 +763,16 @@ export function createCompletionField(cm6, {
                 }
             }
         }
-        if (update.docChanged || statusOf(cm6, update.state) !== ACTIVE) navigated = false
-        if (statusOf(cm6, update.state) !== ACTIVE) popupMode = 'list'
+        const status = statusOf(cm6, update.state)
+        if (wrapBasis && (!status || !sameWrapSite(wrapBasis, update.state))) wrapBasis = null
+        if (wrapSeed && !sameWrapSite(wrapSeed, update.state)) wrapSeed = null
+        if (status && hasBareCommandOffer(update.state)) {
+            cm6.closeCompletion?.(update.view)
+            clearPreview()
+            return
+        }
+        if (update.docChanged || status !== ACTIVE) navigated = false
+        if (status !== ACTIVE) popupMode = 'list'
 
         if (update.selectionSet && !update.docChanged && !snippetDispatching) {
             const main = update.state.selection?.main
@@ -702,79 +784,13 @@ export function createCompletionField(cm6, {
         }
 
         const completion = optionAt(cm6, update.state)
-        if (!completion || update.state.readOnly) {
+        const item = completion ? vocab.get(completion) : null
+        if (!item || update.state.readOnly) {
             clearPreview()
             return
         }
-        const item = vocab.get(completion)
-        if (!item) {
-            clearPreview()
-            return
-        }
-        const docText = update.state.doc.toString()
-        const main = update.state.selection.main
-        const head = main.head
-
-        if (item.wrapControl && item.form) {
-            if (!navigated || main.from === main.to) {
-                clearPreview()
-                return
-            }
-            if (lastPublished && lastPublished.docText === docText && lastPublished.head === head && lastPublished.completion === completion) return
-            const wrapped = applyControlWrap(docText, { from: main.from, to: main.to }, item.form)
-            if (!wrapped) {
-                clearPreview()
-                return
-            }
-            const candidateDoc = docText.slice(0, wrapped.from) + wrapped.insert + docText.slice(wrapped.to)
-            const view = update.view
-            schedulePreview(view, docText, head, completion, () => {
-                lastPublished = { docText, head, label: item.label, completion }
-                previewActive = true
-                onPreview?.(Object.freeze({
-                    candidateDoc,
-                    ghostText: null,
-                    ghostAnchor: Object.freeze({ from: main.from, to: main.to }),
-                    focus: Object.freeze({ line: wrapped.flashFromLine + 1, endLine: wrapped.flashToLine + 1 }),
-                    mentionsRandom: false,
-                    item,
-                    context: Object.freeze({ kind: 'wrap', from: main.from, to: main.to }),
-                    readout: null,
-                }))
-            })
-            return
-        }
-
-        const rawContext = classifyCursor(docText, head)
-        if (rawContext.kind === 'inert' || rawContext.kind === 'block-open') {
-            clearPreview()
-            return
-        }
-        const branch = popupMode === 'branch' ? branchSlotAt(docText, head) : null
-        const context = branch
-            ? { ...rawContext, from: branch.from, to: branch.to, prefix: branch.prefix, indent: branch.indent }
-            : rawContext
-        if (popupMode === 'iconic' && context.prefix.length === 0 && !navigated) {
-            clearPreview()
-            return
-        }
-        if (lastPublished && lastPublished.docText === docText && lastPublished.head === head && lastPublished.completion === completion) return
-        const view = update.view
-        const spliced = spliceCompletionCandidate(docText, context, item)
-        const compact = spliced.ghostText.includes('\n')
-            ? `${spliced.ghostText.split('\n')[0]} … end`
-            : spliced.ghostText
-        schedulePreview(view, docText, head, completion, () => {
-            lastPublished = { docText, head, label: item.label, completion }
-            previewActive = true
-            onPreview?.(Object.freeze({
-                ...spliced,
-                ghostText: compact,
-                item,
-                context,
-                readout: item.readout ?? null,
-            }))
-        })
+        const mode = popupMode
+        schedulePreview(update.view, update.state, completion, state => previewOption(state, completion, item, mode))
     })
 
     const optionClass = (completion) => {
@@ -832,6 +848,7 @@ export function createCompletionField(cm6, {
         cm6.autocompletion({
             override: [source],
             defaultKeymap: false,
+            interactionDelay: 0,
             activateOnTyping: true,
             closeOnBlur: true,
             icons: false,
@@ -839,9 +856,7 @@ export function createCompletionField(cm6, {
             tooltipClass: () => (
                 popupMode === 'iconic'
                     ? 'cm-completion-iconic'
-                    : popupMode === 'wrap'
-                        ? 'cm-completion-branch cm-completion-wrap'
-                        : (popupMode === 'branch' ? 'cm-completion-branch' : '')
+                    : (popupMode === 'branch' ? 'cm-completion-branch' : '')
             ),
             optionClass,
             addToOptions: [{ render: renderIcon, position: 20 }],
@@ -856,7 +871,7 @@ export function createCompletionField(cm6, {
         extension,
         isOpen(view) {
             if (!view?.state) return false
-            return statusOf(cm6, view?.state) === ACTIVE
+            return statusOf(cm6, view.state) === ACTIVE || wrapPending(view.state)
         },
         isSnippetActive(view) {
             if (!view?.state) return false
@@ -867,6 +882,12 @@ export function createCompletionField(cm6, {
             return cm6.startCompletion?.(view) === true
         },
         close(view, { dismissWrap = false } = {}) {
+            wrapBasis = null
+            wrapSeed = null
+            if (dismissWrap) wrapSyncPending = null
+            else if (wrapSyncPending) wrapSyncPending = () => {}
+            dismissedWrapSig = null
+            clearPointerWait()
             if (dismissWrap && view?.state) {
                 const main = view.state.selection?.main
                 if (main && main.from !== main.to) {
@@ -895,15 +916,11 @@ export function createCompletionField(cm6, {
             alive = false
             clearPointerWait()
             clearOuterFrames()
-            cancelScheduled()
-            if (previewActive) {
-                previewActive = false
-                onPreviewClear?.()
-            }
-            lastPublished = null
-            lastResult = null
+            clearPreview()
             dismissedWrapSig = null
-            wrapSyncPending = false
+            wrapBasis = null
+            wrapSeed = null
+            wrapSyncPending = null
         },
     }
 }

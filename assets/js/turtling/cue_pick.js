@@ -1,12 +1,12 @@
-export const PICK_ORDER = Object.freeze(['witness', 'potential', 'peer', 'past'])
+export const PICK_ORDER = Object.freeze(['witness', 'potential', 'past'])
 
 const PICK_VOICES = new Set(PICK_ORDER)
 const DEFAULT_HIT_RADIUS_PX = 22
 const DEFAULT_DRAG_RADIUS_PX = 120
+const TAP_SLOP_PX = 6
 
 const VOICE_FILTERS = Object.freeze({
     potential: (track) => track.voice === 'potential' && track.pick === 'accept',
-    peer: (track) => track.voice === 'peer' && track.pick === 'inspect',
     past: (track) => (track.voice == null && track.pick == null) || (track.voice === 'past' && track.pick === 'scrub'),
 })
 
@@ -21,21 +21,24 @@ function normalizeRegistration(voice, handler, opts = {}) {
         pick: typeof raw.pick === 'function' ? raw.pick : (typeof opts.pick === 'function' ? opts.pick : null),
         onHover: typeof raw.onHover === 'function' ? raw.onHover : null,
         onDown: typeof raw.onDown === 'function' ? raw.onDown : null,
+        onTap: typeof raw.onTap === 'function' ? raw.onTap : null,
         onMove: typeof raw.onMove === 'function' ? raw.onMove : null,
         onUp: typeof raw.onUp === 'function' ? raw.onUp : null,
         onCancel: typeof raw.onCancel === 'function' ? raw.onCancel : null,
         canPick: typeof opts.canPick === 'function' ? opts.canPick : null,
-        cursor: opts.cursor ?? raw.cursor ?? (isPast ? 'ew-resize' : 'pointer'),
-        drag: opts.drag ?? raw.drag ?? isPast,
+        cursor: opts.cursor ?? raw.cursor ?? (isPast && !raw.onTap ? 'ew-resize' : 'pointer'),
+        drag: opts.drag ?? raw.drag ?? (isPast && !raw.onTap),
         hitRadiusPx: Number.isFinite(opts.hitRadiusPx) ? opts.hitRadiusPx : DEFAULT_HIT_RADIUS_PX,
         dragRadiusPx: Number.isFinite(opts.dragRadiusPx) ? opts.dragRadiusPx : DEFAULT_DRAG_RADIUS_PX,
         token: handler,
     }
 }
 
+const withinTap = (origin, pt) => Math.hypot(pt[0] - origin[0], pt[1] - origin[1]) <= TAP_SLOP_PX
+
 export function createCuePick(host) {
     const handlers = new Map()
-    let activeDrag = null
+    let activeGesture = null
     let hoveredVoice = null
 
     const hitFor = (voice, reg, pt, radius, event) => {
@@ -67,21 +70,30 @@ export function createCuePick(host) {
         prev?.onHover?.(null, event)
     }
 
-    const releaseDrag = (pointerId, releasePointer) => {
-        if (!activeDrag || activeDrag.pointerId !== pointerId) return null
-        const ended = activeDrag
-        activeDrag = null
+    const releaseGesture = (pointerId, releasePointer) => {
+        if (!activeGesture || activeGesture.pointerId !== pointerId) return null
+        const ended = activeGesture
+        activeGesture = null
         releasePointer?.(pointerId)
         return ended
     }
 
+    const finishTap = ({ cancelled, origin, hit, voice, reg }, event) => {
+        if (cancelled || handlers.get(voice) !== reg || !canPickVoice(voice, reg)) return
+        const pt = Number.isFinite(event?.clientX) && Number.isFinite(event?.clientY)
+            ? [event.clientX, event.clientY] : origin
+        if (!withinTap(origin, pt)) return
+        const stillThere = hitFor(voice, reg, pt, reg.hitRadiusPx, event)
+        if (stillThere && stillThere.ghostId === hit.ghostId) reg.onTap(hit, event)
+    }
+
     return {
         get activePointerId() {
-            return activeDrag ? activeDrag.pointerId : null
+            return activeGesture ? activeGesture.pointerId : null
         },
         setHandler(voice, handler, opts = {}) {
             if (!PICK_VOICES.has(voice)) {
-                throw new RangeError("cue pick voice must be 'witness', 'potential', 'peer', or 'past'")
+                throw new RangeError("cue pick voice must be 'witness', 'potential', or 'past'")
             }
             const reg = normalizeRegistration(voice, handler, opts)
             if (reg) handlers.set(voice, reg)
@@ -92,41 +104,12 @@ export function createCuePick(host) {
             }
         },
         setMoonScrubHandler(fn, { canScrub } = {}) {
-            const handler = typeof fn === 'function' ? fn : null
             const guard = typeof canScrub === 'function' ? canScrub : null
-            if (!handler) {
-                const reg = guard ? {
-                    voice: 'past',
-                    pick: null,
-                    onHover: null,
-                    onDown: null,
-                    onMove: null,
-                    onUp: null,
-                    onCancel: null,
-                    canPick: guard,
-                    cursor: 'default',
-                    drag: false,
-                    hitRadiusPx: DEFAULT_HIT_RADIUS_PX,
-                    dragRadiusPx: DEFAULT_DRAG_RADIUS_PX,
-                    token: null,
-                } : null
-                if (reg) handlers.set('past', reg)
-                else handlers.delete('past')
-                return () => {
-                    if (handlers.get('past') === reg) handlers.delete('past')
-                }
-            }
-            return this.setHandler('past', {
-                onDown: (hit) => handler(hit.tMs),
-                onMove: (hit) => handler(hit.tMs),
-            }, {
-                canPick: guard,
-                cursor: 'ew-resize',
-                drag: true,
-            })
+            const action = typeof fn === 'function' ? { onTap: (hit) => fn(hit.tMs) } : guard ? {} : null
+            return this.setHandler('past', action, { canPick: guard })
         },
         hover(pt, event = null) {
-            if (activeDrag) return null
+            if (activeGesture) return null
             if (host.isHandGrabbing?.()) {
                 clearNonPastHover(event)
                 host.setGhostHover?.(null)
@@ -143,7 +126,7 @@ export function createCuePick(host) {
                     if (hit) {
                         clearNonPastHover(event)
                         host.setGhostHover?.(hit.tMs)
-                        return { cursor: reg?.onDown ? reg.cursor : 'default', hit }
+                        return { cursor: reg?.onTap || reg?.onDown ? reg.cursor : 'default', hit }
                     }
                     continue
                 }
@@ -164,11 +147,12 @@ export function createCuePick(host) {
             return { cursor: 'default', hit: null }
         },
         pointerDown(pt, event, { capturePointer } = {}) {
-            if (host.isHandGrabbing?.()) return { claimed: false }
+            if (activeGesture || host.isHandGrabbing?.()) return { claimed: false }
             for (let i = 0; i < PICK_ORDER.length; i++) {
                 const voice = PICK_ORDER[i]
                 const reg = handlers.get(voice)
-                if (!reg?.onDown || !canPickVoice(voice, reg)) continue
+                if (!(reg?.onDown || reg?.onTap) || !canPickVoice(voice, reg)) continue
+                if (reg.onTap && (event.button ?? 0) !== 0) continue
                 const hit = hitFor(voice, reg, pt, reg.hitRadiusPx, event)
                 if (!hit) continue
                 if (voice === 'past') {
@@ -177,18 +161,25 @@ export function createCuePick(host) {
                 } else {
                     host.setGhostHover?.(null)
                 }
-                if (reg.drag) {
-                    activeDrag = { pointerId: event.pointerId, voice, reg }
+                if (reg.drag || reg.onTap) {
+                    activeGesture = { pointerId: event.pointerId, voice, reg, origin: pt, hit, cancelled: false }
                     capturePointer?.(event.pointerId)
                 }
-                reg.onDown(hit, event)
+                reg.onDown?.(hit, event)
                 return { claimed: true, cursor: reg.drag ? 'grabbing' : reg.cursor, hit }
             }
             return { claimed: false }
         },
         pointerMove(pt, event) {
-            if (!activeDrag || activeDrag.pointerId !== event.pointerId) return false
-            const { voice, reg } = activeDrag
+            if (!activeGesture || activeGesture.pointerId !== event.pointerId) return false
+            const { voice, reg } = activeGesture
+            if (reg.onTap) {
+                if (!activeGesture.cancelled && !withinTap(activeGesture.origin, pt)) {
+                    activeGesture.cancelled = true
+                    if (voice === 'past') host.setGhostHover?.(null)
+                }
+                return true
+            }
             const hit = hitFor(voice, reg, pt, reg.dragRadiusPx, event)
             if (hit) {
                 if (voice === 'past') host.setGhostHover?.(hit.tMs)
@@ -197,26 +188,27 @@ export function createCuePick(host) {
             return true
         },
         pointerUp(pointerId, event, { releasePointer } = {}) {
-            const ended = releaseDrag(pointerId, releasePointer)
+            const ended = releaseGesture(pointerId, releasePointer)
             if (!ended) return false
+            if (ended.reg.onTap) finishTap(ended, event)
             ended.reg.onUp?.(event)
             return true
         },
         pointerCancel(pointerId, event, { releasePointer } = {}) {
-            const ended = releaseDrag(pointerId, releasePointer)
+            const ended = releaseGesture(pointerId, releasePointer)
             if (!ended) return false
             ended.reg.onCancel?.(event)
             if (ended.voice === 'past') host.setGhostHover?.(null)
             return true
         },
         leave(event = null) {
-            if (activeDrag) return false
+            if (activeGesture) return false
             clearNonPastHover(event)
             host.setGhostHover?.(null)
             return true
         },
         clear() {
-            activeDrag = null
+            activeGesture = null
             clearNonPastHover(null)
             host.setGhostHover?.(null)
         },

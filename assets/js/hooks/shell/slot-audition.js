@@ -203,9 +203,8 @@ export function createSlotAudition({
                 command: open.command,
                 argIndex: open.argIndex,
                 line: open.line,
-                indent: open.indent ?? 0,
                 isLastSlot: open.isLastSlot === true,
-                inBlockHeader: open.inBlockHeader === true,
+                needsLeadingSpace: open.needsLeadingSpace === true,
             }),
             snapshot,
             conditions: cond.conditions,
@@ -238,13 +237,14 @@ export function createSlotAudition({
             pose: session.entryPose,
         })
         if (!solved) return false
-        if (solved.text === session.lastText) return false
+        const replacement = session.open.needsLeadingSpace ? ` ${solved.text}` : solved.text
+        if (replacement === session.lastText) return false
 
         const spliced = applyCheckedSplice(session.snapshot, {
             from: session.head,
             to: session.head,
             expectedText: "",
-            insert: solved.text,
+            insert: replacement,
         })
         if (!spliced.ok) return false
 
@@ -279,15 +279,15 @@ export function createSlotAudition({
 
         const advance = !session.open.isLastSlot
             ? "next-slot"
-            : session.open.inBlockHeader ? "body" : "newline"
+            : "stay"
 
         const proposed = proposalField
             ? proposalField.propose({
                 id: `spatial:${session.open.command}:${session.open.argIndex}:${session.docRevision}:${session.head}`,
                 kind: "spatial",
                 anchor: { from: session.head, to: session.head },
-                ghostText: solved.text,
-                replacement: solved.text,
+                ghostText: replacement,
+                replacement,
                 cue: null,
                 epochs: [],
                 context: {
@@ -298,7 +298,6 @@ export function createSlotAudition({
                 meta: {
                     mode: "audition",
                     advance,
-                    indent: session.open.indent,
                     optional: false,
                     variadic: false,
                     pointerArmed: true,
@@ -313,10 +312,10 @@ export function createSlotAudition({
             proposalField.state?.phase === "proposed" &&
             proposalField.state.proposal?.meta?.mode === "audition" &&
             proposalField.state.proposal.meta.auditionGeneration === expectedGen &&
-            proposalField.state.proposal.replacement === solved.text
+            proposalField.state.proposal.replacement === replacement
         )
         if (!proposed || !resident || !alive || !session || session.generation !== expectedGen) return false
-        session.lastText = solved.text
+        session.lastText = replacement
         turtle?.setCue?.(cueKey, cue)
         setVisible(true, session.bufferId)
         return true

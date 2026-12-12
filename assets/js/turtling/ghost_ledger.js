@@ -21,7 +21,6 @@ const defaultVoiceFor = (mode) => (mode === 'hand-hold' ? 'hold' : 'past')
 const defaultPickFor = (voice) => {
     if (voice === 'past') return 'scrub'
     if (voice === 'potential') return 'accept'
-    if (voice === 'peer') return 'inspect'
     return null
 }
 
@@ -162,6 +161,23 @@ export function createGhostLedger() {
         },
         get size() {
             return byId.size
+        },
+        get ungroupedSize() {
+            let count = 0
+            for (const ghost of byId.values()) {
+                if (ghost.group === null) count += 1
+            }
+            return count
+        },
+        clearUngrouped() {
+            let removed = 0
+            for (const [id, ghost] of byId) {
+                if (ghost.group !== null) continue
+                byId.delete(id)
+                removed += 1
+            }
+            if (removed > 0) changed()
+            return removed
         },
         byGroup(group) {
             if (group == null) return Object.freeze([])
