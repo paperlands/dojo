@@ -23,12 +23,14 @@ import { stageOf } from "../../turtling/playback.js"
 import { admitChoices, createScenePlayback } from "./scene-playback.js"
 import { createOuterPlayback } from "./outer-playback.js"
 import { createDial } from "./dial.js"
-import { createPlayCues, liveEditorSelection } from "./core-play-cues.js"
+import { createPlayCues, createReaderSelection } from "./core-play-cues.js"
 import { createClearing } from "./clearing.js"
 import { createPointerPlug } from "../../turtling/plugs/pointer_plug.js"
 import { commands, listeners } from "./core.js"
-import { register, outerDrafting, putSource, getSource, get as getTerm, seatOf as termSeatOf } from "./term-cell.js"
-import { selection } from "./selection-intent.js"
+import { register, putSource, getSource, get as getTerm, seatOf as termSeatOf } from "./term-cell.js"
+import { selection, watchSelection } from "./selection-intent.js"
+import { isKeepAddress } from "./outer-shell-payload.js"
+import { isKeepRoom } from "./outer.js"
 import { createCurrentAnnounce } from "./current-announce.js"
 import { createArena } from "../../kernel/arena.js"
 import { attach } from "../../kernel/attach.js"
@@ -48,6 +50,7 @@ import { adoptWork } from "../../keep/work.js"
 import { REACH } from "../../keep/page.js"
 import { askKeep, peerOf, registerDoor, registerKeeper, touched } from "../../keep/cell.js"
 import { sessionName } from "./session-name.js"
+import { showRecording } from "./toolbar.js"
 import { forkRef, link, pullKeep, pullWork, pullLegacy } from "../../link.js"
 import { fetchFragment, fragmentIndex } from "../../weave/fragments.js"
 import { transpile } from "../../weave/parse.js"
@@ -66,7 +69,13 @@ function mountInner(hook, { term, cm6 }) {
     const canvas = document.getElementById('core-canvas');
 
     const turtle = new Turtle(canvas, {
-        instruments: { recorder: (c) => new Recorder(c, {}) },
+        instruments: {
+            recorder: c => new Recorder(c, {
+                onStateChange: ({ newState }) => {
+                    if (arena.alive) showRecording(c.ownerDocument, newState)
+                },
+            }),
+        },
 
         reveal: link.read('reveal'),
 
@@ -142,6 +151,16 @@ function mountInner(hook, { term, cm6 }) {
     const saveRecording   = commands.saveRecording();
 
     const law = pageLaw()
+    law.look(CORESHELL)
+    if (isKeepRoom()) law.look(OUTERSHELL)
+
+    const attendance = document.getElementById("shell-attendance")
+    const paintAttendance = () => {
+        const at = law.attentionAt()
+        attendance?.classList.toggle("is-core", at === CORESHELL)
+        attendance?.classList.toggle("is-outer", at === OUTERSHELL)
+    }
+    paintAttendance()
 
     let authored = null
     let owner = getSource() ?? null
@@ -161,24 +180,30 @@ function mountInner(hook, { term, cm6 }) {
         },
     })
     const treeOf = (addr, place) => turtle.programFor(law.seatOf(addr, place)) ?? law.tree(addr, place)
+    const coreReader = createReaderSelection(() => term.shell, () => term.currentBufferId())
+    const coreAttended = () => law.attentionAt() === CORESHELL
     playCues = createPlayCues({
         turtle, controls: core, treeOf,
-        readLiveDoc: liveEditorSelection(() => term.shell, () => term.currentBufferId()),
+        readLiveDoc: coreReader.read,
         isLampSuppressed: (admitted) => {
+            if (!coreAttended()) return true
             const state = clearing.faces.audition.read()
             return state.visible === true && state.bufferId === admitted.addr
         },
     })
     arena.add(playCues.dispose)
-    arena.add(term.selectionBridge.sub(sel => {
+    arena.add(term.selectionBridge.sub(sample => {
+        const { selection, reader } = sample
+        if (reader && coreAttended()) coreReader.select(sample)
         playCues.onCursorChange()
-        clearing.onSelection(sel)
+        clearing.onSelection(selection)
     }))
     const outerPlayback = createOuterPlayback(turtle, {
         terminals: termSeatOf(OUTERSHELL),
-        controls: selectedAddr => playback.controls(OUTERSHELL, selectedAddr, { peerCues: true }),
+        controls: selectedAddr => playback.controls(OUTERSHELL, selectedAddr, { passiveCues: true }),
         treeOf,
-        acted: () => { sun.tick(); paintInstruments(); worldChanged() },
+        attended: () => law.attentionAt() === OUTERSHELL,
+        acted: () => { paintInstruments(); worldChanged() },
     })
     arena.add(outerPlayback.close)
 
@@ -259,8 +284,8 @@ function mountInner(hook, { term, cm6 }) {
     const attentionOn = (addr) => (reached.has(addr) ? { line: reached.get(addr) } : null)
 
     const innerReach = mountReach(term.shell, {
-        gate: () => law.hasPage(term.currentBufferId()),
-        publish: (line) => scene.attend(term.currentBufferId(), line),
+        gate: () => coreAttended() && law.hasPage(term.currentBufferId(), CORESHELL),
+        publish: (line) => scene.attend(term.currentBufferId(), line, { place: CORESHELL }),
     })
     arena.add(innerReach.cleanup)
 
@@ -362,16 +387,30 @@ function mountInner(hook, { term, cm6 }) {
     }
 
     const enact = (addr, ans, { witness = SELF, holdAt = null } = {}) => {
+        if (ans.attendance?.from === CORESHELL) {
+            coreReader.clear()
+            playCues.onLost()
+        }
+        if (ans.attendance?.from === OUTERSHELL) outerPlayback.retireReader()
         playback.perform(ans, { addr, witness, holdAt })
         outerPlayback.onAdmitted()
         paintInstruments()
         settle(addr, ans.at)
-        if (ans.runs.length) sun.tick()
-        if (ans.gone.length || ans.runs.length) worldChanged()
+        if (ans.runs.some(run => run.slot?.startsWith(`${CORESHELL}:`))) sun.tick()
+        if (ans.attendance) paintAttendance()
+        if (ans.attendance || ans.gone.length || ans.runs.length) worldChanged()
+    }
+
+    let outerChoice = null
+    const syncOuterChoice = () => {
+        const next = selection()?.current() ?? null
+        if (next === outerChoice) return
+        outerChoice = next
+        if (next?.chosenHere) enact(next.addr, law.look(OUTERSHELL))
+        else if (next?.addr == null) enact(null, law.leave(OUTERSHELL))
     }
 
     const claimCore = () => {
-        if (outerDrafting()) return
         const addr = term.currentBufferId()
         if (addr == null) return
         enact(addr, law.attend(addr, cursorLine(addr), CORESHELL))
@@ -397,6 +436,7 @@ function mountInner(hook, { term, cm6 }) {
         }
         dial.holdAcross(core.slot(id), holdAt => enact(id, law.observe(id, {
             name: label, doc: content, witness: SELF, place: CORESHELL,
+            follow: false,
             attention: seatingAttention(id),
 
             choices: admitted.choices === undefined ? null : admitted.choices,
@@ -434,6 +474,7 @@ function mountInner(hook, { term, cm6 }) {
         if (id === shown) return
         shown = id
         dial.ended()
+        coreReader.clear()
         playCues.onLost()
         paintInstruments()
         wounds.changed()
@@ -540,9 +581,11 @@ function mountInner(hook, { term, cm6 }) {
         let hand
         try {
             hand = await journal.hand()
-        } catch {
+        } catch (error) {
             if (!held()) return { cancelled: true }
-            say("keep unavailable — the journal did not answer")
+            say(error?.code === "schema-incompatible"
+                ? "This version cannot open your keeps. Try an updated desk. Do not clear site data."
+                : "keep unavailable — the journal did not answer")
             return null
         }
         if (!held()) return { cancelled: true }
@@ -687,6 +730,7 @@ function mountInner(hook, { term, cm6 }) {
         }
         outerPlayback.holdAcross(holdAt => enact(addr, law.observe(addr, {
             name, doc: code, witness: SELF, place: OUTERSHELL,
+            follow: false,
             attention: seatingAttention(addr, OUTERSHELL),
             choices: admitted.choices,
         }), { holdAt }))
@@ -701,18 +745,18 @@ function mountInner(hook, { term, cm6 }) {
     arena.add(scene.sub({
         claim: setOwner,
 
-        attend: ({ addr, line, witness, claim }) => {
+        attend: ({ addr, line, place, witness, claim }) => {
             if (claim && claim !== owner) return
-            reached.set(addr, line)
+            if (witness === SELF) reached.set(addr, line)
 
-            enact(addr, law.attend(addr, line, undefined, { witness }))
-            if (authored?.addr === addr) turtle.attentionMoved()
+            enact(addr, law.attend(addr, line, place, { witness }), { witness })
+            if (witness === SELF && authored?.addr === addr && (place == null || authored.place === place)) turtle.attentionMoved()
         },
         remove: ({ ambientId, place }) => {
 
             disown(ambientId, place ?? null)
             reached.delete(ambientId)
-            enact(ambientId, law.forget(ambientId, place))
+            enact(ambientId, law.forget(ambientId, place, { keepLook: place === OUTERSHELL }))
             term.clearMerge()
         },
         fork: (payload) => {
@@ -735,7 +779,7 @@ function mountInner(hook, { term, cm6 }) {
                 : null)
         if (doc == null) return
         const name = payload.origin_name || payload.addr
-        const line = payload?.attend?.line
+        const line = isKeepAddress(payload.addr) ? 1 : payload?.attend?.line
         const fresh = !law.orderOf(OUTERSHELL, PEER).includes(payload.addr)
         const attention = (fresh && line != null) ? { line } : null
 
@@ -802,9 +846,11 @@ function mountInner(hook, { term, cm6 }) {
     // Register editor listeners last so arena tears them down first.
     arena.add(listeners.keyboard(term.shell, cm6).mount());
     arena.add(listeners.selection(term.selectionBridge).mount());
+    let themeSeated = false;
     arena.add(listeners.theme(theme => {
         term.setOption('theme', theme);
-        turtle.requestRender?.();
+        if (themeSeated) turtle.requestRender?.();
+        themeSeated = true;
     }).mount());
 
     const keepAndSave = (title) => {
@@ -822,6 +868,9 @@ function mountInner(hook, { term, cm6 }) {
         birth: () => {
             registerWorld(worldFaces, arena.add)
             if (!arena.alive) return
+            arena.add(watchSelection(syncOuterChoice))
+            syncOuterChoice()
+            if (!arena.alive) return
             void reclaimWork(journal, term).then(() => {
                 if (!arena.alive) return
                 if (!owner) term.triggerBridge()
@@ -838,8 +887,6 @@ function mountInner(hook, { term, cm6 }) {
                     pullLegacy,
                 });
             }
-            void seatHand();
-            void wire.announce();
         },
         reconnected: () => {
             void seatHand();

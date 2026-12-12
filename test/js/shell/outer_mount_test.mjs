@@ -12,7 +12,9 @@ const listeners = []
 // The port tests own the world's identity and its breath; everything else sees null.
 let currentWorld = null
 const wakes = []
+let toggleFollow
 const attends = []
+const peerMarks = []
 const pushes = []
 const forks = []
 const reaches = []
@@ -45,10 +47,10 @@ const mock = {
     temporal: { quiet: (fn) => Object.assign(fn, { cancel: noop }) },
     printAST: () => "",
     mountReach: (_view, options) => { reaches.push(options); return { cleanup: noop, reset: noop, pause: noop } },
-    setPeerCell: noop,
+    setPeerCell: (_view, line) => peerMarks.push(line),
     follow: (...args) => follows.push(args),
     haltFollow: noop,
-    mountChase: () => ({ cleanup: noop, stir: noop, update: noop }),
+    mountChase: (_view, options) => { toggleFollow = options.onToggle; return { cleanup: noop, stir: noop, update: noop } },
     openWatch,
     step,
     mountDiagnosticsInk: stops,
@@ -67,6 +69,7 @@ const mock = {
     attach: stops,
     safePush: (_hook, name, payload) => pushes.push([name, payload]),
     dispatchPhx: (name, detail) => globalThis.__outerDispatch?.(name, detail),
+    isKeepAddress: addr => /^\/keeps\/[a-f0-9]{64}$/.test(addr),
 }
 
 const exportsByFile = {
@@ -86,7 +89,7 @@ const exportsByFile = {
     "/nerve/sun.js": ["mountSun"],
     "/hooks/nerve.js": ["nerve", "nerveSeat"],
     "/shell/core.js": ["listeners"],
-    "/shell/outer-shell-payload.js": ["dispatchPhx"],
+    "/shell/outer-shell-payload.js": ["dispatchPhx", "isKeepAddress"],
     "/kernel/arena.js": ["createArena"],
     "/kernel/attach.js": ["attach"],
     "/adapter.js": ["safePush"],
@@ -131,6 +134,7 @@ async function mount({ deferBoot = false } = {}) {
     reaches.length = 0
     follows.length = 0
     attends.length = 0
+    peerMarks.length = 0
     bar.clear()
     const selectionStatus = { dataset: {}, querySelector: () => null }
     const forkButton = { disabled: true }
@@ -149,7 +153,7 @@ async function mount({ deferBoot = false } = {}) {
             scrollDOM: {},
             state: {
                 selection: { main: { head: 0 } },
-                doc: { lineAt: () => ({ number: 1 }), lines: 1 },
+                doc: { lineAt: () => ({ number: 1 }), lines: 4 },
             },
         },
         bridge: { sub: stops },
@@ -357,16 +361,57 @@ describe("explicit switch: displayed code is not yet the selected document", () 
     })
 
     test("peer-update consent does not take or return local user attention", async () => {
-        const shell = await mount()
-        shell.see(A, "fw 10")
-        assert.equal(shell.readerHasAttention(), false)
-        shell.intent(A, "watch", true, false)
-        assert.equal(shell.readerHasAttention(), false)
+        currentWorld = { attentionAt: () => "outershell" }
+        try {
+            const shell = await mount()
+            shell.see(A, "fw 10")
+            shell.fire("outerAttend", { addr: A, attend: { line: 1 } })
+            toggleFollow()
+            assert.equal(shell.readerHasAttention(), false)
+            shell.intent(A, "watch", true, false)
+            assert.equal(shell.readerHasAttention(), false)
+            shell.takeAttention()
+            assert.equal(shell.readerHasAttention(), true)
+            shell.intent(A, "watch", true, true)
+            assert.equal(shell.readerHasAttention(), true)
+        } finally { currentWorld = null }
+    })
 
-        shell.takeAttention()
-        assert.equal(shell.readerHasAttention(), true)
-        shell.intent(A, "watch", true, true)
-        assert.equal(shell.readerHasAttention(), true)
+    test("following is explicit; the peer can move a mark in the background but never the viewport", async () => {
+        let place = "coreshell"
+        currentWorld = { attentionAt: () => place }
+        try {
+            const shell = await mount()
+            shell.see(A, "fw 10\nfw 20\nfw 30\nfw 40")
+            const line = n => shell.fire("outerAttend", { addr: A, attend: { line: n } })
+            line(1)
+            assert.equal(peerMarks.at(-1), 1)
+            assert.deepEqual(follows, [])
+            assert.deepEqual(attends, [])
+
+            toggleFollow()
+            assert.deepEqual(attends.at(-1), [A, 1, { place: "outershell", witness: "self", claim: null }])
+            place = "outershell"
+            wakes.at(-1)()
+            line(2)
+            assert.deepEqual(attends.at(-1), [A, 2, { place: "outershell", witness: "peer", claim: null }])
+            assert.deepEqual(follows.map(([, n]) => n), [1, 2])
+
+            place = "coreshell"
+            wakes.at(-1)()
+            line(3)
+            place = "outershell"
+            wakes.at(-1)()
+            line(4)
+            assert.equal(peerMarks.at(-1), 4)
+            assert.deepEqual(follows.map(([, n]) => n), [1, 2], "returning does not silently follow")
+            assert.equal(shell.readerHasAttention(), true)
+            toggleFollow()
+            assert.equal(follows.at(-1)[1], 4)
+        } finally {
+            currentWorld = null
+            wakes.length = 0
+        }
     })
     test("a pending selection rejects a key without entering a draft", async () => {
         const { press, see, selectPeer, resolveRequest, tick: wait } = await mount()
@@ -425,13 +470,16 @@ describe("explicit switch: displayed code is not yet the selected document", () 
 describe("a keep opens through the hand's door, at its beginning", () => {
     const KEEP = "/keeps/" + "a".repeat(64)
 
-    test("a lamp subject lands on line 1 and claims it, so the light turns", async () => {
+    test("a keep lands on line 1 without inventing attention", async () => {
         const shell = await mount()
         shell.see(KEEP, "fw 10")
         assert.equal(text, "fw 10")
         assert.equal(follows.length, 1, "one landing per arrival")
         assert.equal(follows[0][1], 1)
-        assert.deepEqual(attends, [[KEEP, 1]], "the claim is what moves the light")
+        assert.deepEqual(attends, [], "the arrival is not a reader gesture")
+        shell.fire("outerAttend", { addr: KEEP, attend: { line: 1 } })
+        assert.deepEqual(peerMarks, [null], "a saved document has no live peer marker")
+        assert.equal(attends.length, 0)
     })
 
     test("a repeated push of the same keep keeps the reader's place", async () => {
@@ -439,7 +487,7 @@ describe("a keep opens through the hand's door, at its beginning", () => {
         shell.see(KEEP, "fw 10")
         shell.see(KEEP, "fw 10")
         assert.equal(follows.length, 1, "opening is the arrival, not every push")
-        assert.equal(attends.length, 1)
+        assert.equal(attends.length, 0)
     })
 
     test("a hand without a line is not invented one", async () => {

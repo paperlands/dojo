@@ -311,8 +311,9 @@ const createTerminal = (element, cm6, options = {}) => {
                         : null;
                     publishAfterPaint(id, content, claim);
                 },
-                onSelectionChange: (selection) => {
-                    selectionBridge.pub(selection);
+                onSelectionChange: (sample) => {
+                    const { selection } = sample
+                    selectionBridge.pub(sample);
                     if (state.projectedId) {
                         state.collection = buffers.updateAttend(state.collection, state.projectedId, selection.main.head);
                     }
@@ -365,7 +366,7 @@ const createTerminal = (element, cm6, options = {}) => {
 
             const { extensions, compartments } = buildExtensions(cm6, {
                 onDocChange: (content) => bridge.pub({ content }),
-                onSelectionChange: selection => selectionBridge.pub(selection),
+                onSelectionChange: selectionBridge.pub,
                 onLitLink: (name) => revealAmbient(name),
             });
 

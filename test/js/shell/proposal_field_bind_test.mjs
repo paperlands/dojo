@@ -185,7 +185,6 @@ function proposalBench() {
 
 test("proposeCandidate evaluates Slice B tail, publishes native proposal cue (turns + segments + heads) + CM6 ghost text, and never commits on bare canvas click", () => {
     const b = proposalBench()
-    const peerClicks = []
     const pastClicks = []
 
     b.scheduler.ghosts.add({
@@ -203,7 +202,6 @@ test("proposeCandidate evaluates Slice B tail, publishes native proposal cue (tu
         pick: "scrub",
         mode: "detached",
     })
-    b.cuePick.setHandler("peer", { onDown: hit => peerClicks.push(hit.meta) })
     b.cuePick.setMoonScrubHandler(tMs => pastClicks.push(tMs))
 
     const code = "fw 50\nlt 90\nfw 15"
@@ -241,10 +239,10 @@ test("proposeCandidate evaluates Slice B tail, publishes native proposal cue (tu
     assert.equal(widgetEl.textContent, "lt 90\nfw 15")
 
     const down = b.cuePick.pointerDown([50, 8], { pointerId: 1 })
-    assert.equal(down.claimed, true, "peer track remains safely inspectable underneath non-mutating proposal cue")
+    assert.equal(down.hit.voice, "past", "the decorative peer track and proposal leave the canvas gesture alone")
+    assert.equal(b.cuePick.pointerUp(1, {}), true, "the paused seek keeps its release")
     assert.equal(b.commits.length, 0, "bare canvas click must never silently commit a proposal")
-    assert.equal(peerClicks.length, 1)
-    assert.equal(pastClicks.length, 0)
+    assert.equal(pastClicks.length, 1)
     assert.equal(b.field.state.phase, "proposed")
 
     assert.equal(b.field.handleTab(), true, "explicit accept kindles the proposal")

@@ -2,6 +2,8 @@ import WIRE from "../../../../priv/shell/wire.json" with { type: "json" }
 
 export const OUTER_SHELL_KEYS = Object.freeze([...WIRE.events.seeOuterShell.keys])
 
+export const isKeepAddress = (addr) => typeof addr === 'string' && /^\/keeps\/[0-9a-f]{64}$/.test(addr)
+
 export function outerShellPayload(partial = {}) {
     return {
         state: partial.state ?? null,

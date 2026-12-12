@@ -1,52 +1,44 @@
 export function openWatch() {
-    return { user_attention: "peer", peerAt: null, ownCaret: null }
-}
-
-function stash(state, head) {
-    return (state.ownCaret != null || head == null) ? state.ownCaret : head
+    return { user_attention: "reader", peerAt: null, ownCaret: null }
 }
 
 export function step(state, event) {
     switch (event.kind) {
     case "open":
-        return { state: openWatch() }
+        return { state: openWatch(), halt: true, mark: null }
+
+    case "land":
+        return { state, viewport: event.line }
 
     case "draftView":
-        return { state: { ...state, peerAt: null }, mark: null, chase: null }
+        return { state: { ...state, user_attention: "reader", peerAt: null }, halt: true, mark: null }
 
     case "peerLine": {
-        const { line, docLines, head } = event
-        if (line != null && (line < 1 || line > docLines)) return { state, stir: true }
-        if (line === state.peerAt) return { state, stir: true, chase: line }
+        const { line, docLines } = event
+        if (line != null && (!Number.isSafeInteger(line) || line < 1 || line > docLines)) return { state }
+        if (line === state.peerAt) return { state }
 
         const moved = { ...state, peerAt: line }
-        if (state.user_attention === "reader" || line == null) {
-            return { state: moved, stir: true, mark: line, chase: line }
-        }
-        return {
-            state: { ...moved, ownCaret: stash(state, head) },
-            stir: true, mark: line, chase: line, claim: line, viewport: line,
-        }
+        if (line == null) return { state: moved, halt: true, mark: null }
+        if (state.user_attention === "reader") return { state: moved, stir: true, mark: line }
+        return { state: moved, stir: true, mark: line, claim: line, viewport: line }
     }
 
     case "resume": {
-        const at = event.line ?? null
-        const next = { ...state, user_attention: "peer", peerAt: at, ownCaret: stash(state, event.head) }
-        if (at == null) return { state: next, mark: null, chase: null }
-        return { state: next, mark: at, chase: at, claim: at, viewport: at }
+        const at = state.peerAt
+        if (at == null || state.user_attention === "peer") return { state }
+        const next = { ...state, user_attention: "peer", ownCaret: state.ownCaret ?? event.head ?? null }
+        return { state: next, claim: at, viewport: at }
     }
 
-    case "hand":
-        if (state.user_attention === "reader") return { state }
-        return {
-            state: {
-                ...state,
-                user_attention: "reader",
-                ownCaret: event.spendCaret ? null : state.ownCaret,
-            },
-            halt: true,
-            claim: event.caret ?? null,
+    case "hand": {
+        const ownCaret = event.spendCaret ? null : state.ownCaret
+        if (state.user_attention === "reader") {
+            return { state: ownCaret === state.ownCaret ? state : { ...state, ownCaret } }
         }
+        const next = { ...state, user_attention: "reader", ownCaret }
+        return { state: next, halt: true, claim: event.caret ?? null }
+    }
 
     case "reassert":
         return { state, claim: state.user_attention === "peer" ? state.peerAt : (event.caret ?? null) }

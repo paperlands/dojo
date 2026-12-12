@@ -236,6 +236,8 @@ const mockPageLaw = () => ({
         attendCalls.push({ addr, line })
         return { gone: [], runs: [], light: null, hatch: null, at: null }
     },
+    look: () => ({ gone: [], runs: [], light: null, hatch: null, at: null }),
+    leave: () => ({ gone: [], runs: [], light: null, hatch: null, at: null }),
     forget: () => ({ gone: [], runs: [], light: null, hatch: null, at: null }),
     restore: () => ({ gone: [], runs: [], light: null, hatch: null, at: null }),
     toggle: () => ({ gone: [], runs: [], light: null, hatch: null, at: null }),
@@ -334,6 +336,7 @@ const mock = {
     registerKeeper: (fn) => { keeper = fn; return stops },
     touched: noop,
     sessionName: () => "?",
+    readSession: () => ({}),
     forkRef: async () => null,
     link: { read: () => null },
     pullKeep: async () => null,
@@ -373,7 +376,7 @@ const exportsByFile = {
     "/keep/work.js": ["adoptWork"],
     "/keep/page.js": ["REACH", "PAGE"],
     "/keep/cell.js": ["askKeep", "peerOf", "registerDoor", "registerKeeper", "touched"],
-    "/shell/session-name.js": ["sessionName"],
+    "/shell/session-name.js": ["sessionName", "readSession"],
     "/link.js": ["forkRef", "link", "pullKeep", "pullWork", "pullLegacy"],
     "/weave/fragments.js": ["fetchFragment", "fragmentIndex"],
     "/weave/parse.js": ["transpile"],
@@ -508,6 +511,7 @@ async function mount({ gate = null, realPage = false, onWorld = null } = {}) {
     hook.handleEvent = (name, callback) => { handlers[name] = callback }
     const off = onWorld && watchWorld(() => onWorld(world(), hook))
     hook.mounted()
+    hook.reconnected()
     activeHooks.push(hook)
     try { await tick() } finally { off && off() }
 
@@ -642,6 +646,7 @@ async function mountBoth({ deferInner = false } = {}) {
 
     const startInner = async () => {
         innerHook.mounted()
+        innerHook.reconnected()
         activeHooks.push(innerHook)
         await tick()
     }
@@ -1509,6 +1514,16 @@ describe("mountInner keeper identity and origin", () => {
         assert.match(notices[0].msg, /journal did not answer/)
     })
 
+    test("an incompatible journal explains how to protect the original instead of offering a new hand", async () => {
+        const { fire } = await mount()
+        fire("syncShell")
+        nerveSink = { push: (n) => notices.push(n) }
+        handReading = Promise.reject(Object.assign(new Error("log.keyPath"), { code: "schema-incompatible" }))
+        assert.equal(await keeper({ title: "x" }), null)
+        assert.deepEqual(newHandCalls, [])
+        assert.match(notices[0].msg, /cannot open.*Do not clear site data/)
+    })
+
     test("a rejected newHand on a moved page publishes nothing", async () => {
         const { term, fire } = await mount()
         fire("syncShell")
@@ -2184,12 +2199,12 @@ describe("mounted Outer draft playback", () => {
 describe("seatHand — device root occupancy handshake (keep-cut II)", () => {
     const seats = () => pushes.filter(([name]) => name === "seatHand").map(([, p]) => p)
 
-    test("pushes seatHand on birth and again on reconnected", async () => {
+    test("pushes seatHand on first room attachment and again on reconnected", async () => {
         const root = "a".repeat(64)
         const gate = deferred()
         gate.resolve(root)
         const { hook } = await mount({ gate })
-        await until(() => seats().length === 1, "birth seatHand")
+        await until(() => seats().length === 1, "first room seatHand")
         assert.deepEqual(seats(), [{ root }])
 
         hook.reconnected()

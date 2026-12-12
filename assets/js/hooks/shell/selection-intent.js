@@ -27,7 +27,7 @@ export function createSelectionIntent() {
             if (released || !payload || typeof payload !== "object") return null
             const addr = payload.addr
             if (typeof addr !== "string" || addr === "") return null
-            const token = { addr }
+            const token = { addr, chosenHere: true }
             pending = token
             local.add(payload)
             commit(token, payload)

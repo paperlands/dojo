@@ -111,12 +111,12 @@ const withLadder = (world, witness, place, next) => {
 }
 
 export function recordFor(world, addr, place, witness) {
-    if (witness) return world.records.get(recKey(witness, place, addr)) ?? null
     const places = place ? [place] : [CORESHELL, OUTERSHELL]
     for (const p of places) {
-        const mine = world.records.get(recKey(world.self, p, addr))
-        if (mine) return mine
+        const exact = world.records.get(recKey(witness ?? world.self, p, addr))
+        if (exact) return exact
     }
+    if (witness != null) return null
     for (const p of places) {
         for (const page of world.records.values()) {
             if (page.place === p && page.addr === addr) return page
@@ -251,9 +251,12 @@ function ladder(prevOrder, entries, index, shape, attended) {
 const looksAt = (world, place) =>
     ({ ...world, places: visit(world.places, place, { bound: Infinity }).order })
 
+const looksAway = (world, place) =>
+    ({ ...world, places: world.places.filter((p) => p !== place) })
+
 function emptied(world, place) {
     for (const page of world.records.values()) if (page.place === place) return world
-    return { ...world, places: world.places.filter((p) => p !== place) }
+    return looksAway(world, place)
 }
 
 function dropAt(world, witness, place, addr) {
@@ -274,7 +277,6 @@ function dropAt(world, witness, place, addr) {
         next = withLadder(next, witness, place,
                           { order: held.order.filter((a) => a !== addr), pins })
     }
-    next = emptied(next, place)
 
     const still = new Set()
     for (const p of next.records.values()) {
@@ -316,7 +318,7 @@ function finish(world, gone, runs, {
     }
 }
 
-function seatFrom(world, addr, held, { name, ast, source, witness, place, attention, follow = false, choices = undefined }) {
+function seatFrom(world, addr, held, { name, ast, source, witness, place, attention, follow, choices = undefined }) {
     const own = witness === world.self
 
     const cells = ast ? phaseCells(ast) : []
@@ -334,7 +336,7 @@ function seatFrom(world, addr, held, { name, ast, source, witness, place, attent
         ? (held?.choices ?? null)
         : (choices === null && holding ? (held?.choices ?? null) : choices)
 
-    const movesLight = own || follow
+    const movesLight = follow ?? own
 
     if (holding) {
         const choicesChanged = JSON.stringify(held.choices ?? null) !== JSON.stringify(offered)
@@ -448,7 +450,7 @@ function seatFrom(world, addr, held, { name, ast, source, witness, place, attent
 const witnessOf = (world, witness, own) =>
     witness ?? (own === true ? world.self : own === false ? PEER : null)
 
-function observe(world, { addr, name, doc, witness, own, place = CORESHELL, attention = null, follow = false, choices = undefined }) {
+function observe(world, { addr, name, doc, witness, own, place = CORESHELL, attention = null, follow, choices = undefined }) {
     const w = witnessOf(world, witness, own)
     if (w == null) throw new TypeError("observe: name a witness (or own: true/false)")
     const held = world.records.get(recKey(w, place, addr))
@@ -465,7 +467,7 @@ function observe(world, { addr, name, doc, witness, own, place = CORESHELL, atte
 function attend(world, { addr, line, place, witness }) {
     const w = witness ?? world.self
     const claims = w === world.self
-    const page = recordFor(world, addr, place)
+    const page = recordFor(world, addr, place, claims ? undefined : w)
     if (!page || !page.shape.bound) {
         return finish(world, [], [], { movesLight: claims, place: page?.place ?? place })
     }
@@ -481,14 +483,14 @@ function restore(world, { addr, place = OUTERSHELL }) {
     const { world: next, gone } = dropAt(world, world.self, place, addr)
 
     const theirs = recordFor(next, addr, place)
-    return finish(next, gone, theirs ? runsFor(theirs) : [], { hatch: false, place })
+    return finish(emptied(next, place), gone, theirs ? runsFor(theirs) : [], { hatch: false, place })
 }
 
 function toggle(world, { addr, name, content, place = CORESHELL }) {
     const self = world.self
     if (recordFor(world, addr, place, self)?.shape.bound) {
         const { world: next, gone } = dropAt(world, self, place, addr)
-        return finish(next, gone, [])
+        return finish(emptied(next, place), gone, [])
     }
     const probe = asTree(world, self, place, addr, content)
     let next = world
@@ -496,33 +498,41 @@ function toggle(world, { addr, name, content, place = CORESHELL }) {
         const { pins } = ladderAt(world, self, place)
         if (pins.has(addr) && world.records.has(recKey(self, place, addr))) {
             const dropped = dropAt(world, self, place, addr)
-            return finish(dropped.world, dropped.gone, [])
+            return finish(emptied(dropped.world, place), dropped.gone, [])
         }
         next = pinAt(world, self, place, addr)
     }
     return observe(next, { addr, name, doc: content, witness: self, place, attention: null })
 }
 
-function forget(world, { addr, place }) {
+function forget(world, { addr, place, keepLook = false }) {
     const gone = []
     let next = world
     for (const p of place ? [place] : [CORESHELL, OUTERSHELL]) {
-
-        for (const w of witnessesOn(next, addr, p)) {
+        const witnesses = witnessesOn(next, addr, p)
+        for (const w of witnesses) {
             const dropped = dropAt(next, w, p, addr)
             next = dropped.world
             gone.push(...dropped.gone)
         }
+        if (!keepLook && witnesses.length) next = emptied(next, p)
     }
     return finish(next, gone, [])
 }
 
-const DOORS = { observe, attend, restore, toggle, forget }
+const DOORS = {
+    observe, attend, restore, toggle, forget,
+    look: (world, { place }) => finish(looksAt(world, place), [], []),
+    leave: (world, { place }) => finish(looksAway(world, place), [], []),
+}
 
 export function step(world, event) {
     const door = DOORS[event?.kind]
     if (!door) throw new Error(`page-law: unknown event "${event?.kind}"`)
-    return door(world, event)
+    const next = door(world, event)
+    const from = attentionAt(world), to = attentionAt(next.world)
+    if (from === to) return next
+    return { world: next.world, answer: { ...next.answer, attendance: { from, to } } }
 }
 
 export function pageLaw({ self = SELF } = {}) {
@@ -544,7 +554,9 @@ export function pageLaw({ self = SELF } = {}) {
         restore: (addr, place = OUTERSHELL) => walk({ kind: "restore", addr, place }),
         toggle: (addr, name, content, place = CORESHELL) =>
             walk({ kind: "toggle", addr, name, content, place }),
-        forget: (addr, place) => walk({ kind: "forget", addr, place }),
+        forget: (addr, place, opts = {}) => walk({ kind: "forget", addr, place, ...opts }),
+        look: (place) => walk({ kind: "look", place }),
+        leave: (place) => walk({ kind: "leave", place }),
 
         hasPage(addr, place) {
             const page = world.records.get(recKey(self, place ?? CORESHELL, addr))
@@ -556,6 +568,11 @@ export function pageLaw({ self = SELF } = {}) {
 
         seatOf: (addr, place) =>
             asSlot(recordFor(world, addr, place)?.place ?? place ?? CORESHELL, addr),
+        cueSlot(addr, place, line) {
+            const page = recordFor(world, addr, place)
+            const index = cellAtLine(page?.entries, line)
+            return index == null ? null : asSlot(page.place, page.entries[index].node)
+        },
         witnessesOn: (addr, place) => witnessesOn(world, addr, place),
 
         bindingsOf(addr, place = CORESHELL, witness = world.self) {

@@ -215,6 +215,7 @@ function makeMockCm6() {
             // Real CM6 ViewUpdates carry the view; the write path must not
             // depend on it, but the deferral did.
             const update = { docChanged: !!changes, selectionSet: !!selection, changes, state: this._state, view: this };
+            update.transactions = [{ selection, newDoc: this._state.doc, isUserEvent: (name) => tr.userEvent === name || tr.userEvent?.startsWith(`${name}.`) === true }];
             for (const fn of updateListeners) fn(update);
             // keep effects visible for merge-view assertions
             void effects;

@@ -52,6 +52,7 @@ export const scene = {
 
     attend: (addr, line, opts = {}) => {
         const payload = { addr, line, witness: opts.witness ?? 'self' }
+        if (opts.place != null) payload.place = opts.place
         if (opts.claim) payload.claim = opts.claim
         sceneBridge.pub(['attend', payload])
     },

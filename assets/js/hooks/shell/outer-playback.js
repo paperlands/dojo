@@ -1,8 +1,7 @@
 import { createDial } from "./dial.js"
-import { createPlayCues, liveEditorSelection } from "./core-play-cues.js"
-import { createPeerCues } from "./peer-cues.js"
+import { createPlayCues, createReaderSelection } from "./core-play-cues.js"
 
-export function createOuterPlayback(turtle, { terminals, controls, acted, treeOf, now }) {
+export function createOuterPlayback(turtle, { terminals, controls, acted, treeOf, attended, now }) {
     let open = true
     let current = null
 
@@ -12,7 +11,6 @@ export function createOuterPlayback(turtle, { terminals, controls, acted, treeOf
         current = null
         prior.dial.close()
         prior.stopSelection?.()
-        prior.peerCues?.dispose()
         prior.cues?.dispose()
         return true
     }
@@ -23,7 +21,7 @@ export function createOuterPlayback(turtle, { terminals, controls, acted, treeOf
 
     const port = {
 
-        bind({ addr, mount, selected = () => true, readPeerAttend = null, onInspectPeer = null }) {
+        bind({ addr, mount, selected = () => true, readPeerAttend = null }) {
             const available = () => open && addr != null && mount != null && terminals.get() === mount && selected()
             if (!available()) return null
             if (current?.mount === mount && current.addr === addr) return current.handle
@@ -39,22 +37,25 @@ export function createOuterPlayback(turtle, { terminals, controls, acted, treeOf
                 acted,
             })
             if (treeOf) {
+                binding.reader = createReaderSelection(() => mount.shell, selectedAddr)
                 binding.cues = createPlayCues({
                     turtle, controls: seat, treeOf, key: "outer",
                     ...(now ? { now } : {}),
-                    readLiveDoc: liveEditorSelection(() => mount.shell, selectedAddr),
-                    voiceOf: () => {
+                    isLampSuppressed: () => !attended(),
+                    readLiveDoc: () => {
+                        const live = binding.reader.read()
+                        if (!live) return null
                         const peer = readPeerAttend?.()
-                        return peer && !peer.drafting && Number.isFinite(peer.line) && peer.attention === "peer" ? "peer" : "hearth"
+                        return peer?.following && !peer.drafting
+                            ? { ...live, selections: [], line: peer.line, voice: "peer" }
+                            : live
                     },
                 })
-                if (readPeerAttend) {
-                    binding.peerCues = createPeerCues({
-                        turtle, controls: seat, treeOf, addr, readPeerAttend,
-                        onInspect: meta => { if (standing()) onInspectPeer?.(meta) },
-                    })
-                }
-                binding.stopSelection = mount.selectionBridge?.sub(() => binding.cues.onCursorChange())
+                binding.stopSelection = mount.selectionBridge?.sub(sample => {
+                    if (!standing()) return
+                    if (sample.reader && attended()) binding.reader.select(sample)
+                    binding.cues.onCursorChange()
+                })
             }
             binding.handle = {
                 read: () => binding.dial.read({ passiveWhenUnauthorized: true }),
@@ -69,23 +70,23 @@ export function createOuterPlayback(turtle, { terminals, controls, acted, treeOf
                 },
                 onPeerAttend() {
                     if (!standing()) return
-                    binding.peerCues?.onPeerAttend()
+                    if (readPeerAttend?.()?.following) binding.reader?.clear()
                     binding.cues?.onCursorChange()
                 },
                 release: () => current === binding && drop(),
             }
             current = binding
             binding.cues?.onAdmitted()
-            binding.peerCues?.onAdmitted()
             return binding.handle
         },
     }
 
     return {
         port,
-        onAdmitted: () => { current?.cues?.onAdmitted(); current?.peerCues?.onAdmitted() },
+        onAdmitted: () => current?.cues?.onAdmitted(),
+        retireReader() { current?.reader?.clear(); current?.cues?.onLost() },
         holdAcross: (run) => current ? current.handle.holdAcross(run) : run(null),
-        ended() { current?.dial.ended(); current?.cues?.onLost(); current?.peerCues?.onLost() },
+        ended() { current?.dial.ended(); current?.cues?.onLost() },
         close() { open = false; off(); drop() },
     }
 }

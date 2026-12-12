@@ -44,7 +44,7 @@ export function createScenePlayback(turtle, { law, grantOf }) {
             const play = seatOf(turtle, slot)
             const fresh = play != null && !sameIncarnation(play, before)
             if (fresh || result?.success === true) {
-                if (options.source && play) cueSources.set(slot, { addr, code, source: options.source })
+                if (options.source && play) cueSources.set(slot, { addr, code: answer.source, nodes, source: options.source })
                 else cueSources.delete(slot)
             }
             const prior = admissions.get(slot)
@@ -62,7 +62,7 @@ export function createScenePlayback(turtle, { law, grantOf }) {
         if (answer.hatch != null) turtle.reflectGate(answer.hatch, { witness })
     }
 
-    function controls(place, selectedAddr, { peerCues = false } = {}) {
+    function controls(place, selectedAddr, { passiveCues = false } = {}) {
         const admission = (play) => {
             const addr = selectedAddr()
             const slot = slotOf(place, addr)
@@ -81,14 +81,16 @@ export function createScenePlayback(turtle, { law, grantOf }) {
             authority: (play) => admission(play) != null,
             source: (play) => admission(play)?.code,
             sourceBasis: (play) => admission(play)?.options.source ?? null,
-            admitted() {
+            admitted(live) {
                 const addr = selectedAddr()
-                const slot = slotOf(place, addr)
+                const line = live?.line ?? live?.selections?.[0]?.line
+                const slot = (addr != null && passiveCues && Number.isInteger(line) && law.cueSlot?.(addr, place, line))
+                    || slotOf(place, addr)
                 const frame = slot == null ? null : turtle?.scheduler?.root?.children?.get(slot) ?? null
                 if (!frame) return null
                 const record = admission({ seat: slot, id: frame.id, run: frame.run })
                 if (!record) {
-                    const peer = peerCues ? cueSources.get(slot) : null
+                    const peer = passiveCues ? cueSources.get(slot) : null
                     return peer?.addr === addr ? { ...peer, place, slot } : null
                 }
                 return {

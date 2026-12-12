@@ -97,120 +97,110 @@ export function anchorOf(box) {
     return box ?? null;
 }
 
-export function mountChase(view, { initials = () => null, onResume } = {}) {
+export function mountChase(view, { initials = () => null, onToggle } = {}) {
     let line = null;
+    let foreground = false;
     let dead = false;
     let host = null;
     let frame = null;
-    let inset = null;
-
-    const mark = () => (initials() || '·').trim().slice(0, 2) || '·';
+    let name = null;
+    let pressed = false;
+    let lastDoc = null;
 
     const el = document.createElement('button');
     el.type = 'button';
     el.className = 'cm-peer-firefly';
     el.hidden = true;
-    el.title = 'Follow along';
-
-    el.addEventListener('mousedown', (e) => {
-        e.stopPropagation();
-    });
     el.addEventListener('click', (e) => {
-        e.preventDefault();
         e.stopPropagation();
-        onResume?.(line);
+        if (el.hidden) return;
+        onToggle?.();
+        if (e.detail > 0 && pressed && !view.destroyed) view.focus();
     });
 
-    const observer = typeof IntersectionObserver === 'function'
-        ? new IntersectionObserver(([entry]) => el.classList.toggle('is-still', !entry.isIntersecting))
-        : null;
+    const sizer = typeof ResizeObserver === 'function' ? new ResizeObserver(render) : null;
+    const measure = {
+        key: el,
+        read() {
+            if (dead || view.destroyed || line == null || !host?.clientHeight) return null;
+            const { first, last } = visibleLines(view);
+            if (first == null || last == null || line > view.state.doc.lines) return null;
+            const dir = chaseDirection(line, first, last);
+            const b = host.getBoundingClientRect();
+            const f = frame.getBoundingClientRect();
+            if (dir) return { dir, top: b.top - f.top, bottom: f.bottom - b.bottom };
 
-    const sizer = typeof ResizeObserver === 'function'
-        ? new ResizeObserver(() => { inset = null; place(); })
-        : null;
-
-    const measure = () => {
-        if (!host || !frame) return null;
-        if (inset) return inset;
-        const b = host.getBoundingClientRect();
-        const f = frame.getBoundingClientRect();
-        return (inset = { top: b.top - f.top, bottom: f.bottom - b.bottom });
+            const pos = view.state.doc.line(line).from;
+            const block = view.lineBlockAt(pos);
+            const center = view.coordsAtPos(pos);
+            const y = center ? (center.top + center.bottom) / 2
+                : view.documentTop + block.top + block.height / 2;
+            const r = el.offsetHeight / 2 || 12;
+            return { top: Math.max(b.top + r, Math.min(b.bottom - r, y)) - f.top };
+        },
+        write(at) {
+            if (dead) return;
+            el.hidden = at == null;
+            if (!at) return;
+            if (at.dir) el.dataset.dir = at.dir;
+            else delete el.dataset.dir;
+            el.style.top = at.dir === 'below' ? '' : `${at.top + (at.dir ? 10 : 0)}px`;
+            el.style.bottom = at.dir === 'below' ? `${at.bottom + 10}px` : '';
+        },
     };
 
-    const EDGE = 10;
-
-    const place = () => {
-        const at = measure();
-        if (!at || !el.dataset.dir) return;
-        const above = el.dataset.dir === 'above';
-        el.style.top = above ? `${at.top + EDGE}px` : '';
-        el.style.bottom = above ? '' : `${at.bottom + EDGE}px`;
-    };
-
-    const ensure = () => {
-        if (host || dead || view.destroyed) return host;
-        const box = scrollBoxOf(view);
-        if (!box) return null;
-        host = box;
-        frame = anchorOf(box);
-        inset = null;
-        frame.appendChild(el);
-        host.addEventListener('scroll', onScroll, { passive: true });
-        observer?.observe(host);
-        sizer?.observe(host);
-        if (frame !== host) sizer?.observe(frame);
-        return host;
-    };
-
-    const render = () => {
+    function render() {
         if (dead || view.destroyed) return;
-        if (!ensure()) return;
-        const { first, last } = visibleLines(view);
-        const dir = chaseDirection(line, first, last);
-        el.hidden = dir == null;
-        if (!dir) return;
-        el.dataset.dir = dir;
-        el.textContent = mark();
-        place();
-    };
-
-    const RUSH = 26;
-    let wasAt = null;
-    const restFlit = temporal.quiet(() => el.classList.remove('is-flitting'), 140);
-
-    function onScroll() {
-        const now = host ? host.scrollTop : 0;
-        if (wasAt != null && Math.abs(now - wasAt) > RUSH && !stillness()) {
-            el.classList.add('is-flitting');
-            restFlit();
+        if (line == null) {
+            el.hidden = true;
+            return;
         }
-        wasAt = now;
-        render();
+        if (!host) {
+            host = scrollBoxOf(view);
+            if (!host) return;
+            frame = anchorOf(host);
+            frame.appendChild(el);
+            host.addEventListener('scroll', render, { passive: true });
+            sizer?.observe(host);
+        }
+        view.requestMeasure(measure);
     }
 
     const cool = temporal.quiet(() => el.classList.remove('is-awake'), 1400);
 
     const stir = () => {
-        if (dead || stillness()) return;
+        if (dead || pressed || !foreground || stillness()) return;
         el.classList.add('is-awake');
         cool();
     };
 
     return {
         stir,
-        update(next) {
-            const moved = next !== line;
-            line = next ?? null;
+        update(next, { following = false, attended = false } = {}) {
+            const doc = view.state.doc;
+            const peer = initials()?.trim() || '';
+            next ??= null;
+            if (lastDoc === doc && line === next && foreground === attended && name === peer && pressed === following) return;
+            lastDoc = doc;
+            line = next;
+            foreground = attended;
+            if (!attended || following || line == null) el.classList.remove('is-awake');
+            if (name !== peer || pressed !== following) {
+                name = peer;
+                pressed = following;
+                const label = peer ? `Follow ${peer}` : 'Follow peer';
+                el.textContent = following ? label : peer.slice(0, 2) || '·';
+                el.setAttribute('aria-label', label);
+                el.setAttribute('aria-pressed', String(following));
+                el.title = following ? 'Stop following' : label;
+            }
             render();
-            if (moved) stir();
         },
         cleanup() {
             dead = true;
             cool.cancel();
-            restFlit.cancel();
-            observer?.disconnect();
             sizer?.disconnect();
-            host?.removeEventListener('scroll', onScroll);
+            host?.removeEventListener('scroll', render);
             el.remove();
         },
     };

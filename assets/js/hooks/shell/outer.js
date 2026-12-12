@@ -11,6 +11,7 @@ import { seatHealth } from "../../weave/seat-health.js"
 import { readWounds } from "../../weave/wounds.js"
 import { world, watchWorld } from "../../weave/world.js"
 import { OUTERSHELL } from "../../weave/page.js"
+import { SELF, PEER } from "../../kernel/witness.js"
 import { mountSun } from "../../nerve/sun.js"
 import { mountSill } from "../../nerve/sill.js"
 import { nerve, nerveSeat } from "../nerve.js"
@@ -21,7 +22,9 @@ import { safePush } from "../../adapter.js"
 import { createOuterRecovery } from "./outer-recovery.js"
 import { createSelectionIntent, installSelection, releaseSelection, requestSelection } from "./selection-intent.js"
 import { link } from "../../link.js"
-import { dispatchPhx } from "./outer-shell-payload.js"
+import { dispatchPhx, isKeepAddress } from "./outer-shell-payload.js"
+
+export const isKeepRoom = () => isKeepAddress(link.read("addr"))
 
 export const outer = {
     events: ["seeOuterShell", "outerAttend", "outerLive", "outerClose", "outerIntent", "outerSelect"],
@@ -107,15 +110,16 @@ function mountOuter(hook, { term, cm6 }) {
         playback = null
         prior?.binding.release()
     }
+    const attended = () => world()?.attentionAt?.() === OUTERSHELL
     const readPeerAttend = () => ({
-        line: term.drafting() ? null : watch.peerAt,
-        attention: watch.user_attention,
-        name: outerName,
+        line: watch.peerAt,
+        following: watch.user_attention === "peer",
         drafting: term.drafting(),
     })
-    const onInspectPeer = ({ line } = {}) => {
-        if (!hasSelectedDocument() || term.drafting() || !Number.isFinite(line)) return
-        walk({ kind: "resume", line, head: caretHead() })
+    const togglePeerFollow = () => {
+        if (!hasSelectedDocument() || term.drafting() || watch.peerAt == null) return
+        if (watch.user_attention === "peer") walk({ kind: "hand" })
+        else walk({ kind: "resume", head: caretHead() })
     }
     const syncPlayback = () => {
         if (!arena.alive) return
@@ -130,7 +134,7 @@ function mountOuter(hook, { term, cm6 }) {
         const selected = () => arena.alive && hasSelectedDocument() &&
             shownAddr === addr && world()?.outerPort === port &&
             intent.current() === owner
-        const binding = port.bind({ mount: term, addr, selected, readPeerAttend, onInspectPeer })
+        const binding = port.bind({ mount: term, addr, selected, readPeerAttend })
         if (binding) playback = { port, addr, owner, binding }
     }
     const paintSelection = () => {
@@ -161,6 +165,7 @@ function mountOuter(hook, { term, cm6 }) {
     arena.add(sill.destroy);
     const refreshSelection = () => {
         syncPlayback()
+        syncPeerControl()
         paintSelection()
         sill.paint()
     }
@@ -241,14 +246,6 @@ function mountOuter(hook, { term, cm6 }) {
     };
     const runDraft = (claim = outerClaim) => {
         if (!shownAddr) return;
-        if (term.shell && !term.shell.destroyed) {
-            try {
-                const line = term.shell.state.doc.lineAt(
-                    term.shell.state.selection.main.head,
-                ).number;
-                scene.attend(shownAddr, line, { claim });
-            } catch {  }
-        }
         scene.observe(shownAddr, outerName || 'friend', claim?.text ?? term.getValue(), claim);
     };
     const stopDraftRun = () => {
@@ -269,10 +266,11 @@ function mountOuter(hook, { term, cm6 }) {
 
         walk({ kind: 'draftEnter' });
         term.beginDraft({ addr: shownAddr, buffer_id: outerBufferId });
-        playback?.binding.onPeerAttend?.();
+        walk({ kind: "draftView" });
         world()?.proposal?.onContextChange?.({ drafting: true });
         draftLive = true;
         const claim = claimOuter();
+        claimAt(caretLine(), SELF, claim);
         runDraft(claim);
         changedHands();
     };
@@ -286,6 +284,7 @@ function mountOuter(hook, { term, cm6 }) {
     };
 
     const onDraftKey = (e) => {
+        if (isFirefly(e)) return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (!(e.key.length === 1 || ['Enter', 'Backspace', 'Delete', 'Tab'].includes(e.key))) return;
 
@@ -311,24 +310,32 @@ function mountOuter(hook, { term, cm6 }) {
         (term.shell && !term.shell.destroyed) ? term.shell.state.selection.main.head : null;
     const docLines = () => term.shell?.state?.doc?.lines ?? 0;
 
-    const claimAt = (line) => {
-        if (shownAddr && line != null) scene.attend(shownAddr, line);
+    const claimAt = (line, witness = SELF, claim = null) => {
+        if (hasSelectedDocument() && line != null) scene.attend(shownAddr, line, { place: OUTERSHELL, witness, claim });
     };
     const isFirefly = (e) => !!e?.target?.closest?.('.cm-peer-firefly');
 
     const reach = mountReach(term.shell, {
-        gate: () => !!shownAddr && watch.user_attention === "reader",
+        gate: () => hasSelectedDocument() && watch.user_attention === "reader" && attended(),
         publish: (line) => claimAt(line),
     });
     arena.add(reach.cleanup);
 
     const chase = mountChase(term.shell, {
         initials: () => outerName,
-        onResume: (line) => walk({ kind: 'resume', line, head: caretHead() }),
+        onToggle: togglePeerFollow,
     });
     arena.add(chase.cleanup);
 
-    const walk = (event) => {
+    const syncPeerControl = () => {
+        chase.update(hasSelectedDocument() && !term.drafting() ? watch.peerAt : null, {
+            following: watch.user_attention === "peer",
+            attended: attended(),
+        })
+    }
+    arena.add(() => haltFollow(term.shell));
+
+    const walk = (event, witness = SELF) => {
         const ans = step(watch, event);
         watch = ans.state;
         const view = term.shell;
@@ -337,24 +344,34 @@ function mountOuter(hook, { term, cm6 }) {
             view.dispatch({ selection: { anchor: Math.min(ans.caret, doc.length) } });
         }
         if (ans.halt) haltFollow(view);
-        if (ans.stir) chase.stir();
         if ('mark' in ans) setPeerCell(view, ans.mark);
-        if ('chase' in ans) chase.update(ans.chase);
-        if ('claim' in ans) claimAt(ans.claim);
+        syncPeerControl();
+        if (ans.stir) chase.stir();
+        if ('claim' in ans) claimAt(ans.claim, witness);
         if ('viewport' in ans) follow(view, ans.viewport, { quiet: reach.pause });
         playback?.binding.onPeerAttend?.();
     };
 
-    const onPeerLine = (line) =>
-        walk({ kind: 'peerLine', line, docLines: docLines(), head: caretHead() });
+    const onPeerLine = (line) => {
+        if (!attended() && watch.user_attention === "peer") walk({ kind: "hand" })
+        walk({ kind: "peerLine", line, docLines: docLines() }, PEER)
+    };
 
     const inputEl = envEl ?? term.shell.scrollDOM;
     for (const kind of ['mousedown', 'keydown']) {
         arena.on(inputEl, kind, (e) => {
             if (isFirefly(e)) return;
-            walk({ kind: 'hand', spendCaret: e?.type === 'mousedown', caret: caretLine() });
-        }, { passive: true });
+            const spendCaret = e?.type === 'mousedown' || /^(Arrow(Up|Down|Left|Right)|Home|End|Page(Up|Down))$/.test(e?.key)
+            walk({ kind: 'hand', spendCaret, caret: caretLine() });
+        }, { capture: true, passive: true });
     }
+
+    arena.on(term.shell.scrollDOM, 'wheel', (e) => {
+        if (e.deltaY !== 0 && !e.ctrlKey && watch.user_attention === "peer") walk({ kind: "hand" })
+    }, { passive: true });
+    arena.on(term.shell.scrollDOM, 'touchmove', (e) => {
+        if (e.touches.length === 1 && watch.user_attention === "peer") walk({ kind: "hand" })
+    }, { passive: true });
 
     const reassertLight = (e) => {
         if (isFirefly(e)) return;
@@ -394,12 +411,11 @@ function mountOuter(hook, { term, cm6 }) {
     }))
 
     const onOuterAttend = ({ addr, attend }) => {
-        if (!shownAddr || addr !== shownAddr) return;
+        if (!hasSelectedDocument() || addr !== shownAddr || isKeepAddress(addr)) return;
         if (term.drafting()) return;
         onPeerLine(attend?.line ?? null);
     };
 
-    const isKeep = (addr) => typeof addr === "string" && addr.startsWith("/keeps/")
 
     const onSeeOuterShell = (payload) => {
         if (!intent.accepted(payload)) return
@@ -427,7 +443,7 @@ function mountOuter(hook, { term, cm6 }) {
 
         if (payload?.addr) shownAddr = payload.addr;
 
-        const fact = typeof payload?.addr === "string" && isKeep(payload.addr) ? payload.addr : null
+        const fact = isKeepAddress(payload.addr) ? payload.addr : null
         if (fact || link.read("addr")) link.carry("addr", fact)
 
         if (payload?.origin_name && payload.origin_name !== outerName) {
@@ -453,9 +469,14 @@ function mountOuter(hook, { term, cm6 }) {
             if (payload?.draft_live) term.streamOrigin(source);
         } else {
 
+            if (watch.peerAt != null && term.getValue() !== source) onPeerLine(null);
             term.changeouter(source);
 
-            onPeerLine(opening && isKeep(payload.addr) ? 1 : attendLine);
+            if (isKeepAddress(shownAddr)) {
+                if (opening) walk({ kind: 'land', line: 1 });
+            } else {
+                onPeerLine(attendLine);
+            }
         }
 
         wireWounds = payload?.diagnostics ?? NONE;
@@ -482,6 +503,7 @@ function mountOuter(hook, { term, cm6 }) {
         outerRoot = null
         outerBufferId = null
         wireWounds = NONE
+        walk({ kind: 'open' })
         term.changeouter("")
         if (envEl) envEl.dataset.outerState = "ok"
         reask()
@@ -527,7 +549,14 @@ function mountOuter(hook, { term, cm6 }) {
     return {
 
         birth() {
-            arena.add(watchWorld(() => { sun.tick(); syncPlayback(); sill.paint() }));
+            const onWorldChange = () => {
+                if (!attended() && watch.user_attention === "peer") walk({ kind: "hand" })
+                syncPeerControl()
+                sun.tick()
+                syncPlayback()
+                sill.paint()
+            }
+            arena.add(watchWorld(onWorldChange));
 
             reask();
             sun.tick();

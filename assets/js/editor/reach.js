@@ -18,10 +18,10 @@ export function mountReach(view, { gate, publish }) {
 
     const reading = () => !view.hasFocus && view.state.selection.main.empty
 
-    const enter = (cell) => {
-        if (dead || view.destroyed || hushed() || !reading()) return
+    const enter = (cell, basis) => {
+        if (dead || view.destroyed || !gate() || hushed() || !reading()) return
         const doc = view.state.doc
-        if (cell.end > doc.lines) return
+        if (doc !== basis || cell.end > doc.lines) return
         attend(cell.open)
         view.dispatch({ selection: { anchor: doc.line(cellBodyEnd(cell)).to } })
     }
@@ -53,7 +53,7 @@ export function mountReach(view, { gate, publish }) {
                 return cell && cell.open !== attending ? cell : null
             },
 
-            write: (cell) => { if (cell) queueMicrotask(() => enter(cell)) },
+            write: (cell) => { if (cell) queueMicrotask(() => enter(cell, state.doc)) },
         })
     }
 

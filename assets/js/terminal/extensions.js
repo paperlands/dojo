@@ -94,8 +94,8 @@ export const buildExtensions = (cm6, {
         gutter({
             domEventHandlers: {
                 mousedown: (view, line) => {
-                    view.dispatch({ selection: EditorSelection.range(line.from, line.to) });
                     view.focus();
+                    view.dispatch({ selection: EditorSelection.range(line.from, line.to), userEvent: "select.gutter" });
                     return true;
                 }
             }
@@ -117,7 +117,12 @@ export const buildExtensions = (cm6, {
 
         EditorView.updateListener.of((update) => {
             if (update.docChanged) onDocChange?.(update.state.doc.toString(), update.changes)
-            if (update.selectionSet) onSelectionChange?.(update.state.selection)
+            if (!update.selectionSet || !onSelectionChange) return
+            const selected = update.transactions.findLast(tr => tr.selection != null)
+            if (selected) {
+                const { selection, doc } = update.state
+                onSelectionChange({ selection, doc, reader: selected.newDoc === doc && selected.isUserEvent("select") })
+            }
         }),
 
         EditorView.contentAttributes.of({
