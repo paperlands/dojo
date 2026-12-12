@@ -435,7 +435,8 @@ fence** — it proves itself) and =image= (key = the message's id, so its home i
 keep without a picture is a row, and =face= is the named absence. One
 ceiling for both plus the message: =@max_text= / =@max_image= → =why:
 :too_big=. LiveView door: =shell_live= event ="keep"=. Read: =GET
-/keeps/:id/image= · =image_of/1=.
+/keeps/:id/image= · =image_of/1= · =image_type/1=. =assets/js/link.js= →
+=pullImage= checks the signature and media type. [[id:off-update-contract]].
 
 ** keep card & unfurl — dynamic Resvg preview plate and OG head
 :PROPERTIES:
@@ -455,7 +456,7 @@ plate (deduplicated =<use href="#fig"/>=) and rasterizes via =:resvg= NIF with a
 warm bundled-font =fontdb=, O1–O4 =:protected= ETS FIFO cache (=max_entries= +
 =max_bytes=), and bounded single-flight queue. =:resvg= is gated out of =:local=
 Burrito builds (=only: [:dev, :test, :prod]=); fallbacks serve =/keeps/:id/image=
-or =no-cache= raw PNG.
+or the original bytes, never a permanently cached substitute for the plate.
 
 ** keep by-target — one index, three doors
 :PROPERTIES:
@@ -673,32 +674,64 @@ The keeper captures that base as =prev= before the picture await.
 Source guard cross-door tests: =test/js/terminal/terminal_test.mjs= ("fork link")
 — missing never creates or overwrites; find-only preserves drafts; empty is valid.
 
-** first splash — direct keep entry, then live drawing
+** shell arrival — local desk, then the work catches light
 :PROPERTIES:
 :ID: nav-keep-first-splash
-:KEYWORDS: keep shared URL initial preview SSR PNG first paint cold boot source received admitted first-live-draw recorder video lazy asset
+:KEYWORDS: keep shared URL initial preview SSR PNG first paint cold boot socket-free Disciple Window glide Kindle source received admitted first-live-draw recorder video lazy asset ground layer-bands pixel-fence referrer seated inhale exit-clock
 :PATH: lib/dojo_web/live/shell_live.html.heex
 :END:
-The dead mount's card lookup gives both the unfurl and =#keep-entry-preview=.
-=DojoWeb.KeepArrival= owns SSR markup and =assets/css/keep-arrival.css= paints it.
-=assets/js/hooks/shell/arrival.js= owns the phase clock; =keep-preview.js= binds
-it to the selected keep's owned draw receipt. Native disclosure still dismisses
-without JavaScript. Clearing glides only to the exact visible kept seat;
-otherwise it fades in place. Contract: [[id:keep-arrival-threshold]].
+=app.js= starts the desk before LiveView connects; =assets/js/hooks/shell/local.js=
+owns its arena, and =ShellRoom= only attaches transport. =DojoWeb.ShellArrival=
+renders the light and saved likeness; =assets/css/shell-arrival.css= paints them.
+The first frame is canvas and dawn; =[data-desk-wake]= marks the real chrome.
+The ground is the document's and the layer bands are a contract
+([[id:shell-arrival-ground]]); pixels, origin and the exit are fenced
+([[id:shell-arrival-fence]]).
+The [[id:off-desk-aloft][session toolbar]] lives in =assets/js/hooks/shell/toolbar.js=.
+=Box= receives session updates; =bindName= restores the editable name locally.
+=RiverRoom= attaches the room to the existing keep strip.
+The dawn's horizon and the strip share native geometry from =#shell-room=.
+=arrival.js= drives desk light from local installation and owns the exit clock; =keep-preview.js= waits
+for the selected keep's owned draw, independently. The likeness glides only
+to the exact visible kept seat; the end of travel lights its rim, not the end
+of the fade. Failed desk installation leaves the still natively dismissible.
+Contract: [[id:keep-arrival-threshold]]. Airplane-mode reload: [[id:off-desk-delivery]].
+=priv/static/sw.js=: =assetPlan= selects boot, optional and retired files;
+=publish= writes the anonymous desk only after boot. =navigate= chooses a
+whole response or =streamDesk= for this visit.
+=ShellArrival.template_stamp/0= → =head[data-desk-template]= refreshes parked
+markup without rotating assets. Retry and reload: =test/js/shell/offline_delivery_test.mjs=.
+=DojoWeb.WebManifest= resolves launcher icons for both =/favicon/site.webmanifest=
+and =ShellArrival.assets()=. [[id:off-desk-icons][Icon refresh]] cannot veto a desk.
+=mix verify.desk= → =scripts/verify/desk_assets.exs= checks emitted bytes against
+the actual release paths. =ShellArrival.files/0= → [[id:off-desk-boot-set][boot versus optional]].
+=assets/css/shell-dawn.css= paints the streamed prefix; only the tail
+carries a room or a preview. =assets/js/desk-connection.js= renews the same
+LiveView topic through =GET /shell= with =x-dojo-lv-id=. On every connected
+mount =ShellLive= checks =priv/shell/wire.json= → =room=, not an asset digest.
+=/shell/update= → =PageController.desk_update/2= stops older clients without another join.
+Update/rollback: [[id:off-update-contract]] · =scripts/verify/offline_desk.mjs=.
 =assets/js/turtling/draw-witness.js= witnesses submissions from the admitted
 play. Measure =keep-preview= (Element Timing) separately from
 =keep:source-received= → =keep:admitted= → =keep:first-live-draw=.
 Still capture is local to the recorder; only video loads the digested =video.js=.
+The =/welcome= document hints =BootLive='s exact destination with Speculation
+Rules. It fetches HTML only; a LiveView patch is not a document navigation.
 Browser witness (requires Chromium and the Playwright tools installed):
 #+begin_src sh
 MIX_ENV=test MIX_TEST_PARTITION=_keep_entry_browser DOJO_CHECK_VIDEO=1 \
-  mix do ecto.create --quiet + ecto.migrate --quiet + verify.assets + tailwind dojo --minify + \
+  mix do compile + ecto.create --quiet + ecto.migrate --quiet + verify.assets + tailwind dojo --minify + \
   run --no-start scripts/verify/keep_entry_browser.exs
 #+end_src
 
+=/welcome= → =/shell=: =lib/dojo_web/live/boot_live.html.heex= waits for a
+name. With a saved or newly accepted name, =assets/js/hooks/welcome-settle.js=
+moves the sun from the logo to the desk horizon and lowers the name before
+navigation. The shell has one opening pose, including direct and offline visits.
+The browser witness follows the homepage link and compares both sides of the cut.
 Study: =design/enlivening/index.html= · [[id:shell-enlivening-study]]. It shares
 =priv/static/images/paperland-sun.svg=, the ray poses, and the phase driver with
-production. Bare-room and chrome experiments remain in the study.
+production, not its readiness edges or cadence.
 
 * CLUSTERING — discovery, transport, roaming
 :PROPERTIES:
@@ -1058,6 +1091,10 @@ nothing — silence is the deliberate state. Fences:
 =test/dojo_web/live/layout/disciple_strip_command_test.exs=,
 =disciple_window_test.exs=.
 
+=DiscipleWindow.now_of/1= serves a live frame from the page origin when
+the hand's Table is on this Partisan node. Only remote frames need the
+advertised LAN address. Both keep the hatch's =?t== revision.
+
 The picture is a definite box: =assets/css/disciple.css= pins =.face= to
 =grid-template-rows: minmax(0, 1fr)=, because a percentage height on a grid item
 reads off the ROW, whose automatic minimum is the image's own transferred size —
@@ -1116,7 +1153,8 @@ keyword list of wells, or a tagged shape (=let= is ={:law, vals}=) when the line
 carries syntax worth drawing. The view switches on the shape, never on the
 command's name — the table says what a line is, the view only knows how to draw
 one. =#commanddeck[data-deck-mode="command" | "control"]= switches Command vs
-Control cards purely from selection state (=hooks/shell/core.js=). A well's name
+Control cards from selection state (=hooks/shell/core.js=) or the menu.
+=toolbar.js= reads one =data-write= per card for clicks and Enter. A well's name
 is a DOM id (=cmdparam-<command>-<arg>=) and its position is the command's wire
 order, so renaming or reordering one changes what the deck writes.
 
@@ -3300,11 +3338,11 @@ Realizes [[id:physis-clearing][specs/compiler/physis-clearing.org]] across six u
 :PROPERTIES:
 :ID: nav-ghost-lease
 :KEYWORDS: ghost lease group residency scheduler swap peer proposal witness re-entrancy
-:MODULE: ghost_lease.js, peer-cues.js, proposal-field-bind.js, witness-field-bind.js
+:MODULE: ghost_lease.js, proposal-field-bind.js, witness-field-bind.js
 :PATH: assets/js/turtling/ghost_lease.js
 :PATH: test/js/turtling/ghost_lease_test.mjs
 :END:
-=createGhostLease(turtle, group)= owns a single named ghost group across a potentially-swapping =turtle.scheduler=: =publish(sig, specs)= claims a monotonic =op= token, checks exact returned ghost IDs + group count (=isResident()=), skips ledger churn when resident, clears the recorded old scheduler before publishing to the current scheduler, rolls back partial batch failures without clobbering a superseding owner, and rechecks =alive && op === token && live === entry= around every ledger mutation so re-entrant =publish=/=clear=/=dispose= calls inside synchronous watchers win cleanly without leaking ghosts. Shared by =peer-cues.js=, =proposal-field-bind.js=, and =witness-field-bind.js=. [[id:clearing-foundation][Clearing foundation]].
+=createGhostLease(turtle, group)= owns a single named ghost group across a potentially-swapping =turtle.scheduler=: =publish(sig, specs)= claims a monotonic =op= token, checks exact returned ghost IDs + group count (=isResident()=), skips ledger churn when resident, clears the recorded old scheduler before publishing to the current scheduler, rolls back partial batch failures without clobbering a superseding owner, and rechecks =alive && op === token && live === entry= around every ledger mutation so re-entrant =publish=/=clear=/=dispose= calls inside synchronous watchers win cleanly without leaking ghosts. Shared by =proposal-field-bind.js=, and =witness-field-bind.js=. [[id:clearing-foundation][Clearing foundation]].
 
 ** proposal field — provisional counterfactual across CM6 ghost text and 3D potential ghosts
 :PROPERTIES:
@@ -3333,10 +3371,24 @@ Pure frozen state machine =proposal-field.js= (=initialProposalField=, =stepProp
 :END:
 Single canonical JSON lexicon (=priv/lang/forms.json=) compiled into =deck.ex= (=@primitives=, =@law_attrs=; filtering =deck: false= optional/variadic slots so Deck cards stay canonical) and imported into =assets/js/turtling/forms.js= (=FORMS=, =FORM_LIST=, =formOf=, =previewTextOf=, =insertionOf=, =openSlotAt=, =branchSlotAt=, =blockHeaderJumpAt=, =pickMatchingParam=, =applyControlWrap=, =scrubSpecForCommand=). Eliminates drifted defaults and phantom command tables across Command/Control Deck, inline autocomplete, Ghost Offer, numeric scrubber, and CodeMirror syntax mode. [[id:nav-deck][Deck]] · [[id:clearing-foundation][Clearing foundation]].
 
+** mobile visual grammar — finding text through a drawing, editing a phrase by touch
+:PROPERTIES:
+:ID: nav-mobile-form-grammar
+:KEYWORDS: mobile touch visual grammar PaperLang Gebser forms visits selection scope repeat movable end accessibility
+:PATH: design/mobile-shell/GRAMMAR.org
+:PATH: design/mobile-shell/IN-THE-HAND.org
+:MODULE: design/mobile-shell/hand.mjs design/mobile-shell/walk.mjs
+:END:
+[[id:mobile-form-grammar][A corner has no ink]] — four illustrated studies, not shipped interactions.
+[[id:mobile-square][One square, three scores]] · [[id:mobile-phrase][Move the end]] · [[id:mobile-trial][Reproduce the walks and the jump discrepancy]].
+Playable: [[id:mobile-in-the-hand][In the hand]] · =node design/mobile-shell/serve.mjs= (add =--pack= for offline, =--verify= for touch checks).
+[[id:mobile-seal][Seal fan vs row]] · [[id:mobile-wheel][Expression wheel]] · [[id:mobile-deck-compositions][Command and control decks]].
+[[id:mobile-insertion][Insert between lines]] · =Score → + → Commands= · audition across =end= and review the whole score.
+
 ** vocabulary & completion — preview-autofilled tabstops, nested expression composition, branching widgets, and live readouts
 :PROPERTIES:
 :ID: nav-vocabulary-completion
-:KEYWORDS: autocomplete completion vocabulary iconic palette branch chips optional invitation snippet tabstops nested composition ghost preview readout witness mafs facets Tab Enter Backspace Escape clearing waldorf
+:KEYWORDS: autocomplete completion vocabulary statement palette branch chips optional invitation snippet tabstops nested composition ghost preview readout witness mafs facets Tab Enter Backspace Escape clearing waldorf
 :MODULE: forms.js, vocabulary.js, completion-field.js, clearing.js, proposal-field.js, proposal-ghost-text.js, proposal-field-bind.js, commands.js, inner.js, terminal.js, theme.js
 :PATH: assets/js/turtling/vocabulary.js
 :PATH: assets/js/editor/completion-field.js
@@ -3452,7 +3504,15 @@ Live browser UX instrument over the real =Turtle= renderer, =detached_eval.js=, 
 :MODULE: cue_pick.js, turtle.js
 :PATH: assets/js/turtling/cue_pick.js
 :END:
-Zero-import =createCuePick(host)= mediates canvas pointer hover/click/drag across ghost voices and side-effect-free custom =pick(pt, radius, event)= sources in strict priority =Thoth Hand (yield) > witness (inspect when active) > potential (accept) > peer (inspect) > past (scrub)= via =setHandler(voice, handler, opts)= and =setMoonScrubHandler(fn, opts)=, preserving drag ownership through up/cancel without mid-drag reranking. Fence: =test/js/turtling/cue_pick_test.mjs=. [[id:clearing-foundation][Clearing foundation]].
+Zero-import =createCuePick(host)= orders canvas hit tests:
+=Thoth Hand (yield) > witness (inspect when active) > potential (accept) > past (jump to time)=. Peer cues never enter this stack.
+A standing past ghost previews its nearest visible timestamp on hover. A click
+or tap commits it on release; motion beyond tap slop cancels rather than
+scrubbing the canvas. =setMoonScrubHandler= sends that one timestamp to the same
+paused seek as [[id:nav-sill-rail][the Sill rail]], which owns continuous scrubbing.
+Generic =setHandler(voice, handler, opts)= can still bind a custom =pick= or
+capture a drag without reranking mid-gesture. Fence: =test/js/turtling/cue_pick_test.mjs=.
+[[id:clearing-foundation][Clearing foundation]].
 
 
 ** camera gestures — zoom flies through, two fingers mean one thing
@@ -3972,8 +4032,9 @@ child something to hit.
 :PATH: assets/js/hooks/shell/lifecycle.js
 :END:
 Acquire and register before async boot; ingest =phx:*= at arrival. Birth and
-FIFO replay finish before direct dispatch. Failure and destroy close the same
-arena. [[id:shell-installation][Contract and priors]] · =test/js/shell/lifecycle_test.mjs=.
+FIFO replay finish before direct dispatch. A deferred room join checks the
+same port is still attached. Failure and destroy close the same arena.
+[[id:shell-installation][Contract and priors]] · =test/js/shell/lifecycle_test.mjs=.
 
 ** Outer playback binding — selection is not a paint edge
 :PROPERTIES:
@@ -3985,20 +4046,25 @@ World lends =bind({mount, addr, selected}) → {read, release}|null=. Outer
 reconciles the subject and port, not the DOM label; an old release cannot end
 a successor's hold. [[id:shell-playback-binding][Contract]] · =test/js/shell/{inner,outer}_mount_test.mjs=.
 
-** Peer cursor — one light, one meaning
+** Peer attention — presence is not following
 :PROPERTIES:
 :ID: nav-peer-cursor-voice
-:KEYWORDS: peer cursor attention voice tone lamp ghost pick inspect group epoch still contiguous
-:PATH: assets/js/hooks/shell/peer-cues.js
+:KEYWORDS: peer cursor attention follow firefly inline foreground dim lilac lamp noninteractive canvas handoff
+:PATH: assets/js/editor/peer-attention.js
+:PATH: assets/js/editor/watch-law.js
+:PATH: assets/js/hooks/shell/outer-playback.js
 :PATH: test/js/shell/peer_cues_test.mjs
+:PATH: scripts/verify/peer_attention_browser.mjs
 :END:
-The peer's gaze is a *place*, never a when: a still =voice: 'peer'= ribbon in one
-=peer:<addr>= group, coalesced only across contiguous travel so a pen-up =jmp= is never
-bridged into a chord, and a truncated walk falls back to an honest point instead of a
-partial polyline. The warm lamp carries the voice (=tone= is part of its signature), so
-one light never means two things and an exhale keeps the voice it died with.
-=peerGhostSpecs= is pure; the lifecycle around it is not.
-[[id:shell-playback-binding][Binding]] · [[id:play-cues-composition][Cue composition]].
+One page-law attendance projects to scene brightness and =#shell-attendance=,
+which dims the other editor. Only the foreground shell can light a walk lamp.
+The peer line stays readable without moving the reader. The editor offers
+follow beside the line or at the viewport edge. While following, the lilac
+line takes over from the circle; keyboard focus reveals the toggle as text.
+CoreShell handoff disarms follow. The canvas is a lilac walk lamp on admitted
+source, not a ghost lease or hit target. =follow_peer= still owns
+updates, not viewport movement. [[id:outer-shell-attention][Interaction law]] ·
+[[id:play-cues-composition][Cue composition]].
 
 ** Scene playback — one admission for Core and Outer
 :PROPERTIES:
@@ -4061,7 +4127,7 @@ Fence: =test/js/editor/numeric_scrubber_test.mjs=.
 :ID: nav-control-tooltip
 :KEYWORDS: control tooltip completion selection wrap loop def as when deck helios sun cue highlight escape preview
 :MODULE: completion-field.js, clearing.js, theme.js
-:PATH: assets/js/editor/completion-field.js::export function selectionWrapEligibility
+:PATH: assets/js/turtling/forms.js::export function controlWrapTarget
 :PATH: assets/js/editor/completion-field.js::export function headerSeedSelection
 :END:
 Selection-triggered =wrap= mode of =createCompletionField= (no separate tooltip
@@ -4089,8 +4155,9 @@ Fence: =test/js/editor/completion_field_test.mjs=.
 =cm6-entry.js= is the API contract, esbuild cuts it to
 =priv/static/vendor/cm6.js= (committed, byte-reproducible), and a sidecar
 =cm6.manifest.json= carries the RESOLVED version + hashes of artifact, entry,
-and lockfile. =scripts/verify/vendor_verify.sh= checks all of it and that
-=core.js='s =?v== token still tells the truth. Prose: [[file:assets/js/utils/VENDOR.org][VENDOR.org]] =::vendor-cm6=.
+and lockfile. =scripts/verify/vendor_verify.sh= checks the development token
+against the bundle. =core.js= imports the address in =meta[name=dojo-editor]=;
+=mix verify.desk= checks the release digest. [[file:assets/js/utils/VENDOR.org][VENDOR.org]] =::vendor-cm6=.
 
 ** three.js surface — named once, checked twice
 :PROPERTIES:
@@ -4754,7 +4821,7 @@ restart intent passes a hold to the successor. The replay seam is synchronous
 shell wiring, tested as such — not a generally reentrant public command or
 observer protocol, and it does not claim to be one.
 Separate from the nerve seat; =assets/css/sill.css= anchors the clock below
-Helios. A timed, solitary authored seat may hold or restart; seek is not wired.
+Helios. A timed, solitary authored seat may hold or restart; [[id:nav-sill-rail][the paused rail]] seeks.
 The shell template's =.shell-bottom= grid owns placement for the bottom-left
 instrument stack and the centered disciple strip. On narrow screens the strip
 takes its own row only when open and populated; no instrument needs its height.
@@ -4820,14 +4887,30 @@ Browser fence: =node scripts/verify/source_catch_browser.mjs=.
 ** sill rail — paused sundial scrubber geometry
 :PROPERTIES:
 :ID: nav-sill-rail
-:KEYWORDS: sill rail sundial scrubber konark open future ghost pin baseline hover paused
+:KEYWORDS: sill rail sundial scrubber rolling ruler fixed index edge hold pin baseline hovered time paused
 :PATH: assets/js/nerve/sill-rail.js::export function railLayout
 :END:
-Pure open-ended linear Konark sundial rail layout for =assets/js/nerve/sill.js=.
-Unfurls to the right of the 130×44 dock only while paused, scaling its right-fading
-open horizon to =max(tMs, pinMs, endMs, baselineEndMs) * 1.25= (2s floor) and locking
-the scale during pointer drags. Renders a distinct ghost pin tick when edits shorten
-=endMs < pinMs=, a baseline span hairline, and ignites to solar amber on catch.
+While paused, =assets/js/nerve/sill.js= fixes the index at the center and rolls a
+window of real time marks past it. Drag the scale itself; staying at the edge
+keeps it rolling until release. A tap, horizontal wheel, or arrow key also
+brings a time to the index. Zero is the start; the future stays open only until playback measures
+its end. A longer standing reference can extend the rail.
+The scale takes its span from the selected time, actual end when known, and
+reference end. Major marks use round time intervals with equal minor divisions.
+Drag gain and edge speed share that scale and stay fixed until release. An arrow
+moves one minor interval; Shift+Arrow moves one major interval.
+The index follows the requested pin. Beyond the natural end it goes hollow and
+names that request, while the clock and dashed =end= mark report where the walk
+landed. The baseline span keeps its own times and clips at the window edges.
+=shell/dial.js= updates the pin without replaying a walk already at rest when
+the request stays at or beyond its natural end.
+A backward seek can carry the measured end into its own replay of the same
+source, not into an unrelated edit or run. If the replay reaches that instant
+without finishing, the rail opens again. Command count is work, not duration.
+At contact the bone bead catches a thin amber rim, and passing major marks
+graze the same light. The geometry and scrub value do not snap. Paper keeps
+the ink contrast without the halo; keyboard focus keeps its outline.
+[[file:design/sill/README.org::*Rolling rail — a touch of light][Light and interaction priors]].
 Fence: =test/js/nerve/sill_rail_test.mjs=, =test/js/nerve/sill_host_test.mjs=.
 
 ** session clock — unified pause, baseline, and scrub cursor
