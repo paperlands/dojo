@@ -39,6 +39,7 @@ node test/js/profile/numeric_cost_bench.mjs             # the numerics units, pe
 node test/js/profile/breath_cost_bench.mjs              # what the preemption boundary costs
 node test/js/profile/frontend_bench.mjs                # reader · parser · lexer · evaluator
 node test/js/profile/live_loop_bench.mjs               # the user loops, against a frame budget
+node --expose-gc test/js/profile/ambient_cadence_bench.mjs  # timed nested circles, cues on/off, retained heap
 node test/js/profile/point_read_bench.mjs              # scan · shared snapshot · prepared point pass
 node --expose-gc test/js/profile/movement_latency_bench.mjs  # movement, against a frame budget
 node test/js/profile/touch_step_bench.mjs /path/to/touch-mendel  # isolated M1, see [[id:touch-step-performance]]

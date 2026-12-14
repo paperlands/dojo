@@ -25,6 +25,7 @@ import { createOuterPlayback } from "./outer-playback.js"
 import { createDial } from "./dial.js"
 import { createPlayCues, createReaderSelection } from "./core-play-cues.js"
 import { createClearing } from "./clearing.js"
+import { createVisitComparison } from "../../editor/visit-comparison.js"
 import { createPointerPlug } from "../../turtling/plugs/pointer_plug.js"
 import { commands, listeners } from "./core.js"
 import { register, putSource, getSource, get as getTerm, seatOf as termSeatOf } from "./term-cell.js"
@@ -96,14 +97,22 @@ function mountInner(hook, { term, cm6 }) {
     arena.add(registerStage(turtle));
 
     let playCues = null
-    let docText = term.shell?.state?.doc?.toString() ?? ''
+    let sill = null
+    let law = null
+    let dial = null
+    let clearing = null
+    const coreAttended = () => law?.attentionAt?.() === CORESHELL
     const catchMark = createCatchMark(cm6, catchFromEditor)
     turtle.plug(createPointerPlug())
-    const clearing = createClearing({
+    const visitComparison = createVisitComparison()
+    clearing = createClearing({
         cm6,
         turtle,
         viewOf: () => term.shell,
         bufferIdOf: () => term.currentBufferId?.() ?? null,
+        readPlay: () => dial?.read?.() ?? null,
+        onVisitChange: () => sill?.paint(),
+        visitComparison,
         onAuditionVisibilityChange: () => playCues?.refreshLamp(),
     })
     arena.add(clearing.dispose)
@@ -113,12 +122,11 @@ function mountInner(hook, { term, cm6 }) {
         leadingExtensions: clearing.extensions,
 
         onDoc: (content, meta) => {
-            const moved = mapCatchLine(dial.catchReading(), docText, content, meta?.changes)
+            const moved = mapCatchLine(dial.catchReading(), meta?.before, term.shell?.state.doc, meta?.changes)
             if (moved) dial.docMoved(moved)
             else dial.docChanged()
-            docText = content
             playCues?.onDocChange(meta)
-            clearing.onDoc({ text: content, changes: meta?.changes ?? null })
+            clearing.onDoc({ ...meta, text: content })
         },
         onBeforeSwitch: () => {
             clearing.onBeforeBufferSwitch()
@@ -150,7 +158,7 @@ function mountInner(hook, { term, cm6 }) {
     const saveImage       = commands.saveImage();
     const saveRecording   = commands.saveRecording();
 
-    const law = pageLaw()
+    law = pageLaw()
     law.look(CORESHELL)
     if (isKeepRoom()) law.look(OUTERSHELL)
 
@@ -167,26 +175,36 @@ function mountInner(hook, { term, cm6 }) {
     let coreSourceRelease = null
     const playback = createScenePlayback(turtle, { law, grantOf: () => owner })
     const core = playback.controls(CORESHELL, () => term.currentBufferId())
-    const dial = createDial(turtle, {
+    dial = createDial(turtle, {
         ...core,
         catchable: (play) => !!authored && core.source(play) === authored.text &&
             term.shell.state.doc.toString() === authored.text,
         docOf: () => term.shell?.state?.doc ?? null,
-        acted: () => { sun.tick(); paintInstruments() },
+        acted: () => {
+            sun.tick()
+            paintInstruments()
+        },
         restoreSource: (source) => term.setValue?.(typeof source === 'string' ? source : source?.toString?.() ?? ''),
         diff: {
-            show: (source) => term.setPauseDiff?.(source),
-            clear: () => term.clearPauseDiff?.(),
+            show(source) {
+                if (visitComparison.reference(source)) clearing.faces.witness.refresh()
+                term.setPauseDiff?.(source)
+            },
+            clear() {
+                if (visitComparison.reference(null)) clearing.faces.witness.refresh()
+                term.clearPauseDiff?.()
+            },
         },
     })
     const treeOf = (addr, place) => turtle.programFor(law.seatOf(addr, place)) ?? law.tree(addr, place)
     const coreReader = createReaderSelection(() => term.shell, () => term.currentBufferId())
-    const coreAttended = () => law.attentionAt() === CORESHELL
     playCues = createPlayCues({
         turtle, controls: core, treeOf,
         readLiveDoc: coreReader.read,
         isLampSuppressed: (admitted) => {
             if (!coreAttended()) return true
+            const witness = clearing.faces.witness.read()
+            if (witness.following || (witness.phase === "active" && witness.selectedSighting)) return true
             const state = clearing.faces.audition.read()
             return state.visible === true && state.bufferId === admitted.addr
         },
@@ -196,7 +214,7 @@ function mountInner(hook, { term, cm6 }) {
         const { selection, reader } = sample
         if (reader && coreAttended()) coreReader.select(sample)
         playCues.onCursorChange()
-        clearing.onSelection(selection)
+        clearing.onSelection(selection, sample.docChanged)
     }))
     const outerPlayback = createOuterPlayback(turtle, {
         terminals: termSeatOf(OUTERSHELL),
@@ -225,7 +243,11 @@ function mountInner(hook, { term, cm6 }) {
         }
         paintInstruments()
     }
-    const sill = mountSill(document.getElementById("core-sill"), { read: () => dial.read() })
+    sill = mountSill(document.getElementById("core-sill"), {
+        read: () => dial.read(),
+        visits: clearing.faces.witness,
+        onEscape: (e) => clearing.handleEscape(e.target),
+    })
     arena.add(turtle.onMoonChange?.(() => {
         clearing.onMoonChange()
         paintInstruments()
@@ -243,6 +265,7 @@ function mountInner(hook, { term, cm6 }) {
         queueMicrotask(() => {
             markQueued = false
             if (!arena.alive) return
+            clearing.onPlay()
             const mark = dial.catchReading()
             const state = !mark ? null : mark.hit ? 'hit' : mark.available ? 'armed' : 'unavailable'
             catchMark.paint(term.shell, mark?.line, state)
@@ -945,27 +968,9 @@ async function reclaimWork(door, term) {
     }
 }
 
-function lineStarts(text) {
-    const starts = [0]
-    for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) starts.push(i + 1)
-    return starts
-}
-
-function lineOfOffset(starts, offset) {
-    let lo = 0, hi = starts.length - 1
-    while (lo < hi) {
-        const mid = (lo + hi + 1) >> 1
-        if (starts[mid] <= offset) lo = mid
-        else hi = mid - 1
-    }
-    return lo + 1
-}
-
 function mapCatchLine(reading, before, after, changes) {
-    if (reading == null || changes == null || before == null || after == null) return null
-    const starts = lineStarts(before)
-    const line = Math.min(Math.max(1, reading.line), starts.length)
-    const mapped = changes.mapPos(starts[line - 1], 1)
-    if (!Number.isFinite(mapped)) return null
-    return { line: lineOfOffset(lineStarts(after), Math.min(mapped, after.length)), deleted: false }
+    if (!reading || !before || !after || !changes) return null
+    const line = before.line(Math.min(Math.max(1, reading.line), before.lines))
+    const mapped = changes.mapPos(line.from, 1)
+    return { line: after.lineAt(mapped).number, deleted: false }
 }

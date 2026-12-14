@@ -477,6 +477,8 @@
 }
 
 
+.nerve-sill.visits-only :is(.sill-dial, .sill-winder, .sill-time) { display: none; }
+.nerve-sill.visits-only .sill-rail-wrap { left: 0; }
 .nerve-sill .sill-rail-wrap {
   position: absolute;
   left: 100%;
@@ -605,6 +607,15 @@
   stroke-dasharray: 2 2;
 }
 
+.nerve-sill .sill-rail-origin {
+  stroke: var(--helios-sun);
+  stroke-width: 2.4;
+}
+.nerve-sill .sill-rail-probe {
+  fill: var(--color-base-100);
+  stroke: var(--helios-sun);
+  stroke-width: 1.4;
+}
 .nerve-sill .sill-rail-hover {
   stroke: color-mix(in oklch, var(--sill-held) 60%, transparent);
   stroke-width: 1;
@@ -689,6 +700,17 @@
   color: var(--ack-ink);
 }
 
+.nerve-sill .sill-rail-selection[data-seekable] {
+  pointer-events: all;
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+
+.nerve-sill .sill-rail-actions button:disabled {
+  opacity: .28;
+}
+
 .nerve-sill.is-bead .sill-time {
   color: var(--sill-held);
 }
@@ -762,6 +784,135 @@
   opacity: 0.45;
 }
 
+.cm-editor button.cm-witness-lens {
+  appearance: none;
+  position: relative;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  max-inline-size: calc(100% - .6ch);
+  background: none;
+  border: 0;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  line-height: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+  padding: .2em .15ch .2em 2.4ch;
+  margin: -.2em 0 -.2em .6ch;
+  border-radius: .4em;
+}
+.cm-editor button.cm-witness-lens::before {
+  content: "";
+  position: absolute;
+  left: .85ch;
+  top: 50%;
+  width: .42em;
+  height: .42em;
+  border-radius: 50%;
+  color: var(--helios-sun);
+  background: currentColor;
+  transform: translateY(-50%) scale(.67);
+  opacity: .55;
+}
+.cm-editor button.cm-witness-lens:is(:hover, :focus-visible, [aria-pressed=true])::before {
+  transform: translateY(-50%) scale(1);
+  box-shadow: 0 0 .55em currentColor;
+  opacity: 1;
+}
+.cm-editor button.cm-witness-lens[aria-pressed=true]::before {
+  outline: 1px solid currentColor;
+  outline-offset: .14em;
+}
+.cm-editor button.cm-witness-lens:focus-visible {
+  outline: 1px solid var(--helios-sun);
+}
+.cm-editor .cm-witness-input {
+  color: var(--helios-caption);
+  font-size: .93em;
+}
+.cm-editor .cm-witness-before { text-align: right; opacity: .9; }
+.cm-editor button.cm-witness-lens :is(.cm-witness-before, .cm-witness-now, .cm-witness-input, .cm-witness-join:last-child) {
+  min-inline-size: 8ch;
+  max-inline-size: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cm-editor button.cm-witness-lens .cm-witness-join:not(:last-child) {
+  white-space: normal;
+  text-align: center;
+  inline-size: 1.8ch;
+}
+.cm-editor .cm-witness-watching,
+.cm-editor .cm-witness-afterglow {
+  background-color: color-mix(in srgb, var(--helios-sun) 12%, transparent);
+  box-shadow: 0 0 .55em color-mix(in srgb, var(--helios-sun) 23%, transparent);
+  border-radius: .22em;
+}
+.cm-editor .cm-witness-source {
+  text-decoration: underline dotted var(--helios-sun);
+  text-underline-offset: .22em;
+  text-shadow: 0 0 .4em color-mix(in srgb, var(--helios-sun) 55%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cm-editor button.cm-witness-lens::before {
+    transition: transform var(--helios-light-in), opacity var(--helios-light-in), box-shadow var(--helios-light-in);
+  }
+  .cm-editor .cm-witness-watching {
+    animation: witness-warm var(--helios-light-in);
+  }
+  .cm-editor .cm-witness-afterglow {
+    animation: witness-warm 260ms ease-in reverse both;
+  }
+  @keyframes witness-warm {
+    from { background-color: transparent; box-shadow: none; }
+  }
+}
+.nerve-sill .sill-rail-memory {
+  fill: none;
+  stroke: var(--sill-held);
+  stroke-width: 1.15;
+  stroke-dasharray: 2 3;
+  opacity: .77;
+}
+.nerve-sill .sill-rail-prior {
+  fill: var(--color-base-100);
+  stroke: var(--sill-held);
+  stroke-width: 1.2;
+}
+.nerve-sill .sill-rail-values {
+  stroke: var(--helios-sun);
+  stroke-width: 1.45;
+  fill: none;
+}
+.nerve-sill .sill-rail-thread {
+  stroke: color-mix(in oklch, var(--helios-sun) 60%, var(--sill-held));
+  stroke-width: 1.2;
+}
+.nerve-sill .sill-rail-value {
+  fill: var(--rail-accent);
+  font-size: 12px;
+  white-space: pre;
+}
+.nerve-sill .sill-rail-before { text-anchor: end; fill: var(--sill-held); opacity: .85; }
+.nerve-sill .sill-rail-join { fill: var(--helios-caption); }
+.nerve-sill [data-visits] :is(.sill-rail-now, .sill-rail-sample) { fill: var(--helios-sun); }
+.nerve-sill [data-visits] .sill-rail-now { font-weight: 650; }
+.nerve-sill [data-preview] .sill-rail-sample {
+  stroke: var(--helios-sun);
+  stroke-width: 2.8;
+  stroke-opacity: .24;
+}
+.nerve-sill [data-holding] .sill-rail-now { fill: var(--sill-held); }
+.nerve-sill [data-visits] :is(.sill-rail-engraving, .sill-rail-ticks-minor) { opacity: .28; }
+.nerve-sill [data-visits] :is(.sill-rail-cue, .sill-rail-limb, .sill-rail-halo, .sill-rail-graze) { display: none; }
+.nerve-sill [data-visits] .sill-rail-cut { opacity: .22; }
+.nerve-sill .sill-rail:not([data-visits]) .sill-rail-series { display: none; }
+.cm-editor .cm-witness-term {
+  text-decoration: underline var(--helios-sun);
+  text-underline-offset: .22em;
+}
 .cm-editor .cm-witness-lens {
   color: var(--helios-moon);
   opacity: 0.78;
@@ -771,6 +922,27 @@
   white-space: pre;
 }
 
+.cm-editor .cm-witness-lens[data-focused] {
+  color: var(--ack-ink);
+  opacity: 1;
+}
+.cm-editor .cm-witness-lens[data-reading],
+.cm-editor .cm-witness-term-held {
+  color: var(--sill-held);
+  font-style: normal;
+}
+.cm-editor .cm-witness-term-held {
+  text-decoration: underline dashed;
+  text-underline-offset: .22em;
+}
+.cm-editor .cm-witness-now { font-weight: 650; }
+.cm-editor .cm-witness-join { color: var(--helios-caption); }
+.cm-editor .cm-witness-now,
+.cm-editor .cm-number-scrub-ghost { color: var(--helios-sun); }
+.cm-editor .cm-witness-lens[data-preview] .cm-witness-now {
+  text-decoration: underline dotted;
+  text-underline-offset: .2em;
+}
 .cm-editor .cm-witness-lens-stale {
   color: var(--sill-cold);
   opacity: 0.55;

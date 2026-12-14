@@ -236,7 +236,7 @@ test("turn layer reuses one view's solve across snapshots and re-solves a moved 
     assert.ok(projections - beforeLive > 0, "a live head scale keeps the solve out of the cache")
 })
 
-test("ghost tone paints hairline + lunar dust strokes, hollow ghost silhouettes, tether breath, and magnet-docked anchors", () => {
+test("ghost tone paints a tapered incised silverpoint hairline, hollow ghost silhouettes, tether breath, and magnet-docked anchors", () => {
     const env = kindleEnvelope(0, { reducedMotion: true })
     const head = { position: [20, 0, 0], forward: [1, 0, 0], up: [0, 0, 1] }
 
@@ -255,12 +255,29 @@ test("ghost tone paints hairline + lunar dust strokes, hollow ghost silhouettes,
     const palette = { light: false, sun: "#f5a552", moon: "#fce8d4", ack: "#fee685", ink: "#5d4e6d" }
 
     const strokeRec = recordSink()
-    makeStrokeLayer({ segments: [{ from: [0, 0, 0], to: [40, 0, 0] }], tone: "ghost", envelope: env })
+    const walk = []
+    for (let i = 0; i <= 40; i++) walk.push({ from: [i * 10, 0, 0], to: [(i + 1) * 10, 0, 0] })
+    makeStrokeLayer({ segments: walk, tone: "ghost", envelope: env })
         .paint({ ...ortho, sink: strokeRec.sink, now: 100, palette })
-    assert.equal(strokeRec.ops.polylines.length, 2, "ghost renders continuous hairline + lunar dust pearl pass")
-    assert.equal(strokeRec.ops.polylines[0].opts?.dash, undefined, "pass 0 is continuous gossamer hairline")
-    assert.ok(Array.isArray(strokeRec.ops.polylines[1].opts?.dash), "pass 1 is lunar dust pearls")
+    const ghostOps = strokeRec.ops.polylines
+    assert.ok(ghostOps.length >= 2, "ghost paints the hairline in tapered spans")
+    assert.ok(ghostOps.length <= 8, "spans bucket into one call per taper step, never one call per chunk")
+    assert.ok(ghostOps.every((p) => p.opts?.dash === undefined), "every ghost mark is solid silverpoint, never dashed")
+    assert.ok(ghostOps.some((p) => p.bands.some((b) => b.width === 3.5)), "dark ground carries the whisper haze band")
+    assert.ok(ghostOps.some((p) => p.bands.some((b) => b.width === 1.0)), "1px incised hairline rides the haze")
+    const hairAlphas = ghostOps
+        .filter((p) => p.bands.some((b) => b.width === 1.0))
+        .map((p) => p.bands.find((b) => b.width === 1.0).paint.alpha)
+    assert.ok(Math.max(...hairAlphas) >= 0.3, "hairline is present near the cut")
+    assert.ok(Math.min(...hairAlphas) <= 0.1, "hairline dissolves toward the horizon instead of reading as a flat grey line")
 
+    const close = recordSink()
+    makeStrokeLayer({ segments: [
+        { from: [0, 0, 0], to: [96, 0, 0] },
+        { from: [96.0005, 0, 0], to: [192, 0, 0] },
+    ], tone: "ghost", envelope: env }).paint({ ...ortho, sink: close.sink, now: 100, palette })
+    assert.deepEqual(close.ops.polylines[0].runs.map(run => run[0][0]), [100, 196.0005],
+        "disjoint subpixel neighbors both start at full strength")
     const tetherRec = recordSink()
     makeStrokeLayer({ segments: [{ from: [0, 0, 0], to: [40, 20, 0] }], tone: "ghost-tether", envelope: env })
         .paint({ ...ortho, sink: tetherRec.sink, now: 100, palette })
@@ -297,9 +314,15 @@ test("ghost tone paints hairline + lunar dust strokes, hollow ghost silhouettes,
             envelope: env,
         })
         anchors.paint({ ...ortho, sink: anchorRec.sink, now: 100, palette: { ...palette, light } })
-        assert.equal(anchorRec.ops.polylines.length, 5, "from-here + from-birth double + magnet-docked double ring")
-        assert.equal(anchorRec.ops.discs.length, 4, "from-here dot + bead halo + bead core + magnet-docked pearl")
-        assert.ok(anchorRec.ops.polylines.every(p => p.opts?.closed === true))
+        assert.equal(anchorRec.ops.polylines.length, 8, "cut and bead each have a rim and a limb; birth and dock have double rings")
+        const beadRim = anchorRec.ops.polylines.find(p => p.opts?.closed && p.runs[0].every(([x]) => Math.abs(x - 200) < 5))
+        assert.ok(beadRim, "the small time bead has a readable lower edge even on paper")
+        assert.equal(anchorRec.ops.discs.length, light ? 3 : 5, "eclipse plum cores; radial auras only on the dark ground")
+        assert.equal(
+            anchorRec.ops.polylines.filter(p => p.opts?.closed === true).length,
+            6,
+            "rings stay closed; the eclipse diamond-ring limbs are open arcs",
+        )
 
         anchors.paint({ ...ortho, drawCtx: () => ctx, now: 100, palette: { ...palette, light } })
         assert.ok(ctx.calls.includes("stroke"))
@@ -307,6 +330,47 @@ test("ghost tone paints hairline + lunar dust strokes, hollow ghost silhouettes,
     }
 })
 
+test("ghost runs are admitted as a whole and their cached cuts survive changes of theme and intensity", () => {
+    const segments = Array.from({ length: 400 }, (_, i) => ({ from: [i, 0, 0], to: [i + 1, 0, 0] }))
+    const layer = makeStrokeLayer({ segments, tone: "ghost", envelope: kindleEnvelope(0) })
+    const view = { width: 800, height: 400 }
+    const paint = (light, now, left = 0) => {
+        const bands = []
+        const sink = { strokePolyline(runs, paints) { bands.push({ runs, paints }) } }
+        layer.paint({ ...ortho, view, overlay: { left }, now, sink, palette: { light } })
+        return bands
+    }
+    const dark = paint(false, 300)
+    assert.equal(dark.length, 8)
+    assert.deepEqual(dark.map(b => b.runs[0].at(-1)[0]), [150, 200, 250, 300, 350, 400, 450, 500])
+    assert.ok(dark.every(b => b.runs[0].length === 51), "cuts on vertices do not introduce zero-length edges")
+    const rising = paint(false, 0)
+    const paper = paint(true, 300)
+    assert.equal(rising[0].runs, dark[0].runs)
+    assert.ok(rising[0].paints.at(-1).paint.alpha < dark[0].paints.at(-1).paint.alpha)
+    assert.equal(paper[0].runs, dark[0].runs)
+    assert.ok(paper.every(b => b.paints.length === 1))
+    assert.ok(paper.at(-1).paints[0].paint.alpha > 0.12, "the tail remains legible without haze")
+    assert.notEqual(paint(true, 300, 1)[0].runs, paper[0].runs)
+})
+
+test("ghost taper never draws a bridge over a rejected projection or a clipped corner", () => {
+    const points = [0, 104, 208, 312, 416].map(x => [x, 0, 0])
+    const segments = points.slice(1).map((to, i) => ({ from: points[i], to }))
+    const layer = makeStrokeLayer({ segments, tone: "ghost", envelope: kindleEnvelope(0, { reducedMotion: true }) })
+    const spans = []
+    layer.paint({
+        now: 100,
+        project: (a, b) => {
+            if (a[0] === 104) return null
+            return [[a[0], 0], [a[0] === 208 ? 260 : b[0], 0]]
+        },
+        sink: { strokePolyline(runs) { spans.push(runs) } },
+    })
+    assert.deepEqual(spans[0].map(run => run[0][0]), [0, 208, 312])
+    assert.equal(spans.length, 4, "short paths keep the minimum physical fade pitch")
+    assert.ok(spans.flat().every(run => run.at(-1)[0] - run[0][0] === 26))
+})
 test("one head per stop: turns stacked on an arrival vertex bloom once, facing the arrival pose", () => {
     const palette = { light: false, sun: "#f5a552", moon: "#fce8d4", ack: "#fee685", ink: "#5d4e6d" }
     const swing = (seq, position, start, end, angleRad) => ({

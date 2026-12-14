@@ -459,7 +459,7 @@ test("re-entrant propose inside onCommitEdit survives because cleanup runs stric
     field.dispose()
 })
 
-test("cue-only proposals without digest are content-addressed and refresh notices external cue clears", () => {
+test("a new proposal in the same slot replaces the cue; refresh restores it without restarting", () => {
     const b = proposalBench()
     const cue1 = { segments: [{ from: [0, 0, 0], to: [10, 0, 0] }], glides: [], turns: [], heads: [] }
     const cue2 = { segments: [{ from: [0, 0, 0], to: [0, 25, 0] }], glides: [], turns: [], heads: [] }
@@ -468,11 +468,13 @@ test("cue-only proposals without digest are content-addressed and refresh notice
     assert.deepEqual(b.proposalCue().segments[0].to, [10, 0, 0])
 
     assert.equal(b.field.propose({ id: "cue-only", cue: cue2 }), true)
-    assert.deepEqual(b.proposalCue().segments[0].to, [0, 25, 0], "changed cue geometry with same id and null digest must republish")
+    const replacement = b.proposalCue()
+    assert.deepEqual(replacement.segments[0].to, [0, 25, 0], "same id and null digest must not reuse the old cue")
 
     b.cues.clear()
     assert.equal(b.proposalCue(), null)
     b.field.refresh()
+    assert.equal(b.proposalCue(), replacement)
     assert.ok(b.proposalCue(), "refresh restores live cue if externally cleared")
     b.field.dispose()
 })

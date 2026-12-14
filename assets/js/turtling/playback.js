@@ -68,6 +68,7 @@ export function playOf(turtle, seat) {
         run: frame.run,
         lease: ownsFrame(stage.holdOwner, frame) ? stage.holdOwner.id : null,
 
+        birthMs: birth,
         waited,
         fault,
         ms: settledEndMs != null ? settledEndMs : Math.max(0, (stage.end ?? scheduler.lastTickTime) - birth),

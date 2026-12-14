@@ -503,7 +503,7 @@ export function createCompletionField(cm6, {
             if (!cx.explicit && context.kind !== 'facet' && (context.prefix.length < 1 || !/^[A-Za-z_]/.test(context.prefix))) return null
             if (!cx.explicit && context.kind === 'expression' && /\d\.$/.test(docText.slice(0, context.from))) return null
             let witness = null
-            if (typeof getWitness === 'function') {
+            if (context.kind === 'expression' && typeof getWitness === 'function') {
                 try {
                     witness = getWitness(docText, cx.state) ?? null
                 } catch {
@@ -730,6 +730,7 @@ export function createCompletionField(cm6, {
         if (context.prefix.length === 0 && !navigated) return null
 
         const spliced = spliceCompletionCandidate(docText, context, item)
+        if (context.kind === 'statement' && spliced.candidateDoc === docText) return null
         const ghostText = spliced.ghostText.includes('\n')
             ? `${spliced.ghostText.split('\n')[0]} … end`
             : spliced.ghostText

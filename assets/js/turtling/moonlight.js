@@ -211,11 +211,11 @@ export function createMoonlight(host) {
         },
         admitPauseComparison,
         revertPauseComparison,
-        dismiss() {
+        dismiss(mode = null) {
             if (pauseStage) return false
             const ghosts = host.scheduler?.()?.ghosts
             if (!ghosts?.ungroupedSize) return false
-            ghosts.clearUngrouped()
+            if (ghosts.clearUngrouped(mode) === 0) return false
             setHover(null)
             notify()
             host.requestRender?.()

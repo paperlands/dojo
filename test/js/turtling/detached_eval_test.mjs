@@ -17,6 +17,7 @@ const ALLOWED_IMPORTS = new Set([
     "./parse.js",
     "./mafs/parse.js",
     "./mafs/evaluate.js",
+    "./mafs/term_readings.js",
     "./mafs/versors.js",
     "./se3.js",
     "./frame_tree.js",
@@ -34,6 +35,10 @@ test("detached_eval obeys strict turtling-only import allowlist, uses no wall cl
         assert.ok(ALLOWED_IMPORTS.has(spec), `disallowed import in detached_eval.js: ${spec}`)
     }
     assert.doesNotMatch(src, /performance\.now/, "must never read wall clock")
+    const reader = readFileSync(new URL("../../../assets/js/turtling/mafs/term_readings.js", import.meta.url), "utf8")
+    const dependencies = [...reader.matchAll(/from\s+["']([^"']+)["']/g)].map(m => m[1])
+    assert.deepEqual(dependencies.sort(), ["./evaluate.js", "./parse.js"])
+    assert.doesNotMatch(reader, /performance\.now|Math\.random|Date\.now/)
 
     let admissions = 0, notices = 0, shouts = 0, draws = 0
     const origRandom = Math.random
@@ -52,6 +57,10 @@ test("detached_eval obeys strict turtling-only import allowlist, uses no wall cl
 
         const ok = evaluateCandidate("fw 40\nrt 90\nfw 20")
         assert.equal(ok.status, "ready")
+        const traced = evaluateCandidate("fw 40\nrt 90\nfw 20", { witness: { terms: true } })
+        assert.equal(traced.status, "ready")
+        assert.equal(traced.basis.digest, ok.basis.digest)
+        assert.equal(evaluateCandidate("fw random", { witness: { terms: true } }).status, "unavailable")
         assert.equal(evaluateCandidate("shout 'nope' 1").status, "unavailable")
 
         const hiddenRandom = parseProgram("def pick(n) do\n  fw (n + random)\nend")[0]
@@ -499,4 +508,74 @@ test("witness sightings capture frozen world entry SE3 across loops and rotated 
     assert.ok(near3(forwardOf(childRt.rotation), [0, -1, 0]))
 })
 
+test("a detached budget spans siblings, replacements and waits, but not separate trials", () => {
+    const source = `as charge do
+  loop 3 do
+    as spear do
+      fw 1
+      lt 1
+    end
+    wait 1/15
+  end
+end`
+    const caps = { maxCommands: 8 }
+    for (const options of [{}, { witness: true, witnessOnly: true }]) {
+        const result = evaluateCandidate(source, { caps, ...options })
+        assert.equal(result.reason, "execution-truncated")
+        assert.equal(result.witness, undefined)
+        assert.equal(evaluateCandidate(source, { caps: { maxCommands: 9 }, ...options }).status, "ready")
+        assert.equal(evaluateCandidate(source, { caps, ageMs: 0, ...options }).extent, "in-flight")
+    }
+    const siblings = "as A do\n fw 1\nend\nas B do\n fw 1\nend"
+    assert.equal(evaluateCandidate(siblings, { caps: { maxCommands: 1 } }).reason, "execution-truncated")
+    assert.equal(evaluateCandidate("loop 10000 do\n let a = 1\nend", { caps }).reason, "execution-truncated")
+})
 
+test("timed 360-iteration loop settles cleanly, wait 0 settles, forever and limit upsize refuse, invalid caps refuse", () => {
+    const wave = `fn x 0
+loop 360 do
+  fw 50sin[x]
+  rt 30
+  fn x x+1
+  wait 1/24
+end`
+    const settled = evaluateCandidate(wave, { witnessOnly: true, witness: { maxSightings: 4096, terms: true } })
+    assert.equal(settled.status, "ready")
+    assert.equal(settled.extent, "finished")
+    assert.equal(settled.witness.truncated, false)
+    assert.equal(settled.witness.sightings.filter(s => s.line === 3).length, 360)
+
+    const zeroWait = evaluateCandidate("loop 3 do\n  wait 0\nend", { witnessOnly: true })
+    assert.equal(zeroWait.status, "ready")
+    assert.equal(zeroWait.extent, "finished")
+
+    const infinite = evaluateCandidate("loop forever do\n  fw 1\n  wait 1/24\nend", { witnessOnly: true })
+    assert.equal(infinite.status, "refused")
+
+    const upsized = evaluateCandidate("limit 99999\nloop 500 do\n  fw 1\nend", { caps: { maxCommands: 100 } })
+    assert.equal(upsized.status, "refused")
+
+    for (const bad of [{ maxCommands: 0 }, { maxCommands: -1 }, { maxCommands: 1.5 }, { maxTicks: -1 }, { maxAgeMs: -1 }]) {
+        const res = evaluateCandidate("fw 10", { caps: bad })
+        assert.equal(res.status, "unavailable")
+        assert.equal(res.reason, "invalid-caps")
+    }
+})
+
+test("witness sightings carry scheduler-owned logical atMs for timed loops, child actors, and untimed loops", () => {
+    const timed = evaluateCandidate("loop 4 do\n  fw 10\n  wait 0.5\nend", { witnessOnly: true, witness: { maxSightings: 64 } })
+    assert.equal(timed.status, "ready")
+    const fwTimes = timed.witness.sightings.filter(s => s.line === 2).map(s => s.atMs)
+    const waitTimes = timed.witness.sightings.filter(s => s.line === 3).map(s => s.atMs)
+    assert.deepEqual(fwTimes, [0, 500, 1000, 1500])
+    assert.deepEqual(waitTimes, [500, 1000, 1500, 2000])
+
+    const child = evaluateCandidate("as b do\n  wait 0.5\n  fw 10\nend\nwait 1\nfw 20", { witnessOnly: true, witness: { maxSightings: 64 } })
+    assert.equal(child.status, "ready")
+    assert.deepEqual(child.witness.sightings.filter(s => s.line === 3).map(s => s.atMs), [500])
+    assert.deepEqual(child.witness.sightings.filter(s => s.line === 6).map(s => s.atMs), [1000])
+
+    const untimed = evaluateCandidate("loop 3 do\n  fw 10\nend", { witnessOnly: true, witness: { maxSightings: 64 } })
+    assert.equal(untimed.status, "ready")
+    assert.deepEqual(untimed.witness.sightings.filter(s => s.line === 2).map(s => s.atMs), [0, 0, 0])
+})

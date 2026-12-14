@@ -80,6 +80,9 @@
     <link rel="shortcut icon" href={files.ico} />
     <link rel="apple-touch-icon" sizes="180x180" href={files.touch} />
     <meta name="apple-mobile-web-app-title" content="PaperLand" />
+    <%!-- Older iOS ignores the manifest here: without capable it reopens in Safari. --%>
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
     <meta name="theme-color" content="#050009" />
     <link rel="manifest" href={files.manifest} />
 

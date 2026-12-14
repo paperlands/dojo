@@ -1,6 +1,23 @@
 const K = 64
 const freeze = Object.freeze
 
+function placedChunk(prev, startIndex, local, project, spans, counters) {
+    let points
+    return freeze({
+        prev, startIndex,
+        get points() {
+            if (points) return points
+            const end = Math.min(startIndex + K, local.length)
+            const chunk = []
+            for (let i = startIndex; i < end; i++) {
+                chunk.push(freeze({ pt: freeze(project(local[i])), cont: i === 0 ? 0 : 1, span: spans[i] }))
+            }
+            counters.coordCopies += chunk.length
+            return points = freeze(chunk)
+        },
+    })
+}
+
 export class TraceBuilder {
     #head = null
     #tail = []
@@ -45,6 +62,16 @@ export class TraceBuilder {
     }
 
     recordPlace(pt, span = null) { return this.recordSegment(null, pt, false, span) }
+
+    seedLocalStroke(local, project, spans) {
+        if (this.#count || this.#truncated || local.length > this.#max) return false
+        for (let i = 0; i < local.length; i += K) {
+            this.#head = placedChunk(this.#head, i, local, project, spans, this.counters)
+        }
+        this.#count = local.length
+        this.#version++
+        return true
+    }
 
     materializeRuns() {
         if (this.#runsVersion === this.#version) return this.#runs

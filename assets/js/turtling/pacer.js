@@ -15,6 +15,7 @@ export function createPacer(opts = {}) {
 
     return {
         get budgetMs() { return budgetMs },
+        get buildMs() { return cfg.maxMs },
 
         observe(frameMs) {
             if (!(frameMs >= 0)) return budgetMs

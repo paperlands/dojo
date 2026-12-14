@@ -2,8 +2,15 @@
 // Run against a dev server: node scripts/verify/sill_browser.mjs [base URL]
 import assert from 'node:assert/strict'
 import { chromium } from '../vendor/node_modules/@playwright/test/index.mjs'
+import { parseArgs } from 'node:util'
+import { withFlow } from '../play/flow.mjs'
 
-const base = process.argv[2] ?? 'http://localhost:4000'
+const { positionals: [base = 'http://localhost:4000'], values: options } = parseArgs({
+    allowPositionals: true, options: {
+        watch: { type: 'boolean' }, flow: { type: 'boolean' }, paper: { type: 'boolean' }, narrow: { type: 'boolean' },
+        target: { type: 'string', multiple: true },
+    },
+})
 const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH ?? '/usr/bin/chromium',
     args: ['--no-sandbox', '--enable-unsafe-swiftshader'],
@@ -111,8 +118,125 @@ async function verifyBottomLayout(page, { stacked }) {
     }
 }
 
+async function verifyWatch() {
+    const viewport = options.narrow ? { width: 390, height: 844 } : { width: 1000, height: 690 }
+    const { page, errors } = await open({ viewport }, false)
+    page.setDefaultTimeout(12000)
+    if (options.paper) await page.evaluate(() => { document.documentElement.dataset.theme = 'light' })
+    const targets = {
+        expression: '.cm-witness-term', answer: 'button.cm-witness-lens', input: '.cm-witness-input',
+        current: '.cm-witness-now', previous: '.cm-witness-before',
+        sill: '#core-sill', dial: '#core-sill .sill-dial', ruler: '#core-sill .sill-rail', editor: '.cm-editor',
+        ...Object.fromEntries((options.target ?? []).map(selector => [selector, selector])),
+    }
+    await withFlow(page, { out: options.flow && 'tmp/flows', targets }, mark => watchJourney(page, errors, mark))
+    await page.close()
+    console.log('Live watch: late start, pause, step, edit, compare, play, return and release passed.')
+}
+
+async function watchJourney(page, errors, mark) {
+    const sill = page.locator('#core-sill')
+    const rail = sill.locator('.sill-rail')
+    const dial = sill.locator('.sill-dial')
+    const button = page.locator('button.cm-witness-lens')
+    const pin = async () => Number(await rail.getAttribute('aria-valuenow'))
+    const input = async () => Number((await button.locator('.cm-witness-input').innerText()).split('=')[1])
+    const reading = async () => {
+        const pair = await button.locator('.cm-witness-before, .cm-witness-now').allTextContents()
+        assert.deepEqual(await rail.locator('.sill-rail-before, .sill-rail-now').allTextContents(), pair)
+        const missed = await button.evaluate(el => {
+            const cells = [el, ...el.querySelectorAll('.cm-witness-before, .cm-witness-now, .cm-witness-input')]
+            return cells.filter(cell => {
+                const { left, right, top, height } = cell.getBoundingClientRect()
+                return [left + 2, (left + right) / 2, right - 2].some(x =>
+                    !el.contains(document.elementFromPoint(x, top + height / 2)))
+            }).map(cell => cell.className)
+        })
+        assert.deepEqual(missed, [], 'both readings and their input must be reachable')
+        return pair
+    }
+    const walk = 'fn x 0\nloop 360 do\n  fw 50sin[x]\n  rt 3\n  fn x x+1\n  wait 1/24\nend'
+    await edit(page, 'wait 30')
+    await page.waitForFunction(() => Number(document.querySelector('#core-sill .sill-time span').textContent) >= 1)
+    await edit(page, walk)
+    await page.waitForFunction(() => {
+        const s = document.querySelector('#core-sill.is-running')
+        const t = Number(s?.querySelector('.sill-time span').textContent)
+        return t > 0 && t < 1
+    })
+    await mark('Walking')
+    await dial.click()
+    await page.locator('#core-sill.is-paused').waitFor()
+    await page.locator('.cm-content:visible').getByText('fw', { exact: true }).click()
+    await button.waitFor()
+    const resting = await button.boundingBox()
+    await mark('Pause on distance')
+    await button.click()
+    const initial = await input()
+    assert.deepEqual(await button.boundingBox(), resting, 'taking hold must not move the answer')
+    if (!options.narrow) assert.ok(resting.height < 40, 'room for the answer and input on one line')
+    await mark('Hold the answer')
+    await rail.press('ArrowRight')
+    await page.waitForFunction(x => document.querySelector('.cm-witness-input')?.textContent.trim() === 'x = ' + x, initial + 1)
+    const at = await pin()
+    assert.ok(Math.abs(at - (initial + 1) / 24) < 1e-9, 'the ruler counts from the walk, not the room')
+    const before = await button.locator('.cm-witness-now').innerText()
+    await mark('One step forward')
+    await page.locator('.cm-content:visible').getByText('sin', { exact: true }).evaluate(word => {
+        word.closest('.cm-content').focus()
+        const selection = window.getSelection()
+        selection.selectAllChildren(word)
+    })
+    await page.waitForFunction(() => getSelection().toString() === 'sin')
+    await page.keyboard.type('c')
+    await button.filter({ hasText: '…' }).waitFor()
+    assert.equal(await rail.getAttribute('aria-label'), 'Scrub time')
+    assert.equal(await pin(), at)
+    await mark('While typing')
+    await page.keyboard.type('os')
+    await rail.locator('.sill-rail-memory[d^="M"]').waitFor({ state: 'attached' })
+    assert.equal(await input(), initial + 1)
+    assert.equal((await reading())[0], before)
+    assert.equal(await pin(), at)
+    await mark('Cosine at the same instant')
+
+    await dial.click()
+    await page.waitForFunction(x => {
+        const input = document.querySelector('.cm-witness-input')?.textContent
+        return document.querySelector('#core-sill.is-running') && Number(input?.split('=')[1]) >= x + 3
+    }, initial)
+    assert.equal(await rail.getAttribute('aria-disabled'), 'false')
+    await mark('Playing both readings')
+    await rail.click()
+    await page.locator('#core-sill.is-paused').waitFor()
+    const origin = await pin(), pass = await input(), pair = await reading()
+    await mark('Catch time')
+    assert.ok(origin > at && pass > initial + 1 && pair.length === 2)
+    await rail.press('ArrowLeft')
+    assert.equal(await input(), pass - 1)
+    await mark('One step back')
+    await rail.press('ArrowRight')
+    assert.equal(await input(), pass)
+    assert.deepEqual(await reading(), pair)
+    await rail.press('Enter')
+    assert.equal(await pin(), origin)
+    await mark('Return to the catch')
+    await button.click()
+    await button.waitFor({ state: 'detached' })
+    assert.equal(await pin(), origin)
+    assert.equal(await rail.locator('.sill-rail-values').getAttribute('d'), '')
+    assert.deepEqual(errors, [])
+    await mark('Release')
+}
 const timed = 'fw 55\nwait 3\nrt 90\nfw 70'
 try {
+    await verifyWatch()
+    if (!options.watch && !options.flow) await verifySill()
+} finally {
+    await browser.close()
+}
+
+async function verifySill() {
     const { page, errors } = await open({ viewport: { width: 1440, height: 900 } })
     const sill = page.locator('#core-sill')
     const pause = sill.getByRole('button', { name: 'Pause', exact: true })
@@ -200,12 +324,17 @@ try {
         `winder and reading flank the ring symmetrically (left ${dialLayout.leftGap.toFixed(1)}px, right ${dialLayout.gap.toFixed(1)}px)`)
     assert.ok(dialLayout.hitHeight >= 44, 'the visual spacing does not shrink the hit targets')
     await verifyBottomLayout(page, { stacked: false })
+    const restarted = restart.evaluate(el => new Promise(resolve => {
+        el.addEventListener('click', () => resolve({
+            animation: getComputedStyle(el).animationName,
+            time: Number(document.querySelector('#core-sill .sill-time span').textContent),
+            phase: window.__sillPhase(document.querySelector('#core-sill')),
+        }), { once: true })
+    }))
     await restart.click()
-    await play.waitFor()
-    assert.equal(await restart.evaluate(el => getComputedStyle(el).animationName), 'sill-rewind',
-        'accepted Restart has its own faster acknowledgement')
-    assert.equal(await clock.textContent(), '0.0', 'restart from hold resets time and remains held')
-    await play.click()
+    assert.deepEqual(await restarted, { animation: 'sill-rewind', time: 0, phase: 'running' },
+        'the winder acknowledges, resets and runs even from a hold')
+    await page.waitForFunction(() => Number(document.querySelector('#core-sill .sill-time span').textContent) > 0)
     await page.waitForFunction(() => window.__probe.read().done)
     const replay = sill.getByRole('button', { name: 'Replay from beginning', exact: true })
     await replay.waitFor()
@@ -242,6 +371,9 @@ try {
     assert.ok(parseFloat(await clock.textContent()) < 1, 'Play after settlement starts a new run')
     await pause.click()
     await edit(page, 'fw 23\nrt 45\nfw 21')
+    await page.waitForFunction(() => window.__probe.read().done && document.querySelector('#core-sill.is-paused.is-dirty'))
+    assert.equal(await play.isEnabled(), true, 'a static replacement preserves the pause until Play')
+    await play.click()
     await sill.waitFor({ state: 'hidden' })
     await page.waitForFunction(() => window.__probe.read().done)
 
@@ -406,6 +538,4 @@ try {
     await verifyFinishLight(phone.page, { reduced: true })
     assert.deepEqual(phone.errors, [])
     console.log('Live sill: static, real Helios, hold, restart, settlement, edit and touch passed.')
-} finally {
-    await browser.close()
 }

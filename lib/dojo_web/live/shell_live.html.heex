@@ -56,6 +56,9 @@
   }
   @media (min-width: 64rem) {
     .shell-bottom { grid-template-areas: "instruments strip ."; }
+    .shell-bottom:has(#core-sill.has-rail:not([hidden], .visits-only)) {
+      grid-template-columns: max(20%, 25rem) minmax(0, 1fr) 20%;
+    }
     .shell-bottom .core-instruments { width: min(50ch, calc(100% - 1rem)); }
     .shell-bottom #disciple_panels { margin-top: 0; }
   }

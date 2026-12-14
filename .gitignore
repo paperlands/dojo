@@ -82,7 +82,7 @@ __pycache__/
 *.pyc
 /scripts/bestiary/node_modules/
 # the generated ladder/dream corpora are local art, not release source
-/scripts/bestiary/papertiger/
+/scripts/bestiary/
 /video/
 # play rungs are tracked, never ignored: scripts/play/rungs/README.org cites
 # them and focused tests read them. An ignored rung is invisible to `git add`

@@ -50,6 +50,10 @@ export function evaluateExpr(expr, scope, deps, domain = 'measure', term = null)
     const evaluator = deps.mathEvaluator, parent = evaluator.reads
     evaluator.reads = null
     try { return evaluateExprBody(expr, scope, deps, domain, term) }
+    catch (error) {
+        if (error.blocked) evaluator.retryArgument?.()
+        throw error
+    }
     finally { evaluator.reads = parent }
 }
 
@@ -61,7 +65,7 @@ function evaluateExprBody(expr, scope, { mathParser, mathEvaluator }, domain, te
         ? { type: 'operand', value: expr, children: [] } : parseMemo(mathParser, expr, term)
 
     if (tree.type === 'string') return mathEvaluator.run(tree, scope)
-    if (tree.type === 'literal') return tree.value
+    if (tree.type === 'literal') return mathEvaluator.readLiteral ? mathEvaluator.readLiteral(tree, scope) : tree.value
     if (tree.children.length > 0 || mathEvaluator.namespace_check(tree.value)) {
         return mathEvaluator.run(tree, scope)
     }

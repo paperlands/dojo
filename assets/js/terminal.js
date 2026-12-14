@@ -293,9 +293,9 @@ const createTerminal = (element, cm6, options = {}) => {
                 onLineNumber,
                 gutterMark,
                 leadingExtensions,
-                onDocChange: (content, changes) => {
+                onDocChange: (content, changes, before) => {
                     const id = state.projectedId;
-                    onDoc?.(content, { id, local: !state.projecting, changes })
+                    onDoc?.(content, { id, local: !state.projecting, changes, before })
 
                     if (!state.projecting) {
 

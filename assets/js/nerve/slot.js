@@ -1,3 +1,5 @@
+import { paintText } from '../kernel/motion.js'
+
 export function statusText(signal) {
     return signal.payload != null
         ? `${signal.msg} ${signal.payload}`
@@ -45,14 +47,8 @@ export function buildSlot(signal, ch, { showSource, fade, onSourceClick }) {
 }
 
 function paintMessage(msg, count, signal) {
-    if (msg) {
-        const text = count ? String(signal.msg ?? '') : statusText(signal)
-        if (msg.textContent !== text) msg.textContent = text
-    }
-    if (count) {
-        const text = String(signal.payload ?? '')
-        if (count.textContent !== text) count.textContent = text
-    }
+    if (msg) paintText(msg, count ? signal.msg ?? '' : statusText(signal))
+    if (count) paintText(count, signal.payload ?? '')
 }
 
 export function makeSlot(signal, ch, opts) {

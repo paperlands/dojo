@@ -1,42 +1,10 @@
-import { initialProposalField, projectProposalView, stepProposal } from "../../editor/proposal-field.js"
+import { hasCueContent, initialProposalField, projectProposalView, stepProposal } from "../../editor/proposal-field.js"
 import { evaluateCandidate } from "../../turtling/detached_eval.js"
 import { makeProposalCue } from "../../turtling/play_cue_paint.js"
 import { formatSightingLabel, sightingsAtLine } from "../../turtling/witness.js"
 
 const EMPTY_LIST = Object.freeze([])
 
-function hasCueContent(cue) {
-    return Boolean(
-        cue && (
-            cue.segments?.length ||
-            cue.glides?.length ||
-            cue.turns?.length ||
-            cue.heads?.length ||
-            cue.anchors?.length
-        ),
-    )
-}
-
-function cueFingerprint(cue) {
-    if (!cue) return null
-    const segs = cue.segments ?? EMPTY_LIST
-    const glides = cue.glides ?? EMPTY_LIST
-    const turns = cue.turns ?? EMPTY_LIST
-    const heads = cue.heads ?? EMPTY_LIST
-    const anchors = cue.anchors ?? EMPTY_LIST
-    return [
-        Boolean(cue.segmentsOverflow),
-        segs.length,
-        segs[0]?.from ?? null,
-        segs[segs.length - 1]?.to ?? null,
-        glides.length,
-        glides[0]?.from ?? null,
-        glides[glides.length - 1]?.to ?? null,
-        turns.map(t => [t.position, t.start, t.end, t.angleRad, t.rollOnly]),
-        heads.map(h => [h.position, h.forward, h.up]),
-        anchors.map(a => [a.position, a.kind ?? null]),
-    ]
-}
 
 function sightingsToCue(witness, focus) {
     if (!witness || !Array.isArray(witness.sightings) || witness.sightings.length === 0 || !focus) return null
@@ -72,15 +40,12 @@ export function createProposalField({
 } = {}) {
     let alive = true
     let state = initialProposalField()
-    let renderedProposal = null
-    let activeCue = null
-    let publishedSig = null
+    let projected = null
     let syncing = false
 
     function clearCue({ gentle = false } = {}) {
-        const prev = activeCue
-        activeCue = null
-        publishedSig = null
+        const prev = projected?.cue
+        projected = null
         if (!turtle?.setCue) return
         if (gentle && prev?.snapshotForExhale) {
             const at = now()
@@ -97,31 +62,6 @@ export function createProposalField({
         turtle.setCue(group, null)
     }
 
-    function publishCue(cueView, { wasVisible = false } = {}) {
-        const { proposal, cue, stale = false, computedDigest = null, staleReason = null } = cueView
-        const sig = JSON.stringify([
-            proposal.id,
-            computedDigest,
-            stale,
-            staleReason,
-            computedDigest == null ? cueFingerprint(cue) : null,
-        ])
-        if (sig === publishedSig && activeCue) {
-            turtle?.setCue?.(group, activeCue)
-            return
-        }
-        const nextCue = makeProposalCue({
-            cue,
-            stale,
-            startedAt: now(),
-            reducedMotion: Boolean(reducedMotion()),
-            immediate: wasVisible,
-        })
-        activeCue = nextCue
-        publishedSig = sig
-        turtle?.setCue?.(group, nextCue)
-    }
-
     function paintGhostText(payload) {
         const view = viewOf?.()
         if (!view || !ghostText?.paint) return
@@ -133,24 +73,24 @@ export function createProposalField({
         const prevSyncing = syncing
         syncing = true
         try {
-            const { cue: cueView, ghostText: textSpec } = projectProposalView(targetState)
-            const nextProposal = targetState.proposal
-            const wasVisible = activeCue !== null
-            const replaced = renderedProposal !== null && renderedProposal !== nextProposal
-            if (replaced && !cueView) {
-                clearCue({ gentle: gentleClear })
-            } else if (replaced && activeCue) {
-                publishedSig = null
+            const { cue, ghostText } = projectProposalView(targetState)
+            if (!cue) clearCue({ gentle: gentleClear })
+            else {
+                if (projected?.state !== targetState) {
+                    const next = makeProposalCue({
+                        cue: cue.cue,
+                        stale: cue.stale,
+                        startedAt: now(),
+                        reducedMotion: Boolean(reducedMotion()),
+                        immediate: projected !== null,
+                    })
+                    if (!alive || state !== targetState) return
+                    projected = { state: targetState, cue: next }
+                }
+                turtle?.setCue?.(group, projected.cue)
             }
             if (!alive || state !== targetState) return
-            renderedProposal = nextProposal
-            if (cueView) {
-                publishCue(cueView, { wasVisible })
-            } else if (!replaced) {
-                clearCue({ gentle: gentleClear })
-            }
-            if (!alive || state !== targetState) return
-            paintGhostText(textSpec)
+            paintGhostText(ghostText)
         } finally {
             syncing = prevSyncing
         }
@@ -244,6 +184,7 @@ export function createProposalField({
                 type: "propose",
                 proposal: {
                     ...proposalMeta,
+                    candidateDoc: source,
                     ...(mergedMeta ? { meta: mergedMeta } : {}),
                     cue,
                     epochs: result.epochs,
@@ -274,7 +215,6 @@ export function createProposalField({
         dispose() {
             if (!alive) return
             alive = false
-            renderedProposal = null
             clearCue()
             paintGhostText(null)
             state = initialProposalField()

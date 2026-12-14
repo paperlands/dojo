@@ -34,14 +34,17 @@ export function worldProgress(scheduler, seats = null) {
     let commands = 0
     let ambients = 0
     let run = null
+    const seeRun = (seat) => {
+        if (seat.run != null && (run == null || seat.run > run)) run = seat.run
+    }
     const count = (frame) => {
         commands += commandsOf(frame)
-        if (frame.run != null && (run == null || frame.run > run)) run = frame.run
 
         if (frame !== scheduler.root && !frame.done) ambients++
     }
 
     if (seats == null) {
+        for (const seat of scheduler.root.children.values()) seeRun(seat)
         for (const frame of scheduler.registry.values()) count(frame)
 
         const phase = (scheduler.building || ambients > 0) ? 'building' : 'settled'
@@ -50,7 +53,9 @@ export function worldProgress(scheduler, seats = null) {
 
     for (const seat of seats) {
         const top = scheduler.root?.children?.get(seat)
-        if (top) walkFrame(top, count)
+        if (!top) continue
+        seeRun(top)
+        walkFrame(top, count)
     }
 
     return { phase: ambients > 0 ? 'building' : 'settled', lines, commands, ambients, run }

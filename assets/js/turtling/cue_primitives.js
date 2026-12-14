@@ -1,4 +1,4 @@
-import { admitPoints, admitStrokes, createSolve } from './cue_surface.js'
+import { MIN_ARTIFACT_PX, admitPoints, admitStrokes, createSolve } from './cue_surface.js'
 import { FALLBACK_DARK_RGB, FALLBACK_LIGHT_RGB, parseHexRgb, resolveColorRgb, readCuePalette, rgbStr, rgbaStr } from './palette.js'
 import { cross3, normalize3 as normalizeVec3, sameVec3 } from './vec3.js'
 export { readCuePalette }
@@ -7,7 +7,11 @@ const EXHALE_MS = 220
 const FLASH_DURATION_MS = 700
 const REDUCED_FLASH_MS = 360
 const GHOST_DASH = [4, 5]
-const GHOST_DUST_DASH = [0.35, 7.8]
+const GHOST_HAIRLINE_PX = 1.0
+const GHOST_HAZE_PX = 3.5
+const GHOST_HAZE_ALPHA = 0.05
+const GHOST_CHUNK_PX = 26
+const GHOST_TAPER_STEPS = 8
 const TETHER_DASH = [0.35, 5.2]
 const CONTINUATION_DASH = [6, 4.5]
 const SIGHTLINE_DASH = [3.5, 4]
@@ -280,6 +284,87 @@ export function canvas2dSink(drawCtx) {
     }
 }
 
+function bucketRun(buckets, points, length, fadeFrom) {
+    if (length < MIN_ARTIFACT_PX) return
+    if (fadeFrom === 'end') points.reverse()
+    const pitch = Math.max(GHOST_CHUNK_PX, length / GHOST_TAPER_STEPS)
+    let band = 0
+    let part = [points[0]]
+    let distance = 0
+    for (let i = 1; i < points.length; i++) {
+        const a = points[i - 1], b = points[i]
+        const dx = b[0] - a[0], dy = b[1] - a[1]
+        const span = Math.sqrt(dx * dx + dy * dy)
+        if (span === 0) continue
+        const end = distance + span
+        while (band + 1 < GHOST_TAPER_STEPS && (band + 1) * pitch < end) {
+            const t = ((band + 1) * pitch - distance) / span
+            const cut = t === 0 ? a : [a[0] + t * dx, a[1] + t * dy]
+            if (cut !== a) part.push(cut)
+            buckets[band] ??= []
+            buckets[band++].push(part)
+            part = [cut]
+        }
+        part.push(b)
+        distance = end
+    }
+    buckets[band] ??= []
+    buckets[band].push(part)
+}
+
+function prepareGhostRibbon(segments, project) {
+    const buckets = []
+    let points = null, length = 0, fadeFrom
+    const flush = () => {
+        if (points) bucketRun(buckets, points, length, fadeFrom)
+        points = null
+        length = 0
+    }
+    for (let i = 0; i < segments.length; i++) {
+        const seg = segments[i]
+        const line = project(seg.from, seg.to)
+        if (!line) {
+            flush()
+            continue
+        }
+        const [a, b] = line
+        const tail = points?.[points.length - 1]
+        if (tail && (seg.breakBefore || tail[0] !== a[0] || tail[1] !== a[1] ||
+            !sameVec3(segments[i - 1].to, seg.from, 0))) flush()
+        if (!points) {
+            points = [a]
+            fadeFrom = seg.fadeFrom
+        }
+        points.push(b)
+        const dx = b[0] - a[0], dy = b[1] - a[1]
+        length += Math.sqrt(dx * dx + dy * dy)
+    }
+    flush()
+    return buckets
+}
+
+function paintGhostRibbon(sink, buckets, palette, intensity) {
+    const moonRgb = paletteRgb(palette, 'moon')
+    const core = palette.light ? 0.55 : 0.50
+    const floor = palette.light ? 0.24 : 0.10
+    for (let i = 0; i < buckets.length; i++) {
+        const runs = buckets[i]
+        const u = (i + 0.5) / GHOST_TAPER_STEPS
+        const taper = floor + (1 - floor) * Math.pow(1 - u, 1.35)
+        const bands = [{
+            width: GHOST_HAIRLINE_PX,
+            paint: solidPaint(moonRgb, palette.moon, core * taper * intensity),
+        }]
+        if (!palette.light) {
+            bands.unshift({
+                width: GHOST_HAZE_PX,
+                paint: solidPaint(moonRgb, palette.moon, GHOST_HAZE_ALPHA * taper * intensity),
+            })
+        }
+        sink.strokePolyline(runs, bands)
+    }
+}
+
 function paintRadiantSegments(sink, projected, palette, { intensity, halo, tone = 'hearth', progress = 0 }) {
     if (!projected.length || intensity <= 1e-3) return
     const isKindle = tone === 'kindle'
@@ -303,14 +388,6 @@ function paintRadiantSegments(sink, projected, palette, { intensity, halo, tone 
         return
     }
 
-    if (tone === 'ghost') {
-        const band = (width, alpha) => ({ width, paint: solidPaint(moonRgb, palette.moon, alpha * intensity) })
-        sink.strokePolyline(projected, palette.light
-            ? [band(0.95, 0.34)]
-            : [band(9.4, 0.03), band(0.9, 0.30)])
-        sink.strokePolyline(projected, [band(palette.light ? 1.9 : 1.8, palette.light ? 0.80 : 0.88)], { dash: GHOST_DUST_DASH })
-        return
-    }
 
     if (tone === 'ghost-tether' || tone === 'ghost-tether-soft') {
         const core = tone === 'ghost-tether-soft' ? (palette.light ? 0.36 : 0.38) : 0.48
@@ -576,7 +653,11 @@ function paintProjectedHead(sink, geom, { palette, intensity, progress = 0, tone
         paint: solidPaint(isKindle ? ackRgb : sunRgb, isKindle ? palette.ack : palette.sun, (isKindle ? 0.54 : 0.42) * intensity * calm * bloom),
     }
     const core = {
-        width: hollowGhost ? (compact ? 0.95 : 1.1) : (compact ? 1.25 : (isKindle ? 1.75 : 1.45)),
+        width: hollowGhost
+            ? (compact ? 0.95 : 1.1)
+            : isGhost
+                ? (compact ? 1.0 : 1.1)
+                : (compact ? 1.25 : (isKindle ? 1.75 : 1.45)),
         paint: isGhost
             ? solidPaint(ghostRgb, ghostColor, (hollowGhost ? (palette.light ? 0.72 : 0.78) : (palette.light ? 0.84 : 0.90)) * intensity * calm)
             : solidPaint(
@@ -998,8 +1079,11 @@ export function makeStrokeLayer({ segments, tone = 'hearth', envelope, frameId =
                 envelope,
                 count: list.length,
                 solve,
-                build: (e) => admitStrokes(projectSegments(list, e.project)),
+                build: (e) => tone === 'ghost'
+                    ? prepareGhostRibbon(list, e.project)
+                    : admitStrokes(projectSegments(list, e.project)),
                 draw: (items, parts) => {
+                    if (tone === 'ghost') return paintGhostRibbon(parts.sink, items, parts.palette, parts.intensity)
                     const resolvedHalo = explicitTint ?? (tone === 'peer' ? null : resolveHalo(parts.palette, frameId, parts.env.inkOf))
                     paintRadiantSegments(parts.sink, items, parts.palette, {
                         intensity: parts.intensity,
@@ -1075,6 +1159,15 @@ function ringRun(center, radius, sides = 16) {
     const pts = []
     for (let i = 0; i < sides; i++) {
         const a = (i / sides) * Math.PI * 2
+        pts.push([center[0] + Math.cos(a) * radius, center[1] + Math.sin(a) * radius])
+    }
+    return pts
+}
+
+function arcRun(center, radius, from, to, sides = 16) {
+    const pts = []
+    for (let i = 0; i <= sides; i++) {
+        const a = from + ((to - from) * i) / sides
         pts.push([center[0] + Math.cos(a) * radius, center[1] + Math.sin(a) * radius])
     }
     return pts
@@ -1156,6 +1249,37 @@ function paintProjectedAnchor(sink, item, { palette, intensity, tone = 'ghost', 
     const rgb = isGhost ? moonRgb : sunRgb
     const color = isGhost ? palette.moon : palette.sun
 
+    if (isGhost && (kind === 'bead' || kind === 'from-here')) {
+        const bead = kind === 'bead'
+        const radius = bead ? 4.6 : 6.8
+        if (!palette.light) {
+            const glow = bead ? moonRgb : sunRgb
+            const haloRadius = bead ? 14 : 16
+            sink.fillDisc(center, haloRadius, {
+                paint: radialPaint(center, haloRadius, [
+                    [0, glow, 0.24],
+                    [0.4, glow, 0.08],
+                    [1, glow, 0],
+                ], intensity),
+            })
+        }
+        sink.fillDisc(center, radius, {
+            paint: solidPaint(paletteRgb(palette, 'base'), palette.base, 0.92 * intensity),
+        })
+        sink.strokePolyline([ringRun(center, radius, bead ? 14 : 20)], [{
+            width: bead ? 0.95 : 1.1,
+            paint: solidPaint(moonRgb, palette.moon, (palette.light ? 0.80 : 0.72) * intensity),
+        }], { closed: true })
+        const limb = bead
+            ? arcRun(center, radius, -Math.PI * 0.85, Math.PI * 0.05, 12)
+            : arcRun(center, radius, -Math.PI * 0.78, -Math.PI * 0.08, 12)
+        sink.strokePolyline([limb], [{
+            width: bead ? 1.5 : 1.9,
+            paint: solidPaint(sunRgb, palette.sun, (palette.light ? 0.92 : 0.96) * intensity),
+        }])
+        return
+    }
+
     if (kind === 'bead') {
         sink.fillDisc(center, 10.5, {
             paint: radialPaint(center, 10.5, [
@@ -1198,6 +1322,7 @@ function paintProjectedAnchor(sink, item, { palette, intensity, tone = 'ghost', 
         }], { closed: true })
         return
     }
+
 
     const cutBands = palette.light
         ? [

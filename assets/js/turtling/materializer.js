@@ -75,12 +75,13 @@ function materializePath(event, pathGroup, shapist, sourceId, materials, tagSpac
         if (alpha <= 0.001) return
 
         const mesh = polyline(event.points, materials.get(event.color, event.thickness, alpha), event.tags, tagSpace)
+        mesh._inkStroke = true
 
         if (sourceId !== undefined) mesh._sourceId = sourceId
         pathGroup.add(mesh)
 
         if (event.filled && shapist) {
-            const polyPoints = event.points.map(p => ({ x: p[0], y: p[1], z: p[2] }))
+            const polyPoints = (event.fillContour ?? event.points).map(p => ({ x: p[0], y: p[1], z: p[2] }))
             const fill = shapist.addPolygon(polyPoints, {
                 color: ColorConverter.toHex(event.color),
                 transparent: alpha < 0.995,
@@ -98,6 +99,7 @@ const SELF_SOURCE = 'self'
 
 function newRun(event, source, layer, materials, tagSpace = null, alpha = 1) {
     const line = new GrowLine(materials.getInk(event.thickness, alpha))
+    line.mesh._inkStroke = true
     line.mesh._sourceId = source
     if (tagSpace) line.mesh._tagSpace = tagSpace
     layer.group.add(line.mesh)

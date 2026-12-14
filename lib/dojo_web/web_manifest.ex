@@ -6,12 +6,24 @@ defmodule DojoWeb.WebManifest do
   @external_resource @path
   @manifest @path |> File.read!() |> Jason.decode!()
 
-  def icon_paths, do: Enum.map(icons(), & &1["src"])
+  @lists ["icons", "screenshots", "shortcuts"]
 
-  defp icons do
-    Enum.map(@manifest["icons"], fn icon ->
-      Map.update!(icon, "src", &DojoWeb.Endpoint.static_path/1)
-    end)
+  def icon_paths, do: @manifest |> Map.fetch!("icons") |> Enum.map(&path/1)
+
+  defp path(%{"src" => src}), do: DojoWeb.Endpoint.static_path(src)
+
+  defp resolve(%{"src" => _} = entry), do: %{entry | "src" => path(entry)}
+
+  defp resolve(%{"icons" => icons} = shortcut),
+    do: %{shortcut | "icons" => Enum.map(icons, &resolve/1)}
+
+  defp resolve(entry), do: entry
+
+  defp listed(manifest, key) do
+    case Map.fetch(manifest, key) do
+      {:ok, entries} -> Map.put(manifest, key, Enum.map(entries, &resolve/1))
+      :error -> manifest
+    end
   end
 
   @impl true
@@ -23,7 +35,7 @@ defmodule DojoWeb.WebManifest do
     conn
     |> put_resp_content_type("application/manifest+json")
     |> put_resp_header("cache-control", "no-cache")
-    |> send_resp(200, Jason.encode!(%{@manifest | "icons" => icons()}))
+    |> send_resp(200, Jason.encode!(Enum.reduce(@lists, @manifest, &listed(&2, &1))))
     |> halt()
   end
 

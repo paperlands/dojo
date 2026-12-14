@@ -34,6 +34,10 @@ export function createOuterPlayback(turtle, { terminals, controls, acted, treeOf
             const seat = controls(selectedAddr)
             binding.dial = createDial(turtle, {
                 ...seat,
+                docOf: () => standing() && mount.drafting?.() ? mount.shell?.state?.doc ?? null : null,
+                restoreSource(source) {
+                    if (standing() && mount.drafting?.()) mount.setValue?.(source.toString())
+                },
                 acted,
             })
             if (treeOf) {

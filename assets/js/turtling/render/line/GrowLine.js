@@ -10,6 +10,12 @@ import { Line2 } from '../../../utils/three-addons/lines/Line2.js';
 const INITIAL_SEGMENTS = 512;
 const DEFAULT_RGB = [1, 1, 1];
 
+function appendRange(buffer, start, end) {
+	const pending = buffer.updateRanges[0];
+	if (pending) pending.count = end - pending.start;
+	else buffer.addUpdateRange(start, end - start);
+}
+
 export class GrowLine {
 	constructor(material) {
 		this._cap = INITIAL_SEGMENTS;
@@ -94,15 +100,10 @@ export class GrowLine {
 	sync() {
 		if (this._segs === this._synced) return;
 		this.geometry.instanceCount = this._segs;
-		const rangeStart = this._synced * 6;
-		const rangeCount = (this._segs - this._synced) * 6;
-		this._ibuf.clearUpdateRanges();
-		this._cbuf.clearUpdateRanges();
-		this._tbuf.clearUpdateRanges();
 		if (this._synced > 0) {
-			this._ibuf.addUpdateRange(rangeStart, rangeCount);
-			this._cbuf.addUpdateRange(rangeStart, rangeCount);
-			this._tbuf.addUpdateRange(this._synced, this._segs - this._synced);
+			appendRange(this._ibuf, this._synced * 6, this._segs * 6);
+			appendRange(this._cbuf, this._synced * 6, this._segs * 6);
+			appendRange(this._tbuf, this._synced, this._segs);
 		}
 		this._ibuf.needsUpdate = true;
 		this._cbuf.needsUpdate = true;

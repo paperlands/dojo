@@ -78,7 +78,9 @@ export class Parser {
     }
 
     parseExpression(minPrec, options = {}, includeEqual = true) {
+        const start = this.position;
         let left = this.parsePrimary(options);
+        this.locate?.(left, start);
 
         while (this.hasMoreTokens()) {
             const token = this.currentToken();
@@ -95,6 +97,7 @@ export class Parser {
             const right = this.parseExpression(prec, options, row.assoc === 'right');
 
             left = new ASTNode('operator', op, [left, right]);
+            this.locate?.(left, start);
         }
 
         return left;

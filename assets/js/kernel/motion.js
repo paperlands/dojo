@@ -1,3 +1,11 @@
+export function paintText(el, value) {
+    const text = String(value)
+    const node = el.firstChild
+    if (node?.nodeType === 3 && !node.nextSibling) {
+        if (node.data !== text) node.data = text
+    } else if (el.textContent !== text) el.textContent = text
+}
+
 export function pulse(el, cls, beat) {
     el.classList.add(cls)
     const names = beat?.names

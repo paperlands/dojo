@@ -9,7 +9,7 @@ import { createEpochFlow } from '../../../assets/js/turtling/flow.js'
 import { createGhostLedger } from '../../../assets/js/turtling/ghost_ledger.js'
 import { holdPlay, playOf, releasePlay } from '../../../assets/js/turtling/playback.js'
 import { buildGhostGeometry, makeGhostCue, pickRibbonTime, projectGhostPose } from '../../../assets/js/turtling/ghost_cue.js'
-import { endHandHoldGhosts, findStandingOrigin, freezeMoonlightForReplay } from '../../../assets/js/turtling/hand_ghost.js'
+import { capturePreviousWalkSpecs, endHandHoldGhosts, findStandingOrigin, freezeMoonlightForReplay } from '../../../assets/js/turtling/hand_ghost.js'
 import { polylineEpoch, sampledPoseEpoch, staticPointEpoch, turnEpoch } from '../../../assets/js/turtling/epoch.js'
 import { createClearance } from '../../../assets/js/turtling/clearance.js'
 import { buildWorld, fork } from '../laws/harness.mjs'
@@ -61,6 +61,40 @@ describe('Ghost Cue — play-cues composition for Pause ribbons, time-beads, and
         assert.deepEqual(custom.position, [7, 0, 0])
     })
 
+    test('independent walks restart the taper even at the same projected or world endpoint', () => {
+        for (const depth of [0, 1]) {
+            const ghosts = createGhostLedger()
+            for (const [start, z] of [[0, 0], [208, depth]]) {
+                ghosts.add({ epoch: { t0: 0, t1: 1, sample: t => ({ position: [start + 208 * t, 0, z] }) } })
+            }
+            const cue = makeGhostCue({ ghosts, reducedMotion: true, readClock: () => ({ held: true, nowMs: 0 }) })
+            const { ops, sink } = spySink()
+            cue.paint({ ...ortho, now: 0, sink })
+            const ribbons = ops.polylines.filter(p => p.bands.some(b => b.width === 1 && !p.opts?.closed))
+            assert.equal(ribbons.length, 8)
+            assert.deepEqual(ribbons[0].runs.map(run => run[0]), [[200, 200], [408, 200]])
+        }
+    })
+
+    test('future and running wake both shine at now, but a frozen walk keeps its own cut', () => {
+        const ghosts = createGhostLedger()
+        ghosts.add({ epoch: { t0: 0, t1: 1, sample: t => ({ position: [600 * t, 0, 0] }) } })
+        ghosts.add({ mode: 'previous-walk', epoch: {
+            t0: 0, t1: 1, sample: t => ({ position: [600 * t, 50, 0] }),
+        } })
+        const clock = { held: true, nowMs: 500 }
+        const cue = makeGhostCue({ ghosts, reducedMotion: true, readClock: () => clock })
+        for (const held of [true, false]) {
+            clock.held = held
+            const { ops, sink } = spySink()
+            cue.paint({ ...ortho, now: 500, sink })
+            const ribbons = ops.polylines.filter(p => p.bands.some(b => b.width === 1 && !p.opts?.closed))
+            const brightest = ribbons[0].runs
+            assert.deepEqual(brightest.map(run => run[0]), [[500, 200], [200, 150]])
+            assert.deepEqual(ribbons.at(-1).runs.map(run => run.at(-1)), [[held ? 800 : 230, 200], [800, 150]])
+            assert.ok(ribbons[0].bands.at(-1).paint.alpha > ribbons.at(-1).bands.at(-1).paint.alpha)
+        }
+    })
     test('paused cue draws future ribbon, strobes, honest anchor, and pure time-bead; play cue shifts to wake + live silhouette and exhales on clear', () => {
         const ledger = createGhostLedger()
         const ghostId = ledger.add({
@@ -743,5 +777,461 @@ describe('Ghost Cue — declarative voices, voice-filtered picking, and per-grou
             op.runs.some((run) => run.length === 2 && run[1][0] > 240 && Math.abs(run[1][1] - 200) < 2),
         )
         assert.equal(hasForwardBeam, true, '0-degree aim still projects a forward directional beam')
+    })
+})
+
+function liveCompositorRig(source, seekMs = 0) {
+    const scheduler = buildWorld({ trace: true })
+    const stage = {
+        scene: new Group(),
+        camera: { position: new Vector3(0, 0, 1000) },
+        materials: createMaterialCache(),
+        requestRender() {},
+        viewOffset: () => SE3.identity(),
+    }
+    const compositor = createCompositor(scheduler, stage, {
+        focus: createFocus(scheduler),
+        createText() { throw Error('fixture has no labels') },
+    })
+    scheduler.hotSwapChild('A', fork('A', source))
+    compositor.beginPlay()
+    if (seekMs > 0) compositor.seekTo(seekMs)
+    else compositor.flush()
+    return { scheduler, compositor }
+}
+
+describe('Ghost Cue — delta-only previous-walk projection against live compositor ink', () => {
+    test('fw 10; erase; fw 20 on real compositor: erased 0->10 stays visible in ghost while live 10->30 is suppressed', () => {
+        const { compositor } = liveCompositorRig('fw 10\nerase\nfw 20')
+        const live = compositor.visibleInkSegments()
+        assert.equal(live.length, 1, 'compositor keeps only post-erase visible stroke')
+        assert.ok(Math.abs(live[0][0][0] - 10) < 1e-3 && Math.abs(live[0][1][0] - 30) < 1e-3)
+
+        const ledger = createGhostLedger()
+        ledger.add({
+            mode: 'previous-walk',
+            anchor: 'from-birth',
+            epoch: polylineEpoch([[0, 0, 0], [30, 0, 0]], { t0Sec: 0, durationSec: 1 }),
+        })
+
+        const geom = buildGhostGeometry({ ghosts: ledger, nowMs: 500, held: true, liveInk: live })
+        assert.equal(geom.segments.length, 1, 'only erased 0->10 delta remains')
+        assert.ok(Math.abs(geom.segments[0].from[0] - 0) < 1e-3)
+        assert.ok(Math.abs(geom.segments[0].to[0] - 10) < 1e-3)
+        assert.equal(geom.anchors.length, 1, 'birth anchor at erased origin remains visible')
+    })
+
+    test('clean backward scrub suppresses rendered prefix, hides covered birth anchor, emits zero exhale on 100% coverage, and preserves ledger', () => {
+        const src = 'fw 40\nwait 1\nfw 40\nwait 1\nfw 40'
+        const { scheduler, compositor } = liveCompositorRig(src, 2000)
+        const specs = capturePreviousWalkSpecs(scheduler)
+        const ledger = createGhostLedger()
+        for (const spec of specs) ledger.add(spec)
+        const originalSize = ledger.size
+        assert.ok(originalSize > 0)
+
+        let clock = { nowMs: 2000, held: true }
+        const cue = makeGhostCue({
+            ghosts: ledger,
+            readClock: () => clock,
+            readLiveInk: {
+                signature: () => compositor.visibleInkSignature(),
+                segments: () => compositor.visibleInkSegments(),
+            },
+        })
+
+        const atFull = spySink()
+        cue.paint({ ...ortho, sink: atFull.sink, now: 100 })
+        assert.equal(atFull.ops.polylines.length, 0, '100% covered previous-walk draws zero ghost polylines')
+        assert.equal(atFull.ops.discs.length, 0, '100% covered previous-walk draws zero ghost anchors/heads')
+        assert.equal(cue.animating(350), false, 'coverage masking never triggers an exhale')
+        assert.equal(ledger.size, originalSize, 'ledger storage remains intact for source-equality and re-scrub')
+
+        // Re-seed back to 500ms (only first fw 40 drawn; remaining 80 is undrawn future delta)
+        compositor.beginPlay()
+        scheduler.hotSwapChild('A', fork('A', src))
+        compositor.seekTo(500)
+        clock = { nowMs: 500, held: true }
+
+        const geomBack = buildGhostGeometry({
+            ghosts: ledger,
+            nowMs: 500,
+            held: true,
+            liveInk: compositor.visibleInkSegments(),
+        })
+        assert.ok(geomBack.segments.length > 0, 'undrawn future suffix re-emerges when scrubbed backward')
+        assert.ok(geomBack.segments.every((s) => s.from[0] >= 40 - 1e-2 && s.to[0] >= 40 - 1e-2),
+            'rendered 0->40 prefix stays suppressed')
+        assert.equal(geomBack.anchors.length, 0, 'covered from-birth anchor at 0 stays suppressed')
+
+        // Paint at 500ms so cue has rendered the visible delta, then catch back up to 2000ms:
+        // covering the delta with live ink must NOT trigger an exhale!
+        const atBack = spySink()
+        cue.paint({ ...ortho, sink: atBack.sink, now: 400 })
+        assert.ok(atBack.ops.polylines.length > 0, 'visible delta paints at 500ms')
+
+        compositor.seekTo(2000)
+        clock = { nowMs: 2000, held: true }
+        const caughtUp = spySink()
+        cue.paint({ ...ortho, sink: caughtUp.sink, now: 700 })
+        assert.equal(caughtUp.ops.polylines.length, 0)
+        assert.equal(cue.animating(700), false, 're-covering a live previous-walk produces zero exhale animation')
+        assert.equal(ledger.size, originalSize, 'ledger still intact')
+    })
+
+    test('dirty edits show only diverged suffix, color-only edit masks identical silver dust, and pen-up leaves ghost visible', () => {
+        // Original: fw 50 (+X to [50,0]), rt 90 (-Y), fw 50 ([50,-50])
+        const ledger = createGhostLedger()
+        ledger.add({
+            mode: 'previous-walk',
+            anchor: 'from-birth',
+            epoch: polylineEpoch([[0, 0, 0], [50, 0, 0], [50, -50, 0]], { t0Sec: 0, durationSec: 2 }),
+        })
+
+        // Same prefix [0,0]->[50,0], diverged suffix [50,0]->[50,+50]
+        const dirty = liveCompositorRig('fw 50\nlt 90\nfw 50')
+        const geomDirty = buildGhostGeometry({
+            ghosts: ledger,
+            nowMs: 1000,
+            held: true,
+            liveInk: dirty.compositor.visibleInkSegments(),
+        })
+        assert.equal(geomDirty.segments.length, 1, 'shared prefix suppressed, only diverged suffix drawn')
+        assert.ok(Math.abs(geomDirty.segments[0].from[1] - 0) < 1e-2 && Math.abs(geomDirty.segments[0].to[1] - (-50)) < 1e-2)
+
+        // Color-only edit produces identical visible geometry -> 100% masked
+        const recolored = liveCompositorRig('color red\nfw 50\nrt 90\nfw 50')
+        const geomColor = buildGhostGeometry({
+            ghosts: ledger,
+            nowMs: 1000,
+            held: true,
+            liveInk: recolored.compositor.visibleInkSegments(),
+        })
+        assert.equal(geomColor.segments.length, 0, 'identical stroke in new color masks silver dust')
+
+        // Pen-up edit draws zero visible ink -> full ghost remains visible
+        const penUp = liveCompositorRig('pu\nfw 50\nrt 90\nfw 50')
+        assert.equal(penUp.compositor.visibleInkSegments().length, 0)
+        const geomPenUp = buildGhostGeometry({
+            ghosts: ledger,
+            nowMs: 1000,
+            held: true,
+            liveInk: penUp.compositor.visibleInkSegments(),
+        })
+        assert.equal(geomPenUp.segments.length, 2, 'pen-down -> pen-up edit keeps previous-walk visible')
+    })
+
+    test('clipped tracks/picking/bead ignore covered spans, untimed previous-walk has pick:null, and non-previous-walk voices are untouched', () => {
+        const ledger = createGhostLedger()
+        ledger.add({
+            mode: 'previous-walk',
+            anchor: 'from-birth',
+            epoch: polylineEpoch([[0, 0, 0], [100, 0, 0]], { t0Sec: 0, durationSec: 1 }),
+        })
+        // Live ink covers [0,0]->[50,0] (0..500ms); uncovered delta is [50,0]->[100,0] (500..1000ms)
+        const live = [[[0, 0, 0], [50, 0, 0]]]
+
+        const geomCoveredHover = buildGhostGeometry({
+            ghosts: ledger,
+            nowMs: 500,
+            held: true,
+            hoverMs: 250,
+            liveInk: live,
+        })
+        assert.equal(geomCoveredHover.beadHeads.length, 0, 'hovering a covered time renders no bead')
+
+        const geomVisibleHover = buildGhostGeometry({
+            ghosts: ledger,
+            nowMs: 500,
+            held: true,
+            hoverMs: 750,
+            liveInk: live,
+        })
+        assert.equal(geomVisibleHover.beadHeads.length, 1, 'hovering uncovered delta renders bead')
+
+        const cue = makeGhostCue({
+            ghosts: ledger,
+            readClock: () => ({ nowMs: 500, held: true }),
+            readLiveInk: { signature: () => 'live:1', segments: () => live },
+        })
+        cue.paint({ ...ortho, sink: spySink().sink, now: 100 })
+        assert.equal(cue.pickTime([225, 200], 10), null, 'covered region cannot be picked')
+        const picked = cue.pickTime([275, 200], 10)
+        assert.ok(picked && Math.abs(picked.tMs - 750) < 10, `uncovered delta picks exact time (got ${picked?.tMs})`)
+
+        // Untimed previous-walk capture must carry pick: null so synthetic arclength timestamps never hijack scrub/bead
+        const { scheduler } = liveCompositorRig('fw 60')
+        const untimedSpecs = capturePreviousWalkSpecs(scheduler)
+        assert.ok(untimedSpecs.length > 0)
+        assert.ok(untimedSpecs.every((s) => s.pick === null), 'untimed previous-walk sets pick: null')
+        const untimedLedger = createGhostLedger()
+        for (const s of untimedSpecs) untimedLedger.add(s)
+        const untimedGeom = buildGhostGeometry({ ghosts: untimedLedger, nowMs: 0, held: true, hoverMs: 500 })
+        assert.equal(untimedGeom.beadHeads.length, 0, 'untimed previous-walk never renders a scrub bead')
+
+        // Non-previous-walk voices and isolated points/turns are NEVER masked by liveInk
+        const otherLedger = createGhostLedger()
+        otherLedger.add({ voice: 'potential', group: 'unveil', epoch: polylineEpoch([[0, 0, 0], [50, 0, 0]], { t0Sec: 0, durationSec: 1 }) })
+        otherLedger.add({ voice: 'peer', group: 'peer:x', epoch: polylineEpoch([[0, 0, 0], [50, 0, 0]], { t0Sec: 0, durationSec: 1 }) })
+        otherLedger.add({ mode: 'hand-hold', epoch: polylineEpoch([[0, 0, 0], [50, 0, 0]], { t0Sec: 0, durationSec: 1 }) })
+        otherLedger.add({ mode: 'previous-walk', anchor: 'from-birth', epoch: staticPointEpoch([25, 0, 0], 0) })
+        const otherGeom = buildGhostGeometry({ ghosts: otherLedger, nowMs: 250, held: true, liveInk: live })
+        assert.equal(otherGeom.segments.length, 3, 'potential, peer, and hand-hold segments are untouched by liveInk')
+        assert.equal(otherGeom.anchors.length, 1, 'segment-free pure point ghost is not falsely treated as covered')
+    })
+
+    test('active inFlight live tip masks drawn prefix of paced previous-walk and suppresses coincident racer while showing diverged racer', () => {
+        const { compositor } = liveCompositorRig('speed 100\nfw 100', 500)
+        const live = compositor.visibleInkSegments()
+        assert.equal(live.length, 1, 'active inFlight tip exports live segment')
+        assert.ok(Math.abs(live[0][1][0] - 50) < 1e-2)
+
+        const timedEpoch = (to) => sampledPoseEpoch([
+            { tMs: 0, position: [0, 0, 0] },
+            { tMs: 500, position: [to[0] * 0.5, to[1] * 0.5, 0] },
+            { tMs: 1000, position: to },
+        ])
+
+        const coincidentLedger = createGhostLedger()
+        coincidentLedger.add({
+            mode: 'previous-walk',
+            anchor: 'from-birth',
+            epoch: timedEpoch([100, 0, 0]),
+        })
+        const geomSame = buildGhostGeometry({
+            ghosts: coincidentLedger,
+            nowMs: 500,
+            held: true,
+            liveInk: live,
+        })
+        assert.equal(geomSame.segments.length, 1)
+        assert.ok(Math.abs(geomSame.segments[0].from[0] - 50) < 1e-2 && Math.abs(geomSame.segments[0].to[0] - 100) < 1e-2)
+        assert.equal(geomSame.liveHeads.length, 0, 'coincident racer head at covered live tip is suppressed')
+
+        const divergedLedger = createGhostLedger()
+        divergedLedger.add({
+            mode: 'previous-walk',
+            anchor: 'from-birth',
+            epoch: timedEpoch([0, 100, 0]),
+        })
+        const geomDiff = buildGhostGeometry({
+            ghosts: divergedLedger,
+            nowMs: 500,
+            held: true,
+            liveInk: live,
+        })
+        assert.equal(geomDiff.segments.length, 2)
+        assert.equal(geomDiff.liveHeads.length, 1, 'diverged racer head stays visible')
+    })
+
+    test('uncovered waits preserve exact seek times and beads, covered detours split time cleanly, and untimed freezeMoonlightForReplay sets pick:null', () => {
+        // Finding 1a: timed x=[0, 10, 10, 20] at t=[0, 1000, 2000, 3000] with unrelated live ink x=99->100
+        const waitLedger = createGhostLedger()
+        waitLedger.add({
+            mode: 'previous-walk',
+            anchor: 'from-birth',
+            epoch: sampledPoseEpoch([
+                { tMs: 0, position: [0, 0, 0] },
+                { tMs: 1000, position: [10, 0, 0] },
+                { tMs: 2000, position: [10, 0, 0] },
+                { tMs: 3000, position: [20, 0, 0] },
+            ]),
+        })
+        const unrelatedLive = [[[99, 0, 0], [100, 0, 0]]]
+        const cue = makeGhostCue({
+            ghosts: waitLedger,
+            readClock: () => ({ nowMs: 1500, held: true }),
+            readLiveInk: { signature: () => 'unrelated', segments: () => unrelatedLive },
+        })
+        cue.paint({ ...ortho, sink: spySink().sink, now: 100 })
+        const picked = cue.pickTime([215, 200], 10)
+        assert.ok(picked && Math.abs(picked.tMs - 2500) < 1e-6, `x=15 must pick 2500ms, got ${picked?.tMs}`)
+        const beadAtWait = buildGhostGeometry({
+            ghosts: waitLedger,
+            nowMs: 1500,
+            held: true,
+            hoverMs: 1500,
+            liveInk: unrelatedLive,
+        })
+        assert.equal(beadAtWait.beadHeads.length, 1, 'bead during uncovered wait at 1500ms remains visible')
+
+        // Finding 1b: returning through a covered detour to the same point splits time (no false interpolation)
+        const detourLedger = createGhostLedger()
+        detourLedger.add({
+            mode: 'previous-walk',
+            anchor: 'from-birth',
+            epoch: sampledPoseEpoch([
+                { tMs: 0, position: [0, 0, 0] },
+                { tMs: 1000, position: [10, 0, 0] },
+                { tMs: 2000, position: [10, 20, 0] },
+                { tMs: 3000, position: [10, 0, 0] },
+                { tMs: 4000, position: [20, 0, 0] },
+            ]),
+        })
+        const detourLive = [[[10, 0, 0], [10, 20, 0]]]
+        const detourCue = makeGhostCue({
+            ghosts: detourLedger,
+            readClock: () => ({ nowMs: 500, held: true }),
+            readLiveInk: { signature: () => 'detour', segments: () => detourLive },
+        })
+        detourCue.paint({ ...ortho, sink: spySink().sink, now: 100 })
+        const pickedAfter = detourCue.pickTime([215, 200], 10)
+        assert.ok(pickedAfter && Math.abs(pickedAfter.tMs - 3500) < 1e-6,
+            `post-detour x=15 must pick 3500ms, got ${pickedAfter?.tMs}`)
+
+        // Finding 2: untimed hand-hold frozen via freezeMoonlightForReplay must carry pick: null
+        const freezeLedger = createGhostLedger()
+        freezeLedger.add({
+            mode: 'hand-hold',
+            origin: 'trace',
+            epoch: polylineEpoch([[0, 0, 0], [100, 0, 0]], { t0Sec: 1, durationSec: 0.5 }),
+        })
+        freezeMoonlightForReplay({ ghosts: freezeLedger }, { tMs: 1250 })
+        const frozen = freezeLedger.sampleSpan(0, 5000)
+        assert.equal(frozen.length, 1)
+        assert.equal(frozen[0].mode, 'previous-walk')
+        assert.equal(frozen[0].pick, null, 'untimed frozen previous-walk must not claim scrub pick')
+    })
+
+    test('standalone stationary runs, explicit breaks, masked frozen from-here anchors, and tiny compositor rotations behave cleanly', () => {
+        const unrelatedLive = [[[120, 0, 0], [130, 0, 0]]]
+
+        // Trailing standalone stationary run keeps its track sample and bead at 2500ms
+        const run1 = sampledPoseEpoch([
+            { tMs: 0, position: [0, 0, 0] },
+            { tMs: 1000, position: [10, 0, 0] },
+        ])
+        const run2 = sampledPoseEpoch([
+            { tMs: 2000, position: [80, 0, 0] },
+            { tMs: 3000, position: [80, 0, 0] },
+        ])
+        const twoRunLedger = createGhostLedger()
+        twoRunLedger.add({
+            mode: 'previous-walk',
+            anchor: 'from-birth',
+            epoch: Object.freeze({
+                timed: true,
+                t0: 0,
+                t1: 3,
+                runs: Object.freeze([run1, run2]),
+                sample: (tSec) => (tSec < 1.5 ? run1.sample(tSec) : run2.sample(tSec)),
+            }),
+        })
+        const twoRunGeom = buildGhostGeometry({
+            ghosts: twoRunLedger,
+            nowMs: 2500,
+            held: true,
+            hoverMs: 2500,
+            liveInk: unrelatedLive,
+        })
+        assert.equal(twoRunGeom.liveHeads.length, 1, 'racer exists on standalone stationary run')
+        assert.equal(twoRunGeom.beadHeads.length, 1, 'bead exists on standalone stationary run at 2500ms')
+        assert.equal(twoRunGeom.tracks[0].samples.length, 4, 'standalone stationary run knots survive in track')
+        assert.equal(twoRunGeom.tracks[0].samples[2].breakBefore, true)
+
+        // Leading standalone stationary run survives even when second moving run is fully covered
+        const leadStatLedger = createGhostLedger()
+        const leadRun1 = sampledPoseEpoch([
+            { tMs: 0, position: [80, 0, 0] },
+            { tMs: 1000, position: [80, 0, 0] },
+        ])
+        const leadRun2 = sampledPoseEpoch([
+            { tMs: 2000, position: [0, 0, 0] },
+            { tMs: 3000, position: [10, 0, 0] },
+        ])
+        leadStatLedger.add({
+            mode: 'previous-walk',
+            anchor: 'from-birth',
+            epoch: Object.freeze({
+                timed: true,
+                t0: 0,
+                t1: 3,
+                runs: Object.freeze([leadRun1, leadRun2]),
+                sample: (tSec) => (tSec < 1.5 ? leadRun1.sample(tSec) : leadRun2.sample(tSec)),
+            }),
+        })
+        const leadGeom = buildGhostGeometry({
+            ghosts: leadStatLedger,
+            nowMs: 500,
+            held: true,
+            hoverMs: 500,
+            liveInk: [[[0, 0, 0], [10, 0, 0]]],
+        })
+        assert.equal(leadGeom.tracks.length, 1, 'leading standalone stationary run is not dropped when later run is covered')
+        assert.equal(leadGeom.beadHeads.length, 1)
+        assert.equal(leadGeom.anchors.filter(a => a.kind === 'from-birth').length, 1, 'birth anchor at uncovered leading stationary run remains visible')
+
+        // Explicit breakBefore at coincident time and position is preserved
+        const splitRun1 = sampledPoseEpoch([
+            { tMs: 0, position: [0, 0, 0] },
+            { tMs: 1000, position: [10, 0, 0] },
+        ])
+        const splitRun2 = sampledPoseEpoch([
+            { tMs: 1000, position: [10, 0, 0] },
+            { tMs: 2000, position: [20, 0, 0] },
+        ])
+        const splitLedger = createGhostLedger()
+        splitLedger.add({
+            mode: 'previous-walk',
+            epoch: Object.freeze({
+                timed: true,
+                t0: 0,
+                t1: 2,
+                runs: Object.freeze([splitRun1, splitRun2]),
+                sample: (tSec) => (tSec <= 1 ? splitRun1.sample(tSec) : splitRun2.sample(tSec)),
+            }),
+        })
+        const splitGeom = buildGhostGeometry({
+            ghosts: splitLedger,
+            nowMs: 500,
+            held: true,
+            liveInk: unrelatedLive,
+        })
+        assert.equal(splitGeom.tracks[0].samples.length, 4)
+        assert.equal(splitGeom.tracks[0].samples[2].breakBefore, true, 'explicit breakBefore preserved across coincident knot')
+        assert.deepEqual(splitGeom.segments.map(s => s.breakBefore), [true, true],
+            'paint and picking respect the same coincident break')
+
+        // Fully masked frozen from-here suppresses its anchor
+        const fromHereLedger = createGhostLedger()
+        fromHereLedger.add({
+            mode: 'hand-hold',
+            anchor: 'from-here',
+            epoch: sampledPoseEpoch([
+                { tMs: 0, position: [0, 0, 0] },
+                { tMs: 1000, position: [10, 0, 0] },
+            ]),
+        })
+        freezeMoonlightForReplay({ ghosts: fromHereLedger }, { tMs: 500 })
+        const maskedFromHere = buildGhostGeometry({
+            ghosts: fromHereLedger,
+            nowMs: 500,
+            held: true,
+            liveInk: [[[0, 0, 0], [10, 0, 0]]],
+        })
+        assert.equal(maskedFromHere.segments.length, 0)
+        assert.equal(maskedFromHere.anchors.length, 0, 'fully masked frozen from-here must not leave an orphan anchor')
+
+        // Compositor isIdentitySE3 must not drop a 0.005deg pure rotation
+        const { scheduler, compositor } = liveCompositorRig('fw 1000')
+        const sigBefore = compositor.visibleInkSignature()
+        const segsBefore = compositor.visibleInkSegments()
+        assert.equal(segsBefore.length, 1)
+        const angleRad = (0.005 * Math.PI) / 180
+        const rotated = SE3.rotateLocal(SE3.identity(), { x: 0, y: 0, z: 1 }, 0.005)
+        for (const ambient of scheduler.registry.values()) {
+            if (ambient.parent === scheduler.root) {
+                ambient.origin = rotated
+                ambient._worldDirty = true
+                ambient._worldCache = null
+                break
+            }
+        }
+        const sigAfter = compositor.visibleInkSignature()
+        const segsAfter = compositor.visibleInkSegments()
+        assert.notEqual(sigAfter, sigBefore, '0.005deg pure rotation must change visibleInkSignature')
+        assert.ok(Math.abs(segsAfter[0][1][1] - 1000 * Math.sin(angleRad)) < 1e-4,
+            `0.005deg pure rotation must transform visibleInkSegments, got y=${segsAfter[0][1][1]}`)
+        compositor.dispose()
     })
 })

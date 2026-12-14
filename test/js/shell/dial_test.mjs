@@ -15,6 +15,8 @@ import { createMaterialCache } from "../../../assets/js/turtling/render/line/mat
 import { buildWorld, fork } from "../laws/harness.mjs"
 import { holdsPlay } from "../../../assets/js/turtling/playback.js"
 import { createDial } from "../../../assets/js/hooks/shell/dial.js"
+import { createMoonlight } from "../../../assets/js/turtling/moonlight.js"
+import { moonControlsOf } from "../../../assets/js/nerve/controls.js"
 
 const stage = () => ({
     scene: new Group(), camera: { position: new Vector3(0, 0, 1000) }, materials: createMaterialCache(),
@@ -244,7 +246,7 @@ describe("a paused local edit keeps its instant and its lease", () => {
             r.compositor.seekTo(holdAt.atMs)
         })
 
-        assert.deepEqual(asked, { atMs: 1400, keepMoon: false }, "the pause anchored its moonlight once; a rebuild must not freeze a ghost of a ghost")
+        assert.deepEqual(asked, { atMs: 1400, keepMoon: false }, "a clean rebuild captures nothing")
         const after = dial.read()
         assert.equal(after.ms, 1400, "the new play arrived at t*, not at the origin")
         assert.equal(after.phase, "paused", "the edit never runs away")
@@ -332,6 +334,111 @@ describe("the paused comparison has one lifetime", () => {
         return { dial, state, seen, edit: (text = "fw 12\nwait 1\nfw 5") => { doc = text } }
     }
 
+    function comparisonRig() {
+        const r = rig(undefined, { trace: true })
+        const { compositor, scheduler, turtle } = r
+        const moon = createMoonlight({ scheduler: () => scheduler, compositor: () => compositor })
+        Object.defineProperty(turtle, "moonState", { get: () => moon.state })
+        Object.assign(turtle, { freezeMoonlight: moon.freeze, dismissMoonlight: moon.dismiss, exhaleMoonlight: moon.clear })
+        let doc = "fw 10\nwait 1\nfw 5"
+        const swap = ({ keepMoon, atMs }, prepare) => {
+            scheduler.hotSwapChild("A", fork("A", doc), {
+                fresh: true,
+                beforeReplace() {
+                    if (keepMoon) moon.freeze()
+                    compositor.beginPlay()
+                },
+            })
+            prepare?.()
+            compositor.seekTo(atMs ?? 0)
+            return true
+        }
+        const edit = text => {
+            doc = text
+            dial.holdAcross("A", hold => swap(hold))
+        }
+        const { dial } = dialFor(r, {
+            docOf: () => doc, restoreSource: edit,
+            prepareReplay: () => (prepare, opts) => swap(opts, prepare),
+        })
+        compositor.seekTo(600)
+        assert.equal(dial.read().pause(), true)
+        return { dial, edit, moon, scheduler, source: doc }
+    }
+
+    test("pause and forward seek leave no twin; a backward seek remembers only until caught up", () => {
+        const { dial, moon, edit, source } = comparisonRig()
+        assert.equal(moon.state.count, 0)
+        assert.equal(moonControlsOf(dial.read()).clearReference, null)
+        edit(source)
+        assert.equal(moon.state.count, 0)
+        assert.equal(dial.read().scrubTo(800), true)
+        assert.equal(moon.state.count, 0)
+        assert.equal(dial.read().scrubTo(300), true)
+        assert.ok(moon.state.count > 0)
+        assert.equal(dial.read().goToOrigin(), true)
+        assert.equal(dial.read().pinMs, 600)
+        assert.ok(moon.state.count > 0, "the walk had already reached 800")
+        assert.equal(dial.read().scrubTo(800), true)
+        assert.equal(moon.state.count, 0)
+        assert.equal(dial.read().originMs, 600)
+    })
+
+    test("going home or undoing an edit restores clean ink, and a stale resume cannot erase another pause", () => {
+        const { dial, edit, moon, source } = comparisonRig()
+        const stale = dial.read()
+        assert.equal(stale.scrubTo(200), true)
+        assert.ok(moon.state.count > 0)
+        assert.equal(stale.resume(), false)
+        assert.equal(stale.goToOrigin(), false)
+        assert.equal(dial.read().originMs, 600)
+        assert.equal(dial.read().goToOrigin(), true)
+        assert.equal(moon.state.count, 0)
+        edit(source.replace('10', '20'))
+        assert.ok(moon.state.count > 0)
+        edit(source)
+        assert.equal(dial.read().dirty, false)
+        assert.equal(moon.state.count, 0)
+    })
+    test("the first replaced ink survives edits and time reset; revert retires it and the next edit reanchors", () => {
+        const { dial, edit, moon, scheduler } = comparisonRig()
+        const trace = () => scheduler.ghosts.sampleSpan(0, 10000).filter(g => g.mode === 'previous-walk')
+        const change = n => edit("fw " + n + "\nwait 1\nfw 5")
+        change(12)
+        const first = trace()
+        assert.ok(first.length)
+        assert.equal(first[0].samples.at(-1).reading.position[0], 10)
+        change(15)
+        assert.deepEqual(trace().map(s => s.id), first.map(s => s.id))
+        assert.equal(dial.read().scrubTo(200), true)
+        assert.equal(dial.read().goToOrigin(), true)
+        assert.ok(moon.state.count > 0)
+        assert.equal(dial.read().revert(), true)
+        assert.equal(moon.state.count, 0)
+        assert.equal(dial.read().originMs, 600)
+        assert.equal(dial.read().baseline, null)
+        change(18)
+        assert.equal(dial.read().dirty, true)
+        assert.equal(trace()[0].samples.at(-1).reading.position[0], 10)
+        assert.equal(dial.read().resume(), true)
+        assert.equal(dial.read().originMs, null)
+        assert.ok(moon.state.count > 0)
+    })
+
+    test("clearing a backward reference leaves an exact way home, not a new source comparison", () => {
+        const { dial, moon } = comparisonRig()
+        dial.read().scrubTo(200)
+        assert.ok(moon.state.count > 0)
+        dial.read().clearBaseline()
+        assert.equal(moon.state.count, 0)
+        assert.equal(dial.read().baseline, null)
+        const held = dial.read()
+        assert.equal(held.goToOrigin(), true)
+        assert.equal(dial.read().pinMs, 600)
+        assert.equal(moon.state.count, 0)
+        dial.ended()
+        assert.equal(held.goToOrigin(), false)
+    })
     test("pausing shows the baseline diff once", () => {
         const r = rig()
         const { dial, seen } = comparison(r)
@@ -481,6 +588,49 @@ describe("the paused comparison has one lifetime", () => {
         dial.close()
     })
 
+    test("forward scrubs translate a late-starting walk's pin to the stage horizon", () => {
+        const r = rig("wait 10")
+        r.compositor.seekTo(1200)
+        r.scheduler.hotSwapChild("A", fork("A", "loop 360 do\n fw count\n wait 1/24\nend"))
+        r.compositor.seekTo(2000)
+        const { dial } = dialFor(r)
+        assert.equal(dial.read().ms, 800)
+        assert.equal(dial.read().pause(), true)
+        assert.equal(dial.read().scrubTo(900), true)
+        assert.equal(r.scheduler.lastTickTime, 2100)
+        assert.equal(dial.read().ms, 900)
+        assert.equal(dial.read().tMs, 900)
+        assert.equal(dial.read().originMs, 800)
+        assert.equal(dial.read().resume(), true)
+        dial.close()
+    })
+
+    test("a pause can finish a late frame under its own lease without advancing the clock", () => {
+        const r = rig("loop 360 do\n fw count\n wait 1/24\nend")
+        const { dial } = dialFor(r)
+        r.compositor.seekTo(800, { budgetMs: 0 })
+        assert.equal(r.compositor.caughtUp, false)
+        const at = r.scheduler.lastTickTime
+        assert.equal(dial.read().pause(), true)
+        assert.equal(dial.read().caughtUp, true)
+        assert.equal(r.scheduler.lastTickTime, at)
+        assert.equal(dial.read().originMs, at)
+        assert.equal(dial.read().authority, "lease")
+        assert.equal(dial.read().resume(), true)
+        dial.close()
+    })
+
+    test("a late pause that reaches the end pins the finished walk without a stale lease", () => {
+        const r = rig("loop 10 do\n fw 1\n wait 0.05\nend")
+        const { dial } = dialFor(r)
+        r.compositor.seekTo(800, { budgetMs: 0 })
+        assert.equal(dial.read().caughtUp, false)
+        assert.equal(dial.read().pause(), true)
+        assert.equal(dial.read().authority, "frozen")
+        assert.equal(dial.read().tMs, 500)
+        assert.equal(r.scheduler.held, false)
+        dial.close()
+    })
     test("a leased scrub drives without dropping the hold", () => {
         const r = rig()
         const { dial } = dialFor(r)
@@ -551,4 +701,92 @@ describe("the paused comparison has one lifetime", () => {
         assert.notEqual(after.phase, "paused", "a replay exhales a frame that cannot be held")
         assert.equal(after.pinMs, null)
     })
+
+    test("dial exposes authorized, admittedSource, and tags acted(kind) across lifecycle verbs", () => {
+        const r = rig()
+        const kinds = []
+        const { dial } = comparison(r, {
+            source: () => "wait 1\nfw 10",
+            acted: (kind) => kinds.push(kind),
+            prepareReplay: () => () => { r.compositor.beginPlay(); return true },
+        })
+        r.compositor.seekTo(400)
+        assert.equal(dial.read().authorized, true)
+        assert.equal(dial.read().admittedSource, "wait 1\nfw 10")
+        assert.equal(dial.read().pause(), true)
+        assert.equal(dial.read().scrubTo(600), true)
+        assert.equal(dial.read().resume(), true)
+        assert.equal(dial.read().pause(), true)
+        assert.equal(dial.read().replay(), true)
+        assert.deepEqual(kinds, ["pause", "scrub", "resume", "pause", "replay"])
+    })
+})
+
+test("a finished watch can pin its measured end without replaying or borrowing a lease", () => {
+    const code = "fw 1\nwait 1"
+    const r = rig(code)
+    let restarts = 0
+    const { dial, state } = dialFor(r, {
+        prepareReplay: () => () => {
+            restarts++
+            r.compositor.beginPlay()
+            r.scheduler.hotSwapChild("A", fork("A", code), { fresh: true })
+            return true
+        },
+    })
+    r.compositor.seekTo(1200)
+    const end = dial.read()
+    assert.equal(end.phase, 'finished')
+    state.allowed = false
+    assert.equal(end.pinFinish(), false)
+    state.allowed = true
+    assert.equal(end.pinFinish(), true)
+    assert.equal(end.pinFinish(), false)
+    assert.equal(restarts, 0)
+    assert.equal(dial.read().authority, 'frozen')
+    assert.equal(dial.read().originMs, 1000)
+    assert.equal(dial.read().scrubTo(250), true)
+    assert.equal(restarts, 1)
+    assert.equal(dial.read().authority, 'lease')
+    assert.equal(dial.read().tMs, 250)
+    assert.equal(dial.read().originMs, 1000)
+    assert.equal(dial.read().resume(), true)
+    assert.equal(end.pinFinish(), false)
+    dial.close()
+})
+test("a second seat releases the live pin; leaving does not resurrect it", () => {
+    const r = rig("wait 5")
+    const { dial } = dialFor(r)
+    r.compositor.seekTo(400)
+    assert.equal(dial.read().pause(), true)
+    const old = dial.read()
+    r.scheduler.hotSwapChild("B", fork("B", "wait 1"))
+    assert.equal(r.scheduler.held, false)
+    const shared = dial.read()
+    assert.equal(shared.phase, 'running')
+    assert.equal(shared.canScrub, false)
+    assert.equal(shared.pinMs, null)
+    assert.equal(shared.originMs, null)
+    r.compositor.seekTo(800)
+    r.scheduler.removeChild("B")
+    assert.equal(dial.read().phase, 'running')
+    assert.equal(dial.read().tMs, 800)
+    assert.equal(old.scrubTo(900), false)
+    assert.equal(old.revert(), false)
+    assert.equal(dial.scrubTo(900), false)
+    assert.equal(dial.read().pause(), true)
+    assert.equal(dial.read().originMs, 800)
+    dial.close()
+})
+test("a reading loses the sole stage when another seat joins, even if its own source still matches", () => {
+    const source = "fw 1\nwait 1"
+    const r = rig(source)
+    const { dial } = dialFor(r, { source: () => source })
+    assert.equal(dial.read().alone, true)
+    r.scheduler.hotSwapChild("B", fork("B", "wait 1"))
+    const reading = dial.read()
+    assert.equal(reading.authorized, true)
+    assert.equal(reading.admittedSource, source)
+    assert.equal(reading.alone, false)
+    dial.close()
 })

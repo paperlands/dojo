@@ -48,6 +48,15 @@ test('inspect loads the visits and projects the first highlight and lens purely 
     assert.ok(view.lens.label.includes('size = 10'))
 })
 
+test('opening a visit needs depth, not the bindings of every other visit', () => {
+    const later = sighting(1, { callDepth: 3 })
+    Object.defineProperty(later, 'vars', { get() { assert.fail('read an unselected environment') } })
+    const witness = witnessOf([sighting(0, { callDepth: 1 }), later])
+    const { state } = stepWitness(initialWitnessField(), { type: 'inspect', witness, line: 3 })
+    const { lens } = projectWitnessView(state)
+    assert.deepEqual([lens.visitCount, lens.minDepth, lens.maxDepth], [2, 1, 3])
+})
+
 test('inspect refuses a witness without a deterministic basis digest', () => {
     for (const witness of [null, {}, { sightings: [] }, witnessOf([sighting(0)], { basisDigest: null }),
         witnessOf([sighting(0)], { basisDigest: '' }), witnessOf([sighting(0)], { basisDigest: 5 })]) {

@@ -107,6 +107,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
     let deliveringBeats = null
     let opacityByFrame = new WeakMap()
     let defaultOpacity = 1
+    let inkRevision = 0
 
     function opacityOf(frame) {
         for (let f = frame; f; f = f.parent) {
@@ -159,6 +160,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
 
         layer.paths?.clear()
         layer.tip = null
+        inkRevision += 1
     }
 
     function removeVector(layer, name) {
@@ -190,6 +192,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
         stage.scene.remove(layer.group)
         layer.tip = null
         ambientLayers.delete(id)
+        inkRevision += 1
     }
 
     const inFocusedSubtree = (ambient) => focus.inFocusedSubtree(ambient)
@@ -256,6 +259,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
                         ?? (ownerFrame === ambient ? layer.sourceAdmission?.provenance : null)
                         ?? null
                     accumulateTrail(event, layer, stage.materials, tagSpace)
+                    inkRevision += 1
                 } else {
                     materialize(event, childGroups, childCtx)
                 }
@@ -285,7 +289,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
 
     function isIdentitySE3(t) {
         const r = t.rotation, p = t.position
-        return Math.abs(r.w - 1) < 1e-9 &&
+        return Math.abs(r.x) < 1e-9 && Math.abs(r.y) < 1e-9 && Math.abs(r.z) < 1e-9 &&
             Math.abs(p[0]) < 1e-9 && Math.abs(p[1]) < 1e-9 && Math.abs(p[2]) < 1e-9
     }
 
@@ -298,6 +302,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
                     const layer = ambientLayers.get(frame.id)
                     if (layer) setGroupOpacity(layer.group, opacity, stage.materials)
                 })
+                inkRevision += 1
                 break
             }
         }
@@ -333,7 +338,10 @@ export function createCompositor(scheduler, stage, opts = {}) {
             const flow = ambient.inFlight
             if (!flow) {
                 const existing = ambientLayers.get(id)
-                if (existing?.tip?.mesh?.visible) hideLiveTip(existing)
+                if (existing?.tip?.mesh?.visible) {
+                    hideLiveTip(existing)
+                    inkRevision += 1
+                }
                 continue
             }
             anyFlying = true
@@ -359,6 +367,10 @@ export function createCompositor(scheduler, stage, opts = {}) {
                     const pts = projection ? rawPts.map(p => SE3.apply(projection, p)) : rawPts
                     syncLiveTip(layer, pts[0], pts[pts.length - 1], flow.color, flow.thickness, stage.materials, flow.tag ?? 0, tagSpace, pts)
                 }
+                inkRevision += 1
+            } else if (layer.tip?.mesh?.visible) {
+                hideLiveTip(layer)
+                inkRevision += 1
             } else {
                 hideLiveTip(layer)
             }
@@ -408,11 +420,12 @@ export function createCompositor(scheduler, stage, opts = {}) {
     }
 
     function reclaimDeposits(layer, deadIds) {
-
+        let removed = false
         for (const [src, run] of layer.trails) {
             if (deadIds.has(src)) {
                 if (run.line) { disposeMesh(run.line.mesh); layer.group.remove(run.line.mesh) }
                 layer.trails.delete(src)
+                removed = true
             }
         }
 
@@ -421,8 +434,10 @@ export function createCompositor(scheduler, stage, opts = {}) {
                 if (layer.shapist?.removeMesh(child)) continue
                 child.traverse(disposeMesh)
                 layer.group.remove(child)
+                removed = true
             }
         }
+        if (removed) inkRevision += 1
     }
 
     function cleanupOrphanedLayers() {
@@ -474,12 +489,14 @@ export function createCompositor(scheduler, stage, opts = {}) {
         try {
             while ((force || !held()) && !disposed) {
                 const progress = scheduler.tick(now, eligible)
-                if (scheduler.done) break
+                if (scheduler.done || scheduler.timeYield === 'ambient-turn') break
                 if (outOfTime() && !scheduler.atCut) {
 
                     if (--left <= 0) break
 
-                    if (!progress && !drainAndMaterialize(beats, { quiet })) break
+                    if (!progress && !drainAndMaterialize(beats, { quiet })) {
+                        if (!scheduler.timeYield || outOfTime(FRAME_MS / 2)) break
+                    }
                     continue
                 }
                 if (outOfTime()) break
@@ -682,6 +699,51 @@ export function createCompositor(scheduler, stage, opts = {}) {
             return out
         },
 
+        visibleInkSignature() {
+            if (disposed || ambientLayers.size === 0) return `0|${inkRevision}`
+            let sig = `${inkRevision}|${scheduler.spatialRevision}`
+            for (const [id, layer] of ambientLayers) {
+                const ambient = scheduler.registry.get(id)
+                if (!ambient || layer.group.visible === false) continue
+                const wt = inkWorldTransform(ambient, H)
+                if (!isIdentitySE3(wt)) {
+                    const p = wt.position, r = wt.rotation
+                    sig += `|${id}:${p[0]},${p[1]},${p[2]},${r.w},${r.x},${r.y},${r.z}`
+                }
+            }
+            return sig
+        },
+
+        visibleInkSegments() {
+            if (disposed || ambientLayers.size === 0) return []
+            const out = []
+            for (const [id, layer] of ambientLayers) {
+                const ambient = scheduler.registry.get(id)
+                if (!ambient || layer.group.visible === false) continue
+                const wt = inkWorldTransform(ambient, H)
+                const idXform = isIdentitySE3(wt)
+                for (const child of layer.group.children) {
+                    if (!child || (child._inkStroke !== true && child._ephemeralTip !== true)) continue
+                    if (child.visible === false) continue
+                    const mat = child.material
+                    if (mat && (mat.visible === false || (typeof mat.opacity === 'number' && mat.opacity <= 1e-3))) continue
+                    const geom = child.geometry
+                    const start = geom?.attributes?.instanceStart
+                    const end = geom?.attributes?.instanceEnd
+                    if (!start || !end) continue
+                    const count = Number.isFinite(geom.instanceCount)
+                        ? Math.min(geom.instanceCount, start.count)
+                        : start.count
+                    for (let i = 0; i < count; i++) {
+                        const a = [start.getX(i), start.getY(i), start.getZ(i)]
+                        const b = [end.getX(i), end.getY(i), end.getZ(i)]
+                        out.push(idXform ? [a, b] : [SE3.apply(wt, a), SE3.apply(wt, b)])
+                    }
+                }
+            }
+            return out
+        },
+
         viewReframe,
         get playhead() { return H },
 
@@ -801,6 +863,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
 
             frameStart = null
             scheduler.lastTickTime = 0
+            inkRevision += 1
         },
 
         scrubTo(to) {
@@ -892,7 +955,9 @@ export function createCompositor(scheduler, stage, opts = {}) {
                 else pacer.observe(t - frameStart)
             }
             frameStart = t
-            if (!held()) scheduler.withSlice(pacer.budgetMs, outOfTime =>
+            const building = scheduler.timeYield === 'ambient-turn' && !activeCatch()
+            const budget = building ? pacer.buildMs ?? pacer.budgetMs : pacer.budgetMs
+            if (!held()) scheduler.withSlice(budget, outOfTime =>
                 activeCatch() ? driveCatch(beats, outOfTime, H) : driveToRest(beats, outOfTime, H))
             settleCatches()
             finishPass(beats, true)
@@ -906,11 +971,13 @@ export function createCompositor(scheduler, stage, opts = {}) {
             for (const [id, layer] of ambientLayers) {
                 setGroupOpacity(layer.group, opacity, stage.materials)
             }
+            inkRevision += 1
         },
 
         dispose() {
             if (disposed) return
             disposed = true
+            inkRevision += 1
             holder = null
 
             clearCueScene()

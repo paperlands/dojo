@@ -115,6 +115,22 @@ describe("worldProgress — scoped by seat", () => {
         )
     })
 
+    test("rewiring a nested ambient updates the count without restarting the sun", () => {
+        const s = twoShells()
+        const seat = "coreshell:mine"
+        const child = mkFrame("spear", { run: 6, done: false, commandCount: 2 })
+        s.root.children.get(seat).children.set("spear", child)
+        s.registry.set("spear", child)
+        for (const run of [6, 7]) {
+            child.run = run
+            assert.equal(worldProgress(s).run, 5)
+            const own = worldProgress(s, [seat])
+            assert.equal(own.run, 3)
+            assert.equal(own.commands, 12)
+            assert.equal(own.phase, "building")
+        }
+    })
+
     test("run identity is the place's own — a new sun there is not one here", () => {
         const s = twoShells()
         assert.equal(worldProgress(s, ["coreshell:mine"]).run, 3)

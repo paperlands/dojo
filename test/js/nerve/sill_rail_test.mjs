@@ -1,9 +1,21 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { RAIL_CENTER, RAIL_LABEL_COUNT, RAIL_WIDTH, railEdgeRate, railLabel, railLayout, railMsAt, railScale } from '../../../assets/js/nerve/sill-rail.js'
+import { RAIL_CENTER, RAIL_LABEL_COUNT, RAIL_WIDTH, railEdgeRate, railLabel, railLayout, railLimitMs, railMsAt, railScale, snapOrigin } from '../../../assets/js/nerve/sill-rail.js'
 
 const tickAt = (layout, ms) => layout.ticks.find(tick => tick.ms === ms)?.x
 
+test('the pause origin stays reachable after clearing the baseline on a shorter walk', () => {
+    const r = { phase: 'paused', pinMs: 200, endMs: 500, originMs: 2800.125 }
+    assert.equal(railLimitMs(r), r.originMs)
+    const layout = railLayout(r, null)
+    assert.ok(layout.originX > layout.endX && layout.originX <= RAIL_WIDTH)
+    assert.equal(railLayout({ ...r, pinMs: r.originMs }, null).originX, null)
+    assert.equal(railLayout({ ...r, phase: 'running' }, null).originX, null)
+    assert.equal(snapOrigin(940, 1000, 20), 1000)
+    assert.equal(snapOrigin(939, 1000, 20), 939)
+    assert.equal(snapOrigin(1, 0, 5), 0)
+    assert.equal(snapOrigin(1, null, 5), 1)
+})
 test('the same time mark slides under the fixed center in equal proportion to elapsed time', () => {
     const scale = railScale({ tMs: 2000 })
     assert.equal(tickAt(railLayout({ tMs: 1750 }, null, scale), 2000), RAIL_CENTER + 11)

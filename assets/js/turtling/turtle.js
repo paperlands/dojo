@@ -507,8 +507,8 @@ export class Turtle {
         return this._moonlight.revertPauseComparison()
     }
 
-    dismissMoonlight() {
-        return this._moonlight.dismiss()
+    dismissMoonlight(mode) {
+        return this._moonlight.dismiss(mode)
     }
 
     exhaleMoonlight() {
@@ -1306,6 +1306,7 @@ export class Turtle {
                 recurseCeiling: this._caps?.maxRecurseDepth,
                 color: this.color,
 
+                reuseStrokes: true,
                 traceGeometry: this._caps?.traceGeometry ?? true,
                 traceMax: this._caps?.traceMax,
             },
@@ -1373,6 +1374,10 @@ export class Turtle {
         const ghostCue = this._ghostCue = makeGhostCue({
             ghosts: scheduler.ghosts,
             readContinuations: (focusFrameId) => collectFlowContinuations(scheduler, playheadNow(), { focusId: focusFrameId }),
+            readLiveInk: {
+                signature: () => compositor.visibleInkSignature(),
+                segments: () => compositor.visibleInkSegments(),
+            },
             readClock: () => {
                 const grabbed = this._handle?.grabbed ?? null
                 const held = compositor.held === true

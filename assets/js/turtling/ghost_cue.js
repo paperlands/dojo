@@ -9,6 +9,7 @@ import {
 } from './cue_primitives.js'
 import { isVec3, normalize3, rotateVec3ByQuat as rotateByQuat, sameVec3 as samePoint } from './vec3.js'
 import { createSolve } from './cue_surface.js'
+import { createInkCoverage } from './ink_subtract.js'
 
 const DEFAULT_RIBBON_STEPS = 32
 const DEFAULT_WAKE_STEPS = 12
@@ -20,6 +21,21 @@ const DEFAULT_TIP_RADIUS = 24
 const DEFAULT_PICK_RADIUS_PX = 18
 const ZERO_VEC = Object.freeze([0, 0, 0])
 const CONTINUATIONS_GROUP = '__continuations__'
+
+const lerp3 = (a, b, u) => [
+    a[0] + (b[0] - a[0]) * u,
+    a[1] + (b[1] - a[1]) * u,
+    a[2] + (b[2] - a[2]) * u,
+]
+
+function timeInRanges(ranges, tMs) {
+    if (!ranges) return true
+    for (let i = 0; i < ranges.length; i++) {
+        const [lo, hi] = ranges[i]
+        if (tMs >= lo - 1e-9 && tMs <= hi + 1e-9) return true
+    }
+    return false
+}
 
 export function projectGhostPose(reading, meta = null, opts = null) {
     if (!reading || typeof reading !== 'object') return null
@@ -111,13 +127,14 @@ const bucketHasGeometry = (b) =>
     b.turns.length > 0
 
 // Only the bead reads the hover clock, so it has its own entry point for a hover-only rebuild.
-function buildBeadGeometry({ ghosts, hoverMs = null, held = false, poseOpts = null, anchors = null } = {}) {
+function buildBeadGeometry({ ghosts, hoverMs = null, held = false, poseOpts = null, anchors = null, visibleRanges = null } = {}) {
     const beadHeads = [], beadAnchors = []
     if (!held || !Number.isFinite(hoverMs)) return Object.freeze({ beadHeads: Object.freeze(beadHeads), beadAnchors: Object.freeze(beadAnchors) })
     const hits = ghosts.sample(hoverMs)
     for (let i = 0; i < hits.length; i++) {
         const hit = hits[i]
-        if (hit.voice != null && hit.voice !== 'past' && hit.pick !== 'scrub') continue
+        if (hit.pick !== 'scrub' && !(hit.voice == null && hit.pick == null)) continue
+        if (visibleRanges?.has(hit.id) && !timeInRanges(visibleRanges.get(hit.id), hoverMs)) continue
         const pose = projectGhostPose(hit.reading, hit, poseOpts)
         if (!pose) continue
         if (!pose.forward) {
@@ -158,8 +175,10 @@ export function buildGhostGeometry({
     heldFrameId = null,
     dockedFrameId = null,
     continuations = null,
+    liveInk = null,
 } = {}) {
     const warm = Array.isArray(continuations) ? continuations : []
+    const emptyGroups = new Set()
     const empty = Object.freeze({
         segments: Object.freeze([]),
         tetherSegments: Object.freeze([]),
@@ -173,10 +192,15 @@ export function buildGhostGeometry({
         tracks: Object.freeze([]),
         continuations: Object.freeze(warm),
         groups: Object.freeze([]),
+        presentGroups: emptyGroups,
+        visibleRanges: null,
     })
     if (!Number.isFinite(nowMs)) return empty
     if (!ghosts || ghosts.size === 0) return empty
     const poseOpts = { tipAxis, tipRadius, projectPose }
+    const coverage = liveInk ? (typeof liveInk.subtractSegment === 'function' ? liveInk : createInkCoverage(liveInk)) : null
+    const visibleRanges = coverage ? new Map() : null
+    const presentGroups = new Set()
     const segments = []
     const tetherSegments = []
     const neighborTetherSegments = []
@@ -241,6 +265,7 @@ export function buildGhostGeometry({
             const voice = span.voice ?? (span.mode === 'hand-hold' ? 'hold' : 'past')
             const tint = span.tint ?? null
             const groupKey = span.group ?? `__voice:${voice}:${tint ?? ''}`
+            presentGroups.add(groupKey)
             const bucket = bucketFor(groupKey, voice, tint)
             turns.push(span.turn)
             bucket.turns.push(span.turn)
@@ -251,10 +276,15 @@ export function buildGhostGeometry({
 
         const poses = []
         const trackSamples = []
+        let missingPose = false
         for (let i = 0; i < samples.length; i++) {
             const pose = projectGhostPose(samples[i].reading, span, poseOpts)
-            if (!pose) continue
-            pose.breakBefore = samples[i].breakBefore === true
+            if (!pose) {
+                missingPose = true
+                continue
+            }
+            pose.breakBefore = missingPose || samples[i].breakBefore === true
+            missingPose = false
             poses.push(pose)
             trackSamples.push({ tMs: samples[i].tMs, position: pose.position, breakBefore: pose.breakBefore })
         }
@@ -264,18 +294,141 @@ export function buildGhostGeometry({
         const voice = span.voice ?? (span.mode === 'hand-hold' ? 'hold' : 'past')
         const tint = span.tint ?? null
         const groupKey = span.group ?? `__voice:${voice}:${tint ?? ''}`
+        presentGroups.add(groupKey)
         const bucket = bucketFor(groupKey, voice, tint)
 
-        for (let i = 0; i + 1 < poses.length; i++) {
-            if (!poses[i + 1].breakBefore && !samePoint(poses[i].position, poses[i + 1].position)) {
-                const seg = { from: poses[i].position, to: poses[i + 1].position }
-                segments.push(seg)
-                bucket.segments.push(seg)
+        const clipPrevious = coverage != null && span.mode === 'previous-walk'
+        let rawSegmentCount = 0
+        let firstRunResolved = false
+        let firstStartCovered = false
+        let lastEndCovered = false
+        let racerTouchCovered = false
+        const clippedSamples = clipPrevious ? [] : null
+        const spanRanges = clipPrevious ? [] : null
+        const pendingDwells = clipPrevious ? [] : null
+        let runFresh = true
+        let pendingBreak = false
+
+        const appendClipped = (p0, t0, p1, t1) => {
+            const prev = clippedSamples.length > 0 ? clippedSamples[clippedSamples.length - 1] : null
+            const contiguous = !pendingBreak && prev != null && prev.tMs === t0 && samePoint(prev.position, p0)
+            if (!contiguous) {
+                clippedSamples.push({ tMs: t0, position: p0, breakBefore: prev != null })
             }
+            pendingBreak = false
+            clippedSamples.push({ tMs: t1, position: p1, breakBefore: false })
+            spanRanges.push(t0 <= t1 ? [t0, t1] : [t1, t0])
         }
+
+        const flushStandaloneDwells = () => {
+            if (!clipPrevious || !runFresh || pendingDwells.length === 0) return
+            if (!firstRunResolved) {
+                firstStartCovered = false
+                firstRunResolved = true
+            }
+            lastEndCovered = false
+            for (let d = 0; d < pendingDwells.length; d++) {
+                const [da, dta, db, dtb] = pendingDwells[d]
+                appendClipped(da, dta, db, dtb)
+            }
+            pendingDwells.length = 0
+        }
+
+        for (let i = 0; clipPrevious && i + 1 < poses.length; i++) {
+            if (poses[i + 1].breakBefore) {
+                flushStandaloneDwells()
+                runFresh = true
+                pendingBreak = true
+                pendingDwells.length = 0
+                continue
+            }
+            const a = poses[i].position
+            const b = poses[i + 1].position
+            const ta = trackSamples[i].tMs
+            const tb = trackSamples[i + 1].tMs
+            if (samePoint(a, b)) {
+                if (runFresh) {
+                    pendingDwells.push([a, ta, b, tb])
+                } else if (lastEndCovered) {
+                    if (span.timed === true && nowMs >= Math.min(ta, tb) && nowMs <= Math.max(ta, tb)) {
+                        racerTouchCovered = true
+                    }
+                } else {
+                    appendClipped(a, ta, b, tb)
+                }
+                continue
+            }
+            rawSegmentCount += 1
+            const pieces = coverage.subtractSegment(a, b)
+            const startCov = pieces.length === 0 || pieces[0][0] > 0
+            const endCov = pieces.length === 0 || pieces[pieces.length - 1][1] < 1
+            if (!firstRunResolved) {
+                firstStartCovered = startCov
+                firstRunResolved = true
+            }
+            if (runFresh) {
+                runFresh = false
+                for (let d = 0; d < pendingDwells.length; d++) {
+                    const [da, dta, db, dtb] = pendingDwells[d]
+                    if (startCov) {
+                        if (span.timed === true && nowMs >= Math.min(dta, dtb) && nowMs <= Math.max(dta, dtb)) {
+                            racerTouchCovered = true
+                        }
+                    } else {
+                        appendClipped(da, dta, db, dtb)
+                    }
+                }
+                pendingDwells.length = 0
+            }
+            lastEndCovered = endCov
+            if (span.timed === true && nowMs >= Math.min(ta, tb) && nowMs <= Math.max(ta, tb)) {
+                const uNow = tb !== ta ? (nowMs - ta) / (tb - ta) : 0
+                let uncoveredOnly = false
+                for (let p = 0; p < pieces.length; p++) {
+                    const [p0, p1] = pieces[p]
+                    if ((p0 < uNow || (p0 === 0 && uNow === 0)) && (uNow < p1 || (p1 === 1 && uNow === 1))) {
+                        uncoveredOnly = true
+                        break
+                    }
+                }
+                if (!uncoveredOnly) racerTouchCovered = true
+            }
+            for (let p = 0; p < pieces.length; p++) {
+                const [u0, u1] = pieces[p]
+                const p0 = u0 === 0 ? a : lerp3(a, b, u0)
+                const p1 = u1 === 1 ? b : lerp3(a, b, u1)
+                const t0 = u0 === 0 ? ta : ta + (tb - ta) * u0
+                const t1 = u1 === 1 ? tb : ta + (tb - ta) * u1
+                if (u0 > 0) pendingBreak = true
+                appendClipped(p0, t0, p1, t1)
+            }
+            if (endCov) pendingBreak = true
+        }
+        flushStandaloneDwells()
+
+        const clipped = clipPrevious && rawSegmentCount > 0
+        const effectiveTrackSamples = clipped ? clippedSamples : trackSamples
+        const allCovered = clipped && clippedSamples.length === 0
+        if (clipped) visibleRanges.set(span.id, spanRanges)
 
         const isVoiceStill = voice === 'potential' || voice === 'peer'
         const isStill = span.mode === 'hand-hold' || span.mode === 'previous-walk' || isVoiceStill
+        const fadeFrom = held || isStill ? 'start' : 'end'
+        let breakBefore = true
+        for (let i = 1; i < effectiveTrackSamples.length; i++) {
+            const sample = effectiveTrackSamples[i]
+            if (sample.breakBefore) {
+                breakBefore = true
+                continue
+            }
+            const from = effectiveTrackSamples[i - 1].position
+            const to = sample.position
+            if (samePoint(from, to)) continue
+            const segment = { from, to, breakBefore, fadeFrom }
+            segments.push(segment)
+            bucket.segments.push(segment)
+            breakBefore = false
+        }
         const isTrace = span.origin === 'trace'
         const isPoint = span.origin === 'point'
         const subjectId = span.subjectFrameId
@@ -307,31 +460,36 @@ export function buildGhostGeometry({
             anchors.push(anchor)
             bucket.anchors.push(anchor)
         }
+        const birthCovered = clipped && (allCovered || firstStartCovered)
 
         if (held || isStill) {
-            tracks.push(Object.freeze({
-                ghostId: span.id,
-                voice,
-                group: span.group ?? null,
-                pick: span.pick ?? null,
-                meta: span.meta ?? null,
-                samples: Object.freeze(trackSamples),
-            }))
-            if (!isTrace && !isPoint) {
+            if (effectiveTrackSamples.length > 0) {
+                tracks.push(Object.freeze({
+                    ghostId: span.id,
+                    voice,
+                    group: span.group ?? null,
+                    pick: span.pick ?? null,
+                    meta: span.meta ?? null,
+                    samples: Object.freeze(effectiveTrackSamples),
+                }))
+            }
+            if (!isTrace && !isPoint && !allCovered) {
                 const racing = span.timed === true && span.mode === 'previous-walk' &&
                     nowMs >= span.t0Ms && nowMs <= span.t1Ms
                 const racer = racing ? nowById.get(span.id) : null
                 const racerPose = racer ? projectGhostPose(racer.reading, span, poseOpts) : null
                 const waiting = span.timed === true && span.mode === 'previous-walk' && nowMs < span.t0Ms
                 if (racerPose) {
-                    racerPose.forward ??= racerForward(trackSamples, nowMs, racerPose.position)
-                    racerPose.forward ??= [1, 0, 0]
-                    pushLive(racerPose)
+                    if (!racerTouchCovered) {
+                        racerPose.forward ??= racerForward(trackSamples, nowMs, racerPose.position)
+                        racerPose.forward ??= [1, 0, 0]
+                        pushLive(racerPose)
+                    }
                 } else if (waiting) {
-                    pushLive(poses[0])
+                    if (!firstStartCovered) pushLive(poses[0])
                 } else if (poses.length > 1) {
                     if (span.mode === 'previous-walk' || isVoiceStill) {
-                        pushStrobe(poses[poses.length - 1])
+                        if (!(clipPrevious && lastEndCovered)) pushStrobe(poses[poses.length - 1])
                     } else {
                         const indices = pickStrobeIndices(poses.length, strobeCount)
                         for (let i = 0; i < indices.length; i++) {
@@ -343,7 +501,7 @@ export function buildGhostGeometry({
                 }
             }
             if (isTrace) {
-                if (span.anchor) {
+                if (span.anchor && !birthCovered) {
                     pushAnchor({ position: poses[0].position, kind: span.anchor })
                 }
             } else if (span.anchor === 'from-birth' && !isStill && nowMs > span.t0Ms) {
@@ -358,10 +516,12 @@ export function buildGhostGeometry({
             } else if (span.anchor != null || !isStill) {
                 const baseKind = span.anchor ?? 'from-here'
                 const isDocked = baseKind === 'from-here' && dockedFrameId != null && span.subjectFrameId === dockedFrameId
-                pushAnchor({
-                    position: poses[0].position,
-                    kind: isDocked ? 'magnet-docked' : baseKind,
-                })
+                if (!birthCovered) {
+                    pushAnchor({
+                        position: poses[0].position,
+                        kind: isDocked ? 'magnet-docked' : baseKind,
+                    })
+                }
                 if (!isDocked) whisper(poses[0].position)
             } else {
                 whisper(poses[0].position)
@@ -371,7 +531,7 @@ export function buildGhostGeometry({
         }
     }
 
-    const bead = buildBeadGeometry({ ghosts, hoverMs, held, poseOpts, anchors })
+    const bead = buildBeadGeometry({ ghosts, hoverMs, held, poseOpts, anchors, visibleRanges })
     beadHeads.push(...bead.beadHeads)
     beadAnchors.push(...bead.beadAnchors)
 
@@ -410,6 +570,8 @@ export function buildGhostGeometry({
         tracks: Object.freeze(tracks),
         continuations: Object.freeze(warm),
         groups: Object.freeze(groups),
+        presentGroups,
+        visibleRanges,
     })
 }
 
@@ -675,6 +837,7 @@ export function makeGhostCue({
     tipRadius = DEFAULT_TIP_RADIUS,
     projectPose = null,
     readContinuations = null,
+    readLiveInk = null,
 } = {}) {
     if (!ghosts) throw new TypeError('makeGhostCue requires a ghosts ledger')
     if (typeof readClock !== 'function') throw new TypeError('makeGhostCue requires readClock()')
@@ -691,6 +854,8 @@ export function makeGhostCue({
     let lastProjectedTracks = []
     let cachedContinuations = []
     let continuationStamp = null
+    let cachedInkSig = null
+    let cachedCoverage = null
 
     function pruneExhaling(now) {
         if (!exhaling.length) return
@@ -699,6 +864,23 @@ export function makeGhostCue({
             if (exhaling[i].envelope.active(now)) exhaling[write++] = exhaling[i]
         }
         exhaling.length = write
+    }
+
+    function readCoverage(hasPreviousWalk) {
+        if (!hasPreviousWalk || !readLiveInk) {
+            cachedInkSig = null
+            cachedCoverage = null
+            return { sig: '0', coverage: null }
+        }
+        if (typeof readLiveInk === 'function') {
+            return { sig: null, coverage: createInkCoverage(readLiveInk()) }
+        }
+        const sig = typeof readLiveInk.signature === 'function' ? String(readLiveInk.signature()) : null
+        if (sig !== null && sig === cachedInkSig) return { sig, coverage: cachedCoverage }
+        const coverage = createInkCoverage(readLiveInk.segments?.())
+        cachedInkSig = sig
+        cachedCoverage = coverage
+        return { sig, coverage }
     }
 
     function sync(now) {
@@ -712,13 +894,21 @@ export function makeGhostCue({
         if (!held && hoverMs !== null) hoverMs = null
         const effectiveHover = held && Number.isFinite(hoverMs) ? hoverMs : null
         const rev = ghosts.revision ?? ghosts.size
+        const hasPreviousWalk = typeof ghosts.range === 'function'
+            ? ghosts.range('previous-walk') != null
+            : ghosts.size > 0
+        const inkSig = hasPreviousWalk && readLiveInk && typeof readLiveInk.signature === 'function'
+            ? String(readLiveInk.signature())
+            : (hasPreviousWalk && readLiveInk ? null : '0')
         const base = `${rev}|${motionRev}|${continuationRev}|${dockedFrameId ?? 'n'}|${heldFrameId ?? 'n'}|${clock.focusFrameId ?? 'n'}|${held ? 1 : 0}`
-        const groupSig = `${base}|${Number.isFinite(nowMs) ? Math.round(nowMs * 100) : 'x'}`
-        const beadSig = `${base}|${effectiveHover != null ? Math.round(effectiveHover * 100) : 'n'}`
+        const groupSig = inkSig === null
+            ? null
+            : `${base}|${Number.isFinite(nowMs) ? String(nowMs) : 'x'}|${inkSig}`
+        const beadSig = `${base}|${effectiveHover != null ? String(effectiveHover) : 'n'}|${inkSig ?? ''}`
 
         pruneExhaling(now)
 
-        if (groupSig !== cachedGroupSig || !cachedGeom) {
+        if (groupSig === null || groupSig !== cachedGroupSig || !cachedGeom) {
             if (base !== continuationStamp) {
                 continuationStamp = base
                 cachedContinuations = readContinuations && (held || heldFrameId != null)
@@ -726,9 +916,11 @@ export function makeGhostCue({
                     : []
             }
             const continuations = cachedContinuations
+            const { coverage } = readCoverage(hasPreviousWalk)
             cachedGroupSig = groupSig
             cachedBeadSig = null
             trackSolve = createSolve()
+            lastProjectedTracks = []
             const geom = buildGhostGeometry({
                 ghosts,
                 nowMs,
@@ -746,6 +938,7 @@ export function makeGhostCue({
                 heldFrameId,
                 dockedFrameId,
                 continuations,
+                liveInk: coverage,
             })
             cachedGeom = geom
 
@@ -761,7 +954,7 @@ export function makeGhostCue({
             for (const [key, entry] of [...activeGroups]) {
                 if (nextSpecs.has(key)) continue
                 const prevLevel = entry.envelope.intensity(now)
-                if (prevLevel > 1e-3 && !reducedMotion) {
+                if (prevLevel > 1e-3 && !reducedMotion && !cachedGeom.presentGroups.has(key)) {
                     const exEnv = exhaleEnvelope(now, { from: prevLevel, reducedMotion })
                     exhaling.push({ envelope: exEnv, layers: entry.buildLayers(exEnv) })
                 }
@@ -773,8 +966,6 @@ export function makeGhostCue({
                 const env = existing ? existing.envelope : kindleEnvelope(now, { reducedMotion })
                 activeGroups.set(key, { envelope: env, buildLayers, layers: buildLayers(env) })
             }
-
-            if (activeGroups.size === 0) lastProjectedTracks = []
         }
 
         if (beadSig !== cachedBeadSig) {
@@ -782,6 +973,7 @@ export function makeGhostCue({
             const bead = buildBeadGeometry({
                 ghosts, hoverMs: effectiveHover, held,
                 poseOpts: { tipAxis, tipRadius, projectPose },
+                visibleRanges: cachedGeom.visibleRanges,
             })
             cachedGeom = Object.freeze({ ...cachedGeom, beadHeads: bead.beadHeads, beadAnchors: bead.beadAnchors })
             if (bead.beadHeads.length || bead.beadAnchors.length) {

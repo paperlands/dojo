@@ -80,7 +80,7 @@ export function resolve(word, world = {}) {
             const hit = findById(name, index)
             return hit ? fragment(hit) : unborn(word)
         }
-        const hit = findByName(name, index)
+        const hit = findByName(name, index) ?? findById(name, index)
         return hit ? fragment(hit) : unborn(word)
     }
 
@@ -103,7 +103,7 @@ export function resolve(word, world = {}) {
     const alive = findAmbient(name, ambients)
     if (alive != null) return { kind: 'ambient', name: alive }
 
-    const hit = findByName(name, index)
+    const hit = findByName(name, index) ?? findById(name, index)
     if (hit) return fragment(hit)
 
     return unborn(word)

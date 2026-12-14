@@ -85,6 +85,7 @@ Runbook: [[file:ops/prodkeep.org][ops/prodkeep.org]] =ops-prodkeep=.
 | run a night | =node scripts/play/play_cdp.mjs run <prog> [waitMs] [out.png] [--bare]= |
 | screenshot | =node scripts/play/play_cdp.mjs shot <out.png> [--bare]= |
 | eval | =node scripts/play/play_cdp.mjs eval '<js>'= |
+| UI journey | =node scripts/verify/sill_browser.mjs --flow [--narrow] [--paper]= · [[id:codex-play-flow][compare by gesture]] |
 
 Protocol: [[file:../codex/play.org][codex/play.org]].
 

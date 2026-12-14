@@ -2,7 +2,7 @@ import { sameViewProjection } from './view_snapshot.js'
 
 const CELL_BIAS = 0x8000
 const CELL_RADIX = 0x10000
-const MIN_ARTIFACT_PX = 1.5
+export const MIN_ARTIFACT_PX = 1.5
 const MIN_ARTIFACT_SQ = MIN_ARTIFACT_PX * MIN_ARTIFACT_PX
 
 const cellKey = (col, row) => (row + CELL_BIAS) * CELL_RADIX + (col + CELL_BIAS)

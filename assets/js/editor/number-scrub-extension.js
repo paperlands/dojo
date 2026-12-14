@@ -34,11 +34,25 @@ function withinTokenBox(view, range, clientX, clientY) {
     return clientX >= left && clientX <= right && clientY >= top && clientY <= bottom
 }
 
-function hitTestScrubTarget(view, clientX, clientY) {
+export function functionBead(term, pos) {
+    if (!term || pos < term.from || pos > term.to) return null
+    for (const match of term.text.matchAll(/(?<![A-Za-z_.])(sin|cos)(?=[[(])/g)) {
+        const from = term.from + match.index, to = from + match[0].length
+        if (pos >= from && pos <= to) {
+            const text = match[0]
+            const other = text === 'sin' ? 'cos' : 'sin'
+            return { kind: 'choice', text, from, to, handleFrom: from, handleTo: to,
+                at: dx => Math.abs(dx) >= 20 ? { text: other } : { text, magnetized: true } }
+        }
+    }
+    return null
+}
+
+function hitTestScrubTarget(view, clientX, clientY, term) {
     if (!view || view.destroyed || typeof view.posAtCoords !== 'function') return null
     const pos = view.posAtCoords({ x: clientX, y: clientY })
     if (pos == null) return null
-    const hit = findScrubTargetAt(view.state.doc.toString(), pos)
+    const hit = functionBead(term, pos) ?? findScrubTargetAt(view.state.doc.toString(), pos)
     if (!hit) return null
     if (!withinTokenBox(view, { from: hit.handleFrom, to: hit.handleTo }, clientX, clientY)) return null
     return { hit, pos }
@@ -60,6 +74,7 @@ function spliceCandidate(docText, from, to, insert) {
 
 export function createNumberScrubExtension(cm6, {
     onScrubStart = null,
+    inspectedTerm = null,
     onScrubChange = null,
     onScrubEnd = null,
     shouldYield = null,
@@ -256,7 +271,7 @@ export function createNumberScrubExtension(cm6, {
     const finishDrag = (state, { cancelled = false } = {}) => {
         if (drag !== state) return
         const target = state.view
-        if (cancelled) {
+        if (cancelled || target.destroyed || target.state.doc.toString() !== state.initialDoc) {
             cancel(target)
             return
         }
@@ -280,15 +295,15 @@ export function createNumberScrubExtension(cm6, {
         let committed = false
         if (target && !target.destroyed) {
             const docNow = target.state.doc.toString()
-            const intact = docNow.slice(state.from, state.to) === state.initialText
             const handle = shiftedHandleRange(state, state.currentText.length)
-            if (changed && intact) {
+            if (changed) {
                 const nextDocLen = docNow.length - (state.to - state.from) + state.currentText.length
                 const caret = handle
                     ? Math.max(0, Math.min(nextDocLen, handle.to))
                     : Math.max(0, Math.min(nextDocLen, state.from + state.currentText.length))
+                const changes = { from: state.from, to: state.to, insert: state.currentText }
                 target.dispatch({
-                    changes: { from: state.from, to: state.to, insert: state.currentText },
+                    changes,
                     selection: { anchor: caret },
                     effects: setVisualEffect.of({ hover: null, active: null }),
                     userEvent: 'input.scrub',
@@ -322,7 +337,7 @@ export function createNumberScrubExtension(cm6, {
                 setHover(view, null)
                 return false
             }
-            const found = hitTestScrubTarget(view, event.clientX, event.clientY)
+            const found = hitTestScrubTarget(view, event.clientX, event.clientY, inspectedTerm?.())
             if (!found) {
                 setHover(view, null)
                 return false
@@ -342,7 +357,7 @@ export function createNumberScrubExtension(cm6, {
             if (!alive || view.state.readOnly) return false
             if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return false
             if (shouldYield?.() === true) return false
-            const found = hitTestScrubTarget(view, event.clientX, event.clientY)
+            const found = hitTestScrubTarget(view, event.clientX, event.clientY, inspectedTerm?.())
             if (!found) return false
 
             const { hit, pos } = found
@@ -385,7 +400,7 @@ export function createNumberScrubExtension(cm6, {
                 captureEl,
                 dragging: false,
                 session: null,
-                initialDoc: null,
+                initialDoc: view.state.doc.toString(),
                 from: hit.from,
                 to: hit.to,
                 initialText: hit.text,
@@ -402,10 +417,10 @@ export function createNumberScrubExtension(cm6, {
                 let justStarted = false
                 if (!state.dragging) {
                     if (Math.abs(ev.clientX - state.startX) < DRAG_THRESHOLD_PX) return
-                    state.initialDoc = view.state.doc.toString()
+                    if (view.state.doc.toString() !== state.initialDoc) return cancel(view)
                     state.dragging = true
                     justStarted = true
-                    state.session = createDeltaScrubSession(hit.text, hit.commandName)
+                    if (!hit.at) state.session = createDeltaScrubSession(hit.text, hit.commandName)
                     try {
                         if (state.pointerId != null) state.captureEl?.setPointerCapture?.(state.pointerId)
                     } catch {}
@@ -414,7 +429,7 @@ export function createNumberScrubExtension(cm6, {
                 }
                 const deltaPx = ev.clientX - state.lastX
                 state.lastX = ev.clientX
-                const snap = state.session.scrubBy(deltaPx, {
+                const snap = hit.at ? hit.at(ev.clientX - state.startX) : state.session.scrubBy(deltaPx, {
                     fine: ev.shiftKey === true,
                     coarse: ev.altKey === true,
                 })

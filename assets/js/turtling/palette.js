@@ -3,6 +3,7 @@ export const FALLBACK_DARK_RGB = Object.freeze({
     moon: Object.freeze([252, 232, 212]),
     ack: Object.freeze([254, 230, 133]),
     ink: Object.freeze([243, 237, 223]),
+    base: Object.freeze([5, 0, 9]),
 })
 
 export const FALLBACK_LIGHT_RGB = Object.freeze({
@@ -10,6 +11,7 @@ export const FALLBACK_LIGHT_RGB = Object.freeze({
     moon: Object.freeze([123, 107, 93]),
     ack: Object.freeze([154, 116, 38]),
     ink: Object.freeze([93, 78, 109]),
+    base: Object.freeze([255, 253, 242]),
 })
 
 export const rgbStr = rgb => `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`
@@ -25,6 +27,8 @@ const FALLBACK_DARK = Object.freeze({
     moonRgb: FALLBACK_DARK_RGB.moon,
     ackRgb: FALLBACK_DARK_RGB.ack,
     inkRgb: FALLBACK_DARK_RGB.ink,
+    base: rgbStr(FALLBACK_DARK_RGB.base),
+    baseRgb: FALLBACK_DARK_RGB.base,
 })
 
 let colorProbeCtx = null
@@ -96,7 +100,8 @@ export function readCuePalette(root = globalThis.document?.documentElement ?? nu
     const rawMoon = styles.getPropertyValue('--helios-moon')?.trim() ?? ''
     const rawAck = styles.getPropertyValue('--ack-ink')?.trim() ?? ''
     const rawInk = styles.getPropertyValue('--helios-ink')?.trim() ?? ''
-    const key = `${theme}|${rawSun}|${rawMoon}|${rawAck}|${rawInk}`
+    const rawBase = styles.getPropertyValue('--color-base-100')?.trim() ?? ''
+    const key = `${theme}|${rawSun}|${rawMoon}|${rawAck}|${rawInk}|${rawBase}`
     if (cachedPalette && cachedRoot === root && cachedKey === key) return cachedPalette
     const light = theme === 'light'
     const fallbackRgb = light ? FALLBACK_LIGHT_RGB : FALLBACK_DARK_RGB
@@ -105,6 +110,7 @@ export function readCuePalette(root = globalThis.document?.documentElement ?? nu
     const moonRgb = readRgb(rawMoon, 'moon')
     const ackRgb = readRgb(rawAck, 'ack')
     const inkRgb = readRgb(rawInk, 'ink')
+    const baseRgb = readRgb(rawBase, 'base')
     cachedRoot = root
     cachedKey = key
     cachedPalette = Object.freeze({
@@ -117,6 +123,8 @@ export function readCuePalette(root = globalThis.document?.documentElement ?? nu
         moonRgb,
         ackRgb,
         inkRgb,
+        base: rgbStr(baseRgb),
+        baseRgb,
     })
     return cachedPalette
 }

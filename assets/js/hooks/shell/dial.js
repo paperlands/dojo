@@ -14,7 +14,7 @@ export function offers({ authorized, alone, done, blocked, held }) {
 }
 
 export function createDial(turtle, {
-    seat, authority, catchable = () => true, prepareReplay = () => null,
+    seat, authority, source = null, catchable = () => true, prepareReplay = () => null,
     acted = () => {}, docOf = () => null, restoreSource = null, diff = null,
 }) {
     const clock = createSessionClock()
@@ -35,10 +35,6 @@ export function createDial(turtle, {
         dirtyMemo = { doc, base, value: !sameDoc(doc, base) }
         return dirtyMemo.value
     }
-    const stopMoonScrub = turtle?.setMoonScrubHandler?.(
-        (tMs) => { scrubTo(tMs) },
-        { canScrub: () => clock.read().paused && turtle?.handGrabbing !== true },
-    ) ?? null
     let epoch = 0
     let dead = false
     let lease = null
@@ -46,6 +42,21 @@ export function createDial(turtle, {
     let catcher = null
     let breakpoint = null
     let chosenDoc = null
+    let releasedSource = null
+    let rememberedMs = null
+
+    function reanchor(play) {
+        if (clock.hasBaseline() || releasedSource == null || sameDoc(releasedSource, docOf())) return
+        clock.reference({ tMs: play.ms, endMs: play.naturalEndMs, source: releasedSource })
+        diff?.show?.(releasedSource)
+        releasedSource = null
+    }
+
+    function retireCaughtUp(play) {
+        if (rememberedMs == null || !play || play.ms < rememberedMs || dirtyNow() || turtle.moonState?.comparing) return
+        rememberedMs = null
+        turtle.dismissMoonlight?.('previous-walk')
+    }
 
     function cancelCatch() {
         const prior = catcher
@@ -72,9 +83,19 @@ export function createDial(turtle, {
     const mayReplay = (play, at, held) => at === epoch && !dead && authority(play) &&
         currentPlay(turtle, play) && !foreignHold(turtle, held)
 
+    const stopMoonScrub = turtle?.setMoonScrubHandler?.(
+        (tMs) => { scrubTo(tMs) },
+        { canScrub: () => {
+            const standing = !dead && clock.paused() && seat()
+            return !!standing && turtle.handGrabbing !== true && ownsPin(playOf(turtle, standing.slot))
+        } },
+    ) ?? null
+    function ownsPin(play) {
+        return !!play?.alone && clock.paused() && (lease == null ? play.done : play.lease === lease)
+    }
     function holdAcross(slot, run) {
         const play = slot == null ? null : playOf(turtle, slot)
-        const paused = clock.read().paused
+        const paused = ownsPin(play)
         const mine = lease != null && play != null && play.lease === lease
         const frozen = lease == null && paused && !foreignHold(turtle, null)
         const holds = play != null && play.alone && authority(play) && (mine || frozen)
@@ -88,10 +109,16 @@ export function createDial(turtle, {
         cancelCatch()
 
         const at = epoch
-        const result = run({ atMs, keepMoon: !clock.hasBaseline() })
+        if (paused) reanchor(play)
+        const keepMoon = dirtyNow()
+        const result = run({ atMs, keepMoon })
         if (at !== epoch || dead) return result
 
         const fresh = playOf(turtle, slot)
+        if (paused && fresh && !sameIncarnation(fresh, play)) {
+            if (keepMoon) rememberedMs ??= play.ms
+            retireCaughtUp(fresh)
+        }
         if (lease != null && !holdsPlay(turtle, lease)) lease = null
         if (!paused) {
             const replaced = !sameIncarnation(fresh, play)
@@ -101,7 +128,7 @@ export function createDial(turtle, {
 
         const acquired = fresh && fresh.alone && !fresh.done && at === epoch ? acquire(fresh, at) : null
         if (acquired == null && fresh && fresh.alone && Number.isFinite(pinned)) {
-            turtle.compositor?.seekTo(Math.min(pinned, fresh.naturalEndMs ?? fresh.ms), QUIET_SEEK)
+            seekPlay(fresh, Math.min(pinned, fresh.naturalEndMs ?? fresh.ms))
         }
         return result
     }
@@ -162,7 +189,7 @@ export function createDial(turtle, {
         } else {
             clock.played({ dirty: keep })
         }
-        acted()
+        acted('replay')
         return true
     }
 
@@ -176,12 +203,17 @@ export function createDial(turtle, {
     function railLimit(endMs) {
         if (endMs == null) return Infinity
         const baseline = clock.read().baseline ?? turtle.moonState?.baseline
-        return Math.max(endMs, baseline?.t1Ms ?? 0)
+        return Math.max(endMs, baseline?.t1Ms ?? 0, clock.read().originMs ?? 0)
     }
 
+    function seekPlay(play, elapsed, receipt = null) {
+        const options = receipt == null ? QUIET_SEEK : { ...QUIET_SEEK, lease: receipt }
+        return turtle.compositor?.seekTo(play.birthMs + elapsed, options) === true
+    }
     function landScrub(target, play, bounded) {
         clock.scrubbed(bounded ? Math.min(target, railLimit(play?.naturalEndMs)) : target)
-        acted()
+        retireCaughtUp(play)
+        acted('scrub')
         return true
     }
 
@@ -190,17 +222,17 @@ export function createDial(turtle, {
         const standing = seat()
         const play = standing && playOf(turtle, standing.slot)
         if (!play) return false
-        if (!clock.read().paused || turtle.handGrabbing === true) return false
+        if (!ownsPin(play) || turtle.handGrabbing === true) return false
         const at = epoch
         const fromEnd = railEnd(play)
         const target = Math.min(Math.max(0, tMs), bounded ? railLimit(fromEnd) : Infinity)
         const held = lease != null && play.lease === lease ? lease : null
-        if (play.done && Number.isFinite(play.naturalEndMs) && target >= play.naturalEndMs && mayReplay(play, at, held)) {
+        if (!mayReplay(play, at, held)) return false
+        if (play.done && Number.isFinite(play.naturalEndMs) && target >= play.naturalEndMs) {
             return landScrub(target, play, bounded)
         }
         if (held != null && target >= play.ms) {
-            const ok = turtle.compositor?.seekTo(target, { ...QUIET_SEEK, lease: held }) === true
-            if (!ok) return false
+            if (!seekPlay(play, target, held)) return false
             const after = playOf(turtle, play.seat)
             const live = after != null && !after.done && holdsPlay(turtle, held)
             if (!live) lease = null
@@ -209,10 +241,12 @@ export function createDial(turtle, {
         const doc = fromEnd == null ? null : docOf()
         const restart = prepareReplay(play)
         if (!restart) return false
-        if (!restart(() => { cancelCatch() }, { keepMoon: clock.hasBaseline() })) return false
+        const keepMoon = target < play.ms || dirtyNow()
+        if (!mayReplay(play, at, held) || !restart(() => { cancelCatch() }, { keepMoon })) return false
         if (at !== epoch || dead) return false
-        const ok = turtle.compositor?.seekTo(target, QUIET_SEEK) === true
-        if (!ok) return false
+        if (keepMoon) rememberedMs ??= play.ms
+        const restarted = playOf(turtle, play.seat)
+        if (!restarted?.alone || !seekPlay(restarted, target)) return false
         const fresh = playOf(turtle, play.seat)
         if (fresh && fresh.alone && !fresh.done) acquire(fresh, at)
         railWitness = fresh && fromEnd != null ? { play: fresh, epoch: at, doc, ms: fromEnd } : null
@@ -221,32 +255,44 @@ export function createDial(turtle, {
 
     function enterPause(play) {
         clock.pinned({ tMs: play.ms, endMs: play.naturalEndMs ?? null, source: docOf() })
-        if (!clock.hasBaseline()) return
-        turtle.freezeMoonlight?.()
+        releasedSource = null
         const source = clock.read().baselineSource
         if (source != null) diff?.show?.(source)
     }
 
     function pausePlay(play, at) {
-        if (!acquire(play, at)) return false
+        const receipt = acquire(play, at)
+        if (!receipt) return false
         cancelCatch()
+        if (turtle.compositor?.caughtUp === false) {
+            turtle.compositor.seekTo(turtle.scheduler.lastTickTime, { ...QUIET_SEEK, lease: receipt })
+            if (at !== epoch || dead || lease !== receipt) return false
+            if (!currentPlay(turtle, play) || !authority(play)) {
+                giveBack(receipt)
+                return false
+            }
+            if (!holdsPlay(turtle, receipt)) {
+                lease = null
+                if (!playOf(turtle, play.seat)?.done) return false
+            }
+        }
         enterPause(playOf(turtle, play.seat) ?? play)
-        acted()
+        acted('pause')
         return true
     }
 
     function resumePlay(play, held, at) {
-        if (at !== epoch || dead || held == null) return false
+        if (at !== epoch || dead || held == null || held !== lease || !holdsPlay(turtle, held)) return false
         const keep = clock.played({ dirty: dirtyNow() })
+        if (!keep) rememberedMs = null
         if (turtle.moonState?.comparing) turtle.admitPauseComparison?.()
-        if (keep) turtle.freezeMoonlight?.()
-        else turtle.exhaleMoonlight?.()
+        if (!keep) turtle.exhaleMoonlight?.()
         turtle.setGhostHover?.(null)
         if (!giveBack(held)) return false
         diff?.clear()
         cancelCatch()
         armCatch()
-        acted()
+        acted('resume')
         return true
     }
 
@@ -254,20 +300,23 @@ export function createDial(turtle, {
         if (!replayPlay(play, held, at, { keepMoon: false, resume: true })) return false
         turtle.exhaleMoonlight?.()
         clock.rewound()
+        rememberedMs = releasedSource = null
         diff?.clear()
         return true
     }
 
-    function revertPlay(held, at) {
-        if (at !== epoch || dead) return false
+    function revertPlay() {
         const cursor = clock.read()
         if (!cursor.paused) return false
         const source = cursor.baselineSource
         if (turtle.moonState?.comparing) turtle.revertPauseComparison?.()
         if (source != null && restoreSource != null) restoreSource(source)
         clock.reverted()
+        releasedSource = source ?? docOf()
+        rememberedMs = null
+        turtle.dismissMoonlight?.('previous-walk')
         diff?.clear()
-        acted()
+        acted('revert')
         return true
     }
     return {
@@ -350,6 +399,7 @@ export function createDial(turtle, {
             cancelCatch()
             railWitness = null
             clock.reset()
+            rememberedMs = releasedSource = null
             diff?.clear()
             if (turtle.moonState?.comparing) turtle.revertPauseComparison?.()
             return release()
@@ -360,6 +410,7 @@ export function createDial(turtle, {
             cancelCatch()
             epoch++
             railWitness = null
+            rememberedMs = releasedSource = null
             clock.reset()
             diff?.clear()
             stopMoonScrub?.()
@@ -378,7 +429,7 @@ export function createDial(turtle, {
             const hasMoon = Boolean(rawMoon && (rawMoon.count > 0 || rawMoon.comparing))
             const grabbing = turtle.handGrabbing === true
             const cursor = clock.read()
-            const paused = cursor.paused
+            const paused = ownsPin(play)
             if (!play.waited && breakpoint == null && !hasMoon && !paused) return null
             const at = epoch
             const authorized = authority(play)
@@ -405,20 +456,25 @@ export function createDial(turtle, {
                     ? { count: rawMoon.count, comparing: rawMoon.comparing === true, hoverMs: rawMoon.hoverMs ?? null }
                     : null,
                 tMs: paused ? Math.min(cursor.pinMs, play.naturalEndMs ?? cursor.pinMs) : ms,
-                pinMs: cursor.pinMs,
+                pinMs: paused ? cursor.pinMs : null,
+                originMs: paused ? cursor.originMs : null,
                 endMs: play.naturalEndMs ?? null,
                 railEndMs: paused ? railEnd(play) : null,
                 authority: paused ? (held != null ? 'lease' : 'frozen') : null,
                 handGrabbing: grabbing,
-                canScrub: !passive && paused && !grabbing,
+                canScrub: !passive && authorized && play.alone && paused && !grabbing && !foreignHold(turtle, held),
                 caughtUp: turtle.compositor?.caughtUp !== false,
                 dirty: dirtyNow(),
+                authorized,
+                alone: play.alone,
+                admittedSource: source?.(play) ?? null,
                 baseline,
                 baselineEndMs: baseline?.t1Ms ?? null,
                 baselineT0Ms: baseline?.t0Ms ?? null,
             }
             if (passive) return view
-            const can = (ms) => Number.isFinite(ms)
+            const ownsPause = () => paused && held === lease && mayReplay(play, at, held) &&
+                (held == null || holdsPlay(turtle, held))
             return {
                 ...view,
                 admit: () => {
@@ -428,33 +484,46 @@ export function createDial(turtle, {
                     if (ok) acted()
                     return ok
                 },
-                revert: () => revertPlay(held, at),
+                revert: () => ownsPause() && revertPlay(),
                 dismissMoon: () => {
                     if (at !== epoch || dead || !authorized || !play.alone || foreignHold(turtle, held)) return false
                     if (turtle.moonState?.comparing || !((turtle.moonState?.count ?? 0) > 0)) return false
                     const ok = turtle.dismissMoonlight?.() === true
                     if (ok) {
                         clock.cleared()
+                        releasedSource = paused ? docOf() : null
+                        rememberedMs = null
                         diff?.clear()
                         acted()
                     }
                     return ok
                 },
                 clearBaseline: () => {
-                    if (at !== epoch || dead || foreignHold(turtle, held)) return false
+                    if (!mayReplay(play, at, held) || lease !== held) return false
                     if (!clock.hasBaseline()) return false
                     turtle.exhaleMoonlight?.()
                     clock.reverted({ stayPaused: paused })
+                    releasedSource = paused ? docOf() : null
+                    rememberedMs = null
                     diff?.clear()
                     acted()
                     return true
                 },
                 pause: () => pausePlay(play, at),
+                pinFinish: () => {
+                    if (paused || play.phase !== 'finished' || !play.alone || clock.read().paused || turtle.handGrabbing ||
+                        !mayReplay(play, at, null)) return false
+                    enterPause(play)
+                    acted('pause')
+                    return true
+                },
                 play: () => resumePlay(play, held, at),
                 resume: () => resumePlay(play, held, at),
                 rewind: () => rewindPlay(play, held, at),
                 replay: () => replayPlay(play, held, at),
-                scrubTo: (ms) => (can(ms) ? scrubTo(ms, { bounded: true }) : false),
+                scrubTo: ms => ownsPause() && scrubTo(ms, { bounded: true }),
+                goToOrigin: () => ownsPause() && cursor.originMs != null && clock.read().originMs === cursor.originMs &&
+                    scrubTo(cursor.originMs, { bounded: true }),
             }
         },
     }

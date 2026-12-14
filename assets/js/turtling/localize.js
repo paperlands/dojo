@@ -15,10 +15,13 @@ const IDENTITY_SAMPLE = Object.freeze({
     toLocalPoint: (point) => [point[0], point[1], point[2]],
 })
 
+const pointProjection = basis => point => toWorldPoint(basis, point)
+
 export function storageSpace(basisOf) {
     let lastBasis = null
     let lastSample = null
     return {
+        basisOf,
         sample: () => {
             const basis = basisOf()
             if (basis === lastBasis) return lastSample
@@ -29,7 +32,7 @@ export function storageSpace(basisOf) {
             lastSample = {
                 toWorld: (local) => SE3.compose(basis, local),
                 toWorldRotation: (rotation) => basis.rotation.multiply(rotation),
-                toWorldPoint: (point) => toWorldPoint(basis, point),
+                toWorldPoint: pointProjection(basis),
                 toLocal: (world) => SE3.compose(inverse(), world),
                 toLocalRotation: (rotation) => inverse().rotation.multiply(rotation),
                 toLocalPoint: (point) => toLocalPoint(basis, point),

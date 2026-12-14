@@ -223,6 +223,7 @@ export function makeAuditionCue({
 
 export function makeWalkHighlightCue({
     segments = [],
+    memory = [],
     turns = [],
     glides = [],
     heads = [],
@@ -247,9 +248,10 @@ export function makeWalkHighlightCue({
         }))
     }
 
-    const hasTarget = segments.length > 0 || turns.length > 0 || glides.length > 0 || heads.length > 0
+    const hasTarget = memory.length > 0 || segments.length > 0 || turns.length > 0 || glides.length > 0 || heads.length > 0
     const envelope = hasTarget ? kindleEnvelope(startedAt, { reducedMotion }) : null
     if (envelope) {
+        if (memory.length) layers.push(makeStrokeLayer({ segments: memory, tone: 'ghost', envelope }))
         layers.push(...buildActionLayers({ segments, turns, glides, heads, envelope, frameId }))
     }
 

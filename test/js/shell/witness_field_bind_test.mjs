@@ -147,8 +147,10 @@ test("Code->Drawing ladder steps recursion depth + live vars across CM6 lens wit
         isHandGrabbing: () => false,
         setGhostHover: () => {},
     })
+    const cues = new Map()
     const turtle = {
         scheduler,
+        setCue(key, cue) { cues.set(key, cue) },
         setGhostPickHandler(voice, handler, opts) { return cuePick.setHandler(voice, handler, opts) },
     }
 
@@ -173,10 +175,8 @@ test("Code->Drawing ladder steps recursion depth + live vars across CM6 lens wit
     assert.equal(wf.state.phase, "active")
     assert.equal(wf.state.visits.length, 3)
 
-    const ghost1 = scheduler.ghosts.sampleSpan(0, 1000).filter(t => t.group === "witness")
-    assert.equal(ghost1.length, 1)
-    assert.equal(ghost1[0].voice, "hold")
-    assert.equal(ghost1[0].pick, null, "witness highlight must never be pickable or interfere with cue_pick")
+    assert.deepEqual(cues.get("witness").segments, [{ from: [0, 0, 0], to: [40, 0, 0] }])
+    assert.equal(scheduler.ghosts.size, 0, "inspection must not add a second pick target")
 
     const w1 = view.decorations().items[0].widget.toDOM(view)
     assert.equal(w1.dataset.stale, "false")
@@ -208,7 +208,7 @@ test("Code->Drawing ladder steps recursion depth + live vars across CM6 lens wit
     assert.ok(w3.textContent.includes("size = 10"))
 
     wf.dispose()
-    assert.equal(scheduler.ghosts.hasGroup("witness"), false)
+    assert.equal(cues.get("witness"), null)
     assert.equal(lens.read(view), null)
 })
 
@@ -256,8 +256,8 @@ test("Drawing->Code pickWorldPoint jumps to exact recursive twig and cycles geom
 })
 
 test("basis drift and doc drift strip live values in both binder and lens independently, and identical paint skips CM6 dispatch", () => {
-    let scheduler = buildWorld({ trace: true, clock: () => 0, breathEvery: 0 })
-    const turtle = { get scheduler() { return scheduler } }
+    let cue
+    const turtle = { setCue(_, next) { cue = next } }
     const cm6 = makeFakeCm6()
     const lens = createWitnessLens(cm6)
     const view = makeFakeView(lens.extension, RECURSIVE_TREE)
@@ -271,7 +271,7 @@ test("basis drift and doc drift strip live values in both binder and lens indepe
 
     assert.equal(wf.onContextChange({ docRevision: 2 }), true)
     assert.equal(wf.state.phase, "stale")
-    assert.equal(scheduler.ghosts.hasGroup("witness"), false, "stale witness clears 3D highlight")
+    assert.equal(cue, null, "stale witness clears 3D highlight")
     const staleDom = view.decorations().items[0].widget.toDOM(view)
     assert.equal(staleDom.dataset.stale, "true")
     assert.ok(staleDom.textContent.includes(`as of ${res.result.basis.digest.slice(0, 8)}`))
@@ -565,7 +565,7 @@ test("Escape event-path truth table: owned hand grab cancels first, otherwise fo
     clearing.dispose()
 })
 
-test("onMoonChange repairs ghost residency without falsely staling text-only proposals or zero-visit witnesses", async () => {
+test("moon changes restore the same cues without requiring a ghost or a captured visit", async () => {
     const { createClearing } = await import("../../../assets/js/hooks/shell/clearing.js")
 
     let scheduler = buildWorld({ trace: true, clock: () => 0, breathEvery: 0 })
@@ -612,27 +612,29 @@ test("onMoonChange repairs ghost residency without falsely staling text-only pro
     assert.equal(clearing.faces.witness.inspectSource(RECURSIVE_TREE, 3).ok, true)
     const s1 = scheduler
     assert.ok(cues.get("proposal"))
-    assert.equal(s1.ghosts.hasGroup("witness"), true)
-
-    const revBefore = s1.ghosts.revision
+    const witness = cues.get("witness")
+    assert.ok(witness)
+    assert.equal(s1.ghosts.size, 0)
     clearing.onMoonChange()
-    assert.equal(s1.ghosts.revision, revBefore, "settled onMoonChange must not churn resident ghosts")
+    assert.equal(cues.get("witness"), witness, "a settled cue must not request a new render")
 
     const s2 = buildWorld({ trace: true, clock: () => 0, breathEvery: 0 })
+    cues.clear()
     scheduler = s2
     clearing.onMoonChange()
     assert.equal(clearing.faces.proposal.read().phase, "proposed", "scheduler swap keeps proposal cue alive without falsely staling proposal")
     assert.equal(clearing.faces.witness.read().phase, "active", "scheduler swap repairs residency without falsely staling witness")
     assert.ok(cues.get("proposal"))
     assert.equal(s1.ghosts.hasGroup("witness"), false)
-    assert.equal(s2.ghosts.hasGroup("witness"), true)
+    assert.equal(s2.ghosts.hasGroup("witness"), false)
+    assert.equal(cues.get("witness"), witness)
 
     clearing.dispose()
-    assert.equal(cues.get("proposal") ?? null, null)
+    assert.equal(cues.size, 0)
 })
 
-test("witness binder fences re-entrant clear/dispose during revealLine and ghost sync without obsolete state emission", () => {
-    const scheduler = buildWorld({ trace: true, clock: () => 0, breathEvery: 0 })
+test("witness binder fences re-entrant clear during reveal and disposal during cue publication", () => {
+    let cue, disposeOnPaint = false
     const cm6 = makeFakeCm6()
     const lens = createWitnessLens(cm6)
     const view = makeFakeView(lens.extension, RECURSIVE_TREE)
@@ -641,7 +643,10 @@ test("witness binder fences re-entrant clear/dispose during revealLine and ghost
     let clearOnReveal = false
 
     wf = createWitnessField({
-        turtle: { scheduler },
+        turtle: { setCue(_, next) {
+            cue = next
+            if (disposeOnPaint && cue) wf.dispose()
+        } },
         viewOf: () => view,
         witnessLens: lens,
         onRevealLine: () => {
@@ -654,22 +659,16 @@ test("witness binder fences re-entrant clear/dispose during revealLine and ghost
     clearOnReveal = true
     assert.equal(wf.pickWorldPoint([35, 20, 0], { maxDist: 1 }), true)
     assert.equal(wf.state.phase, "idle")
-    assert.equal(scheduler.ghosts.hasGroup("witness"), false)
+    assert.equal(cue, null)
     assert.equal(lens.read(view), null)
     assert.deepEqual(states, ["active", "idle"], "obsolete active state must not re-emit after re-entrant clear inside onRevealLine")
 
-    let disposedInWatch = false
-    const stopWatch = scheduler.ghosts.watch(() => {
-        if (disposedInWatch) return
-        disposedInWatch = true
-        wf.dispose()
-    })
+    disposeOnPaint = true
     assert.equal(wf.inspectSource(RECURSIVE_TREE, 3).ok, true)
-    stopWatch()
-    assert.equal(disposedInWatch, true)
     assert.equal(wf.state.phase, "idle")
-    assert.equal(scheduler.ghosts.hasGroup("witness"), false, "dispose during ghost sync must leave zero resident ghosts")
-    assert.equal(lens.read(view), null, "dispose during ghost sync must not paint lens afterward")
+    assert.equal(cue, null)
+    assert.equal(lens.read(view), null)
+    assert.deepEqual(states, ["active", "idle"])
 })
 
 test("clearing witness pick projects each sighting once per click and lens surfaces capture completeness honestly", async () => {
@@ -765,23 +764,32 @@ test("clearing witness pick projects each sighting once per click and lens surfa
     clearing.dispose()
 })
 
-test("synchronous refresh() inside ghosts.watch during inspectSource never recurses or churns", () => {
-    const scheduler = buildWorld({ trace: true, clock: () => 0, breathEvery: 0 })
-    const cm6 = makeFakeCm6()
-    const lens = createWitnessLens(cm6)
+test("refresh during cue publication does not recurse; suppression withdraws both views", () => {
+    const lens = createWitnessLens(makeFakeCm6())
     const view = makeFakeView(lens.extension, "fw 20\n")
-    const wf = createWitnessField({ turtle: { scheduler }, viewOf: () => view, witnessLens: lens })
-
-    let watchCalls = 0
-    const stopWatch = scheduler.ghosts.watch(() => {
-        watchCalls += 1
-        wf.refresh()
+    let suppressed = false
+    const cues = []
+    const wf = createWitnessField({
+        turtle: { setCue(_, cue) {
+            cues.push(cue)
+            wf.refresh()
+        } },
+        isSuppressed: () => suppressed,
+        viewOf: () => view,
+        witnessLens: lens,
     })
-    const res = wf.inspectSource("fw 20\n", 1, { docRevision: 1 })
-    stopWatch()
-    assert.equal(res.ok, true)
-    assert.equal(watchCalls, 1, "re-entrant refresh during syncView must not clear and re-publish")
-    assert.equal(scheduler.ghosts.hasGroup("witness"), true)
+    assert.equal(wf.inspectSource("fw 20\n", 1).ok, true)
+    assert.equal(cues.length, 1)
+    assert.ok(cues[0])
+    assert.ok(lens.read(view))
+    suppressed = true
+    wf.refresh()
+    assert.equal(cues.at(-1), null)
+    assert.equal(lens.read(view), null)
+    suppressed = false
+    wf.refresh()
+    assert.ok(cues.at(-1))
+    assert.ok(lens.read(view))
     wf.dispose()
 })
 

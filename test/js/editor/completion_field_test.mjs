@@ -259,6 +259,17 @@ describe('createCompletionField', () => {
         assert.ok(explicit.options.some((option) => option.label === 'sin'))
     })
 
+    test('statements and facets need no witness, and completing end with itself needs no preview', () => {
+        const reads = []
+        const harness = makeHarness({ getWitness: doc => reads.push(doc) })
+        const doc = 'as charge do\n  fw 1\nend'
+        harness.runSource(doc, doc.length)
+        harness.select('end')
+        assert.equal(harness.previews.length, 0)
+        harness.runSource('A.', 2)
+        assert.deepEqual(reads, [])
+    })
+
     test('witness values reach the source', () => {
         const harness = makeHarness({
             getWitness: () => ({ sightings: [{ line: 1, endLine: 1, seq: 1, vars: { pulse: 7 } }] }),

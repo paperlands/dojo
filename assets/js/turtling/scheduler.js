@@ -177,7 +177,10 @@ const ROOT_NAME = "origin"
 function transformEvent(event, t, sourceId) {
     switch (event.type) {
         case 'path':
-            return { ...event, sourceId, points: event.points.map(p => SE3.apply(t, p)) }
+            return {
+                ...event, sourceId, points: event.points.map(p => SE3.apply(t, p)),
+                ...(event.fillContour ? { fillContour: event.fillContour.map(p => SE3.apply(t, p)) } : {}),
+            }
         case 'label':
             return { ...event, sourceId, position: SE3.apply(t, event.position) }
         case 'grid':
@@ -1175,6 +1178,7 @@ function createChildGenerator(value, createDeps, execOpts) {
         maxRecurses: execOpts.maxRecurses,
         maxCommands: execOpts.maxCommands,
         commandCeiling: execOpts.commandCeiling,
+        trialBudget: execOpts.trialBudget,
         breathEvery: execOpts.breathEvery,
         strokeMax: execOpts.strokeMax,
         motionProtocol: execOpts.motionProtocol,
@@ -1183,6 +1187,7 @@ function createChildGenerator(value, createDeps, execOpts) {
         touch: null,
 
         traceGeometry: execOpts.traceGeometry === true,
+        recordCues: execOpts.recordCues,
         traceOccurrences: execOpts.traceOccurrences,
         occurrenceMax: execOpts.occurrenceMax,
         sourceAdmission: value.sourceAdmission,
@@ -1196,6 +1201,7 @@ function createChildGenerator(value, createDeps, execOpts) {
         random: execOpts.random,
         frameName: value.name ?? null,
         witnessObserver: execOpts.witnessObserver ?? null,
+        launchedBy: value.launchedBy,
         lens: isLensName(value.name),
 
         strict: closed,
@@ -1426,6 +1432,28 @@ function wireRun(child, deps, mailbox, executionState, code, relationshipBatch, 
         child._traceKey = path ? JSON.stringify(path) : null
     }
     child.batch = executionState
+    if (executionState && pump?.execOpts.reuseStrokes && !child.isPlace && !child.isLens &&
+        !child.targetFrame && !child.installation && !child.closed && child.parent?.batch &&
+        (child.parent.batch.loop || child.runIncarnation > 1)) {
+        executionState.reuseStroke = true
+        executionState.previousStroke = child.actorState?.localStroke
+    }
+    if (executionState?.witnessObserver) {
+        const innerObserver = executionState.witnessObserver
+        const root = metaRootFrame(child)
+        let seat = child
+        while (seat.parent && seat.parent !== root) seat = seat.parent
+        executionState.witnessObserver = (entry) => {
+            const cut = root._causalCut
+            if (Number.isFinite(cut)) {
+                const birth = Number.isFinite(seat.logicalBirth) ? seat.logicalBirth : 0
+                entry.atMs = Math.max(0, cut - birth)
+            } else {
+                entry.atMs = null
+            }
+            return innerObserver(entry)
+        }
+    }
 
     child.declared = relationshipBatch?.declared ?? new Set()
 
@@ -1482,7 +1510,7 @@ function replaceChildRun(child, value, pump, cut = pump.now ?? 0) {
     child.seed = seedOf(value)
     root._evidence?.cut(child)
 
-    child.resumeAt = 0
+    child.resumeAt = cut
     child.logicalBirth = cut
     child.channel.drain()
 
@@ -1510,10 +1538,11 @@ function advanceChild(initialChild, now, pump, deferredShouts) {
     return false
 }
 
-function breath(ctx, _value, _route, pump) {
+function breath(ctx, value, _route, pump) {
 
     if (pump.outOfTime()) {
         parkBreath(ctx)
+        pump.timeYield = value.ambientTurn ? 'ambient-turn' : 'breath'
         return { verdict: 'parked' }
     }
     return { verdict: 'continue' }
@@ -3030,7 +3059,6 @@ function supersedeFigure(ctx, value, pump, question) {
     child.token = question ?? questionToken((value.question ?? []).slice(), [])
     rewireChild(child, value, pump, cut)
 
-    child.resumeAt = cut
     pump.wake?.()
 }
 
@@ -3245,6 +3273,7 @@ function seatChild(ctx, value, pump, route, deferredShouts) {
         pump.stock
     )
 
+    child.resumeAt = child.logicalBirth
     child.birthtime = (value.env?.birthtime || 0) / 1000
     child.profile = value.profile ?? null
     child.closed = value.closed === true
@@ -3304,7 +3333,7 @@ function spawnInstallation(ctx, value, route, pump, receiver) {
     child.receiver = receiver
     child.installation = true
 
-    child.resumeAt = ctx.resumeAt > 0 ? ctx.resumeAt : (ctx.logicalBirth ?? route.now)
+    child.resumeAt = child.logicalBirth
 
     orderExecution(ctx, child, prior?.frame)
     wireChild(child, deps, mailbox, pump.registry, value.code, batch, relationshipBatch, pump)
@@ -3644,6 +3673,7 @@ export function createScheduler(generator, opts = {}) {
     const evidence = root._evidence = traceEvidence(opts.onTraceCut, opts.onTraceBatch)
 
     const pump = {
+        timeYield: null,
         held: false,
         drivePermit: false,
         createDeps,
@@ -3661,7 +3691,7 @@ export function createScheduler(generator, opts = {}) {
         onHandInput,
         stock,
 
-        outOfTime: () => deadline !== null && clock() > deadline,
+        outOfTime: (graceMs = 0) => deadline !== null && clock() > deadline + graceMs,
 
         paced: () => Number.isFinite(deadline),
     }
@@ -3744,6 +3774,7 @@ export function createScheduler(generator, opts = {}) {
         },
 
         get building() { return this._building === true },
+        get timeYield() { return pump.timeYield },
 
         get held() { return pump.held },
         set held(next) { pump.held = next },
@@ -4235,6 +4266,7 @@ export function createScheduler(generator, opts = {}) {
         },
 
         tick(now, eligible = now) {
+            pump.timeYield = null
             const limit = Number.isFinite(eligible) ? Math.min(eligible, now) : now
             if (driveBlocked(pump) || root.notifyingCommit) return false
             try {
@@ -4420,7 +4452,7 @@ export function createScheduler(generator, opts = {}) {
         byGroup: group => ghosts.byGroup(group),
         hasGroup: group => ghosts.hasGroup(group),
         removeGroup: group => ghosts.removeGroup(group),
-        clearUngrouped: () => ghosts.clearUngrouped(),
+        clearUngrouped: mode => ghosts.clearUngrouped(mode),
         range: filter => ghosts.range(filter),
         sample: (t = playheadOf(root)) => ghosts.sample(t),
         sampleSpan: (tStartMs, tEndMs, opts) => ghosts.sampleSpan(tStartMs, tEndMs, opts),

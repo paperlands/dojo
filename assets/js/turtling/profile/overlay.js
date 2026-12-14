@@ -1,3 +1,5 @@
+import { paintText } from "../../kernel/motion.js"
+
 const FMT = (n, d = 0) => Number(n).toFixed(d)
 const MB = (bytes) => FMT(bytes / 1048576, 1)
 
@@ -98,7 +100,7 @@ const sample = () => {
         `frames total:${frames}  idle:${idleFrames}`,
     ]
     el.dataset.raw = lines.join("\n")
-    el.textContent = lines.join("\n") + "\n  ── click to copy ──"
+    paintText(el, el.dataset.raw + "\n  ── click to copy ──")
 
         framesSinceSample = 0
         idleSinceSample = 0

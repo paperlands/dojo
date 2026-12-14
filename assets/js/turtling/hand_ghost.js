@@ -532,7 +532,7 @@ export function freezeMoonlightForReplay(scheduler, { tMs = null, durationSec = 
             ? polylineEpoch(pts, { t0Sec: s.t0Ms / 1000, durationSec: spanDur })
             : (pts.length === 1 ? staticPointEpoch(pts[0], s.t0Ms / 1000) : null)
         if (epoch) {
-            scheduler.ghosts.freeze(s.id, { mode: 'previous-walk', epoch })
+            scheduler.ghosts.freeze(s.id, { mode: 'previous-walk', pick: null, epoch })
         } else {
             scheduler.ghosts.dismiss(s.id)
         }
@@ -588,6 +588,7 @@ export function capturePreviousWalkSpecs(scheduler, { tMs = null, durationSec = 
             specs.push(Object.freeze({
                 mode: 'previous-walk',
                 origin: 'trace',
+                pick: null,
                 anchor: i === 0 ? 'from-birth' : null,
                 epoch,
             }))
@@ -605,6 +606,7 @@ export function capturePreviousWalkSpecs(scheduler, { tMs = null, durationSec = 
         specs.push(Object.freeze({
             mode: 'previous-walk',
             origin: 'trace',
+            pick: null,
             anchor: null,
             epoch,
         }))
@@ -615,6 +617,7 @@ export function capturePreviousWalkSpecs(scheduler, { tMs = null, durationSec = 
         specs.push(Object.freeze({
             mode: 'previous-walk',
             origin: 'point',
+            pick: null,
             anchor: 'from-birth',
             epoch: staticPointEpoch(pos, nowMs / 1000),
         }))

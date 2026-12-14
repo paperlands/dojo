@@ -16,6 +16,7 @@ import { declareExistence, declareValue, declareLaw, spawnEvent } from "./declar
 import { firstMeeting, incidence, isPath } from "./geometry.js"
 import { TraceBuilder } from './trace_builder.js'
 import { createCueLedger } from './cue_ledger.js'
+import { strokeSite, recordStrokeWalk, saveStroke, replayStroke } from './local_stroke.js'
 import { screwPosition, screwRotation, shortestArcTwist } from "./flow.js"
 
 const envNum = (name) => {
@@ -29,8 +30,18 @@ const DEFAULT_STROKE_MAX = envNum("DOJO_STROKE_MAX") || 512
 
 const DEFAULT_TRACE_MAX = envNum("DOJO_TRACE_MAX") || 100_000
 
+function chargeCommand(state) {
+    if (state.commandCount >= state.maxCommands) {
+        throw new Error(`Maximum command limit of ${state.maxCommands} reached`)
+    }
+    if (state.trialBudget && --state.trialBudget.commands < 0) throw new Error("Trial budget exhausted")
+    state.commandCount++
+}
+
 function chargeReductions(state) {
     state.reductions++
+    const budget = state.trialBudget
+    if (budget && (--budget.reductions < 0 || budget.commands < 0)) throw new Error("Trial budget exhausted")
     if (state.maxReductions && state.reductions > state.maxReductions) {
         const error = new Error(`Maximum reductions of ${state.maxReductions} reached`)
         error.kind = 'budget'
@@ -112,6 +123,7 @@ export function createActorState(opts = {}) {
         strict: opts.strict === true,
 
         commandCeiling,
+        trialBudget: opts.trialBudget,
         maxCommands: commandCeiling ?? (opts.maxCommands || 88888888),
 
         reductions: 0,
@@ -135,7 +147,8 @@ export function createActorState(opts = {}) {
         traceBuilder: opts.traceGeometry === true ? new TraceBuilder(opts.traceMax ?? DEFAULT_TRACE_MAX) : null,
         fwOccurrences: opts.traceGeometry === true && opts.traceOccurrences === true ? fwOccurrenceLog(opts.occurrenceMax) : null,
         sourceAdmission: opts.sourceAdmission ?? null,
-        cueLedger: opts.sourceAdmission?.provenance ? createCueLedger(opts.sourceAdmission.provenance) : null,
+        cueLedger: opts.recordCues !== false && opts.sourceAdmission?.provenance
+            ? createCueLedger(opts.sourceAdmission.provenance) : null,
         traceMax: opts.traceMax ?? DEFAULT_TRACE_MAX,
 
         rebased: false,
@@ -144,6 +157,7 @@ export function createActorState(opts = {}) {
         stmtTag: 0,
         frameName: opts.frameName ?? null,
         witnessObserver: typeof opts.witnessObserver === "function" ? opts.witnessObserver : null,
+        witnessRun: opts.witnessObserver ? Object.freeze({ name: opts.frameName, launchedBy: opts.launchedBy ?? null }) : null,
         touch: null,
         loop: null,
         close: null,
@@ -174,8 +188,14 @@ export function* execute(ast, deps, opts = {}) {
     ec['z'] = () => cursor()[2]
     ec['count'] = () => state.loopCounter
 
+    const site = state.reuseStroke && strokeSite(ast, state, opts)
     try {
-        yield* walkBody(ast, opts.scope || {}, state, stroke)
+        const reused = site && replayStroke(state, site, stroke)
+        if (state.previousStroke) state.previousStroke = null
+        if (!reused) {
+            const walk = walkBody(ast, opts.scope || {}, state, stroke)
+            yield* (site ? recordStrokeWalk(walk, state, site) : walk)
+        }
     } catch (error) {
         adoptRebase(state)
 
@@ -189,6 +209,13 @@ export function* execute(ast, deps, opts = {}) {
 
     const pathEvent = strokeFlush(stroke)
     if (pathEvent) yield pathEvent
+    if (state.localStroke) {
+        state.cueLedger = state.localStroke.ledger
+        if (state.cueLedger) state.cueBasis = state.cueSink
+        state.cueStep = state.localStroke.cueStep
+    } else if (site && state.reuseStroke) {
+        saveStroke(state, site, pathEvent)
+    }
 
     if (state.beatLines.size) {
         const lines = [...state.beatLines]
@@ -210,6 +237,7 @@ export function headEventOf(state, pose = state?.transform) {
 
 function adoptRebase(state) {
     if (state.rebase === undefined) return
+    state.reuseStroke = false
     state.transform = state.rebase
     state.rebase = undefined
 
@@ -235,6 +263,22 @@ function restoreLoop(frame, state) {
     if (state.close?.loop === frame.loop) state.close = null
 }
 
+const EMPTY_PATH = Object.freeze([])
+
+function turnContext(parent, line, index) {
+    const mark = Object.freeze({ line, index, parent: parent?.mark ?? null })
+    return {
+        mark, turn: mark, callStack: parent?.callStack ?? EMPTY_PATH,
+        loopPath: Object.freeze([...(parent?.loopPath ?? EMPTY_PATH), Object.freeze([line, index])]),
+    }
+}
+
+function callContext(parent, line, name) {
+    return {
+        mark: Object.freeze({ name, line, parent: parent?.mark ?? null }), turn: null,
+        callStack: Object.freeze([...(parent?.callStack ?? EMPTY_PATH), name]), loopPath: EMPTY_PATH,
+    }
+}
 function witnessScopeOf(scope, state) {
     const locals = scope?.[LOCAL]
     const evaluator = state.deps?.mathEvaluator
@@ -277,6 +321,12 @@ function* walkBody(body, rootScope, state, stroke) {
                     }
                     continue
                 }
+                if (top.loop.ambientAt === state.elapsedTime) {
+                    top.loop.ambientAt = null
+                    const path = strokeFlush(stroke)
+                    if (path) yield path
+                    if (state.paced && state.breathEvery) yield { type: 'breath', ambientTurn: true }
+                }
                 const i = top.i++
                 try {
                     if (i > 0 && state.deps.mathEvaluator._observedSibling) {
@@ -292,6 +342,9 @@ function* walkBody(body, rootScope, state, stroke) {
                         yield { type: "breath" }
                     }
                     state.loopCounter = i
+                    if (state.witnessObserver) {
+                        top.bodyFrame.context = turnContext(top.context, top.node.span?.line, i)
+                    }
                     if (!top.rehearsal && top.node.meta?.until != null) {
                         adoptRebase(state)
                         if (yield* conditionHolds(top.node.meta.until, top.scope, state, top.node.span ?? null)) {
@@ -367,29 +420,15 @@ function* walkBody(body, rootScope, state, stroke) {
                 const entryWorld = state.deps.space.sample().toWorld(state.transform)
                 const startP = entryWorld.position
                 const startR = entryWorld.rotation
-                const callStack = []
-                let frameStart = 0
-                for (let k = 0; k < stack.length; k++) {
-                    if (stack[k]?.callName != null) {
-                        callStack.push(stack[k].callName)
-                        frameStart = k + 1
-                    }
-                }
-                const loopPath = []
-                for (let k = frameStart; k < stack.length; k++) {
-                    if (stack[k]?.kind === "loop") {
-                        loopPath.push([stack[k].node?.span?.line ?? 0, Math.max(0, stack[k].i - 1)])
-                    }
-                }
                 witnessEntry = {
+                    context: top.context ?? null,
+                    owner: state.witnessRun,
                     line: node.span.line,
                     endLine: node.span.endLine ?? node.span.line,
                     nodeType: node.type,
                     nodeValue: node.value ?? null,
                     frameName: state.frameName,
                     callDepth: scope["__depth__"] || 0,
-                    callStack,
-                    loopPath,
                     stmtTag: state.stmtTag,
                     penDown: state.style.down === true,
                     position: [startP[0], startP[1], startP[2]],
@@ -410,7 +449,7 @@ function* walkBody(body, rootScope, state, stroke) {
                     if (asked.verdict !== "take") continue
                     times = asked.value
                 }
-                const loop = {}
+                const loop = { ambientAt: null }
                 const frame = {
                     kind: 'loop',
                     node,
@@ -426,6 +465,7 @@ function* walkBody(body, rootScope, state, stroke) {
                     bodyFrame: { kind: 'block', body: node.children, i: 0, scope, matched: false },
                 }
                 state.loop = loop
+                if (state.witnessObserver) frame.context = top.context ?? null
                 stack.push(frame)
                 if (!rehearsal && node.meta?.touch != null) {
                     if (state.touch) throw new Error('touch: a guarded extent cannot nest inside another')
@@ -458,6 +498,7 @@ function* walkBody(body, rootScope, state, stroke) {
                     }
                     const signature = rawArgs[0]
                     let expression = rawArgs[1] || 0
+                    let writtenName
                     const fnScope = project(scope)
                     const ec = state.deps.mathEvaluator.constants
                     const deferred = state.deps.mathEvaluator.deferred
@@ -470,18 +511,35 @@ function* walkBody(body, rootScope, state, stroke) {
                     }
                     const parser = state.deps.mathParser
                     if (typeof parser.parseSignature === "function") {
-                        const { params } = parser.extractSignature(parser.parseSignature(signature))
+                        const { name, params } = parser.extractSignature(parser.parseSignature(signature))
                         if (params.length === 0) {
                             const tree = parseMemo(parser, String(expression))
                             if (!readsDeferred(tree, deferred ?? new Set())) {
+                                if (witnessEntry) state.deps.mathEvaluator.beginArgument?.(state.sourceAdmission?.argumentSite(node, 1)?.range, witnessEntry, 1)
                                 const value = yield* evalOrBlock(String(expression), scope, state.deps)
                                 if (conditionOf(value) === FINITE) {
+                                    if (witnessEntry) {
+                                        writtenName = name
+                                        witnessEntry.scalar = value
+                                        const site = state.sourceAdmission?.argumentSite(node, 0)?.range
+                                        if (site && signature.trim() === name) {
+                                            witnessEntry.nameRange = Object.freeze({ from: site.from, to: site.to, name })
+                                        }
+                                        if (parser.isConstant?.(name)) {
+                                            const [prior] = parser.getUserFunction(name, 0)
+                                            if (prior.type === "literal") witnessEntry.previous = prior.value
+                                        }
+                                    }
                                     expression = String(value)
                                 }
                             }
                         }
                     }
                     parser.defineFunction(signature, expression, fnScope)
+                    if (witnessEntry) {
+                        state.deps.mathEvaluator.endArgument?.(witnessEntry.scalar)
+                        if (writtenName) witnessEntry.writes = parser.recordDefinition?.(writtenName, witnessEntry.line)
+                    }
                     break
                 }
 
@@ -507,7 +565,7 @@ function* walkBody(body, rootScope, state, stroke) {
                         const reading = yield* readPointArgs(node.children, scope, state, node.value)
                         if (!reading) break
                         observed = true
-                        settled = (yield* callCommand(node.value, reading.args, state, stroke, reading.baseRevision)) !== 'stale'
+                        settled = (yield* callCommand(node.value, reading.args, state, stroke, reading.baseRevision, witnessEntry)) !== 'stale'
                     }
                     if (observed) {
                         if (!settled) yield { type: 'motionUnresolved', reason: 'stale motion base' }
@@ -529,13 +587,16 @@ function* walkBody(body, rootScope, state, stroke) {
                     throw new Error(`${node.value} takes ${maxArity} argument${maxArity === 1 ? "" : "s"}, but ${node.children.length} were given`)
                 }
 
+                const reader = witnessEntry && state.deps.mathEvaluator.beginArgument ? state.deps.mathEvaluator : null
                 const raw = []
                 for (let i = 0; i < node.children.length; i++) {
                     const child = node.children[i]
                     const domain = target ? "measure" : holeDomain(holes, i)
+                    if (reader) reader.beginArgument(state.sourceAdmission?.argumentSite(node, i)?.range, witnessEntry, i)
                     while (true) {
                         try {
                             raw.push(acquireArgumentSync(child, scope, state, domain, target))
+                            if (reader) reader.endArgument(raw[i])
                             break
                         } catch (error) {
                             if (!error.blocked) throw error
@@ -555,6 +616,7 @@ function* walkBody(body, rootScope, state, stroke) {
                     }
                 }
 
+                if (witnessEntry && args.length === 1) witnessEntry.scalar = args[0]
                 if (node.value === "shout" && !userFn) {
                     yield { type: 'shout', name: args[0], payload: args[1] }
                     break
@@ -588,18 +650,22 @@ function* walkBody(body, rootScope, state, stroke) {
                         prevCallTag = state.callTag
                         state.callTag = state.stmtTag
                     }
-                    const callName = scope[node.value] || node.value
-                    const nextFrame = prevCallTag !== undefined
-                        ? { kind: 'block', body: userFn.body, i: 0, scope: childScope, matched: false, callName, prevCallTag }
-                        : { kind: 'block', body: userFn.body, i: 0, scope: childScope, matched: false, callName }
+                    const nextFrame = { kind: 'block', body: userFn.body, i: 0, scope: childScope, matched: false }
+                    if (prevCallTag !== undefined) nextFrame.prevCallTag = prevCallTag
+                    if (witnessEntry) {
+                        witnessEntry.writes = state.deps.mathEvaluator.bindParameters?.(childScope, userFn.parameters, witnessEntry.line)
+                        nextFrame.context = callContext(top.context, witnessEntry.line, scope[node.value] || node.value)
+                        witnessEntry.invocation = nextFrame.context.mark
+                    }
                     stack.push(nextFrame)
                 } else if (!target && !state.motionProtocol && !state.touch && state.style.speed === Infinity && state.style.turnSpeed === Infinity) {
-                    const emitted = runDirectCommand(node.value, spec, args, state, stroke, state.fwOccurrences && node.value === 'fw' ? node : null)
+                    const emitted = runDirectCommand(node.value, spec, args, state, stroke,
+                        state.fwOccurrences && node.value === 'fw' ? node : null, witnessEntry)
                     if (emitted) {
                         for (let i = 0; i < emitted.length; i++) yield emitted[i]
                     }
                 } else {
-                    yield* callCommand(node.value, args, state, stroke)
+                    yield* callCommand(node.value, args, state, stroke, undefined, witnessEntry)
                 }
                 break
             }
@@ -639,6 +705,7 @@ function* walkBody(body, rootScope, state, stroke) {
                                 childScope[node.meta.binding] = event.payload
                             }
                             stack.push({ kind: 'block', body: node.children, i: 0, scope: childScope, matched: false })
+                            if (state.witnessObserver) stack.at(-1).context = top.context
                         }
                     }
                 } else {
@@ -646,6 +713,7 @@ function* walkBody(body, rootScope, state, stroke) {
                     if (!top.matched && (yield* conditionHolds(node.value, scope, state, node.span ?? null))) {
                         top.matched = true
                         stack.push({ kind: 'block', body: node.children, i: 0, scope, matched: false })
+                        if (state.witnessObserver) stack.at(-1).context = top.context
                     }
                 }
                 break
@@ -658,8 +726,11 @@ function* walkBody(body, rootScope, state, stroke) {
 
                 const receiver = isBeing(selected) ? selected : null
                 const ambientName = receiver ? receiver.name : String(selected)
-                yield spawnEvent(state, scope, ambientName, node.children, state.functions,
+                const event = spawnEvent(state, scope, ambientName, node.children, state.functions,
                     { frame: node.meta?.frame || null, receiver, site: node.span?.line != null ? String(node.span.line) : null, parentTag: state.stmtTag })
+                if (witnessEntry) event.launchedBy = witnessEntry.launch = Object.freeze({ line: witnessEntry.line })
+                yield event
+                if (state.loop) state.loop.ambientAt = state.elapsedTime
                 break
             }
 
@@ -702,14 +773,15 @@ function* walkBody(body, rootScope, state, stroke) {
             if (witnessEntry) {
                 const displaced = state.rebase !== undefined || state.rebased === true
                 adoptRebase(state)
-                const endP = state.deps.space.sample().toWorldPoint(state.transform.position)
-                state.witnessObserver({
-                    ...witnessEntry,
-                    endPosition: [endP[0], endP[1], endP[2]],
-                    displaced,
-                    color: state.style?.color ?? null,
-                    scope: witnessScopeOf(scope, state),
-                })
+                const endWorld = state.deps.space.sample().toWorld(state.transform)
+                const endP = endWorld.position
+                if (witnessEntry.terms) Object.freeze(witnessEntry.terms)
+                witnessEntry.endPosition = endP
+                witnessEntry.endRotation = endWorld.rotation
+                witnessEntry.displaced = displaced
+                witnessEntry.color = state.style?.color ?? null
+                witnessEntry.scope = witnessScopeOf(scope, state)
+                state.witnessObserver(witnessEntry)
             }
             } catch (error) {
                 if (stack[stack.length - 1]?.kind === 'loop' && stack[stack.length - 1].node === node) {
@@ -896,15 +968,12 @@ function extendStrokePoints(stroke, points, style, tag, strokeMax) {
     return flushed
 }
 
-function runDirectCommand(name, spec, args, state, stroke, observedFw) {
+function runDirectCommand(name, spec, args, state, stroke, observedFw, witness) {
     const cmd = spec?.fn ?? COMMANDS.get(name)
     if (!cmd) {
         throw new Error(`Function ${name} not defined`)
     }
-    if (state.commandCount >= state.maxCommands) {
-        throw new Error(`Maximum command limit of ${state.maxCommands} reached`)
-    }
-    state.commandCount++
+    chargeCommand(state)
     adoptRebase(state)
 
     const from = state.transform
@@ -919,6 +988,7 @@ function runDirectCommand(name, spec, args, state, stroke, observedFw) {
         : args.length === 2 ? cmd(ctx, args[0], args[1])
         : cmd(ctx, ...args)
 
+    if (witness) witness.stroke = result.stroke
     const patch = result.transform
     const effects = result.effects
     if (effects) {
@@ -1245,16 +1315,13 @@ function linearPacedArm({ from, to, convert, fromWorld, coupledFlow, name, guard
     }
 }
 
-function* callCommand(name, args, state, stroke, baseRevision) {
+function* callCommand(name, args, state, stroke, baseRevision, witness) {
     const cmd = COMMANDS.get(name)
     if (!cmd) {
         throw new Error(`Function ${name} not defined`)
     }
 
-    if (state.commandCount >= state.maxCommands) {
-        throw new Error(`Maximum command limit of ${state.maxCommands} reached`)
-    }
-    state.commandCount++
+    chargeCommand(state)
 
     const spec = contractOf(name)
     const target = isTargetCall(spec)
@@ -1266,6 +1333,7 @@ function* callCommand(name, args, state, stroke, baseRevision) {
         return world.position[2]
     }
     if (target) {
+        if (state.reuseStroke && args.length === 1 && (typeof args[0] === 'string' || isBeing(args[0]))) state.reuseStroke = false
 
         args = [yield* bindTarget(args, state, sampleCursor)]
         if (!convert) sampleCursor()
@@ -1386,6 +1454,7 @@ function* callCommand(name, args, state, stroke, baseRevision) {
         }
     }
 
+    if (witness) witness.stroke = result.stroke
     if (screwStep && !atomicCouple && result.transform) {
         yield* runPacedMotion(state, stroke, screwPacedArm({
             step: screwStep, from, fromWorld, convert: basis, coupledFlow, name, args, guard, hit,

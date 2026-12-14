@@ -169,10 +169,10 @@ export function createGhostLedger() {
             }
             return count
         },
-        clearUngrouped() {
+        clearUngrouped(mode = null) {
             let removed = 0
             for (const [id, ghost] of byId) {
-                if (ghost.group !== null) continue
+                if (ghost.group !== null || (mode != null && ghost.mode !== mode)) continue
                 byId.delete(id)
                 removed += 1
             }

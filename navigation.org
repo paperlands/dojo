@@ -1019,9 +1019,14 @@ half/full carry, identical-pair control; no motion promotion or perceptual succe
 :PROPERTIES:
 :ID: nav-dojo-kairos
 :KEYWORDS: kairos opening Paperman character design screenplay storyboard animatic offline rig Grok Imagine effort strain gait Goldberg Genie Takahata Tanabe Kaguya Kon compositing contact release
-:LATEST: [[id:dojo-kairos-duet-phrase]] — two-actor gait and weight transfer study; builds on [[id:dojo-kairos-inner-fire]], not an approved movement master.
+:LATEST: [[id:dojo-kairos-ember]] — one being, fire ⇄ man, the elder within and the cub of play; visual and tooling study, not a release.
 :PATH: design/readme/dojo/kairos/TREATMENT.org
 :END:
+[[file:scripts/bestiary/cull/README.org][Ink room]] — =python3 -B scripts/bestiary/cull/server.py= (8112), [[id:dojo-ink-room-pair][paired readings, boards and film pins]], [[id:dojo-ink-room-archive][reversible cull and ZIPs]].
+[[file:design/readme/dojo/kairos/EMBER.org][The fire that forgot to be old]] — [[id:dojo-kairos-ember-cut][working selection]] and [[id:dojo-kairos-ember-tools][tool comparison]].
+[[id:dojo-kairos-your-turn]] remains a two-character acting test after [[id:dojo-kairos-duet-phrase]].
+[[file:design/readme/dojo/kairos/sprites/answer-01/index.html][Your turn · frame review]] — [[id:dojo-kairos-your-turn-tool][offline exposure sheet]] in =scripts/bestiary/flipbook.py=;
+=take.py --proof 112 121 122 126 127 135= checks the handoff in =answer-01/=.
 [[id:dojo-kairos-treatment]] — proposed eighteen-second act: resisted pull, listening,
 timely commitment and release. Identity, movement studies, screenplay and generation
 briefs precede the independent world pass: [[id:dojo-kairos-production]].
@@ -1163,6 +1168,7 @@ order, so renaming or reordering one changes what the deck writes.
 :ID: nav-play-cdp
 :KEYWORDS: play cdp devtools websocket screenshot inject drive rig headless bare
 :PATH: scripts/play/play_cdp.mjs
+:PATH: scripts/play/flow.mjs
 :END:
 One call per played night: =run <prog> [waitMs] [out.png] --bare= · =shot= · =eval=;
 the protocol lives in =codex/play.org=.
@@ -2902,6 +2908,16 @@ contract prefers completed macro/drawable prefixes; replacement staging remains 
 =withSlice= supplies the pump's deadline; the finite overrun ceiling is not a latency
 guarantee. =scheduler.isSettledThrough(H)= supplies the separate live-clock gate.
 [[id:render-construction-cadence]] records the cadence and its restart regression.
+A wait-free =as= loop hands off the parent's open line between turns. When the
+slice expires, =scheduler.timeYield= names the =ambient-turn= so the compositor
+can show the child before the next turn replaces it. This is not a logical wait.
+=stroke.js= retains the fill contour; =GrowLine.sync= keeps all ranges awaiting upload.
+=stroke_plan.js= follows numeric expressions, local loop counts and drawing calls.
+=commands.js= declares which commands use world coordinates. =local_stroke.js= reuses
+the last completed stroke of a repeated ambient only while the plan's inputs match.
+=TraceBuilder.seedLocalStroke= projects immutable chunks on read, preserving the span
+of each point. Compare poses, ink, cues and pinned traces against ordinary execution
+in =test/js/runtime/local_stroke_test.mjs=.
 Pins: =test/js/runtime/compositor_budget_test.mjs=, =test/js/runtime/figure_cadence_test.mjs=.
 Performance evidence and graphics-engine priors: [[id:runtime-intention-performance]].
 Draft experience contract and controlled falsifiers: [[id:live-rendering-contract]].
@@ -3309,8 +3325,8 @@ Detached clearing plate (not a held-runtime Physis aperture): [[id:probe-marked-
 ** physis clearing — rotor systems, carriers, live interventions, Poinsot lens
 :PROPERTIES:
 :ID: nav-physis-clearing
-:KEYWORDS: physis clearing dynamics rotor port hamiltonian gravity anisotropy carrier ghost_ledger ghost_cue epoch hand_ghost moonlight cue_pick cue_primitives play_cue_paint peer tone potential voice removeGroup flow pureSampler suspendOwner peekReading validateReadingBasis admitIntervention ghost hand-hold previous-walk Poinsot lens poinsotPull separatrix D063 RIGID_ROTOR_MODEL poseOwnedExternally thoth
-:MODULE: dynamics.js, carrier.js, epoch.js, ghost_ledger.js, ghost_cue.js, hand_ghost.js, moonlight.js, cue_pick.js, cue_primitives.js, play_cue_paint.js, physis_lens.js, flow.js, frame_tree.js, motion_cert.js, provenance.js, vec3.js, scheduler.js, turtle.js
+:KEYWORDS: physis clearing dynamics rotor port hamiltonian gravity anisotropy carrier ghost_ledger ghost_cue ink_subtract epoch hand_ghost moonlight cue_pick cue_primitives play_cue_paint peer tone potential voice removeGroup flow pureSampler suspendOwner peekReading validateReadingBasis admitIntervention ghost hand-hold previous-walk Poinsot lens poinsotPull separatrix D063 RIGID_ROTOR_MODEL poseOwnedExternally thoth
+:MODULE: dynamics.js, carrier.js, epoch.js, ghost_ledger.js, ghost_cue.js, ink_subtract.js, hand_ghost.js, moonlight.js, cue_pick.js, cue_primitives.js, play_cue_paint.js, physis_lens.js, flow.js, frame_tree.js, motion_cert.js, provenance.js, vec3.js, scheduler.js, turtle.js
 :PATH: assets/js/turtling/dynamics.js
 :END:
 Realizes [[id:physis-clearing][specs/compiler/physis-clearing.org]] across six uncomplected layers:
@@ -3320,7 +3336,7 @@ Realizes [[id:physis-clearing][specs/compiler/physis-clearing.org]] across six u
 - =assets/js/turtling/ghost_ledger.js= — zero-import pure runtime =createGhostLedger()= (=add=, =has=, =size=, =revision=, =watch=, =sample=, =sampleSpan=, =prune=, =dismiss=, =freeze=, =clear=, =range=, =byGroup=, =hasGroup=, =removeGroup=, =retireSubjects=) with declarative =voice= (='past' | 'hold' | 'potential' | 'peer'=), =group=, =tint=, =pick= (='scrub' | 'accept' | 'inspect' | null=), and =meta=; wired as =scheduler.ghosts= without entering =registry=. Fence: =test/js/turtling/ghost_ledger_test.mjs=.
 - =assets/js/turtling/carrier.js= — zero-import pure runtime =createCarrierStore({ host, ghosts, defaultModel })= wired via =carrierHost= as =scheduler.carriers= (=bind=, =unbind=, =has=, =admitIntervention=, =witness=): explicit model composition (=model.toFlow=), fixed-chunk D011 unfolding, single =poseOwnedExternally= guard on live write doors (=flowEffect=, =requestMotion=, =offerChoices=), and O3 retirement. Fence: =test/js/turtling/physis_carrier_test.mjs=.
 - To separate a physical edit from a numerical schedule difference at a held rotor cut: =node --test --test-name-pattern='fork attribution' test/js/turtling/physis_carrier_test.mjs= compares momentum and orientation on the live and ghost arms.
-- =assets/js/turtling/cue_primitives.js=, =ghost_cue.js=, =hand_ghost.js=, =play_cue_paint.js= & =turtle.js= — reusable cue envelopes/sinks/layers live directly in =cue_primitives.js= (zero shims), including calm diaphanous =tone: 'peer'= (zero bloom on paper, GPU =gpuCueSink= parity) alongside Thoth =tone: 'ghost'= (Hairline & Dust) and =tone: 'continuation'=; =ghost_cue.js= (=makeGhostCue=, =buildGhostGeometry=, =buildBeadGeometry=, =pickRibbonTime=) partitions geometry per group for independent kindle/exhale envelopes, decouples hover-bead projection from group geometry via =cue_surface.js::createSolve=, paints ='potential'= / ='peer'= / ='past'= / ='hold'= voices, and supports voice-filtered ribbon picking; =hand_ghost.js= (=captureHandHoldGhosts=, =endHandHoldGhosts=, =capturePreviousWalkSpecs=, =collectFlowContinuations=) composes ='hand-hold'= and ='previous-walk'= moonlight comparisons over =epoch.js=. Live instrument: =probe/thoth-hand/serve.mjs= (=--verify=). Fences: =test/js/turtling/ghost_cue_test.mjs=, =test/js/turtling/ghost_hover_cache_test.mjs=, =test/js/shell/play_cue_paint_test.mjs=, =test/js/turtling/turtle_lifecycle_test.mjs=.
+- =assets/js/turtling/cue_primitives.js=, =ghost_cue.js=, =ink_subtract.js=, =hand_ghost.js=, =play_cue_paint.js= & =turtle.js= — reusable cue envelopes/sinks/layers live directly in =cue_primitives.js= (zero shims), including calm diaphanous =tone: 'peer'= (zero bloom on paper, GPU =gpuCueSink= parity) alongside Thoth =tone: 'ghost'= (eclipse cut and bead; =prepareGhostRibbon= caches arc-length bands per view, respecting =breakBefore= and =fadeFrom= from visible track samples; wakes brighten toward the head) and =tone: 'continuation'=; =ghost_cue.js= (=makeGhostCue=, =buildGhostGeometry=, =buildBeadGeometry=, =pickRibbonTime=) partitions geometry per group for independent kindle/exhale envelopes, clips =previous-walk= projection against live compositor ink via =ink_subtract.js::createInkCoverage= + =compositor.js::visibleInkSegments()= / =visibleInkSignature()= so moonlight appears only on uncovered deltas while keeping =ghost_ledger= intact, decouples hover-bead projection from group geometry via =cue_surface.js::createSolve=, paints ='potential'= / ='peer'= / ='past'= / ='hold'= voices, and supports voice-filtered ribbon picking; =hand_ghost.js= (=captureHandHoldGhosts=, =endHandHoldGhosts=, =capturePreviousWalkSpecs=, =collectFlowContinuations=) composes ='hand-hold'= and ='previous-walk'= moonlight comparisons over =epoch.js=. Live instrument: =probe/thoth-hand/serve.mjs= (=--verify=). Fences: =test/js/turtling/ink_subtract_test.mjs=, =test/js/turtling/ghost_cue_test.mjs=, =test/js/turtling/ghost_hover_cache_test.mjs=, =test/js/shell/play_cue_paint_test.mjs=, =test/js/turtling/turtle_lifecycle_test.mjs=.
 - =assets/js/turtling/physis_lens.js= — read-only =projectPoinsot(epoch)= (knots-only polhode on $S^2$, refuses forced/zero-momentum), =poinsotSeparatrix=, and D063 private candidate proposer =poinsotPull= (B11 thresholds + scalar/2D/off-sphere refusals). Fence: =test/js/turtling/physis_lens_test.mjs=.
 
 ** detached continuation evaluator — basis-tagged counterfactual Epochs
@@ -3331,20 +3347,27 @@ Realizes [[id:physis-clearing][specs/compiler/physis-clearing.org]] across six u
 :PATH: assets/js/turtling/detached_eval.js
 :PATH: assets/js/turtling/walk_cursor.js
 :PATH: test/js/turtling/detached_eval_test.mjs
+:PATH: test/js/profile/ambient_cadence_bench.mjs
 :END:
 =evaluateCandidate(source, opts)= evaluates a full candidate document (with optional =focus: { line, endLine }= tail isolation sharing =walk_cursor.js= AST coverage + =epoch.js::contiguousRuns= geometry assembly, and pull-only =witness: true | { lines, maxSightings }= capture) or an explicit-basis tail (=env: { pose, vars, functions, penDown }=) inside a fresh =metaRoot()= scheduler, advancing event-driven across =wait= and paced =speed= flows and tearing down in =finally=. Imports strictly within =assets/js/turtling/*= (never host/world/laws/shell/wall-clock), traps =random= lazily on both =mathEvaluator.constants.random= and =execOpts.random=, refuses =shout=/truncation/overflow honestly, and returns frozen ={ status, basis, extent, epochs, terminalPose, witness }= with a 64-bit content-addressed =basis.digest= (=null= when =allowRandom: true=). [[id:debugger-comparison-basis][Basis]] · [[id:debugger-trial-at-age][Trial at age]].
+
+Detached trials share one command and reduction budget across siblings and replacements.
+=node --expose-gc test/js/profile/ambient_cadence_bench.mjs= separates preview cost from
+the waited =charge= / =spear= compositor, the wait-free orbit and nested petals.
+Compare cue recording and stroke reuse without WebGL.
+=test/js/runtime/figure_cadence_test.mjs= checks the spent-slice and cardioid cases.
 
 ** ghost lease — exact-ID leased ghost group lifecycle
 :PROPERTIES:
 :ID: nav-ghost-lease
-:KEYWORDS: ghost lease group residency scheduler swap peer proposal witness re-entrancy
-:MODULE: ghost_lease.js, proposal-field-bind.js, witness-field-bind.js
+:KEYWORDS: ghost lease group residency scheduler swap clearing-touch re-entrancy
+:MODULE: ghost_lease.js, touch.mjs
 :PATH: assets/js/turtling/ghost_lease.js
 :PATH: test/js/turtling/ghost_lease_test.mjs
 :END:
-=createGhostLease(turtle, group)= owns a single named ghost group across a potentially-swapping =turtle.scheduler=: =publish(sig, specs)= claims a monotonic =op= token, checks exact returned ghost IDs + group count (=isResident()=), skips ledger churn when resident, clears the recorded old scheduler before publishing to the current scheduler, rolls back partial batch failures without clobbering a superseding owner, and rechecks =alive && op === token && live === entry= around every ledger mutation so re-entrant =publish=/=clear=/=dispose= calls inside synchronous watchers win cleanly without leaking ghosts. Shared by =proposal-field-bind.js=, and =witness-field-bind.js=. [[id:clearing-foundation][Clearing foundation]].
+=probe/clearing-touch/touch.mjs= uses =createGhostLease(turtle, group)= for experimental overlays. =publish(sig, specs)= checks exact IDs, retires the old scheduler's group and rolls back partial additions unless a re-entrant operation has superseded it. The desk's witness and proposal use =setCue= instead. [[id:clearing-foundation][Clearing foundation]].
 
-** proposal field — provisional counterfactual across CM6 ghost text and 3D potential ghosts
+** proposal field — provisional counterfactual across CM6 ghost text and a drawing cue
 :PROPERTIES:
 :ID: nav-proposal-field
 :KEYWORDS: proposal field counterfactual ghost text potential accept kindle exhale stale Tab Escape peer fork splice clearing
@@ -3358,8 +3381,82 @@ Realizes [[id:physis-clearing][specs/compiler/physis-clearing.org]] across six u
 :PATH: test/js/editor/proposal_splice_test.mjs
 :PATH: test/js/shell/proposal_field_bind_test.mjs
 :END:
-Pure frozen state machine =proposal-field.js= (=initialProposalField=, =stepProposal=, =projectProposalView=) owns one provisional counterfactual (=idle | proposed | stale=) with sticky first-cause =staleReason=, retirement priority on =peerAddr=/=drafting=/=bufferId= change even when stale (and immediate ephemeral retirement for =kind: 'completion'= on any context change so live autocomplete never flashes stale), pure view projection (={ ghosts, ghostText }=), and one-shot actions (=commitEdit= on kindle, =exhaled= on exhale). =proposal-ghost-text.js= renders inline CM6 =WidgetType= ghost text + =Decoration.mark= replacement ranges (and grounded counterfactual witness summaries or live completion readouts stripped on stale). =proposal-splice.js= (=extractPeerSnippet=, =buildPeerProposal=) splices peer selections/lines into candidate Coreshell docs with exact =focus= line bounds. =proposal-field-bind.js= (=createProposalField=) bridges =evaluateCandidate= (with literate-meadow =sightingEpoch= fallback for =kind: 'completion'=), CM6 ghost text, and =createGhostLease= (=voice: 'potential'=, =pick: null= — canvas pointing never mutates code; commits happen only via explicit =kindle= / =Tab=, with ="as of <digest>"= on stale), fencing synchronous =refresh()= re-entrancy via =syncing= and syncing views strictly before firing =onCommitEdit=/=onExhaled=; coordinated alongside completion and the witness lens by =clearing.js= (=createClearing=, =resolveClearingEscapeOwner=) in =inner.js= (=worldFaces.proposal=, =worldFaces.completion=) with =onBeforeSwitch=/=onAfterSwitch= buffer hygiene in =terminal.js= and =outer.js= maintaining =peerAddr=/=drafting= retirement context (overloaded =Alt-Enter= chord culled). [[id:clearing-foundation][Clearing foundation]].
+=proposal-splice.js= (=extractPeerSnippet=, =buildPeerProposal=) maps a peer line or selection into a focused candidate. =proposal-field.js= (=stepProposal=, =projectProposalView=) owns acceptance and sticky staleness; a peer, draft or buffer change retires even a stale proposal. =proposal-field-bind.js= (=createProposalField=) projects the frozen state as a =makeProposalCue= and CM6 =proposal-ghost-text.js=; =sightingsToCue= supplies completion anchors without ink. Refresh reuses the cue, replacement changes it even at the same slot. =kindle= / =Tab= commits after cleanup, never a canvas pick. =clearing.js= coordinates completion, Escape and buffer switches. [[id:clearing-foundation][Clearing foundation]].
 
+** fn at an empty caret — CodeMirror playground
+:PROPERTIES:
+:ID: nav-fn-bead
+:PATH: design/fn/play/abacus.mjs
+:PATH: design/fn/play/rack.mjs
+:PATH: design/fn/play/abacus.css
+:KEYWORDS: fn CodeMirror expression authoring discovery numeric tower arity lift fix seed sweep feedback toy
+:MODULE: design/fn/play/play.mjs design/fn/play/bench.mjs design/fn/play/drawing.mjs
+:PATH: design/fn/play/index.html
+:PATH: design/fn/play/BEAD.org
+:PATH: design/fn/play/check.mjs
+:END:
+[[id:fn-expression-abacus][Abacus]] — move a parenthesis, change the operator, lift an input or play a subexpression on its thread.
+[[id:fn-bead][Bead]] — try an unfinished line, grow a selected term, move between a call,
+a sweep and a family. Isolated from the live editor; uses vendored CM6 and the real math parser.
+
+** fn study — from a working value to inputs and feedback
+:PROPERTIES:
+:ID: nav-fn-in-the-hand
+:KEYWORDS: fn arity expression builder recurrence seed numeric tower point vector recursion
+:MODULE: design/fn/near.mjs design/fn/hand.mjs
+:PATH: design/fn/index.html
+:PATH: design/fn/IN-THE-HAND.org
+:PATH: design/fn/check.mjs
+:END:
+[[id:fn-in-the-hand][A little closer]] — pull a value into the signature without moving the stroke.
+Compare =loop= and recursive =def= on the same seed. Isolated study, not editor behavior.
+
+** evaluator study — from a term to a visit to a movement
+:PROPERTIES:
+:ID: nav-evaluator-study
+:KEYWORDS: evaluator subexpression visit recursion lotus sine dynamics sill instrument
+:MODULE: design/evaluator/readings.mjs design/evaluator/surface.mjs
+:PATH: design/evaluator/index.html
+:PATH: design/evaluator/check.mjs
+:END:
+[[id:evaluator-priors][The shape of a step]] — four isolated walks, not live playback. Serve the repo
+locally; =node --test design/evaluator/check.mjs= checks the readings.
+
+** Core loop visits — inline values, drawing cue and sill scrubber
+:PROPERTIES:
+:ID: nav-loop-visits
+:KEYWORDS: loop fn inspector subexpression argument selection lunar sill scrubber visit scalar step ghost witness turn
+:MODULE: term_readings.js witness.js witness-field.js witness-lens.js witness-field-bind.js clearing.js visit-rail.js sill-attention.js sill.js visit_cue.js
+:PATH: assets/js/turtling/mafs/term_readings.js
+:PATH: assets/js/editor/term-focus.js
+:PATH: assets/js/turtling/visit_cue.js
+:PATH: assets/js/editor/witness-lens.js
+:PATH: assets/js/nerve/visit-rail.js
+:PATH: assets/js/nerve/sill-attention.js
+:PATH: assets/js/editor/visit-comparison.js
+:PATH: assets/js/editor/expression-question.js
+:PATH: assets/js/editor/series-reading.js
+:PATH: assets/js/editor/function-trial.js
+:PATH: assets/js/turtling/function_experiment.js
+:PATH: test/js/turtling/function_experiment_test.mjs
+:PATH: test/js/shell/expression_question_test.mjs
+:PATH: test/js/profile/visit_cost_bench.mjs
+:PATH: test/js/turtling/inspection_test.mjs
+:PATH: test/js/nerve/sill_attention_test.mjs
+:PATH: test/js/shell/loop_visits_test.mjs
+:END:
+[[id:evaluator-pause-watch][Pause, touch a value, play]] — =term-focus.js= finds the recorded term under the caret. =witness-field.js::canKeepWatch= keeps the last confirmed reading and its =visit-rail.js= trace together during a late running frame. Neither seeks.
+=witness-lens.js= and =sill.css= — fixed touch point, source-name echo and release. =expression_question_test.mjs= checks the first and next writes, and a new question during release.
+Brush or catch a moving trace: =visit-rail.js= projects the past sample and adjacent instants; =sill.js= takes the dial's pause or =dial.js::pinFinish= before scrubbing. =sill_host_test.mjs= exercises tap, touch cancellation, drag, wheel and keys.
+Paused reading missing or forward step stuck? =dial.js::pausePlay= settles a late frame at the stage horizon; =seekPlay= adds =playback.js::playOf= birth time to the local pin. Regressions: =dial_test.mjs=.
+[[id:evaluator-loop-visits][Without time]] — select a term or the word =loop= to scrub the detached visits. Escape releases the reading.
+[[id:evaluator-composition][Composition checks]] — same-stroke pick, helper extraction, nested scope and return pairs.
+[[id:evaluator-expression-question][Keep the question, retire the evidence]] — =sin= → =cos= by typing or dragging; a held prior through invalid text.
+[[id:evaluator-function-experiment][One rule, different callers]] — =function_experiment.js= shares typed calls with =design/fn/play=; =function-trial.js= locates a term in text. Only finite numbers become heights.
+[[id:evaluator-comparison-grammar][Which was mine?]] — =series-reading.js= shares numbers with the lens and Sill; =visit-rail.js= places the thread, =visit_cue.js= borrows only a witnessed stroke.
+[[id:evaluator-comparison-lifetime][Comparing two readings]] — pause, inspection and candidate lifetimes; when to omit the ghost.
+[[id:evaluator-dynamic-context][The word keeps its work]] — =executor.js= links calls and turns; =witness.js= indexes descendant movement.
+[[id:evaluator-evidence-relations][Which write, which run, which trial?]] — =term_readings.js= captures suppliers; =originOf= resolves writes and launches within one recording. =visit_cost_bench.mjs= separates capture from presentation.
 ** paperlang forms — single canonical lexicon across Deck, autocomplete, ghosts, scrubbing, and mode
 :PROPERTIES:
 :ID: nav-lang-forms
@@ -3458,7 +3555,7 @@ Two generic extensibility seams with zero =pointer= hardcoding across core runti
 :PATH: test/js/editor/witness_field_test.mjs
 :PATH: test/js/shell/witness_field_bind_test.mjs
 :END:
-Pull-only execution witness engine =witness.js= (=createWitnessCollector=, =sightingsAtLine=, =summarizeLine=, =nearestSighting=, =nearestSightingProjected=, =sightingEpoch=, =formatSightingLabel=) records frozen exit-time sightings (world =[position, endPosition]=, =callDepth=, =callStack=, per-frame =loopPath=, sanitized =vars= plus honest =omittedVars= separate from sighting-cap =truncated=, =displaced=) from zero-cost =witnessObserver= hooks in =executor.js=/=scheduler.js= via =detached_eval.js=. Pure frozen reducer =witness-field.js= (=initialWitnessField=, =stepWitness=, =projectWitnessView=) validates positive safe lines, keeps sticky first-cause =staleReason=, projects ={ highlight, lens }= with capture completeness (=truncated=, =omittedCount=), and accepts run-qualified =pickMatches= cohorts alongside world/projected tie-cycling while emitting only one-shot =revealLine=. =witness-lens.js= (=createWitnessLens=) is a pure CM6 decoration sink (hidden =Alt-i=, =Alt-]=, =Alt-[= chords culled) surfacing ="no captured visits"=, =+N omitted=, and =cap= honestly and stripping live values on stale or digest mismatch. =witness-field-bind.js= (=createWitnessField=, =selectMatches=) leases a non-pickable =voice: 'hold', pick: null= 3D highlight via =createGhostLease= with line-sentinel =revealLine= re-entrancy protection; =clearing.js= coordinates owned-gesture-first focus-scoped Escape arbitration (=hand-grab=, then outside-editor =editor-input= / =moonlight=, then =proposal > witness=), repairs residency via =refresh()= on =onMoonChange=, and runs a single =nearestSightingProjected= pass per canvas click on =cue_pick.js= (=voice: 'witness'=) so active witness inspection works with zero ghosts and inspects overlapping pixels without mutating code. [[id:clearing-foundation][Clearing foundation]] · [[id:integral-clearing][Integral clearing]].
+=witness.js= records frozen exit-time sightings. =summarizeVisits= reads the selected rows' depth; =summarizeLine= explicitly collects variable histories. =witness-field.js= (=stepWitness=, =projectWitnessView=) selects the occurrence, not a new execution. =witness-field-bind.js= sends the same projection to =witness-lens.js= and =visit_cue.js= (stroke, glide, pose or no mark). =refresh()= restores both without a scheduler ghost. =clearing.js= uses =nearestSightingProjected= once per pick; =selectMatches= checks recording identity, cycles ties and guards =revealLine= against selection echoes. [[id:clearing-foundation][Clearing foundation]] · [[id:evaluator-loop-visits][One ruler]] · [[id:integral-clearing][Integral clearing]].
 
 ** trial reading, whole-walk slot audition & occurrence watch — detached counterfactuals and lineage transport
 :PROPERTIES:
@@ -3908,6 +4005,9 @@ live-probed <2026-08-06>.
 :PATH: assets/js/nerve/helios.js
 :END:
 Shared palette and arrival: =assets/css/helios-light.css= (nerve and sill study).
+Only a top-level seat starts a new run for the glyph; nested restarts change the count.
+=kernel/motion.js::paintText= keeps the text node for changing readings: replacing
+it makes the browser check structural selectors again.
 Pure cast + ladder over =worldProgress= (=phase, lines, ambients, run=). No
 DOM, no store, no turtle. Pipeline:
 
@@ -4856,7 +4956,8 @@ changes rewrite the band and corona mask. The head turns inside both via
 compositor transitions (=300ms linear=, gliding to zenith on
 finish) — zero perpetual keyframes and zero per-frame geometry.
 Painting references and rationale: =design/sill/README.org=.
-Live pass: =node scripts/verify/sill_browser.mjs=.
+Live pass: =node scripts/verify/sill_browser.mjs=. Just the pause → watch → edit → play → catch → return journey: pass =--watch=.
+[[id:codex-play-flow][Whole-interface contact sheets]] — =--flow= records the same hand in Chromium. Compare runs by moment with =scripts/play/flow.mjs=; reframe around answer, ruler or a supplied selector.
 Debugger study: [[id:debugger-page-stays][The page stays; the question changes]]. The [[id:debugger-priors-worktree][stop and hand-motion witnesses]]
 separate selection, evidence, and control. [[id:debugger-play-interplay][Pause × Hand × Catch × Replay]]
 compares continuation with a fresh play seeded by the same Hand adjustment;
@@ -4894,9 +4995,9 @@ While paused, =assets/js/nerve/sill.js= fixes the index at the center and rolls 
 window of real time marks past it. Drag the scale itself; staying at the edge
 keeps it rolling until release. A tap, horizontal wheel, or arrow key also
 brings a time to the index. Zero is the start; the future stays open only until playback measures
-its end. A longer standing reference can extend the rail.
-The scale takes its span from the selected time, actual end when known, and
-reference end. Major marks use round time intervals with equal minor divisions.
+its end. A longer reference or pause origin can extend the rail.
+The scale takes its span from the pin, actual end when known, reference end
+and pause origin. Major marks use round time intervals with equal minor divisions.
 Drag gain and edge speed share that scale and stay fixed until release. An arrow
 moves one minor interval; Shift+Arrow moves one major interval.
 The index follows the requested pin. Beyond the natural end it goes hollow and
@@ -4908,21 +5009,31 @@ A backward seek can carry the measured end into its own replay of the same
 source, not into an unrelated edit or run. If the replay reaches that instant
 without finishing, the rail opens again. Command count is work, not duration.
 At contact the bone bead catches a thin amber rim, and passing major marks
-graze the same light. The geometry and scrub value do not snap. Paper keeps
-the ink contrast without the halo; keyboard focus keeps its outline.
+graze the same light. Only the original pause time attracts a tap or drag,
+within three rail units. Enter on the time rail returns there exactly. Arrow
+keys stay unsnapped. Visit steps never seek time; while paused on a time-linked
+witness (caught up, not previewing, within finite known end), =visit-rail.js=
+projects a stationary Visits pause-pin magnet (=origin: pinAt=, 3 px snap on
+hover/tap/drag, unsnapped on keys/wheel). Tap the magnet to bring the
+reading to the pause. Tap the timestamp under the value or press =Enter=
+to bring the pause to that visit at its exact =atMs=. =sill-attention.js=
+derives the ruler from the question: visits for browsing, time for a watch
+or an unoccupied pause. Paper keeps ink contrast without the halo; keyboard
+focus keeps its outline.
 [[file:design/sill/README.org::*Rolling rail — a touch of light][Light and interaction priors]].
-Fence: =test/js/nerve/sill_rail_test.mjs=, =test/js/nerve/sill_host_test.mjs=.
+Fence: =test/js/nerve/sill_attention_test.mjs=, =test/js/nerve/sill_rail_test.mjs=, =test/js/nerve/sill_host_test.mjs=, =test/js/shell/loop_visits_test.mjs=.
 
 ** session clock — unified pause, baseline, and scrub cursor
 :PROPERTIES:
 :ID: nav-session-clock
-:KEYWORDS: session clock pause pinMs endMs authority frozen lease baseline moonlight diff scrub
+:KEYWORDS: session clock pause pinMs originMs magnet endMs authority frozen lease baseline moonlight diff scrub
 :PATH: assets/js/hooks/shell/session-clock.js::export function createSessionClock
 :END:
-Single session-level time cursor owned by =assets/js/hooks/shell/dial.js= that
-separates pause stance and =pinMs= from single-incarnation compositor leases.
-Anchors one baseline per pause (moonlight + CM6 pause diff via =terminal.js::setPauseDiff=),
-exhales moonlight on clean Play or Rewind, keeps baseline on dirty Play, and guards
+[[id:evaluator-comparison-lifetime][Pause is not a ghost]]. =assets/js/hooks/shell/dial.js= keeps the pause mark
+separate from the moving pin, source reference and compositor lease. The
+CM6 diff remembers the source on pause; only replacing ink for a dirty edit
+or a backward seek can freeze a walk. Clean catch-up retires time memory.
+Clean Play and Rewind clear the reference; dirty Play keeps it. The dial guards
 scrubbing against Thoth Hand pin grabs. =scheduler.end= is completion; =playOf().naturalEndMs=
 (derived from monotonic =frame.lastEventAt= across =stepFrame= and =commitFlowKnot=) is
 duration — never read =scheduler.end= for walk length.
@@ -5432,5 +5543,19 @@ Pure value-returning verdict table extracted from =registerKeeper= (=hooks/shell
 and shared with =pageRootOf= (=hooks/shell/river.js=): =originRoot=, =decideHand=,
 =decideNewHand=, =decideOrigin=, =decideSnapshot=, =mintErrorMessage=.
 =test/js/keep/mint_verdict_test.mjs=.
+
+** codex verify — executable codex truth gauge & weave portal resolution
+:PROPERTIES:
+:ID: nav-codex-verify
+:KEYWORDS: codex verify paperlang blocks unborn portals press_codex_index deck parity resolve weave
+:PATH: scripts/verify/codex_verify.mjs
+:PATH: assets/js/weave/resolve.js::export function resolve
+:END:
+Five-invariant gauge for =codex/=: every =paperlang= block executes cleanly in =harness.mjs=,
+zero unborn learner portals under =assets/js/weave/resolve.js= (which matches index entries by
+name or id, e.g. =gettingstarted=), zero broken =id:/file:/NOTER_DOCUMENT= links, 100% parity
+with =deck: true= forms in =priv/lang/forms.json=, and =press_codex_index.mjs --check= in sync.
+Run =node scripts/verify/codex_verify.mjs=.
+
 
 

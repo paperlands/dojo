@@ -23,7 +23,7 @@ function normalizeAnchor(anchor) {
     return Object.freeze({ from, to })
 }
 
-const hasCueContent = cue => Boolean(
+export const hasCueContent = cue => Boolean(
     cue && (
         cue.segments?.length ||
         cue.glides?.length ||
@@ -53,6 +53,7 @@ function normalizeProposal(proposal) {
         epochs: Object.freeze([...epochs]),
         basis: proposal.basis ?? null,
         context: proposal.context ?? null,
+        candidateDoc: proposal.candidateDoc ?? null,
         meta: proposal.meta ?? null,
     })
 }

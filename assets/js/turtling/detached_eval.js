@@ -2,6 +2,7 @@ import { createScheduler, metaRoot } from "./scheduler.js"
 import { collectErrors, parseProgram } from "./parse.js"
 import { Parser } from "./mafs/parse.js"
 import { Evaluator } from "./mafs/evaluate.js"
+import { ReadingParser, ReadingEvaluator } from "./mafs/term_readings.js"
 import { Versor } from "./mafs/versors.js"
 import { SE3 } from "./se3.js"
 import { basisAt } from "./frame_tree.js"
@@ -13,7 +14,6 @@ import { createWitnessCollector } from "./witness.js"
 const DEFAULT_CAPS = Object.freeze({
     maxChars: 16_384,
     maxAgeMs: 60_000,
-    maxTicks: 256,
     maxCommands: 4096,
     maxRecurseDepth: 64,
     maxRecurses: 4096,
@@ -188,7 +188,7 @@ function normalizeFocus(focus) {
     return Object.freeze({ line, endLine })
 }
 
-function buildBasis({ source, kind, ageMs, focus, pose, vars, functions, penDown, allowRandom, ambients }) {
+function buildBasis({ source, kind, ageMs, focus, pose, vars, functions, penDown, allowRandom, allowSideEffects, loopCounter, birthtime, ambients }) {
     const seedPolicy = allowRandom ? "nondeterministic" : "deterministic"
     const poseTuple = pose
         ? {
@@ -221,6 +221,7 @@ function buildBasis({ source, kind, ageMs, focus, pose, vars, functions, penDown
                 focus,
                 coordChart: "world",
                 seedPolicy,
+                allowSideEffects, loopCounter, birthtime,
                 pose: poseTuple,
                 penDown,
                 vars,
@@ -237,6 +238,7 @@ function buildBasis({ source, kind, ageMs, focus, pose, vars, functions, penDown
         focus,
         coordChart: "world",
         seedPolicy,
+        allowSideEffects, loopCounter, birthtime,
         pose,
         penDown,
         vars,
@@ -479,6 +481,16 @@ function freezePose(pose) {
 
 export function evaluateCandidate(source, opts = {}) {
     const caps = { ...DEFAULT_CAPS, ...(opts.caps ?? {}) }
+    const rawTicks = opts.caps?.maxTicks
+    if (
+        !Number.isInteger(caps.maxChars) || caps.maxChars < 0 ||
+        !Number.isFinite(caps.maxAgeMs) || caps.maxAgeMs < 0 ||
+        !Number.isInteger(caps.maxCommands) || caps.maxCommands <= 0 ||
+        (rawTicks !== undefined && (!Number.isInteger(rawTicks) || rawTicks < 0))
+    ) {
+        return unavailable("invalid-caps")
+    }
+    caps.maxTicks = rawTicks ?? (2 * caps.maxCommands + 1)
     if (typeof source !== "string" || source.length > caps.maxChars) {
         return unavailable("unsupported-source")
     }
@@ -514,6 +526,9 @@ export function evaluateCandidate(source, opts = {}) {
         functions,
         penDown,
         allowRandom,
+        allowSideEffects,
+        loopCounter: Number.isFinite(env?.loopCounter) ? env.loopCounter : 0,
+        birthtime: Number.isFinite(env?.birthtime) ? env.birthtime : 0,
         ambients,
     })
     if (!basis) return unavailable("unhashable-basis")
@@ -540,21 +555,19 @@ export function evaluateCandidate(source, opts = {}) {
     }
 
     const witnessOpt = opts.witness
-    const witnessCollector = witnessOpt === true
-        ? createWitnessCollector({ basisDigest: basis.digest })
-        : (witnessOpt && typeof witnessOpt === "object"
-            ? createWitnessCollector({
-                basisDigest: basis.digest,
-                lines: witnessOpt.lines ?? null,
-                maxSightings: witnessOpt.maxSightings,
-            })
-            : null)
+    const terms = witnessOpt?.terms === true
+    const definitions = terms ? new WeakMap() : null
+    const trialBudget = { commands: caps.maxCommands, reductions: Math.max(256, 4 * caps.maxCommands) }
+    const witnessCollector = witnessOpt === true || (witnessOpt && typeof witnessOpt === "object")
+        ? createWitnessCollector({ basisDigest: basis.digest, lines: witnessOpt.lines, maxSightings: witnessOpt.maxSightings })
+        : null
+    const witnessOnly = opts.witnessOnly === true && witnessCollector !== null && !focus
 
     const scheduler = createScheduler(metaRoot(), {
         createDeps: () => {
-            const mathEvaluator = new Evaluator()
+            const mathEvaluator = terms ? new ReadingEvaluator() : new Evaluator()
             if (!allowRandom) mathEvaluator.constants.random = refuseRandom
-            return { mathParser: new Parser(), mathEvaluator }
+            return { mathParser: terms ? new ReadingParser(definitions) : new Parser(), mathEvaluator }
         },
         clock: () => 0,
         channelCapacity: 256,
@@ -562,9 +575,12 @@ export function evaluateCandidate(source, opts = {}) {
         execOpts: {
             breathEvery: 0,
             maxCommands: caps.maxCommands,
+            commandCeiling: caps.maxCommands,
+            trialBudget,
             maxRecurseDepth: caps.maxRecurseDepth,
             maxRecurses: caps.maxRecurses,
             traceGeometry: true,
+            recordCues: !witnessOnly,
             traceMax: caps.traceMax,
             strokeMax: caps.strokeMax,
             ...(allowRandom ? {} : { random: refuseRandom }),
@@ -575,8 +591,8 @@ export function evaluateCandidate(source, opts = {}) {
     const childEnv = {
         scope: { ...vars },
         ...(pose ? { transform: SE3.clone(pose) } : {}),
-        ...(Number.isFinite(env?.loopCounter) ? { loopCounter: env.loopCounter } : {}),
-        ...(Number.isFinite(env?.birthtime) ? { birthtime: env.birthtime } : {}),
+        loopCounter: basis.loopCounter,
+        birthtime: basis.birthtime,
     }
 
     for (const row of ambients) {
@@ -594,60 +610,47 @@ export function evaluateCandidate(source, opts = {}) {
 
     try {
         let cutMs = normalizedAge ?? 0
-        if (normalizedAge !== null) {
-            let settled = false
-            for (let i = 0; i < caps.maxTicks; i++) {
-                scheduler.tick(normalizedAge)
-                const snap = inspectSubtree(frame)
-                drainAll(snap.frames)
-                if (randomTripped) return unavailable("nondeterministic-random", basis)
-                if (shouted) return unavailable("side-effect-refused", basis)
-                if (snap.error) return refused("runtime-error", basis, snap.error)
-                if (snap.unresolved) return unavailable("unresolved-reference", basis)
-                if (snap.truncated) return unavailable("execution-truncated", basis)
-                if (snap.traceOverflow) return unavailable("trace-overflow", basis)
-                const hasFuture = snap.frames.some(
-                    f => f.inFlight || (Number.isFinite(f.resumeAt) && f.resumeAt > normalizedAge),
-                )
-                if (scheduler.isSettledThrough(normalizedAge) && (snap.allDone || hasFuture)) {
-                    settled = true
-                    break
-                }
-            }
-            if (!settled) return unavailable("unsettled-trial", basis)
-        } else {
-            let finished = false
-            let stalledPass = false
-            for (let i = 0; i < caps.maxTicks; i++) {
-                scheduler.tick(cutMs)
-                const snap = inspectSubtree(frame)
-                drainAll(snap.frames)
-                if (randomTripped) return unavailable("nondeterministic-random", basis)
-                if (shouted) return unavailable("side-effect-refused", basis)
-                if (snap.error) return refused("runtime-error", basis, snap.error)
-                if (snap.unresolved) return unavailable("unresolved-reference", basis)
-                if (snap.truncated) return unavailable("execution-truncated", basis)
-                if (snap.traceOverflow) return unavailable("trace-overflow", basis)
-                if (snap.allDone) {
-                    finished = true
-                    break
-                }
-                const next = nextWakeupMs(snap.frames, cutMs, caps.maxAgeMs)
-                if (next === "beyond-max-age") return unavailable("age-outside-trial", basis)
-                if (next === null) {
-                    if (!stalledPass && !scheduler.isSettledThrough(cutMs)) {
-                        stalledPass = true
-                        continue
-                    }
-                    return unavailable("unsettled-trial", basis)
-                }
-                stalledPass = false
-                cutMs = next
-            }
-            if (!finished) return unavailable("unsettled-trial", basis)
-        }
+        let finalSnap = null
+        for (let i = 0; i < caps.maxTicks; i++) {
+            scheduler.tick(cutMs)
+            if (trialBudget.commands < 0 || trialBudget.reductions < 0) return unavailable("execution-truncated", basis)
+            const snap = inspectSubtree(frame)
+            drainAll(snap.frames)
+            if (randomTripped) return unavailable("nondeterministic-random", basis)
+            if (shouted) return unavailable("side-effect-refused", basis)
+            if (snap.error) return refused("runtime-error", basis, snap.error)
+            if (snap.unresolved) return unavailable("unresolved-reference", basis)
+            if (snap.truncated) return unavailable("execution-truncated", basis)
+            if (snap.traceOverflow) return unavailable("trace-overflow", basis)
 
-        const finalSnap = inspectSubtree(frame)
+            if (!scheduler.isSettledThrough(cutMs)) continue
+            if (snap.allDone) {
+                finalSnap = snap
+                break
+            }
+            if (normalizedAge !== null) {
+                const hasFuture = snap.frames.some(
+                    f => f.inFlight || (Number.isFinite(f.resumeAt) && f.resumeAt > cutMs),
+                )
+                if (!hasFuture) return unavailable("unsettled-trial", basis)
+                finalSnap = snap
+                break
+            }
+            const next = nextWakeupMs(snap.frames, cutMs, caps.maxAgeMs)
+            if (next === "beyond-max-age") return unavailable("age-outside-trial", basis)
+            if (next === null) return unavailable("unsettled-trial", basis)
+            cutMs = next
+        }
+        if (!finalSnap) return unavailable("unsettled-trial", basis)
+        const terminalPose = freezePose(scheduler.poseAt(frame, cutMs))
+        if (!terminalPose) return unavailable("missing-pose", basis)
+        const extent = finalSnap.allDone ? "finished" : "in-flight"
+        const witness = witnessCollector?.seal(Object.freeze({
+            kind: "detached", source, extent, ageMs: normalizedAge, terms,
+            root: (frame.batch ?? frame.actorState)?.witnessRun,
+            standalone: !env && !allowRandom && !allowSideEffects && !focus && !ambients.length,
+        })) ?? null
+        if (witnessOnly) return Object.freeze({ status: "ready", basis, extent, terminalPose, witness })
         let specs
         let cue
         if (focus) {
@@ -662,17 +665,15 @@ export function evaluateCandidate(source, opts = {}) {
             specs = buildWholeSpecs(finalSnap.frames, cutMs)
         }
 
-        const terminalPose = freezePose(scheduler.poseAt(frame, cutMs))
-        if (!terminalPose) return unavailable("missing-pose", basis)
 
         return Object.freeze({
             status: "ready",
             basis,
-            extent: finalSnap.allDone ? "finished" : "in-flight",
+            extent,
             cue,
             epochs: Object.freeze(specs),
             terminalPose,
-            witness: witnessCollector ? witnessCollector.seal() : null,
+            witness,
         })
     } finally {
         scheduler.removeChild(DETACHED_SLOT)

@@ -17,15 +17,16 @@ const INTERVALS = [
 const finiteTime = (ms) => Number.isFinite(ms) && ms >= 0
 export const railTime = (r) => finiteTime(r.pinMs) ? r.pinMs : (r.tMs ?? r.ms)
 const baselineEnd = (r) => r.baselineEndMs ?? r.baseline?.t1Ms
+const pauseOrigin = r => finiteTime(r.originMs) && (r.phase == null || r.phase === 'paused') ? r.originMs : null
 export const railEndMs = (r) => r.railEndMs ?? r.endMs
 export const railLimitMs = (r) => {
     const end = railEndMs(r)
-    return finiteTime(end) ? Math.max(end, baselineEnd(r) ?? 0) : Infinity
+    return finiteTime(end) ? Math.max(end, baselineEnd(r) ?? 0, pauseOrigin(r) ?? 0) : Infinity
 }
 const onRail = (x) => x >= 0 && x <= RAIL_WIDTH
 
 export function railScale(r) {
-    const extent = Math.max(railTime(r), railEndMs(r) ?? 0, baselineEnd(r) ?? 0)
+    const extent = Math.max(railTime(r), railEndMs(r) ?? 0, baselineEnd(r) ?? 0, pauseOrigin(r) ?? 0)
     const minimum = extent * MAJOR_PX / RAIL_CENTER
     const [majorMs, divisions] = INTERVALS.find(([ms]) => ms >= minimum)
         ?? [24 * HOUR * 10 ** Math.ceil(Math.log10(minimum / (24 * HOUR))), 5]
@@ -42,6 +43,9 @@ export function railLabel(ms) {
     return `${hours ? `${hours}:${minute}` : minutes}:${seconds < 10 ? '0' : ''}${seconds}`
 }
 
+export function snapOrigin(target, origin, unit) {
+    return finiteTime(origin) && Math.abs(target - origin) <= 3 * unit ? origin : target
+}
 export function railMsAt(x, centerMs, scale) {
     return Math.max(0, Math.round(centerMs + (x - RAIL_CENTER) * scale.msPerPx))
 }
@@ -73,6 +77,8 @@ export function railLayout(r, hoverMs, scale = railScale(r)) {
     const end = railEndMs(r)
     const endX = finiteTime(end) ? xAt(end) : null
     const hoverX = finiteTime(hoverMs) && hoverMs <= limitMs ? xAt(hoverMs) : null
+    const origin = pauseOrigin(r)
+    const originX = origin != null && origin !== centerMs ? xAt(origin) : null
     const beyondEnd = centerMs > landedMs
     return {
         ticks,
@@ -82,5 +88,6 @@ export function railLayout(r, hoverMs, scale = railScale(r)) {
         endX: endX != null && onRail(endX) ? endX : null,
         baselineSpan: x1 >= x0 ? { x0, x1 } : null,
         hoverX: hoverX != null && onRail(hoverX) ? hoverX : null,
+        originX: originX != null && onRail(originX) ? originX : null,
     }
 }

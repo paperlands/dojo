@@ -40,12 +40,11 @@ export function moonControlsOf(reading) {
     const comparing = reading?.moon?.comparing === true
     const dirty = reading?.dirty === true || comparing
     const count = reading?.moon?.count ?? 0
-    const hasBaseline = reading?.baseline != null
-    const hasMoon = count > 0 || comparing || hasBaseline
+    const hasMoon = count > 0 || comparing
     const hoverMs = Number.isFinite(reading?.moon?.hoverMs) ? reading.moon.hoverMs : null
     const paused = reading?.phase === 'paused'
     const mayRevert = paused && dirty && typeof reading?.revert === 'function'
-    const mayClear = paused && !dirty && hasMoon && typeof reading?.clearBaseline === 'function'
+    const mayClear = paused && !dirty && count > 0 && typeof reading?.clearBaseline === 'function'
     return {
         comparing,
         dirty,

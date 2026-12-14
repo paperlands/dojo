@@ -90,6 +90,9 @@ export function breakStroke(stroke) {
 export function fill(stroke) {
     if (stroke.path && !stroke.contourPaced) {
         stroke.path.filled = true
+        if (stroke.contour && stroke.contour.points.length > stroke.path.points.length) {
+            stroke.path.fillContour = stroke.contour.points
+        }
         stroke.contour = null
         return flush(stroke)
     }
