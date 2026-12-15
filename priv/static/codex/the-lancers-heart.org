@@ -1,0 +1,221 @@
+* THE LANCER'S HEART
+:PROPERTIES:
+:ID: frag-the-lancers-heart
+:TYPE: pattern
+:INVARIANCE: progress
+:THEME: Form Movement
+:STATE: interwoven
+:TOWARD: [[id:codex-vision-movement]]
+:LINEAGE: [[id:codex-corpus-exupery]] [[id:codex-corpus-carroll]] [[id:codex-corpus-calvino]] [[id:codex-corpus-andersen]] [[id:codex-corpus-borges]] [[id:codex-corpus-kipling]] [[id:codex-corpus-beast-fable]] [[id:codex-vision-movement]]
+:END:
+#+title: The Lancer's Heart
+#+FILETAGS: :codex:fragment:form:movement:continuity:cardioid:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+He rides onto the dark floor with his visor slipping over his nose and an ash lance tucked tight
+beneath his ribs, muttering his oath:
+
+/One pace forward, one hair right. Never a corner, never a wall./
+
+An Owl sits perched on a post at the edge of the dark floor, feet locked to the wood. Without
+shifting a talon, it swivels its head to follow his first boot.
+
+"You just turned," says the Owl.
+
+His visor clatters up. "I did /not/! Ninety degrees is a corner—a brutal, uncivilized ambush!
+Forty-five is a tavern brawl! Even two degrees is practically a mugging! One degree? One degree is
+merely a polite suggestion from the saddle."
+
+The Owl blinks once, slow and golden. "So three hundred and sixty polite suggestions make a circle."
+
+"They make a /straight line that keeps its own company/! Which is why I never bend, never kink, and
+never arrive anywhere I did not already intend to leave—stand back! Watch an oath!"
+
+#+BEGIN_SRC paperlang
+as charge do
+  color 'silver'
+  loop 360 do
+    fw 1
+    rt 1
+    wait 1/24
+  end
+end
+#+END_SRC
+
+One tiny stride, one hair's-breadth right, three hundred and sixty breaths—only a smooth silver
+ring, closed like the rim of a cup.
+
+"That's a circle," says the Owl.
+
+** The Spear of Tangent
+
+"That," he says, lowering his ash lance, "is an optical slander. And I shall disprove it with
+timber."
+
+Fifty paces jut ahead of his knuckles, fifty trail past his ribs. Lay a broomstick flat across your
+open palm and turn slowly on one heel: the wood never bends, your wrist never kinks, yet the far tip
+sweeps the whole room.
+
+#+BEGIN_SRC paperlang
+as charge do
+  color 'silver'
+  loop 360 do
+    fw 1
+    rt 1
+    as spear do
+      color 'gold'
+      fw 50
+      fw -100
+      rt 1
+    end
+    wait 1/24
+  end
+end
+#+END_SRC
+
+Only one golden lance rides the silver ring; each breath wipes the old gold clean and lays the next
+straight across his fist.
+
+"Behold!" he crows. "Does the ash bend? No! Does it enter the ring? Never! To step inside a circle
+is to surrender to curvature, and a knight of the Smooth does not surrender—he touches at one point
+and departs at full gallop! Straightness, proved beyond appeal!"
+
+Lean over the dark floor beside the Owl's post and slip one word into his iron—changing =as spear do=
+to =as spear world do=. The gold shakes loose from his sleeve onto the floor where we sit. None of
+the three hundred and sixty straight spears is wiped away now; they cross and thatch into a bright
+golden collar around an untouched black well in the center.
+
+"Congratulations," says the Owl. "Your straight spears just drew a circle."
+
+He stares at the golden collar, his visor trembling. "They drew /nothing/! That black well in the
+middle is merely the space my straightness refused to dignify with a visit! An absence is not a
+shape! You cannot joust an absence!"
+
+"That's a very round refusal," says the Owl.
+
+** The Wager
+
+He huffs, yanks his visor straight, and buckles a second, smaller hoop onto his saddle-arm for a
+grander ride.
+
+#+BEGIN_SRC paperlang
+as circle do
+  color 'silver'
+  loop 360 do
+    fw 10
+    rt 1
+    wait 1/24
+    as circling do
+      color 'crimson'
+      loop 360 do
+        fw 3
+        rt 1
+        wait 1/24
+      end
+    end
+  end
+end
+#+END_SRC
+
+Two plain circles, one carried on the other's sleeve like a little red buckler spinning as he rides.
+
+"A circle on a circle!" he thunders, rapping his tin breastplate. "Double the smooth! Twice the
+oath! What does the red ring on my sleeve draw?"
+
+"A circle," says the Owl.
+
+"And what do I ride?"
+
+"A circle."
+
+"Then let your friend drop the red ink off my sleeve onto this =world= floor!" He points his
+gauntlet straight at the post. "I already know your trap! You think a moving sleeve will tangle it
+into a knot—a beginner's bluff! Or you expect it to squash into a clumsy egg—amateur geometry!
+Unless you expect me to expect an egg, in which case I should expect a fatter circle! Yes! Neither
+of us has a corner in his head! Add smooth to smooth and you can only get /grander/ smooth! A corner
+between two honest circles? Laughable!"
+
+He leans down from the saddle toward you, eyes shining behind the slit. "Name your wager before you
+touch a letter."
+
+Put your palm flat on the dark floor beside the post and decide before you add the one word. Two
+blind riders, both sworn to /one pace forward, one hair right./ When the crimson ink drops onto the
+=world= floor and three hundred and sixty breaths are spent, who wins—the knot, the egg, the fatter
+circle, or something neither of them named?
+
+** What the World Floor Keeps
+
+#+BEGIN_SRC paperlang
+as circle do
+  color 'silver'
+  loop 360 do
+    fw 10
+    rt 1
+    wait 1/24
+    as circling world do
+      color 'crimson'
+      loop 360 do
+        fw 3
+        rt 1
+        wait 1/24
+      end
+    end
+  end
+end
+#+END_SRC
+
+Neither rider changed a single step. Only the crimson ink fell off his sleeve onto the floor where
+we sit—and the floor remembered where his tip had been travelling all along.
+
+At the top of the ride, big circle and little circle pull the same way; crimson sparks leap wide and
+fast across the dark like hoofbeats over open grass. Halfway round, down at the bottom, the big ride
+drags left while the carried ring pushes right against it. Stand in a courtyard, spin on one heel
+with your arm stretched out, and feel your stomach tilt when two turns fight each other. The bright
+strokes shorten, slow, crowd elbow-to-elbow, and fold deep inward—
+
+Out of two blind circles that never once aimed for a point, a red heart opens on the dark floor.
+
+The Lancer pulls up his reins. His visor creaks open.
+
+The Owl tilts its head. "Well?" it asks softly. "Was that a polite suggestion?"
+
+Wait for the proof. Wait for him to declare it a bruised egg, a tavern brawl of circles, a space his
+straightness refused to dignify with a visit. Wait for the mouth that never stops to graze the Owl's
+question and gallop straight off into the dark.
+
+Nothing comes.
+
+He only sits in his dented tin, knees loose against his horse's ribs, looking down at the crimson
+shore on the floor, breathing in and breathing out.
+
+** The Cardioid Shore
+
+Leave his big silver ride untouched. Tune only the little crimson ring inside =as circling world do=,
+and walk the whole coast that shares the same water:
+
+- =fw 2=, =rt 1= — a gentle dimple, barely an inward breath where the strokes slow and pass on.
+- =fw 10/3=, =rt 1= — outer pull and inner push balance to one hair's-breadth of pure stillness.
+  Halfway round, the crimson sparks pile dead-still on a single spot without ever making a corner,
+  cutting the heart's point razor-sharp.
+- =fw 5=, =rt 1= — the inner push wins the tug-of-war, turning the trail backward at the bottom to
+  curl a secret inner loop tucked inside the chest.
+- =fw 10=, =rt 1= — the heart vanishes altogether, snapping back onto the plain silver circle spun
+  twice as fast, two full laps before the breaths run out.
+- =fw 5=, =rt 2= — twin cusps pinch in from opposite sides, the Nephroid—the same two-lipped gleam
+  that wakes on the milk at the bottom of a sunlit cup.
+
+After a long while, the Lancer taps his visor down, steadies the ash wood beneath his ribs, and
+nudges his heel.
+
+/One pace forward, one hair right. Never a corner, never a wall./
+
+He is already riding again, straight off the edge of the ring, carrying the whole shore inside his
+sleeve.
+
+** Related
+The unbroken ring is [[id:frag-roundness]]; the Owl watches another endless climb in [[id:frag-spiral]]
+and listens at the well in [[id:frag-waves]]; rings blooming by beats live in [[id:frag-the-clover]];
+the twin across glass waits in [[id:frag-the-looking-glass]]; four chasers whirl in
+[[id:frag-the-whirlpool]]. · [[id:prim-as]] · [[id:prim-world]] · [[id:prim-fw]] · [[id:prim-rt]] ·
+[[id:prim-loop]] · [[id:prim-wait]] · [[id:prim-color]].

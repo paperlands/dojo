@@ -6,7 +6,7 @@ import {
 import { Line2 } from '../utils/three-addons/lines/Line2.js'
 import { materialize, accumulateTrail, flushTrail, createLabels, syncLiveTip, hideLiveTip } from "./materializer.js"
 import { exposed } from "./laws/batch.js"
-import { inkBasisOf, inkWorldTransform, frameWorldTransform, visitPostOrder } from "./frame_tree.js"
+import { inkBasisOf, inkWorldTransform, frameWorldTransform, relativeTransform, visitPostOrder } from "./frame_tree.js"
 import { takeSync } from "./scheduler.js"
 import { flowPositionAt, flowPoseAt, flowPolyline } from "./flow.js"
 import { SE3 } from "./se3.js"
@@ -177,7 +177,8 @@ export function createCompositor(scheduler, stage, opts = {}) {
     function removePathMark(layer, key) {
         const entry = layer.paths?.get(key)
         if (!entry) return
-        for (const line of entry.lines) {
+        const lines = entry.tip ? [...entry.lines, entry.tip.mesh] : entry.lines
+        for (const line of lines) {
             line.traverse?.(disposeMesh)
             line.parent?.remove?.(line)
         }
@@ -332,9 +333,26 @@ export function createCompositor(scheduler, stage, opts = {}) {
     }
 
 
+    function updateTraceTips(paper, layer, t) {
+        for (const trace of paper.papers) {
+            const mark = layer?.paths.get(trace.markKey)
+            if (!mark) continue
+            const preview = trace.preview(t)
+            if (!preview) {
+                hideLiveTip(mark)
+                continue
+            }
+            const chart = relativeTransform(trace.target, paper, t)
+            const points = preview.map(p => p && SE3.apply(chart, p))
+            const { color, thickness, tag, tagSpace } = mark.event
+            syncLiveTip(mark, points[0], points.at(-1), color, thickness, stage.materials, tag, tagSpace, points)
+            if (mark.tip) setGroupOpacity(mark.tip.mesh, opacityOf(paper), stage.materials)
+        }
+    }
     function updateInFlightVisuals(t) {
         let anyFlying = false
         for (const [id, ambient] of scheduler.registry) {
+            if (ambient.papers?.size) updateTraceTips(ambient, ambientLayers.get(id), t)
             const flow = ambient.inFlight
             if (!flow) {
                 const existing = ambientLayers.get(id)

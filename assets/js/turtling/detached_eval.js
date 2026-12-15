@@ -4,10 +4,10 @@ import { Parser } from "./mafs/parse.js"
 import { Evaluator } from "./mafs/evaluate.js"
 import { ReadingParser, ReadingEvaluator } from "./mafs/term_readings.js"
 import { Versor } from "./mafs/versors.js"
+import { ambientBasis, canonicalNumber, captureAmbients, clonePose, cloneVars, mountAmbients } from "./trial_inputs.js"
 import { SE3 } from "./se3.js"
-import { basisAt } from "./frame_tree.js"
 import { createSeatCueObserver } from "./cue_ledger.js"
-import { bakeFlowSamples, contiguousRuns, polylineEpoch, sampledPoseEpoch, staticPointEpoch, turnEpoch } from "./epoch.js"
+import { contiguousRuns, flowEpoch, polylineEpoch, staticPointEpoch, turnEpoch } from "./epoch.js"
 import { indexWalkCursor, resolveSelection } from "./walk_cursor.js"
 import { createWitnessCollector } from "./witness.js"
 
@@ -38,56 +38,6 @@ function hash64Hex(input) {
     return (h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0")
 }
 
-const canonicalNumber = n => (Object.is(n, -0) ? 0 : n)
-
-function normalizePose(pose) {
-    if (pose == null) return null
-    const pos = pose.position
-    const rot = pose.rotation
-    if (!Array.isArray(pos) || pos.length !== 3 || !pos.every(Number.isFinite)) return undefined
-    if (!rot || ![rot.w, rot.x, rot.y, rot.z].every(Number.isFinite)) return undefined
-    return Object.freeze({
-        position: Object.freeze([canonicalNumber(pos[0]), canonicalNumber(pos[1]), canonicalNumber(pos[2])]),
-        rotation: Object.freeze(Versor.raw(
-            canonicalNumber(rot.w),
-            canonicalNumber(rot.x),
-            canonicalNumber(rot.y),
-            canonicalNumber(rot.z),
-        )),
-    })
-}
-
-function cloneFrozenValue(value) {
-    if (typeof value === "number") return Number.isFinite(value) ? canonicalNumber(value) : undefined
-    if (typeof value === "string" || typeof value === "boolean") return value
-    if (Array.isArray(value)) {
-        const copy = []
-        for (let i = 0; i < value.length; i++) {
-            const item = cloneFrozenValue(value[i])
-            if (item === undefined) return undefined
-            copy.push(item)
-        }
-        return Object.freeze(copy)
-    }
-    return undefined
-}
-
-function normalizeVars(vars) {
-    if (vars == null) return Object.freeze({})
-    if (typeof vars !== "object" || Array.isArray(vars) || Object.getPrototypeOf(vars) !== Object.prototype) {
-        return undefined
-    }
-    const keys = Object.keys(vars).sort()
-    const out = {}
-    for (let i = 0; i < keys.length; i++) {
-        const key = keys[i]
-        if (key === "__depth__") return undefined
-        const cloned = cloneFrozenValue(vars[key])
-        if (cloned === undefined) return undefined
-        out[key] = cloned
-    }
-    return Object.freeze(out)
-}
 
 function normalizeFunctions(functions) {
     if (functions == null) return null
@@ -106,79 +56,6 @@ function normalizeFunctions(functions) {
     return Object.freeze(out)
 }
 
-function normalizeExtra(extra) {
-    if (extra == null) return null
-    if (typeof extra !== "object" || Array.isArray(extra)) return undefined
-    const out = {}
-    for (const key of Object.keys(extra).sort()) {
-        const value = cloneFrozenValue(extra[key])
-        if (value === undefined) return undefined
-        out[key] = value
-    }
-    return Object.freeze(out)
-}
-
-function extractDescriptor(raw) {
-    if (!raw || typeof raw !== "object") return Object.freeze({})
-    return Object.freeze({
-        ...(raw.detail !== undefined ? { detail: raw.detail } : {}),
-        ...(raw.spatial !== undefined ? { spatial: Boolean(raw.spatial) } : {}),
-        ...(raw.spawn !== undefined ? { spawn: raw.spawn !== false } : {}),
-        ...(raw.facets !== undefined ? { facets: raw.facets } : {}),
-        ...(raw.facetMeta !== undefined ? { facetMeta: raw.facetMeta } : {}),
-        ...(raw.readout !== undefined ? { readout: raw.readout } : {}),
-    })
-}
-
-function normalizeAmbients(ambients) {
-    if (ambients == null) return Object.freeze([])
-    const rows = []
-    const push = (name, raw) => {
-        if (typeof name !== "string" || name.length === 0) return false
-        const descriptor = extractDescriptor(raw)
-        const facetNames = descriptor.facets && typeof descriptor.facets === "object"
-            ? Object.freeze(Object.keys(descriptor.facets).sort())
-            : Object.freeze([])
-        if (raw === false || raw == null || raw?.present === false) {
-            rows.push(Object.freeze({ name, state: false, descriptor, facetNames }))
-            return true
-        }
-        const pose = normalizePose(raw)
-        if (!pose) return false
-        const delegateName = typeof raw.delegate === "string" ? raw.delegate
-            : typeof raw.delegateName === "string" ? raw.delegateName
-                : typeof raw.delegate?.name === "string" ? raw.delegate.name
-                    : null
-        const extra = normalizeExtra(raw.extra)
-        if (extra === undefined) return false
-        rows.push(Object.freeze({
-            name,
-            state: Object.freeze({
-                position: pose.position,
-                rotation: pose.rotation,
-                delegateName,
-                extra,
-            }),
-            descriptor,
-            facetNames,
-        }))
-        return true
-    }
-    if (Array.isArray(ambients)) {
-        for (const item of ambients) {
-            if (!item || typeof item !== "object" || typeof item.name !== "string") return undefined
-            if (!push(item.name, item)) return undefined
-        }
-    } else if (typeof ambients === "object") {
-        for (const [name, raw] of Object.entries(ambients)) {
-            if (!push(name, raw)) return undefined
-        }
-    } else {
-        return undefined
-    }
-    rows.sort((a, b) => a.name.localeCompare(b.name))
-    return Object.freeze(rows)
-}
 
 function normalizeFocus(focus) {
     if (focus == null) return null
@@ -196,23 +73,9 @@ function buildBasis({ source, kind, ageMs, focus, pose, vars, functions, penDown
             rotation: [pose.rotation.w, pose.rotation.x, pose.rotation.y, pose.rotation.z],
         }
         : null
-    const pureAmbients = Object.freeze(ambients.map((row) => Object.freeze(row.state === false
-        ? {
-            name: row.name,
-            present: false,
-            facetNames: row.facetNames,
-        }
-        : {
-            name: row.name,
-            present: true,
-            position: row.state.position,
-            rotation: Object.freeze([row.state.rotation.w, row.state.rotation.x, row.state.rotation.y, row.state.rotation.z]),
-            delegateName: row.state.delegateName,
-            extra: row.state.extra,
-            facetNames: row.facetNames,
-        })))
+    const pureAmbients = ambientBasis(ambients)
     let digest = null
-    if (!allowRandom) {
+    if (!allowRandom && !ambients.some(row => row.facets)) {
         try {
             digest = hash64Hex(JSON.stringify({
                 source,
@@ -380,7 +243,7 @@ function readSeatCue(scheduler, ast, selection) {
     const idx = indexWalkCursor(ast)
     const intent = idx ? resolveSelection(idx, selection) : null
     if (!intent) return { overflow: false, read: null, cue: EMPTY_CUE }
-    const observer = createSeatCueObserver(scheduler, DETACHED_SLOT, DETACHED_SOURCE, intent)
+    const observer = createSeatCueObserver(scheduler, DETACHED_SLOT, DETACHED_SOURCE, { ...intent, topology: true })
     const read = observer.read({ includeSegments: true })
     if (!read) return { overflow: false, read: null, cue: EMPTY_CUE }
     if (read.segmentsOverflow === true) return { overflow: true, read: null, cue: EMPTY_CUE }
@@ -441,9 +304,7 @@ function buildWholeSpecs(frames, cutMs) {
             if (ep) epochs.push(ep)
         }
         if (f.inFlight && cutMs > f.inFlight.t0) {
-            const hi = Math.min(f.inFlight.t1, cutMs)
-            const samples = bakeFlowSamples(f.inFlight, f.inFlight.t0, hi, tMs => basisAt(f, tMs))
-            const ep = sampledPoseEpoch(samples)
+            const ep = flowEpoch(f.inFlight, f.inFlight.t0, cutMs)
             if (ep) epochs.push(ep)
         }
     }
@@ -501,13 +362,13 @@ export function evaluateCandidate(source, opts = {}) {
     const normalizedAge = ageMs === 0 ? 0 : ageMs
     const focus = normalizeFocus(opts.focus ?? null)
     if (focus === undefined) return unavailable("invalid-focus")
-    const ambients = normalizeAmbients(opts.ambients)
+    const ambients = captureAmbients(opts.ambients, { allowHost: true })
     if (ambients === undefined) return unavailable("invalid-ambient")
 
     const env = opts.env ?? null
-    const pose = normalizePose(env?.pose ?? env?.transform ?? null)
+    const pose = clonePose(env?.pose ?? env?.transform ?? null)
     if (pose === undefined) return unavailable("invalid-pose")
-    const vars = normalizeVars(env?.vars ?? env?.scope ?? null)
+    const vars = cloneVars(env?.vars ?? env?.scope ?? null)
     if (vars === undefined) return unavailable("invalid-vars")
     const functions = normalizeFunctions(env?.functions ?? null)
     if (functions === undefined) return unavailable("invalid-functions")
@@ -595,10 +456,11 @@ export function evaluateCandidate(source, opts = {}) {
         birthtime: basis.birthtime,
     }
 
-    for (const row of ambients) {
-        scheduler.ambients.mount(row.name, row.descriptor)
-        scheduler.ambients.update(row.name, row.state)
-    }
+    let opaqueRead = false
+    mountAmbients(scheduler.ambients, ambients, () => {
+        opaqueRead = true
+        throw new Error("host measurement unavailable in a trial")
+    })
 
     const frame = scheduler.hotSwapChild(DETACHED_SLOT, {
         name: DETACHED_SLOT,
@@ -613,6 +475,7 @@ export function evaluateCandidate(source, opts = {}) {
         let finalSnap = null
         for (let i = 0; i < caps.maxTicks; i++) {
             scheduler.tick(cutMs)
+            if (opaqueRead) return unavailable("opaque-facet", basis)
             if (trialBudget.commands < 0 || trialBudget.reductions < 0) return unavailable("execution-truncated", basis)
             const snap = inspectSubtree(frame)
             drainAll(snap.frames)

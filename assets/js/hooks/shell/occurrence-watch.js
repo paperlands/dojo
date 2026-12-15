@@ -182,6 +182,7 @@ export function createOccurrenceWatch({
     turtle,
     cueKey = "occurrence-watch",
     caps = DEFAULT_CAPS,
+    getAmbients = () => turtle?.ambientsSnapshot?.() ?? [],
     now = () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
     reducedMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true,
 } = {}) {
@@ -239,7 +240,7 @@ export function createOccurrenceWatch({
         if (!Array.isArray(worldPoint) || worldPoint.length !== 3 || !worldPoint.every(Number.isFinite)) {
             return Object.freeze({ ok: false, reason: "invalid-point" })
         }
-        const cond = captureConditions({ caps })
+        const cond = captureConditions({ caps, ambients: getAmbients() })
         if (!cond.ok) return Object.freeze({ ok: false, reason: cond.reason })
         const snapshot = createSourceSnapshot(docText, { revision: docRevision })
         if (!snapshot) return Object.freeze({ ok: false, reason: "invalid-snapshot" })

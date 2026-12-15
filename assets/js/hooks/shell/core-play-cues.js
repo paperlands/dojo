@@ -1,5 +1,5 @@
 import { createSeatCueObserver } from "../../turtling/cue_ledger.js"
-import { diffWalkCoverage, diffTerminalPose } from "../../turtling/walk_diff.js"
+import { diffWalk } from "../../turtling/walk_diff.js"
 import { makeLiveWalkLampCue, makeChangeFlashCue } from "../../turtling/play_cue_paint.js"
 import { indexWalkCursor, resolveSelection } from "./walk-cursor.js"
 
@@ -116,8 +116,10 @@ export function createPlayCues({
         const after = observer.snapshot(), before = ticket
         ticket = null
         if (!after || before.sourceRev === admitted.source.sourceRev) return
-        const coverage = before.segments && after.segments ? diffWalkCoverage(before.segments, after.segments) : null
-        const pose = diffTerminalPose(before.pose, after.pose)
+        const { ink: coverage, pose } = diffWalk(
+            { segments: before.segments, terminalPose: before.pose },
+            { segments: after.segments, terminalPose: after.pose },
+        )
         const covChanged = coverage?.status === "ready" && coverage.changed
         const poseChanged = pose.status === "ready" && pose.changed
         if (!covChanged && !poseChanged) return

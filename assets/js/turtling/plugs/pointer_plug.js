@@ -1,3 +1,4 @@
+import { ambientFacets } from "../ambient_facets.js"
 import { resolvePointerPose } from "../pointer_field.js"
 import { hitTest } from "../laws/handle.js"
 import { HIT_RADIUS } from "../laws/feel.js"
@@ -15,9 +16,7 @@ const engagedReadout = (state) => {
 const descriptor = (detail) => Object.freeze({
     detail,
     spatial: true,
-    facets: Object.freeze({
-        engaged: ({ delegate, mayAddress }) => delegate && mayAddress(delegate) ? delegate : false,
-    }),
+    facets: ambientFacets.pointer,
     facetMeta: Object.freeze([
         Object.freeze({
             label: "engaged",

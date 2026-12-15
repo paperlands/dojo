@@ -1,9 +1,11 @@
 import { describe, test } from "node:test"
+import { readFileSync } from 'node:fs'
 import assert from "node:assert/strict"
 import { COMMANDS, DEFAULT_STYLE } from "../../../assets/js/turtling/commands.js"
 import {
     screwPosition,
     screwRotation,
+    screwExtrema,
     shortestArcTwist,
     createScrewFlow,
     flowPoseAt,
@@ -21,6 +23,8 @@ import { parseProgram } from "../../../assets/js/turtling/parse.js"
 import { Parser } from "../../../assets/js/turtling/mafs/parse.js"
 import { Evaluator } from "../../../assets/js/turtling/mafs/evaluate.js"
 import { createSeatCueObserver } from "../../../assets/js/turtling/cue_ledger.js"
+import { turnEpoch } from "../../../assets/js/turtling/epoch.js"
+import { evaluateCandidate } from "../../../assets/js/turtling/detached_eval.js"
 import { indexWalkCursor, resolveSelection } from "../../../assets/js/hooks/shell/walk-cursor.js"
 
 const near = (a, b, tol = 1e-9, msg = "") =>
@@ -43,6 +47,30 @@ const makeCtx = (overrides = {}) => ({
 })
 
 describe("Cut 2 pure core: arc, turnSpeed, turn metadata, and shortestArcTwist", () => {
+    test("the first and last turning points bound even a tilted many-turn helix", () => {
+        const origin = [0,0,0]
+        for (const turns of [0, 0.43, 4, 256.25]) for (const pitch of [-1, 0, 1]) {
+            const omegaRad = [0, 0, turns * 2 * Math.PI]
+            const vDisp = [50, -12, pitch]
+            for (let i = 0; i < 10; i++) {
+                const rotation = screwRotation(SE3.identity().rotation, [2,-3,5], i/10)
+                const at = u => screwPosition(origin, rotation, omegaRad, vDisp, u)
+                const times = screwExtrema(rotation, { omegaRad, vDisp })
+                assert.ok(times.length <= 12)
+                const extrema = [0, 1, ...times].map(at)
+                const limits = origin.map((_, j) => {
+                    const xs = extrema.map(p => p[j])
+                    return [Math.min(...xs), Math.max(...xs)]
+                })
+                for (let k = 1; k < 257; k++) {
+                    at(k/257).forEach((x, j) => {
+                        const [lo, hi] = limits[j]
+                        assert.ok(lo-1e-10 <= x && x <= hi+1e-10)
+                    })
+                }
+            }
+        }
+    })
     test("turnSpeed command validates positive rates, defaults to Infinity, and registers alias", () => {
         assert.equal(DEFAULT_STYLE.turnSpeed, Infinity)
         const fn = COMMANDS.get("turnSpeed")
@@ -53,14 +81,16 @@ describe("Cut 2 pure core: arc, turnSpeed, turn metadata, and shortestArcTwist",
         assert.throws(() => fn(makeCtx(), -90), /must be positive/)
     })
 
-    test("turn commands emit explicit (axis, angle) metadata preserving multi-turn winding", () => {
+    test("turn commands carry the local angular displacement; only faceto asks for the shortest turn", () => {
         const ctx = makeCtx()
-        assert.deepEqual(COMMANDS.get("rt")(ctx, 90).turn, { axis: AXIS_Z, angle: -90 })
-        assert.deepEqual(COMMANDS.get("lt")(ctx, 90).turn, { axis: AXIS_Z, angle: 90 })
-        assert.deepEqual(COMMANDS.get("yaw")(ctx, 720).turn, { axis: AXIS_Z, angle: 720 })
-        assert.deepEqual(COMMANDS.get("pitch")(ctx, 45).turn, { axis: AXIS_Y, angle: 45 })
-        assert.deepEqual(COMMANDS.get("roll")(ctx, -30).turn, { axis: AXIS_X, angle: -30 })
-        assert.deepEqual(COMMANDS.get("faceto")(ctx, [0, 100, 0]).turn, { shortestArc: true })
+        for (const [name, arg, expected] of [
+            ['rt', 90, [0,0,-90]], ['lt', 90, [0,0,90]], ['yaw', 720, [0,0,720]],
+            ['pitch', 45, [0,45,0]], ['roll', -30, [-30,0,0]], ['faceto', [0,100,0], [0,0,90]],
+        ]) {
+            const { turn } = COMMANDS.get(name)(ctx, arg)
+            nearVec(turn.omegaRad, expected.map(x => x * Math.PI / 180))
+            near(turn.angleDeg, Math.hypot(...expected))
+        }
     })
 
     test("arc(d, 0, 0, 0) degenerates cleanly to straight fw(d)", () => {
@@ -184,9 +214,10 @@ describe("Cut 2 pure core: arc, turnSpeed, turn metadata, and shortestArcTwist",
 
 const dist3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
 
-function makeWorld() {
+function makeWorld(motionAdmission) {
     const scheduler = createScheduler(metaRoot(), {
         rootName: "world",
+        motionAdmission,
         createDeps: () => ({ mathParser: new Parser(), mathEvaluator: new Evaluator() }),
         clock: () => 0,
         onShout: () => {},
@@ -228,6 +259,115 @@ function makeWorld() {
 }
 
 describe("Cut 2 end-to-end: ScrewFlow pacing, epoch cuts, coupled arcs, and play cues", () => {
+    test("one extra turn: the two heads diverge halfway, then draw parallel strokes", () => {
+        const src = readFileSync(new URL('../../../scripts/play/rungs/one-more-turn.plang', import.meta.url), 'utf8')
+        const w = makeWorld()
+        const host = w.seat('Host', src)
+        w.compositor.beginPlay()
+        w.compositor.advance(0)
+        const heads = ['blue', 'gold'].map(name => host.children.get(name))
+        const starts = heads.map(h => frameWorldTransform(h, 0).position)
+        for (const t of [2000, 4000, 5500]) {
+            w.compositor.scrubTo(t)
+            w.compositor.flush()
+            const poses = heads.map(h => frameWorldTransform(h, t))
+            const tips = poses.map(p => p.rotation.rotateVec(1, 0, 0))
+            near(dist3(...tips), t === 2000 ? 1.2 : 0)
+            poses.forEach(({ position }, i) => {
+                const leg = position.map((x, j) => x - starts[i][j])
+                nearVec(leg, tips[i].map(x => t === 5500 ? x * 90 : 0))
+            })
+        }
+        assert.deepEqual(w.scheduler.errors, [])
+        w.compositor.dispose()
+    })
+    test("the two oblique turns meet at the end, not halfway, in live motion and cue replay", () => {
+        const mid = [], end = []
+        for (const [angle, command] of [[100, 'arc 0 60 0 80'], [460, 'arc 0 276 0 368']]) {
+            const entry = 'pitch 31\nrt 20\n'
+            const cue = evaluateCandidate(entry + command).cue.turns.at(-1)
+            const replay = turnEpoch(cue)
+            const src = entry + 'turnSpeed 100\n' + command
+            const w = makeWorld()
+            const host = w.seat("Host", src, { source: { docId: 'oblique', sourceRev: 1 } })
+            w.compositor.beginPlay()
+            w.compositor.advance(0)
+            const axis = host.inFlight.r0.rotateVec(.8,0,.6)
+            for (const u of [0, .25, .5, .75, 1]) {
+                const t = u * angle * 10
+                w.compositor.scrubTo(t)
+                w.compositor.flush()
+                const rotation = frameWorldTransform(host, t).rotation
+                const { forward, up } = replay.sample(u)
+                nearVec(forward, rotation.rotateVec(1,0,0))
+                nearVec(up, rotation.rotateVec(0,0,1))
+                near(axis.reduce((s, x, i) => s + x * forward[i], 0), .8)
+                nearVec(replay.sample(u).position, [0,0,0])
+                if (u === .5) mid.push(forward)
+                if (u === 1) end.push(forward)
+            }
+            assert.deepEqual(w.scheduler.errors, [])
+            near(cue.angleRad, angle * Math.PI / 180)
+            w.compositor.dispose()
+        }
+        nearVec(end[0], end[1])
+        near(Math.hypot(...mid[0].map((x, i) => x - mid[1][i])), 1.2)
+    })
+
+    test("neither admission nor re-admission can lend an unchosen sweep to a replacement pose", () => {
+        for (const mode of ['refuse', 'replace']) for (const stage of ['instant', 'paced', 'remainder']) {
+            let calls = 0
+            const w = makeWorld(({ requested, from }) => {
+                if (++calls === 1 && stage === 'remainder') return { accepted: true, transform: requested }
+                return mode === 'refuse' ? { accepted: false }
+                    : { accepted: true, transform: SE3.rotateLocal(from, AXIS_Z, 30) }
+            })
+            const source = { docId: 'turn-admission', sourceRev: 1 }
+            const host = w.seat('Host', stage === 'instant' ? 'rt 180' : 'turnSpeed 90\nrt 180', { source })
+            w.compositor.beginPlay()
+            w.compositor.advance(0)
+            const prefix = stage === 'remainder' ? -90 : 0
+            if (prefix) {
+                w.compositor.scrubTo(1000)
+                w.compositor.flush()
+                w.scheduler.cutEpochAt(host, 1000, { continue: true })
+            }
+            w.compositor.scrubTo(4000)
+            w.compositor.flush()
+            assert.deepEqual(w.scheduler.errors, [])
+            assert.equal(calls, prefix ? 2 : 1)
+            const angle = prefix + (mode === 'replace' ? 30 : 0)
+            sameSO3(host.transform.deref().rotation, Versor.fromAxisAngle(AXIS_Z, angle), 1e-9, stage)
+            const cue = createSeatCueObserver(w.scheduler, 'Host', source, { whole: true }).read()
+            assert.equal(cue.turns.length, prefix ? 1 : 0)
+            if (prefix) near(cue.turns[0].angleRad, -Math.PI / 2)
+            assert.equal(cue.glides.length, 0)
+            w.compositor.dispose()
+        }
+    })
+    test("a cut preserves the reached sweep and never charges a refused or discarded remainder", () => {
+        for (const resume of [false, true]) {
+            const src = 'turnSpeed 90\nrt 360'
+            const source = { docId: "turn-cut", sourceRev: 1 }
+            const w = makeWorld()
+            const host = w.seat("Host", src, { source })
+            w.compositor.beginPlay()
+            w.compositor.advance(0)
+            const observer = createSeatCueObserver(w.scheduler, "Host", source, { whole: true })
+            const sweep = () => observer.read().turns.reduce((s, turn) => s + turn.angleRad, 0)
+            w.compositor.scrubTo(1000)
+            w.compositor.flush()
+            near(sweep(), -Math.PI / 2)
+            w.scheduler.cutEpochAt(host, 1000, { continue: resume })
+            near(sweep(), -Math.PI / 2)
+            w.compositor.scrubTo(5000)
+            w.compositor.flush()
+            near(sweep(), resume ? -2 * Math.PI : -Math.PI / 2)
+            assert.equal(observer.read().glides.length, 0)
+            assert.deepEqual(w.scheduler.errors, [])
+            w.compositor.dispose()
+        }
+    })
     test("paced pure turns (rt, yaw 360, faceto) animate smoothly via ScrewFlow and record turn cues without zero-length glides", () => {
         const src = [
             "let Origin",

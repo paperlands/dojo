@@ -62,6 +62,7 @@ function guidesOf(turns, arrivals = null) {
                     apex: [Math.round(pts[0][0]), Math.round(pts[0][1])],
                     radius,
                     spanDeg: arcSpanDeg(pts),
+                    arc: pts.slice(1),
                     fullTurn: opts.fullTurn === true,
                 })
             },
@@ -72,6 +73,17 @@ function guidesOf(turns, arrivals = null) {
 
 const atOrigin = (guides) => guides.filter(g => g.apex[0] === origin[0] && g.apex[1] === origin[1])
 
+test('an oblique guide follows the small circle of the heading, not a great circle through the ends', () => {
+    const { turns } = cuesOf('arc 0 60 0 80')
+    const [{ arc }] = guidesOf(turns).guides
+    const r = arc[0][0] - origin[0]
+    assert.ok(r > 0)
+    arc.forEach(([x, y], i) => {
+        const theta = (100 * Math.PI / 180) * i / (arc.length - 1)
+        assert.ok(Math.abs((x - origin[0]) / r - (.64 + .36 * Math.cos(theta))) < 1e-8)
+        assert.ok(Math.abs((origin[1] - y) / r - .6 * Math.sin(theta)) < 1e-8)
+    })
+})
 test('turns the turtle composed at one vertex are one pivot carrying the sum, not the last increment', () => {
     const { turns } = cuesOf(lines('loop 2 do', ' rt 90', 'end'))
     assert.equal(turns.length, 2, 'the ledger keeps both events as evidence')

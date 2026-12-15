@@ -1,4 +1,5 @@
 import { canonicalCommandName } from "../../turtling/forms.js"
+import { sameViewProjection } from "../../turtling/view_snapshot.js"
 import { makeAuditionCue } from "../../turtling/play_cue_paint.js"
 import { solveRayOnOccurrencePose, supportsRayOccurrence } from "../../turtling/pointer_field.js"
 import {
@@ -12,6 +13,25 @@ import {
 } from "../../turtling/trial_reading.js"
 import { sightingsAtLine } from "../../turtling/witness.js"
 
+export function walkReference(snapshot, conditions, { line, command }, occurrence = 0) {
+    const baseline = runTrial(snapshot, conditions, { witness: Boolean(command) })
+    const before = readWholeWalk(baseline)
+    const name = canonicalCommandName(command).toLowerCase()
+    const sighting = baseline.witness && sightingsAtLine(baseline.witness, line).filter(s =>
+        s.nodeType === "Call" && s.callDepth === 0 && !s.callStack.length && s.frameName === "detached" &&
+        canonicalCommandName(s.nodeValue).toLowerCase() === name
+    )[occurrence]
+    const pivotPose = sighting?.rotation
+        ? Object.freeze({ position: sighting.position, rotation: sighting.rotation }) : null
+    return {
+        baseline, sighting, pivotPose,
+        compare(trial) {
+            if (before.status !== "ready" || trial.status !== "ready" || trial.conditions !== conditions) return null
+            return { diff: compareWholeWalks(before, readWholeWalk(trial)), pivotPose }
+        },
+    }
+}
+
 const DEFAULT_CAPS = Object.freeze({ maxCommands: 2048, maxTicks: 128 })
 
 export function createSlotAudition({
@@ -22,6 +42,7 @@ export function createSlotAudition({
     canPropose = null,
     cueKey = "slot-audition",
     caps = DEFAULT_CAPS,
+    getAmbients = () => turtle?.ambientsSnapshot?.() ?? [],
     now = () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
     reducedMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true,
     requestFrame = (fn) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(fn) : null),
@@ -30,9 +51,10 @@ export function createSlotAudition({
     let alive = true
     let generation = 0
     let session = null
+    let offView = null
     let rafId = null
     let rafTicket = 0
-    let pendingPoint = null
+    let pendingSample = null
     let attachedCanvas = null
     let attachedWindow = null
     let lastMoveEvent = null
@@ -43,7 +65,7 @@ export function createSlotAudition({
             cancelFrame(rafId)
             rafId = null
         }
-        pendingPoint = null
+        pendingSample = null
     }
 
     const onPointerMove = (event) => {
@@ -111,6 +133,8 @@ export function createSlotAudition({
     }
 
     const retire = () => {
+        offView?.()
+        offView = null
         clearFrame()
         detachCanvas()
         lastMoveEvent = null
@@ -123,6 +147,23 @@ export function createSlotAudition({
         }
     }
 
+    const displayedView = () => {
+        const last = turtle?.lastView?.()
+        return last?.projection || last?.status === "unavailable" ? last : turtle?.viewSnapshot?.()
+    }
+    const currentView = () => session?.reference &&
+        sameViewProjection(session.view, turtle?.viewSnapshot?.() ?? displayedView())
+    const refreshView = (projection = displayedView()) => {
+        if (!session?.reference || sameViewProjection(session.view, projection)) return
+        offView?.()
+        offView = null
+        clearFrame()
+        const { bufferId, docRevision, head, occurrenceIndex, open, snapshot } = session
+        setVisible(false, bufferId)
+        session = { bufferId, docRevision, head, occurrenceIndex, open, snapshot, generation: ++generation }
+        turtle?.setCue?.(cueKey, null)
+        if (proposalField?.state?.proposal?.meta?.mode === "audition") proposalField.clear()
+    }
     const arm = ({
         bufferId = null,
         docRevision = 0,
@@ -132,12 +173,13 @@ export function createSlotAudition({
         occurrenceIndex = 0,
     } = {}) => {
         if (!alive) return Object.freeze({ ok: false, reason: "disposed" })
+        refreshView()
         if (!open || open.argIndex !== 0 || !supportsRayOccurrence(open.command)) {
             retire()
             return Object.freeze({ ok: false, reason: "unsupported-slot" })
         }
         if (
-            session &&
+            session?.reference &&
             session.bufferId === bufferId &&
             session.docRevision === docRevision &&
             session.head === head &&
@@ -157,41 +199,29 @@ export function createSlotAudition({
 
         retire()
 
-        const cond = captureConditions({ caps })
-        if (!cond.ok) return Object.freeze({ ok: false, reason: cond.reason })
         const snapshot = createSourceSnapshot(docText, { revision: docRevision })
         if (!snapshot) return Object.freeze({ ok: false, reason: "invalid-snapshot" })
-
-        const baselineTrial = runTrial(snapshot, cond.conditions, { witness: true })
-        if (baselineTrial.status !== "ready" || !baselineTrial.witness) {
-            return Object.freeze({ ok: false, reason: baselineTrial.reason ?? "baseline-unavailable" })
+        const projection = displayedView()
+        if (projection && projection.status !== "ready") {
+            session = { bufferId, docRevision, head, occurrenceIndex, open, snapshot, generation }
+            attachCanvas()
+            return Object.freeze({ ok: false, reason: "view-unavailable" })
         }
-        const expectedCmd = canonicalCommandName(String(open.command)).toLowerCase()
-        const matches = sightingsAtLine(baselineTrial.witness, open.line).filter((s) => (
-            s.nodeType === "Call" &&
-            s.callDepth === 0 &&
-            s.callStack.length === 0 &&
-            s.frameName === "detached" &&
-            typeof s.nodeValue === "string" &&
-            canonicalCommandName(s.nodeValue).toLowerCase() === expectedCmd
-        ))
-        const sighting = matches[occurrenceIndex] ?? null
-        if (!sighting || !sighting.rotation) {
+        const cond = captureConditions({ caps, ambients: getAmbients() })
+        if (!cond.ok) return Object.freeze({ ok: false, reason: cond.reason })
+
+        const reference = walkReference(snapshot, cond.conditions, open, occurrenceIndex)
+        const { baseline, sighting, pivotPose: entryPose } = reference
+        if (baseline.status !== "ready" || !baseline.witness) {
+            return Object.freeze({ ok: false, reason: baseline.reason ?? "baseline-unavailable" })
+        }
+        if (!entryPose) {
             return Object.freeze({ ok: false, reason: "no-reached-occurrence" })
         }
-        const question = createOccurrenceQuestion(baselineTrial, sighting)
+        const question = createOccurrenceQuestion(baseline, sighting)
         if (question.status !== "active") {
             return Object.freeze({ ok: false, reason: question.reason ?? "unsupported-occurrence" })
         }
-        const baselineWalk = readWholeWalk(baselineTrial)
-        if (baselineWalk.status !== "ready") {
-            return Object.freeze({ ok: false, reason: baselineWalk.reason ?? "baseline-unavailable" })
-        }
-
-        const entryPose = Object.freeze({
-            position: sighting.position,
-            rotation: sighting.rotation,
-        })
         generation += 1
         session = {
             generation,
@@ -208,13 +238,17 @@ export function createSlotAudition({
             }),
             snapshot,
             conditions: cond.conditions,
-            baselineTrial,
-            baselineWalk,
+            view: projection,
+            reference,
             question,
             entryPose,
             lastText: null,
             visible: false,
         }
+        const owner = session
+        offView = turtle?.onViewFrame?.(({ view }) => {
+            if (session === owner) refreshView(view)
+        })
         attachCanvas()
         return Object.freeze({
             ok: true,
@@ -224,20 +258,22 @@ export function createSlotAudition({
         })
     }
 
+    const ready = () => {
+        if (!alive || !session) return false
+        if (!session.reference && !arm({ ...session, docText: session.snapshot.source }).ok) return false
+        return currentView()
+    }
+    const current = gen => alive && session?.generation === gen && currentView() && shouldYield?.() !== true &&
+        (!canPropose || canPropose(session) === true) &&
+        (proposalField?.state?.phase !== "proposed" || proposalField.state.proposal?.kind === "spatial")
+
+
     const applyRay = (ray, expectedGen = session?.generation ?? -1) => {
-        if (!alive || !session || session.generation !== expectedGen) return false
-        if (shouldYield?.() === true) return false
-        if (canPropose && canPropose(session) !== true) return false
-        if (proposalField?.state?.phase === "proposed" && proposalField.state.proposal?.kind !== "spatial") {
-            return false
-        }
-        const solved = solveRayOnOccurrencePose({
-            command: session.open.command,
-            ray,
-            pose: session.entryPose,
-        })
+        if (!current(expectedGen)) return false
+        const solved = solveRayOnOccurrencePose({ command: session.open.command, ray, pose: session.entryPose })
         if (!solved) return false
-        const replacement = session.open.needsLeadingSpace ? ` ${solved.text}` : solved.text
+        const { text } = solved
+        const replacement = session.open.needsLeadingSpace ? ` ${text}` : text
         if (replacement === session.lastText) return false
 
         const spliced = applyCheckedSplice(session.snapshot, {
@@ -249,12 +285,7 @@ export function createSlotAudition({
         if (!spliced.ok) return false
 
         const candidateTrial = runTrial(spliced.toSnapshot, session.conditions, { witness: false })
-        if (!alive || !session || session.generation !== expectedGen) return false
-        if (shouldYield?.() === true) return false
-        if (canPropose && canPropose(session) !== true) return false
-        if (proposalField?.state?.phase === "proposed" && proposalField.state.proposal?.kind !== "spatial") {
-            return false
-        }
+        if (!current(expectedGen)) return false
         if (candidateTrial.status !== "ready") {
             session.lastText = null
             turtle?.setCue?.(cueKey, null)
@@ -266,12 +297,9 @@ export function createSlotAudition({
             return false
         }
 
-        const candidateWalk = readWholeWalk(candidateTrial)
-        const diff = compareWholeWalks(session.baselineWalk, candidateWalk)
         const cue = makeAuditionCue({
-            candidate: candidateWalk,
-            diff,
-            pivotPose: session.entryPose,
+            candidate: candidateTrial.cue,
+            ...session.reference.compare(candidateTrial),
             startedAt: now(),
             reducedMotion: Boolean(reducedMotion()),
             immediate: session.visible,
@@ -328,26 +356,21 @@ export function createSlotAudition({
         return applyRay(ray, expectedGen)
     }
 
-    const queueClientSample = (clientX, clientY) => {
-        if (!alive || !session) return false
-        pendingPoint = { x: clientX, y: clientY }
+    const queueClientSample = (x, y) => {
+        if (!ready()) return false
+        pendingSample = { x, y }
         if (rafId != null) return true
-        const scheduledGen = session.generation
+        const gen = session.generation
         const ticket = ++rafTicket
-        const id = requestFrame(() => {
-            if (ticket !== rafTicket) return
-            rafId = null
-            const pt = pendingPoint
-            pendingPoint = null
-            if (!pt || !alive || !session || session.generation !== scheduledGen) return
-            sampleClient(pt.x, pt.y, scheduledGen)
-        })
-        if (id == null) {
+        const flush = () => {
             if (ticket !== rafTicket) return false
-            const pt = pendingPoint
-            pendingPoint = null
-            return sampleClient(pt.x, pt.y, scheduledGen)
+            rafId = null
+            const latest = pendingSample
+            pendingSample = null
+            return latest ? sampleClient(latest.x, latest.y, gen) : false
         }
+        const id = requestFrame(flush)
+        if (id == null) return flush()
         rafId = id
         return true
     }
@@ -362,7 +385,8 @@ export function createSlotAudition({
         expectedText = "",
         replacement = null,
     } = {}) => {
-        if (!alive || !session || !session.visible) return false
+        if (!alive || !session?.visible || !currentView()) return false
+        if (shouldYield?.() === true || (canPropose && canPropose(session) !== true)) return false
         if (session.generation !== expectedGen) return false
         if (session.bufferId !== bufferId || session.docRevision !== docRevision) return false
         if (from !== session.head || to !== session.head) return false
@@ -386,10 +410,11 @@ export function createSlotAudition({
             })
         },
         arm,
-        sampleRay: (ray) => applyRay(ray),
-        sampleClient: (x, y) => sampleClient(x, y),
+        sampleRay: ray => ready() && applyRay(ray),
+        sampleClient: (x, y) => ready() && sampleClient(x, y),
         queueClientSample,
         validateCommit,
+        refreshView,
         retire,
         dispose() {
             if (!alive) return

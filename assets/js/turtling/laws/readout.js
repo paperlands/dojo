@@ -60,22 +60,30 @@ export function createReadouts({ permits = () => true } = {}) {
         if (failures.length > 1) throw new AggregateError(failures, 'readout subscribers failed')
     }
 
-    const reading = () => active && (active.path.length
-        ? nodes.get(active.path[active.path.length - 1]) : active.probe)
+    const stateOf = node => {
+        if (!active?.overlay || (!active.force && node.attemptedEpoch === epoch)) return node
+        let state = active.overlay.get(node)
+        if (!state) {
+            state = { attemptedEpoch: -1, answer: node.answer }
+            active.overlay.set(node, state)
+        }
+        return state
+    }
 
+    const reading = () => {
+        if (!active) return null
+        if (!active.path.length) return active.probe
+        const node = nodes.get(active.path[active.path.length - 1])
+        return node && active.overlay ? active.overlay.get(node) ?? node : node
+    }
     const evaluation = () => ({ snapshot: undefined, changed: [], path: [], stack: new Set(), cycle: new Set(), collect: false })
 
     const ensureScalar = (node) => {
-        if (node.attemptedEpoch === epoch && !(active?.force && projectable(node) && !active.sampled.has(node.id))) return
-        if (active?.force) active.sampled.add(node.id)
+        const state = stateOf(node)
+        if (state.attemptedEpoch === epoch) return
 
-        if (active.saved && !active.saved.has(node)) {
-            active.saved.set(node, { attemptedEpoch: node.attemptedEpoch, blockedCause: node.blockedCause,
-                value: node.value, deps: node.deps, frames: node.frames, answer: node.answer,
-                requested: node.requested, hasRequested: node.hasRequested })
-        }
-        node.deps = new Set()
-        node.frames = new Set()
+        state.deps = new Set()
+        state.frames = new Map()
         active.path.push(node.id)
         active.stack.add(node.id)
 
@@ -83,22 +91,22 @@ export function createReadouts({ permits = () => true } = {}) {
         try {
             if (node.capture) {
                 const question = node.capture(active.snapshot)
-                if (active.saved || (node.hasRequested && same(node.requested, question))) {
-                    value = node.answer
+                if (active.probe || (state.hasRequested && same(state.requested, question))) {
+                    value = state.answer
                 } else {
 
-                    node.deps = new Set()
-                    node.frames = new Set()
+                    state.deps = new Set()
+                    state.frames = new Map()
                     const answer = node.compute(active.snapshot)
 
                     if (answer.error && (answer.error.blocked || !active.collect)) throw answer.error
-                    node.requested = answer.question
-                    node.hasRequested = true
-                    node.answer = answer.value
-                    value = node.answer
+                    state.requested = answer.question
+                    state.hasRequested = true
+                    state.answer = answer.value
+                    value = state.answer
                 }
             } else {
-                value = (active.saved ? (node.compute.capture ?? node.compute) : node.compute)(active.snapshot)
+                value = (active.probe ? (node.compute.capture ?? node.compute) : node.compute)(active.snapshot)
             }
         }
         catch (error) {
@@ -108,11 +116,11 @@ export function createReadouts({ permits = () => true } = {}) {
         }
         finally { active.path.pop(); active.stack.delete(node.id) }
 
-        const previous = node.value
-        node.attemptedEpoch = epoch
-        node.blockedCause = blocked
-        node.value = blocked ? undefined : value
-        if (!same(previous, node.value)) active.changed.push({ id: node.id, source: node.source, value: node.value })
+        const previous = state.value
+        state.attemptedEpoch = epoch
+        state.blockedCause = blocked
+        state.value = blocked ? undefined : value
+        if (!same(previous, state.value)) active.changed.push({ id: node.id, source: node.source, value: state.value })
     }
 
     const empty = new Set()
@@ -121,7 +129,7 @@ export function createReadouts({ permits = () => true } = {}) {
         while (true) {
             if (frame.it === null) {
                 if (frame.phase === 0) { frame.it = frame.s0.values(); frame.phase = 1 }
-                else if (frame.phase === 1 && frame.s1 !== null) { frame.it = frame.s1.values(); frame.phase = 2 }
+                else if (frame.phase === 1 && frame.s1 !== null) { frame.it = frame.s1.keys(); frame.phase = 2 }
                 else return done
             }
             const step = frame.it.next()
@@ -198,7 +206,7 @@ export function createReadouts({ permits = () => true } = {}) {
             const pd = node.prevDeps, pf = node.prevFrames
             if (pd === null || pd.size !== node.deps.size || pf.size !== node.frames.size) return true
             for (const dep of node.deps) if (!pd.has(dep)) return true
-            for (const dep of node.frames) if (!pf.has(dep)) return true
+            for (const dep of node.frames.keys()) if (!pf.has(dep)) return true
         }
         return false
     }
@@ -240,7 +248,7 @@ export function createReadouts({ permits = () => true } = {}) {
     }
 
     const clearProduces = (node) => {
-        if (node.produces?.size) structureGen++
+        if (node.produces?.size || node.projection) structureGen++
         for (const frame of node.produces ?? []) {
             const set = producers.get(frame)
             if (set) { set.delete(node.id); if (set.size === 0) producers.delete(frame) }
@@ -253,40 +261,67 @@ export function createReadouts({ permits = () => true } = {}) {
         nodes.delete(id)
     }
 
-    const dependsOnFrame = (compute, frame) => {
+    function inputsOf(node, work, read) {
+        for (const dep of node.deps) work.push(dep)
+        for (const [frame, mask] of node.frames) {
+            if (!read || read(frame, mask, work)) work.push(frame)
+        }
+        return work
+    }
+
+    function reaches(work, matches, { related, overlay, read } = {}) {
+        const seen = new Set()
+        while (work.length) {
+            const entity = work.pop()
+            if (matches(entity)) return true
+            if (seen.has(entity)) continue
+            seen.add(entity)
+            const node = nodes.get(entity)
+            if (node) {
+                inputsOf(overlay?.get(node) ?? node, work, read)
+            } else {
+                for (const dep of producers.get(entity) ?? empty) work.push(dep)
+                if (related || read) {
+                    if (related) for (const frame of related(entity)) work.push(frame)
+                    const figure = bySource.get(entity.parent?.id)?.get(entity.name)
+                    if (nodes.get(figure)?.scope === entity) work.push(figure)
+                }
+            }
+        }
+        return false
+    }
+    const framesOf = (ids, overlay = null) => {
+        const pending = [...ids], seen = new Set(), frames = new Set()
+        while (pending.length) {
+            const node = nodes.get(pending.pop())
+            if (!node || seen.has(node)) continue
+            seen.add(node)
+            const state = overlay?.get(node) ?? node
+            for (const frame of state.frames.keys()) frames.add(frame)
+            for (const dep of state.deps) pending.push(dep)
+        }
+        return frames
+    }
+
+    const preflight = (compute, frame) => {
         const probe = { snapshot: undefined, changed: [], path: [], stack: new Set(), cycle: new Set(), collect: true,
-            probe: { deps: new Set(), frames: new Set() }, saved: new Map() }
+            probe: { deps: new Set(), frames: new Map() }, overlay: new Map() }
         const outer = active
         active = probe
         try {
             try {
                 const capture = typeof compute === 'function' ? (compute.capture ?? compute) : compute.capture
                 capture()
-            } catch {  }
-            const seen = new Set()
-            const reachable = (start) => {
-                const work = [start]
-                while (work.length) {
-                    const entity = work.pop()
-                    if (entity === frame) return true
-                    if (seen.has(entity)) continue
-                    seen.add(entity)
-                    const node = nodes.get(entity)
-                    if (node) {
-                        for (const dep of node.deps) work.push(dep)
-                        for (const dep of node.frames) work.push(dep)
-                    } else {
-                        const set = producers.get(entity)
-                        if (set) for (const dep of set) work.push(dep)
-                    }
-                }
-                return false
+            } catch (error) {
+                if (!error?.blocked) throw error
             }
-            return [...probe.probe.deps, ...probe.probe.frames].some(reachable)
+            const { deps } = probe.probe
+            const frames = new Set(probe.probe.frames.keys())
+            const depends = reaches([...deps, ...frames], entity => entity === frame, { overlay: probe.overlay })
+            for (const input of framesOf(deps, probe.overlay)) frames.add(input)
+            return { depends, frames }
         } finally {
-
             active = outer
-            for (const [node, state] of probe.saved) Object.assign(node, state)
         }
     }
 
@@ -308,17 +343,13 @@ export function createReadouts({ permits = () => true } = {}) {
             return id
         },
 
-        readsink(frame) {
-            reading()?.frames.add(frame)
+        readsink(frame, mask = 7) {
+            const frames = reading()?.frames
+            if (frames) frames.set(frame, (frames.get(frame) ?? 0) | mask)
         },
 
-        framesOf(id, seen = new Set()) {
-            const node = nodes.get(id)
-            if (!node || seen.has(id)) return []
-            seen.add(id)
-            const frames = [...(node.frames ?? [])]
-            for (const dep of node.deps ?? node.prevDeps ?? []) frames.push(...this.framesOf(dep, seen))
-            return frames
+        framesOf(id) {
+            return [...framesOf([id])]
         },
 
         produces(id, frame) {
@@ -331,16 +362,52 @@ export function createReadouts({ permits = () => true } = {}) {
             structureGen++
         },
 
-        dependsOnFrame,
+        preflight,
+        dependsOnFrame(compute, frame) {
+            return preflight(compute, frame).depends
+        },
+        readsAny(id, frames, related, axis) {
+            const read = axis == null ? null : (frame, mask, work) => {
+                if (!frames.has(frame) || (mask & (1 << axis))) return true
+                for (const id of producers.get(frame) ?? empty) work.push(id)
+                return false
+            }
+            return reaches([id], entity => frames.has(entity), { related, read })
+        },
+
+        revisionOrder(pending, responses, due) {
+            const writers = (frame, mask, work) => {
+                for (const [id, axes] of responses.get(frame) ?? empty) {
+                    if (mask & axes) work.push(id)
+                }
+                return true
+            }
+            return ids => {
+                let order = 'ready'
+                for (const id of ids) {
+                    const node = nodes.get(id)
+                    const cyclic = reaches(inputsOf(node, [], writers), dep => {
+                        if (dep === id) return true
+                        const scope = nodes.get(dep)?.scope
+                        if (pending.has(dep) || (scope && due(scope))) order = 'wait'
+                        return false
+                    }, { read: writers })
+                    if (cyclic) return 'cycle'
+                }
+                return order
+            }
+        },
 
         release(source) {
             const keys = bySource.get(source)
             if (!keys) return false
             for (const id of keys.values()) dropNode(id)
             bySource.delete(source)
+            const failures = []
             for (const fn of [...releaseWatchers]) {
-                try { fn(source) } catch {  }
+                try { fn(source) } catch (error) { failures.push(error) }
             }
+            raise(failures)
             return true
         },
 
@@ -357,6 +424,27 @@ export function createReadouts({ permits = () => true } = {}) {
         drivesOf(source, key) {
             const id = bySource.get(source)?.get(key)
             return id === undefined ? undefined : nodes.get(id)?.drives
+        },
+
+        producedFrames() { return producers.keys() },
+        get generation() { return structureGen },
+        projectionOf(id) {
+            const node = nodes.get(id)
+            if (!node?.projection || node.cycled) return null
+            const { inputs, project, current } = node.projection
+            return { inputs: [...inputs], project, current: () => nodes.get(id) === node && !node.cycled && (!current || current()) }
+        },
+        *producerKeys(frame) {
+            for (const id of producers.get(frame) ?? empty) {
+                yield nodes.get(id).key
+            }
+        },
+        drivenAnswer(source, key) {
+            const node = nodes.get(bySource.get(source)?.get(key))
+            if (!node?.drives) return null
+            if (node.drives.kind === 'place' && !node.produces.has(node.drives.spec.target)) return null
+            const value = node.attemptedEpoch === epoch && !node.pending ? node.value : undefined
+            return { id: node.id, drives: node.drives, value }
         },
 
         releaseProducing(frame) {
@@ -385,11 +473,13 @@ export function createReadouts({ permits = () => true } = {}) {
             nodes.clear()
             producers.clear()
             bySource.clear()
+            const failures = []
             for (const source of sources) {
                 for (const fn of [...releaseWatchers]) {
-                    try { fn(source) } catch {  }
+                    try { fn(source) } catch (error) { failures.push(error) }
                 }
             }
+            raise(failures)
         },
 
         recompute(snapshot) {
@@ -402,7 +492,7 @@ export function createReadouts({ permits = () => true } = {}) {
                 for (const node of nodes.values()) {
                     if (!node.build) continue
                     node.deps = new Set()
-                    node.frames = new Set()
+                    node.frames = new Map()
                     ctx.path.push(node.id)
                     ctx.stack.add(node.id)
                     captureQuestion(node, snapshot, ctx.changed)
@@ -482,47 +572,35 @@ export function createReadouts({ permits = () => true } = {}) {
                 return node.value
             }
             if (active?.force && node.invalid) return undefined
-            if (node.attemptedEpoch !== epoch || (active?.force && projectable(node) && !active.sampled.has(node.id))) {
+            if (active?.force && node.capture) return node.value
+            const state = stateOf(node)
+            if (state.attemptedEpoch !== epoch) {
                 const outer = active
                 if (!outer) active = evaluation()
                 try { ensureScalar(node) } finally { if (!outer) active = null }
             }
 
-            if (node.blockedCause && node.attemptedEpoch === epoch) throw node.blockedCause
-            return node.value
+            if (state.blockedCause && state.attemptedEpoch === epoch) throw state.blockedCause
+            return state.value
         },
 
         sample(id) {
             const node = nodes.get(id)
             if (!node) return undefined
             if (active) return this.value(id)
-            if (!projectable(node)) return this.value(id)
-            if (node.invalid) return undefined
+            if (node.invalid || node.pending) return undefined
+            if (!projectable(node)) return node.value
 
             const outer = active
             const ctx = { snapshot: undefined, changed: [], path: [], stack: new Set(), cycle: new Set(),
-                collect: false, probe: null, saved: new Map(), force: true, sampled: new Set() }
+                collect: false, probe: null, force: true, overlay: new Map() }
             active = ctx
-            let value, thrown
             try {
                 ensureScalar(node)
-                value = node.value
-            } catch (error) {
-                thrown = error
+                return ctx.overlay.get(node).value
             } finally {
                 active = outer
-                for (const [saved, state] of ctx.saved) {
-                    const deps = saved.deps, frames = saved.frames
-                    Object.assign(saved, state)
-                    // union, never overwrite: framesOf() needs edges discovered during sample (declared-behaviour-causal-readouts-landed)
-                    if (deps && frames) {
-                        saved.deps = new Set([...deps, ...state.deps])
-                        saved.frames = new Set([...frames, ...state.frames])
-                    }
-                }
             }
-            if (thrown) throw thrown
-            return value
         },
 
         displayMarks() {
@@ -573,6 +651,7 @@ function makeNode(id, source, key, spec, drives = null) {
 
 function resetNode(node, spec) {
     node.scope = spec?.scope
+    node.projection = spec?.projection
     if (isKeyed(spec)) {
         node.compute = undefined
         node.capture = spec.capture
@@ -597,7 +676,7 @@ function resetNode(node, spec) {
     node.value = node.answer
 
     node.deps = new Set()
-    node.frames = new Set()
+    node.frames = new Map()
     node.prevDeps = null
     node.prevFrames = null
     node.attemptedEpoch = -1

@@ -302,10 +302,7 @@ function makeAuditionHarness(initialDoc, cursor = initialDoc.length, { bufferId:
                 selections: [{ line, endLine: line }],
             }
         },
-        isLampSuppressed: (admitted) => {
-            const s = clearing.faces.audition.read()
-            return s.visible === true && s.bufferId === admitted.addr
-        },
+        isLampSuppressed: admitted => clearing.faces.audition.suppressesLamp(admitted.addr),
         now: () => 100,
         reducedMotion: () => true,
     })
@@ -405,6 +402,10 @@ describe('slot audition (Cut 3A + 3B)', () => {
         assert.equal(cue.kind, 'slot-audition')
         assert.equal(cue.segments.length, 5, 'whole counterfactual pentagon must show all 5 sides')
         assert.ok(cue.removed.length >= 1, 'removed straight reference ink must be distinguished')
+        const continuation = cue.layers.find(layer => layer.kind === 'stroke-layer' && layer.tone === 'continuation')
+        assert.equal(continuation.segments.length, 4, 'the shared first leg stays in the walk, not in the preview')
+        assert.deepEqual(continuation.segments[0].from, [100,0,0])
+        assert.equal(cue.turns.length, 5)
         assert.ok(near3(cue.anchors[0].position, [100, 0, 0]), 'pivot anchor must sit at entry SE3')
         assert.equal(h.cues.has('core-walk-lamp'), false, 'matching buffer Lamp must be suppressed while audition is visible')
         assert.equal(h.cues.has('proposal'), false, 'ordinary text-only Proposal must not double-publish a proposal cue')
@@ -440,6 +441,48 @@ describe('slot audition (Cut 3A + 3B)', () => {
         assert.equal(hEnter.view.state.doc.toString(), 'loop 5 do\n  fw 100\n  rt 72\nend')
     })
 
+
+    test('a zoom drops the displayed aim and queued ray but the next sample can use the new pivot', () => {
+        const src = 'fw anchor.x\nrt '
+        const h = makeAuditionHarness(src, src.length, { admit: false })
+        const lens = n => ({ status: 'ready', width: 800, height: 600,
+            worldToView: new Array(16).fill(0), projection: new Array(16).fill(n) })
+        let shown = { status: 'unavailable' }, live = lens(1)
+        const watchers = new Set()
+        h.turtle.onViewFrame = fn => { watchers.add(fn); return () => watchers.delete(fn) }
+        h.turtle.lastView = () => shown
+        h.turtle.viewSnapshot = () => live
+        h.turtle.ambientsSnapshot = () => [{ name: 'anchor', position: [(shown.projection?.[0] ?? 0)*50,0,0],
+            rotation: Versor.raw(1,0,0,0) }]
+        const sample = () => {
+            const pt = worldToClient(120,-40)
+            h.canvas.emit('pointermove', { target: h.canvas, clientX: pt.x, clientY: pt.y, buttons: 0 })
+        }
+        const aud = h.clearing.faces.audition
+        h.clearing.faces.spatial.refresh()
+        sample()
+        h.flushFrames()
+        assert.equal(aud.read().visible, false, 'a live stage cannot lend a missing displayed projection')
+        shown = live
+        sample()
+        h.flushFrames()
+        assert.equal(aud.read().entryPose.position[0], 50)
+        assert.ok(aud.read().visible)
+        sample()
+        live = lens(2)
+        assert.equal(aud.sampleRay({ origin: [130,0,10], direction: [0,0,-1] }), false)
+        shown = live
+        for (const fn of [...watchers]) fn({ view: shown })
+        h.flushFrames()
+        assert.equal(h.cues.has('slot-audition'), false)
+        assert.equal(h.clearing.faces.proposal.read().phase, 'idle')
+        sample()
+        h.flushFrames()
+        assert.ok(aud.read().visible)
+        assert.equal(aud.read().entryPose.position[0], 100)
+        h.clearing.dispose()
+        assert.equal(watchers.size, 0)
+    })
     test('a bare turn previews and commits the same audition, including its argument separator', () => {
         const src = 'loop 5 do\n  fw 100\n  rt\nend'
         const h = makeAuditionHarness(src, src.indexOf('rt') + 2)
@@ -696,7 +739,6 @@ describe('slot audition (Cut 3A + 3B)', () => {
         const src = 'loop 5 do\n  fw 100\n  rt \nend'
         const cursor = src.indexOf('rt ') + 3
         const h = makeAuditionHarness(src, cursor)
-
         const winListeners = new Map()
         const isCapture = (opts) => (typeof opts === 'boolean' ? opts : Boolean(opts?.capture))
         const win = {

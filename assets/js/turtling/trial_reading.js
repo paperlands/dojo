@@ -1,181 +1,12 @@
 import { evaluateCandidate } from "./detached_eval.js"
+import { canonicalNumber, captureAmbients, clonePose, cloneVars, hasOnlyDataProps, readOwnData } from "./trial_inputs.js"
 import { argumentRange, collectErrors, parseProgram } from "./parse.js"
-import { diffTerminalPose, diffWalkCoverage } from "./walk_diff.js"
-import { Versor } from "./mafs/versors.js"
+import { previewTails, diffTerminalPose, diffWalk } from "./walk_diff.js"
 
 const OWNED_CONDITIONS = new WeakSet()
 const OWNED_SNAPSHOTS = new WeakSet()
 const OWNED_EDITS = new WeakSet()
 const EMPTY_LIST = Object.freeze([])
-const EMPTY_OBJ = Object.freeze({})
-
-const canonicalNumber = (n) => (Object.is(n, -0) ? 0 : n)
-
-function readOwnData(obj, key) {
-    if (!Object.prototype.hasOwnProperty.call(obj, key)) return { present: false, ok: true, value: undefined }
-    const desc = Object.getOwnPropertyDescriptor(obj, key)
-    if (!desc || "get" in desc || "set" in desc) return { present: true, ok: false, value: undefined }
-    return { present: true, ok: true, value: desc.value }
-}
-
-function hasOnlyDataProps(obj) {
-    for (const key of Object.keys(obj)) {
-        const desc = Object.getOwnPropertyDescriptor(obj, key)
-        if (!desc || "get" in desc || "set" in desc) return false
-    }
-    return true
-}
-
-function clonePureValue(value, depth = 8) {
-    if (typeof value === "number") return Number.isFinite(value) ? canonicalNumber(value) : undefined
-    if (typeof value === "string" || typeof value === "boolean") return value
-    if (depth <= 0) return undefined
-    if (Array.isArray(value)) {
-        const out = []
-        for (let i = 0; i < value.length; i++) {
-            const prop = readOwnData(value, String(i))
-            if (!prop.ok) return undefined
-            const item = clonePureValue(prop.value, depth - 1)
-            if (item === undefined) return undefined
-            out.push(item)
-        }
-        return Object.freeze(out)
-    }
-    return undefined
-}
-
-function cloneExtra(extra) {
-    if (extra == null) return null
-    if (typeof extra !== "object" || Array.isArray(extra) || Object.getPrototypeOf(extra) !== Object.prototype) {
-        return undefined
-    }
-    const out = {}
-    for (const key of Object.keys(extra).sort()) {
-        const prop = readOwnData(extra, key)
-        if (!prop.ok) return undefined
-        const cloned = clonePureValue(prop.value)
-        if (cloned === undefined) return undefined
-        out[key] = cloned
-    }
-    return Object.freeze(out)
-}
-
-function clonePose(pose) {
-    if (pose == null) return null
-    if (typeof pose !== "object" || Array.isArray(pose)) return undefined
-    const posProp = readOwnData(pose, "position")
-    const rotProp = readOwnData(pose, "rotation")
-    if (!posProp.ok || !rotProp.ok) return undefined
-    const pos = posProp.value
-    const rot = rotProp.value
-    if (!Array.isArray(pos) || pos.length !== 3) return undefined
-    const p0 = readOwnData(pos, "0")
-    const p1 = readOwnData(pos, "1")
-    const p2 = readOwnData(pos, "2")
-    if (!p0.ok || !p1.ok || !p2.ok) return undefined
-    if (![p0.value, p1.value, p2.value].every(Number.isFinite)) return undefined
-    if (!rot || typeof rot !== "object") return undefined
-    const rw = readOwnData(rot, "w")
-    const rx = readOwnData(rot, "x")
-    const ry = readOwnData(rot, "y")
-    const rz = readOwnData(rot, "z")
-    if (!rw.ok || !rx.ok || !ry.ok || !rz.ok) return undefined
-    if (![rw.value, rx.value, ry.value, rz.value].every(Number.isFinite)) return undefined
-    const len = Math.hypot(rw.value, rx.value, ry.value, rz.value)
-    if (!Number.isFinite(len) || !(len > 1e-6)) return undefined
-    return Object.freeze({
-        position: Object.freeze([canonicalNumber(p0.value), canonicalNumber(p1.value), canonicalNumber(p2.value)]),
-        rotation: Object.freeze(Versor.raw(
-            canonicalNumber(rw.value / len),
-            canonicalNumber(rx.value / len),
-            canonicalNumber(ry.value / len),
-            canonicalNumber(rz.value / len),
-        )),
-    })
-}
-
-function cloneVars(vars) {
-    if (vars == null) return EMPTY_OBJ
-    if (typeof vars !== "object" || Array.isArray(vars) || Object.getPrototypeOf(vars) !== Object.prototype) {
-        return undefined
-    }
-    const out = {}
-    for (const key of Object.keys(vars).sort()) {
-        if (key === "__depth__") return undefined
-        const prop = readOwnData(vars, key)
-        if (!prop.ok) return undefined
-        const val = clonePureValue(prop.value)
-        if (val === undefined) return undefined
-        out[key] = val
-    }
-    return Object.freeze(out)
-}
-
-function cloneAmbients(ambients) {
-    if (ambients == null) return EMPTY_LIST
-    const pairs = []
-    if (Array.isArray(ambients)) {
-        for (let i = 0; i < ambients.length; i++) {
-            const elem = readOwnData(ambients, String(i))
-            if (!elem.ok || !elem.value || typeof elem.value !== "object") return undefined
-            const nameProp = readOwnData(elem.value, "name")
-            if (!nameProp.ok) return undefined
-            pairs.push([nameProp.value, elem.value])
-        }
-    } else if (typeof ambients === "object" && Object.getPrototypeOf(ambients) === Object.prototype) {
-        for (const name of Object.keys(ambients)) {
-            const prop = readOwnData(ambients, name)
-            if (!prop.ok) return undefined
-            pairs.push([name, prop.value])
-        }
-    } else {
-        return undefined
-    }
-
-    const seen = new Set()
-    const out = []
-    for (const [name, raw] of pairs) {
-        if (typeof name !== "string" || name.length === 0 || seen.has(name)) return undefined
-        seen.add(name)
-        if (raw === false || raw == null) {
-            out.push(Object.freeze({ name, present: false }))
-            continue
-        }
-        if (typeof raw !== "object" || Array.isArray(raw) || !hasOnlyDataProps(raw)) return undefined
-        if (raw.facets != null || raw.readout != null || raw.sync != null || raw.facetMeta != null) return undefined
-        if (raw.detail !== undefined && raw.detail !== null && typeof raw.detail !== "string") return undefined
-        if (raw.spatial !== undefined && typeof raw.spatial !== "boolean") return undefined
-        if (raw.spawn !== undefined && typeof raw.spawn !== "boolean") return undefined
-        const meta = {
-            ...(typeof raw.detail === "string" ? { detail: raw.detail } : {}),
-            ...(raw.spatial !== undefined ? { spatial: raw.spatial } : {}),
-            ...(raw.spawn !== undefined ? { spawn: raw.spawn } : {}),
-        }
-        if (raw.present === false) {
-            out.push(Object.freeze({ name, present: false, ...meta }))
-            continue
-        }
-        const pose = clonePose(raw)
-        if (!pose) return undefined
-        const delegate = typeof raw.delegate === "string"
-            ? raw.delegate
-            : (typeof raw.delegateName === "string" ? raw.delegateName : null)
-        if (raw.delegate != null && delegate === null) return undefined
-        const extra = cloneExtra(raw.extra)
-        if (raw.extra != null && extra === undefined) return undefined
-        out.push(Object.freeze({
-            name,
-            present: true,
-            position: pose.position,
-            rotation: pose.rotation,
-            delegate,
-            extra,
-            ...meta,
-        }))
-    }
-    out.sort((a, b) => a.name.localeCompare(b.name))
-    return Object.freeze(out)
-}
 
 function cloneCaps(caps) {
     if (caps == null) return null
@@ -209,7 +40,7 @@ export function captureConditions(raw = {}) {
     }
     const allowRandom = raw.allowRandom === true
     const allowSideEffects = raw.allowSideEffects === true
-    const ambients = cloneAmbients(raw.ambients)
+    const ambients = captureAmbients(raw.ambients)
     if (ambients === undefined) return Object.freeze({ ok: false, reason: "unsupported-ambients" })
     const caps = cloneCaps(raw.caps)
     if (caps === undefined) return Object.freeze({ ok: false, reason: "invalid-caps" })
@@ -306,10 +137,8 @@ export function applyCheckedSplice(snapshot, splice) {
     const edit = Object.freeze({
         fromSnapshot: snapshot,
         toSnapshot,
-        from,
-        to,
         expectedText,
-        insert,
+        change: Object.freeze({ from, to, insert }),
     })
     OWNED_EDITS.add(edit)
     return Object.freeze({
@@ -341,16 +170,17 @@ function buildEvalOpts(conditions, witness) {
     return opts
 }
 
-export function runTrial(snapshot, conditions, { witness = false, maxSightings = null } = {}) {
+export function runTrial(snapshot, conditions, { witness = false, maxSightings = null, terms = false } = {}) {
     if (!OWNED_SNAPSHOTS.has(snapshot)) {
         return Object.freeze({ status: "unavailable", reason: "invalid-snapshot", snapshot: null, conditions: null })
     }
     if (!OWNED_CONDITIONS.has(conditions)) {
         return Object.freeze({ status: "unavailable", reason: "invalid-conditions", snapshot, conditions: null })
     }
-    const witnessOpt = witness === true
-        ? (Number.isSafeInteger(maxSightings) && maxSightings > 0 ? { maxSightings } : true)
-        : false
+    const witnessOpt = witness === true && {
+        terms: terms === true,
+        ...(Number.isSafeInteger(maxSightings) && maxSightings > 0 ? { maxSightings } : {}),
+    }
     const evaluated = evaluateCandidate(snapshot.source, buildEvalOpts(conditions, witnessOpt))
     if (evaluated.status !== "ready") {
         return Object.freeze({
@@ -435,15 +265,11 @@ export function compareWholeWalks(r0, r1) {
     if (r0.trial.conditions !== r1.trial.conditions || r0.trial.conditions.comparable !== true) {
         return Object.freeze({ status: "unavailable", kind: "whole-walk-diff", reason: "incomparable-conditions" })
     }
-    const ink = (r0.segmentsOverflow || r1.segmentsOverflow || !Array.isArray(r0.segments) || !Array.isArray(r1.segments))
-        ? Object.freeze({ status: "unavailable", reason: "segments-overflow" })
-        : diffWalkCoverage(r0.segments, r1.segments)
-    const pose = diffTerminalPose(r0.terminalPose, r1.terminalPose)
     return Object.freeze({
         status: "ready",
         kind: "whole-walk-diff",
-        ink,
-        pose,
+        ...diffWalk(r0, r1),
+        previewTails: previewTails(r0, r1),
         asOfCut: r0.asOfCut || r1.asOfCut,
         extents: Object.freeze([r0.extent, r1.extent]),
     })
@@ -492,7 +318,7 @@ function extractLeadingToken(source, bounds, line) {
     return Object.freeze({ from, to, text: match[1], line })
 }
 
-function findRootLoopNodeAtLine(ast, targetLine) {
+export function findRootLoopNodeAtLine(ast, targetLine) {
     const found = []
     function walk(nodes, loopAncestors) {
         for (const node of nodes ?? EMPTY_LIST) {
@@ -519,7 +345,7 @@ function sameLoopPath(a, b) {
 }
 
 function mapProtectedAnchor(anchor, edit) {
-    const { from: eFrom, to: eTo, insert } = edit
+    const { from: eFrom, to: eTo, insert } = edit.change
     const delta = insert.length - (eTo - eFrom)
     if (eTo <= anchor.from) {
         return {

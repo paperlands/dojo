@@ -15,7 +15,7 @@ export function createMoonlight(host) {
         }
     }
 
-    const baselineRange = () => host.scheduler?.()?.ghosts?.range?.('previous-walk') ?? null
+    const baselineRange = () => host.scheduler?.()?.ghosts?.range?.({ mode: 'previous-walk', group: null }) ?? null
 
     const setHover = (tMs) => {
         const cue = host.ghostCue?.()
@@ -31,7 +31,7 @@ export function createMoonlight(host) {
         pauseStage = null
         const cut = pauseCutSpecs
         if (cut) {
-            const admitted = new Set(stage.order.map((frame) => frame.id))
+            const admitted = new Set([...stage.frames.keys()].map(frame => frame.id))
             for (const [key, specs] of cut.byFrame) {
                 if (admitted.has(key) || specs.some((spec) => spec.subjectFrameId != null && admitted.has(spec.subjectFrameId))) {
                     cut.byFrame.delete(key)
@@ -52,12 +52,11 @@ export function createMoonlight(host) {
         pauseStage = null
         reverting = true
         try {
-            for (let i = stage.order.length - 1; i >= 0; i--) {
-                const frame = stage.order[i]
+            for (const [frame, prePose] of [...stage.frames].reverse()) {
                 if (scheduler.registry.get(frame.id) !== frame) continue
-                scheduler.requestMotion(frame, stage.frames.get(frame).prePose, scheduler.motionRevision)
+                scheduler.requestMotion(frame, prePose, scheduler.motionRevision)
             }
-            for (const id of stage.ghostIds) scheduler.ghosts.dismiss(id)
+            for (const id of stage.ghostIds) scheduler.ghosts.dismiss(id, 'counterfactual')
             if (handFocusId != null && stage.frames.has(scheduler.registry.get(handFocusId))) {
                 handFocusId = null
             }
@@ -148,8 +147,7 @@ export function createMoonlight(host) {
             const stage = pauseStage
             if (!stage) return
             const live = (frame) => scheduler?.registry.get(frame.id) === frame
-            for (const frame of stage.order) if (!live(frame)) stage.frames.delete(frame)
-            stage.order = stage.order.filter((frame) => stage.frames.has(frame))
+            for (const frame of stage.frames.keys()) if (!live(frame)) stage.frames.delete(frame)
             if (stage.frames.size === 0) {
                 pauseStage = null
                 host.ghostCue?.()?.setHoverMs(null)
@@ -161,17 +159,13 @@ export function createMoonlight(host) {
                 const stage = pauseStage
                 if (stage?.frames.has(frame)) {
                     stage.frames.delete(frame)
-                    stage.order = stage.order.filter((item) => item !== frame)
                     if (stage.frames.size === 0) pauseStage = null
                 }
             } else if (armed && !cancelling) {
                 if (!pauseStage) {
-                    pauseStage = { frames: new Map(), order: [], ghostIds: new Set(), pendingSeats: new Set() }
+                    pauseStage = { frames: new Map(), ghostIds: new Set(), pendingSeats: new Set() }
                 }
-                if (!pauseStage.frames.has(frame)) {
-                    pauseStage.frames.set(frame, { prePose })
-                    pauseStage.order.push(frame)
-                }
+                if (!pauseStage.frames.has(frame)) pauseStage.frames.set(frame, prePose)
                 for (const id of promoted) pauseStage.ghostIds.add(id)
                 for (const slot of pendingSeats) pauseStage.pendingSeats.add(slot)
             }

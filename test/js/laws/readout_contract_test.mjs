@@ -312,3 +312,93 @@ test("a transient blocked error during keyed build leaves the node pending and r
     assert.equal(r.list().find((n) => n.id === id)?.failure, null)
 })
 
+test("sample: a throw or cycle drops the overlay and leaves the live graph untouched", () => {
+    const r = createReadouts(), fB = { id: "B" }, fC = { id: "C" }
+    let mode = "ok", a, b, c
+    b = r.register("s", "B", () => { r.readsink(fB); return 1 })
+    c = r.register("s", "C", () => { r.readsink(fC); return 2 })
+    a = r.register("s", "A", () => {
+        if (mode === "cycle") return r.value(a)
+        if (mode === "throw") { r.readsink(fC); throw new Error("boom") }
+        return r.value(b) + 1
+    })
+    r.recompute({})
+    const frameIds = () => [...new Set(r.framesOf(a).map((f) => f.id))].sort()
+    assert.deepEqual(frameIds(), ["B"])
+    assert.equal(r.readsAny(a, new Set([fC])), false)
+    assert.equal(r.value(a), 2)
+    mode = "throw"
+    assert.throws(() => r.sample(a), /boom/)
+    assert.deepEqual(frameIds(), ["B"])
+    assert.equal(r.readsAny(a, new Set([fC])), false)
+    assert.equal(r.value(a), 2)
+    mode = "cycle"
+    assert.throws(() => r.sample(a), /stands on itself/)
+    assert.equal(r.revisionOrder(new Set(), new Map(), () => false)([a]), "ready")
+    assert.deepEqual(frameIds(), ["B"])
+    assert.equal(r.readsAny(a, new Set([fC])), false)
+    assert.equal(r.value(a), 2)
+})
+
+test("sample: even a successful branch switch leaves the causal answer and dependencies together", () => {
+    const r = createReadouts(), fB = { id: "B" }, fC = { id: "C" }
+    let mode = "ok", a, b, c
+    b = r.register("s", "B", () => { r.readsink(fB); return 1 })
+    c = r.register("s", "C", () => { r.readsink(fC); return 2 })
+    a = r.register("s", "A", () => {
+        if (mode === "probe") { r.readsink(fC); return r.value(c) + 1 }
+        r.readsink(fB)
+        return 1
+    })
+    r.recompute({})
+    assert.equal(r.value(a), 1)
+    assert.equal(r.readsAny(a, new Set([fC])), false)
+    mode = "probe"
+    assert.equal(r.sample(a), 3)
+    assert.equal(r.value(a), 1)
+    assert.equal(r.readsAny(a, new Set([fC])), false)
+    assert.deepEqual(r.framesOf(a), [fB])
+    assert.equal(r.revisionOrder(new Set([c]), new Map(), () => false)([a]), 'ready')
+})
+
+test('observing a seeded captured answer through a cold alias never authorizes another draw', () => {
+    const r = createReadouts()
+    let draws = 0
+    const id = r.register('s', 'input', {
+        initial: { question: [0], value: 7 },
+        capture: () => [1],
+        compute: () => ({ question: [1], value: ++draws }),
+    })
+    const alias = r.register('s', 'alias', () => r.value(id))
+    assert.deepEqual([r.sample(alias), r.sample(alias), r.sample(id)], [7, 7, 7])
+    assert.equal(draws, 0)
+    r.recompute({})
+    assert.equal(r.sample(alias), 1)
+    assert.equal(draws, 1)
+})
+
+test("an unseeded capture waits for a causal demand", () => {
+    const r = createReadouts(), frame = { id: "F" }
+    let captures = 0, computes = 0
+    const id = r.register("s", "k", {
+        capture: () => { captures++; return ["q"] },
+        compute: () => { computes++; r.readsink(frame); return { question: ["q"], value: 7 } },
+    })
+    assert.equal(r.sample(id), undefined)
+    assert.equal(captures, 0)
+    assert.equal(computes, 0)
+    r.recompute({})
+    assert.equal(r.sample(id), 7)
+    assert.equal(captures, 1)
+    assert.equal(computes, 1)
+    assert.ok(r.framesOf(id).some((f) => f === frame))
+})
+
+test("dependsOnFrame: a throwing probe discards its overlay completely", () => {
+    const r = createReadouts(), frame = { id: "F" }
+    const id = r.register("s", "x", () => { r.readsink(frame); throw new Error("boom") })
+    assert.equal(r.dependsOnFrame(() => r.value(id), frame), true)
+    assert.equal(r.list()[0].hasValue, false)
+    assert.deepEqual(r.framesOf(id), [])
+})
+

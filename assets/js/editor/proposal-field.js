@@ -54,6 +54,8 @@ function normalizeProposal(proposal) {
         basis: proposal.basis ?? null,
         context: proposal.context ?? null,
         candidateDoc: proposal.candidateDoc ?? null,
+        change: proposal.meta?.change ?? (anchor && typeof proposal.replacement === 'string'
+            ? Object.freeze({ from: anchor.from, to: anchor.to, insert: proposal.replacement }) : null),
         meta: proposal.meta ?? null,
     })
 }

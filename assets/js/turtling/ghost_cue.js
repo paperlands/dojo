@@ -7,9 +7,11 @@ import {
     makeTurnLayer,
     readCuePalette,
 } from './cue_primitives.js'
-import { isVec3, normalize3, rotateVec3ByQuat as rotateByQuat, sameVec3 as samePoint } from './vec3.js'
+import { isVec3, normalize3, rotateVec3ByQuat as rotateByQuat, sameVec3 as samePoint, unitDir3 } from './vec3.js'
 import { createSolve } from './cue_surface.js'
 import { createInkCoverage } from './ink_subtract.js'
+import { isStillGhost } from './ghost_ledger.js'
+import { prefixLength } from './timeline.js'
 
 const DEFAULT_RIBBON_STEPS = 32
 const DEFAULT_WAKE_STEPS = 12
@@ -28,14 +30,6 @@ const lerp3 = (a, b, u) => [
     a[2] + (b[2] - a[2]) * u,
 ]
 
-function timeInRanges(ranges, tMs) {
-    if (!ranges) return true
-    for (let i = 0; i < ranges.length; i++) {
-        const [lo, hi] = ranges[i]
-        if (tMs >= lo - 1e-9 && tMs <= hi + 1e-9) return true
-    }
-    return false
-}
 
 export function projectGhostPose(reading, meta = null, opts = null) {
     if (!reading || typeof reading !== 'object') return null
@@ -90,20 +84,20 @@ export function projectGhostPose(reading, meta = null, opts = null) {
     return null
 }
 
-function resolveMissingForwards(poses) {
-    for (let i = 0; i < poses.length; i++) {
-        if (poses[i].forward) continue
-        let tangent = null
-        if (i + 1 < poses.length && !poses[i + 1].breakBefore) {
-            const a = poses[i].position, b = poses[i + 1].position
-            tangent = normalize3([b[0] - a[0], b[1] - a[1], b[2] - a[2]])
-        }
-        if (!tangent && i > 0 && !poses[i].breakBefore) {
-            const a = poses[i - 1].position, b = poses[i].position
-            tangent = normalize3([b[0] - a[0], b[1] - a[1], b[2] - a[2]])
-        }
-        poses[i].forward = tangent ?? [1, 0, 0]
-    }
+function trackDirection(samples, i) {
+    const here = samples[i], next = samples[i + 1], prev = samples[i - 1]
+    return (next && !next.breakBefore && unitDir3(here.position, next.position)) ||
+        (prev && !here.breakBefore && unitDir3(prev.position, here.position)) || [1, 0, 0]
+}
+
+function trackPose(ghosts, id, samples, tMs, opts) {
+    const lo = prefixLength(samples, sample => sample.tMs <= tMs)
+    const i = lo - 1
+    if (i < 0 || (samples[i].tMs < tMs && (lo === samples.length || samples[lo].breakBefore))) return null
+    const [hit] = ghosts.sample(tMs, id)
+    const pose = hit && projectGhostPose(hit.reading, hit, opts)
+    if (pose) pose.forward ??= trackDirection(samples, i)
+    return pose
 }
 
 function pickStrobeIndices(length, count) {
@@ -127,33 +121,18 @@ const bucketHasGeometry = (b) =>
     b.turns.length > 0
 
 // Only the bead reads the hover clock, so it has its own entry point for a hover-only rebuild.
-function buildBeadGeometry({ ghosts, hoverMs = null, held = false, poseOpts = null, anchors = null, visibleRanges = null } = {}) {
+function buildBeadGeometry({ ghosts, tracks, hoverMs, held, poseOpts, anchors }) {
     const beadHeads = [], beadAnchors = []
-    if (!held || !Number.isFinite(hoverMs)) return Object.freeze({ beadHeads: Object.freeze(beadHeads), beadAnchors: Object.freeze(beadAnchors) })
-    const hits = ghosts.sample(hoverMs)
-    for (let i = 0; i < hits.length; i++) {
-        const hit = hits[i]
-        if (hit.pick !== 'scrub' && !(hit.voice == null && hit.pick == null)) continue
-        if (visibleRanges?.has(hit.id) && !timeInRanges(visibleRanges.get(hit.id), hoverMs)) continue
-        const pose = projectGhostPose(hit.reading, hit, poseOpts)
-        if (!pose) continue
-        if (!pose.forward) {
-            const ahead = ghosts.sampleSpan(hoverMs, Math.min(hit.t1Ms, hoverMs + 16), { steps: 1, id: hit.id })
-            const next = ahead[0]?.samples?.[ahead[0].samples.length - 1]
-            const nextPose = next ? projectGhostPose(next.reading, hit, poseOpts) : null
-            if (nextPose && !samePoint(pose.position, nextPose.position)) {
-                pose.forward = normalize3([
-                    nextPose.position[0] - pose.position[0],
-                    nextPose.position[1] - pose.position[1],
-                    nextPose.position[2] - pose.position[2],
-                ])
-            }
-            pose.forward ??= [1, 0, 0]
+    if (held && Number.isFinite(hoverMs)) {
+        for (const track of tracks) {
+            if (track.pick !== 'scrub') continue
+            const pose = trackPose(ghosts, track.ghostId, track.samples, hoverMs, poseOpts)
+            if (!pose) continue
+            if (track.origin !== 'point') beadHeads.push(pose)
+            const anchor = { position: pose.position, kind: 'bead' }
+            beadAnchors.push(anchor)
+            anchors?.push(anchor)
         }
-        if (hit.origin !== 'point') beadHeads.push(pose)
-        const beadAnchor = { position: pose.position, kind: 'bead' }
-        beadAnchors.push(beadAnchor)
-        anchors?.push(beadAnchor)
     }
     return Object.freeze({ beadHeads: Object.freeze(beadHeads), beadAnchors: Object.freeze(beadAnchors) })
 }
@@ -193,21 +172,17 @@ export function buildGhostGeometry({
         continuations: Object.freeze(warm),
         groups: Object.freeze([]),
         presentGroups: emptyGroups,
-        visibleRanges: null,
     })
     if (!Number.isFinite(nowMs)) return empty
     if (!ghosts || ghosts.size === 0) return empty
     const poseOpts = { tipAxis, tipRadius, projectPose }
     const coverage = liveInk ? (typeof liveInk.subtractSegment === 'function' ? liveInk : createInkCoverage(liveInk)) : null
-    const visibleRanges = coverage ? new Map() : null
     const presentGroups = new Set()
     const segments = []
     const tetherSegments = []
     const neighborTetherSegments = []
     const strobeHeads = []
     const liveHeads = []
-    const beadHeads = []
-    const beadAnchors = []
     const anchors = []
     const turns = []
     const tracks = []
@@ -242,22 +217,6 @@ export function buildGhostGeometry({
     const hiMs = held ? nowMs + horizonMs : nowMs
     const steps = held ? ribbonSteps : wakeSteps
     const spans = ghosts.sampleSpan(loMs, hiMs, { steps, stillSteps: ribbonSteps })
-    const nowById = new Map()
-    const live = ghosts.sample(nowMs)
-    for (let i = 0; i < live.length; i++) nowById.set(live[i].id, live[i])
-    const racerForward = (trackSamples, atMs, from) => {
-        for (let i = 0; i < trackSamples.length; i++) {
-            const sample = trackSamples[i]
-            if (sample.tMs <= atMs) continue
-            const dir = normalize3([
-                sample.position[0] - from[0],
-                sample.position[1] - from[1],
-                sample.position[2] - from[2],
-            ])
-            if (dir) return dir
-        }
-        return null
-    }
 
     for (let s = 0; s < spans.length; s++) {
         const span = spans[s]
@@ -289,7 +248,7 @@ export function buildGhostGeometry({
             trackSamples.push({ tMs: samples[i].tMs, position: pose.position, breakBefore: pose.breakBefore })
         }
         if (!poses.length) continue
-        resolveMissingForwards(poses)
+        for (let i = 0; i < poses.length; i++) poses[i].forward ??= trackDirection(poses, i)
 
         const voice = span.voice ?? (span.mode === 'hand-hold' ? 'hold' : 'past')
         const tint = span.tint ?? null
@@ -304,7 +263,6 @@ export function buildGhostGeometry({
         let lastEndCovered = false
         let racerTouchCovered = false
         const clippedSamples = clipPrevious ? [] : null
-        const spanRanges = clipPrevious ? [] : null
         const pendingDwells = clipPrevious ? [] : null
         let runFresh = true
         let pendingBreak = false
@@ -317,7 +275,6 @@ export function buildGhostGeometry({
             }
             pendingBreak = false
             clippedSamples.push({ tMs: t1, position: p1, breakBefore: false })
-            spanRanges.push(t0 <= t1 ? [t0, t1] : [t1, t0])
         }
 
         const flushStandaloneDwells = () => {
@@ -409,10 +366,9 @@ export function buildGhostGeometry({
         const clipped = clipPrevious && rawSegmentCount > 0
         const effectiveTrackSamples = clipped ? clippedSamples : trackSamples
         const allCovered = clipped && clippedSamples.length === 0
-        if (clipped) visibleRanges.set(span.id, spanRanges)
 
         const isVoiceStill = voice === 'potential' || voice === 'peer'
-        const isStill = span.mode === 'hand-hold' || span.mode === 'previous-walk' || isVoiceStill
+        const isStill = isStillGhost(span)
         const fadeFrom = held || isStill ? 'start' : 'end'
         let breakBefore = true
         for (let i = 1; i < effectiveTrackSamples.length; i++) {
@@ -466,6 +422,7 @@ export function buildGhostGeometry({
             if (effectiveTrackSamples.length > 0) {
                 tracks.push(Object.freeze({
                     ghostId: span.id,
+                    origin: span.origin,
                     voice,
                     group: span.group ?? null,
                     pick: span.pick ?? null,
@@ -476,16 +433,10 @@ export function buildGhostGeometry({
             if (!isTrace && !isPoint && !allCovered) {
                 const racing = span.timed === true && span.mode === 'previous-walk' &&
                     nowMs >= span.t0Ms && nowMs <= span.t1Ms
-                const racer = racing ? nowById.get(span.id) : null
-                const racerPose = racer ? projectGhostPose(racer.reading, span, poseOpts) : null
-                const waiting = span.timed === true && span.mode === 'previous-walk' && nowMs < span.t0Ms
-                if (racerPose) {
-                    if (!racerTouchCovered) {
-                        racerPose.forward ??= racerForward(trackSamples, nowMs, racerPose.position)
-                        racerPose.forward ??= [1, 0, 0]
-                        pushLive(racerPose)
-                    }
-                } else if (waiting) {
+                if (racing) {
+                    const head = !racerTouchCovered && trackPose(ghosts, span.id, effectiveTrackSamples, nowMs, poseOpts)
+                    if (head) pushLive(head)
+                } else if (span.timed && span.mode === 'previous-walk' && nowMs < span.t0Ms) {
                     if (!firstStartCovered) pushLive(poses[0])
                 } else if (poses.length > 1) {
                     if (span.mode === 'previous-walk' || isVoiceStill) {
@@ -505,10 +456,8 @@ export function buildGhostGeometry({
                     pushAnchor({ position: poses[0].position, kind: span.anchor })
                 }
             } else if (span.anchor === 'from-birth' && !isStill && nowMs > span.t0Ms) {
-                const birth = ghosts.sampleSpan(span.t0Ms, span.t0Ms, { steps: 1, id: span.id })
-                const birthPose = birth[0]?.samples?.[0]
-                    ? projectGhostPose(birth[0].samples[0].reading, span, poseOpts)
-                    : null
+                const [birth] = ghosts.sample(span.t0Ms, span.id)
+                const birthPose = birth && projectGhostPose(birth.reading, span, poseOpts)
                 pushAnchor({
                     position: birthPose ? birthPose.position : poses[0].position,
                     kind: 'from-birth',
@@ -531,9 +480,7 @@ export function buildGhostGeometry({
         }
     }
 
-    const bead = buildBeadGeometry({ ghosts, hoverMs, held, poseOpts, anchors, visibleRanges })
-    beadHeads.push(...bead.beadHeads)
-    beadAnchors.push(...bead.beadAnchors)
+    const bead = buildBeadGeometry({ ghosts, tracks, hoverMs, held, poseOpts, anchors })
 
     const groups = []
     for (const [key, bucketsMap] of groupMap) {
@@ -563,15 +510,13 @@ export function buildGhostGeometry({
         neighborTetherSegments: Object.freeze(neighborTetherSegments),
         strobeHeads: Object.freeze(strobeHeads),
         liveHeads: Object.freeze(liveHeads),
-        beadHeads: Object.freeze(beadHeads),
-        beadAnchors: Object.freeze(beadAnchors),
+        ...bead,
         anchors: Object.freeze(anchors),
         turns: Object.freeze(turns),
         tracks: Object.freeze(tracks),
         continuations: Object.freeze(warm),
         groups: Object.freeze(groups),
         presentGroups,
-        visibleRanges,
     })
 }
 
@@ -973,7 +918,7 @@ export function makeGhostCue({
             const bead = buildBeadGeometry({
                 ghosts, hoverMs: effectiveHover, held,
                 poseOpts: { tipAxis, tipRadius, projectPose },
-                visibleRanges: cachedGeom.visibleRanges,
+                tracks: cachedGeom.tracks,
             })
             cachedGeom = Object.freeze({ ...cachedGeom, beadHeads: bead.beadHeads, beadAnchors: bead.beadAnchors })
             if (bead.beadHeads.length || bead.beadAnchors.length) {

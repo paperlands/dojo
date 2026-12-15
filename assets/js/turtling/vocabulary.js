@@ -3,7 +3,7 @@ import { SCALAR_BUILTINS, COLOR_BUILTINS } from './mafs/tower.js'
 import { Evaluator } from './mafs/evaluate.js'
 import { Parser } from './mafs/parse.js'
 import { elevationOf, headingOf } from './laws/relations.js'
-import { FORM_LIST, previewTextOf, insertionOf, branchSlotAt, pickMatchingParam } from './forms.js'
+import { FORM_LIST, previewTextOf, insertionOf, branchSlotAt, pickMatchingParam, requiredSlotsOf } from './forms.js'
 import { ALL_TRAY_INKS } from './color_ink.js'
 import { colorSwatchOf } from './witness.js'
 
@@ -27,6 +27,8 @@ const FACETS = Object.freeze([
     ['bearing', 'bearing to observer', 0],
     ['sync', 'sync to observer', 0],
 ])
+const VISIT_FACETS = Object.freeze([['start','first point of a stroke',10],
+    ...FACETS.filter(([name]) => ['x','y','z'].includes(name))])
 
 const COLOR_WORDS = Object.freeze(ALL_TRAY_INKS.map((ink) => ink.name))
 
@@ -343,6 +345,24 @@ const scopeFunction = (node, parser) => {
     return { name, params, signature, body: String(body) }
 }
 
+const isPointSource = (source) => {
+    if (typeof source !== 'string') return false
+    const text = source.trim()
+    return text === 'origin' || text.startsWith('(') || text.startsWith('[') || /\.position\b/.test(text)
+}
+
+const pointNamesOf = (scope) => {
+    const names = (scope.points ?? []).map((row) => row.name)
+    return [...new Set([...names, ...(scope.beings ?? [])])]
+}
+
+const pointTargetOf = (scope, ambientEntries = []) => {
+    const points = scope.points ?? []
+    for (let i = points.length - 1; i >= 0; i--) if (points[i]?.name) return points[i].name
+    if (ambientEntries.some((entry) => entry?.name === 'pointer')) return 'pointer'
+    return null
+}
+
 const scanScope = (docText, line) => {
     const cacheKey = docText + '\u0000' + line
     const cached = SCOPE_RESULTS.get(cacheKey)
@@ -354,6 +374,7 @@ const scanScope = (docText, line) => {
     const fnDefs = []
     const locals = []
     const beings = []
+    const points = []
     const paramFrames = []
 
     const visit = (nodes, active) => {
@@ -366,6 +387,9 @@ const scanScope = (docText, line) => {
             const usable = active && before && insideBlock
             const definition = active && before
 
+            if (usable && node.type === 'Loop' && node.meta?.visit) {
+                locals.push({ name: node.meta.visit, line: span.line, source: 'visit' })
+            }
             if (definition && node.type === 'Define') {
                 const params = paramsOfDefine(node)
                 defs.push({ name: String(node.value ?? ''), params, line: span?.line ?? 0 })
@@ -377,8 +401,13 @@ const scanScope = (docText, line) => {
                 const name = node.type === 'Law'
                     ? (node.meta?.target ?? node.value)
                     : node.value
+                const expr = node.meta?.expr ?? null
                 if (typeof name === 'string' && name.length > 0) {
-                    locals.push({ name, line: span?.line ?? 0, source: node.meta?.expr ?? null })
+                    locals.push({ name, line: span?.line ?? 0, source: expr })
+                    const isPoint = node.type === 'Existence'
+                        ? /^[A-Za-z_][\w-]*$/.test(name)
+                        : node.type === 'Declaration' && isPointSource(expr)
+                    if (isPoint) points.push({ name, line: span?.line ?? 0 })
                 }
             }
 
@@ -427,6 +456,7 @@ const scanScope = (docText, line) => {
         fnDefs: uniq(fnDefs),
         locals: uniq(locals),
         beings: [...new Set(beings)],
+        points: uniq(points),
         enclosingParams,
     }
     SCOPE_RESULTS.delete(cacheKey)
@@ -642,11 +672,13 @@ export function buildCompletions(docText, offset, { witness = null, context = nu
     const add = (item) => items.push(makeItem(item))
 
     const ambientEntriesFor = ambientEntries(ambients)
+    const pointTarget = pointTargetOf(scope, ambientEntriesFor)
     const ambientSubject = context.kind === 'facet'
         ? ambientEntriesFor.find(entry => entry.name === context.subject) ?? null
         : null
     if (context.kind === 'facet') {
-        for (const [label, detail, boost] of FACETS) {
+        const visit = scope.locals.findLast(row => row.name === context.subject)?.source === 'visit'
+        for (const [label, detail, boost] of visit ? VISIT_FACETS : FACETS) {
             add({
                 label,
                 kind: 'facet',
@@ -677,7 +709,14 @@ export function buildCompletions(docText, offset, { witness = null, context = nu
         for (const form of FORM_LIST) {
             if (form.id === 'for') continue
             const isStructural = STRUCTURAL_IDS.has(form.id)
-            const applySpec = insertionOf(form, context.indent)
+            const required = requiredSlotsOf(form)
+            const pointAt = required.findIndex((slot) => slot.kind === 'point')
+            const values = pointAt >= 0 && pointTarget
+                ? required.map((slot, i) => i === pointAt ? pointTarget : slot.seed)
+                : null
+            const applySpec = values
+                ? insertionOf(form, context.indent, { values, prelude: false })
+                : insertionOf(form, context.indent)
             const boost = form.id === 'end'
                 ? (context.inBlock ? 35 : -30)
                 : (form.core === true ? 15
@@ -688,9 +727,9 @@ export function buildCompletions(docText, offset, { witness = null, context = nu
                 kind: isStructural ? 'keyword' : 'verb',
                 role: form.role ?? null,
                 section: form.section,
-                detail: form.gloss,
+                detail: form.detail ?? form.gloss,
                 snippet: applySpec.snippet ?? applySpec.text,
-                previewText: previewTextOf(form),
+                previewText: previewTextOf(form, values, values ? { prelude: false } : undefined),
                 icon: form.icon ?? null,
                 core: form.core === true,
                 opensSlot: applySpec.opensSlot,
@@ -729,6 +768,14 @@ export function buildCompletions(docText, offset, { witness = null, context = nu
     }
 
     if (context.kind === 'expression') {
+        const before = docText.slice(offset - context.col, context.from)
+        const call = /^\s*(?:let\s+[\w-]+\s*=\s*)?([A-Za-z_][\w-]*)\s+(?:[\w.-]+\s+)*$/.exec(before)
+        if (!context.inInterpolation && call && scope.defs.some(def => def.name === call[1])) {
+            for (const { name } of scope.defs) {
+                if (scope.beings.includes(name) || parser.isConstant(name) || evaluator.namespace_check(name)) continue
+                add({ label: name, kind: 'def', section: 'Defined', detail: 'pass drawing', snippet: name, boost: 30 })
+            }
+        }
         for (const entry of ambientEntriesFor) {
             const readout = ambientReadout(entry.readout, entry) ?? (entry.delegate ? `= ${entry.delegate} (delegate)`
                 : entry.present === true ? `= ${ambientXY(entry)}` : '= false')
@@ -790,6 +837,34 @@ export function buildCompletions(docText, offset, { witness = null, context = nu
         if (inColorCommand) {
             for (const word of COLOR_WORDS) {
                 add({ label: word, kind: 'color', section: 'Style', detail: 'ink color', snippet: word, swatch: colorSwatchOf(word), boost: 35 })
+            }
+        }
+
+        const lineBefore = String(docText ?? '').slice(Math.max(0, offset - context.col), offset)
+        const pointCommands = FORM_LIST.filter((form) =>
+            form.role === 'command' && requiredSlotsOf(form).some((slot) => slot.kind === 'point'))
+        if (!context.inInterpolation && /^[ \t]*let[ \t]+[A-Za-z_][\w-]*[ \t]*=[ \t]*[A-Za-z_]*$/.test(lineBefore)) {
+            for (const form of pointCommands) {
+                const target = pointTarget ?? 'world'
+                const previewText = `${form.id} ${target}`
+                const snippet = form.id + " ${1:" + escapeSnippet(target) + "}${}"
+                add({
+                    label: form.id,
+                    kind: 'verb',
+                    role: form.role,
+                    section: form.section,
+                    detail: form.detail ?? form.gloss,
+                    snippet,
+                    previewText,
+                    icon: form.icon ?? null,
+                    applySpec: Object.freeze({
+                        text: previewText,
+                        cursorOffset: previewText.length,
+                        opensSlot: false,
+                        snippet,
+                    }),
+                    boost: 30,
+                })
             }
         }
 
@@ -897,6 +972,7 @@ export function spliceCompletionCandidate(docText, context, item) {
     const preview = indentLines(previewBase, context.indent)
     const spliced = text.slice(0, from) + preview + text.slice(to)
     const candidateDoc = balanceLine(spliced, from, context)
+    const change = candidateDoc === spliced ? Object.freeze({ from, to, insert: preview }) : null
     const startLine = lineNumberAt(candidateDoc, from)
     const endOffset = Math.max(from, from + preview.length - 1)
     const endLine = lineNumberAt(candidateDoc, endOffset)
@@ -907,6 +983,7 @@ export function spliceCompletionCandidate(docText, context, item) {
     const ghostText = inline ? previewBase.slice(context.prefix.length) : previewBase
     return Object.freeze({
         candidateDoc,
+        change,
         focus: Object.freeze({ line: startLine, endLine }),
         ghostAnchor,
         ghostText,
@@ -988,9 +1065,10 @@ export function buildBranchCompletions(docText, offset, { ambients = undefined }
             boost: 10,
         })
     } else if (branch.command === 'let') {
-        const fresh = nextFreshBeing(scope.beings)
-        const first = scope.beings[0] ?? fresh
-        const second = scope.beings[1] ?? (first === 'A' ? 'B' : 'A')
+        const known = pointNamesOf(scope)
+        const fresh = nextFreshBeing(known)
+        const first = scope.points?.at(-1)?.name ?? scope.beings[0] ?? fresh
+        const second = scope.beings.find((name) => name !== first) ?? (first === 'A' ? 'B' : 'A')
         const lawText = `${first}.distance = 50`
         const lawSnippet = `${escapeSnippet(first)}.\${1:distance} = \${2:50}\${}`
         const relText = `distance(${first}, ${second}) = 50`
@@ -1023,6 +1101,21 @@ export function buildBranchCompletions(docText, offset, { ambients = undefined }
             previewText: lawText,
             applySpec: Object.freeze({ text: lawText, cursorOffset: lawText.length, opensSlot: false, snippet: lawSnippet }),
             boost: 20,
+        })
+        add({
+            label: `${first}.position =`,
+            kind: 'branch',
+            section: 'Branch',
+            detail: 'being place',
+            snippet: `${escapeSnippet(first)}.\${1:position} = \${2:(10, 20)}\${}`,
+            previewText: `${first}.position = (10, 20)`,
+            applySpec: Object.freeze({
+                text: `${first}.position = (10, 20)`,
+                cursorOffset: `${first}.position = (10, 20)`.length,
+                opensSlot: false,
+                snippet: `${escapeSnippet(first)}.\${1:position} = \${2:(10, 20)}\${}`,
+            }),
+            boost: 15,
         })
         add({
             label: `distance(${first}, ${second}) =`,

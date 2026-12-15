@@ -1,0 +1,1253 @@
+{
+  "frag-a-corner": {
+    "name": "a-corner",
+    "title": "A Corner of One's Own",
+    "type": "pattern",
+    "theme": "Movement Process",
+    "invariance": "invariant",
+    "state": "interwoven",
+    "toward": "codex-vision-shared-room",
+    "tags": [
+      "movement",
+      "process"
+    ],
+    "links": [
+      "frag-the-chase",
+      "frag-follow-the-leader",
+      "frag-footprints",
+      "frag-magic-word",
+      "prim-as",
+      "gettingstarted",
+      "frag-keplers-world"
+    ],
+    "backlinks": [
+      "frag-follow-the-leader",
+      "frag-footprints",
+      "frag-keplers-world",
+      "frag-magic-word",
+      "frag-the-chase"
+    ]
+  },
+  "frag-follow-the-leader": {
+    "name": "follow-the-leader",
+    "title": "Follow the Leader",
+    "type": "pattern",
+    "theme": "Process",
+    "invariance": "progress",
+    "state": "interwoven",
+    "toward": "codex-vision-shared-room",
+    "tags": [
+      "process"
+    ],
+    "links": [
+      "prim-as",
+      "prim-faceto",
+      "frag-the-chase",
+      "frag-the-whirlpool",
+      "prim-when",
+      "frag-spiral",
+      "frag-a-corner",
+      "frag-footprints"
+    ],
+    "backlinks": [
+      "frag-a-corner",
+      "frag-the-chase",
+      "prim-as",
+      "prim-faceto",
+      "prim-shout",
+      "prim-when",
+      "prim-world"
+    ]
+  },
+  "frag-footprints": {
+    "name": "footprints",
+    "title": "Footprints",
+    "type": "pattern",
+    "theme": "Movement",
+    "invariance": "invariant",
+    "state": "interwoven",
+    "toward": "codex-vision-movement",
+    "tags": [
+      "movement"
+    ],
+    "links": [
+      "frag-roundness",
+      "prim-fw",
+      "prim-rt",
+      "prim-lt",
+      "gettingstarted",
+      "frag-a-corner"
+    ],
+    "backlinks": [
+      "frag-a-corner",
+      "frag-follow-the-leader",
+      "frag-magic-word",
+      "frag-roundness",
+      "frag-the-endless-chain",
+      "frag-the-looking-glass",
+      "frag-the-wonderland-society",
+      "frag-waves"
+    ]
+  },
+  "frag-keplers-world": {
+    "name": "keplers-world",
+    "title": "Kepler's World",
+    "type": "pattern",
+    "theme": "Form Shapes",
+    "invariance": "progress",
+    "state": "interwoven",
+    "toward": "codex-vision-movement",
+    "tags": [
+      "form",
+      "shapes",
+      "fold"
+    ],
+    "links": [
+      "gettingstarted",
+      "prim-dive",
+      "frag-shapeshifting",
+      "frag-roundness",
+      "frag-a-corner",
+      "frag-magic-word",
+      "prim-loop",
+      "prim-def"
+    ],
+    "backlinks": [
+      "frag-a-corner",
+      "frag-roundness",
+      "frag-the-looking-glass",
+      "gettingstarted"
+    ]
+  },
+  "frag-magic-word": {
+    "name": "magic-word",
+    "title": "Your Own Magic Word",
+    "type": "pattern",
+    "theme": "Movement Process",
+    "invariance": "invariant",
+    "state": "interwoven",
+    "toward": "codex-vision-worthy",
+    "tags": [
+      "movement",
+      "process"
+    ],
+    "links": [
+      "frag-spiral",
+      "frag-the-endless-chain",
+      "prim-def",
+      "frag-a-corner",
+      "frag-footprints"
+    ],
+    "backlinks": [
+      "frag-a-corner",
+      "frag-keplers-world",
+      "frag-roundness",
+      "frag-spiral",
+      "frag-the-endless-chain",
+      "frag-the-whirlpool",
+      "prim-def",
+      "prim-loop"
+    ]
+  },
+  "frag-roundness": {
+    "name": "roundness",
+    "title": "Roundness",
+    "type": "pattern",
+    "theme": "Shapes Change",
+    "invariance": "invariant",
+    "state": "interwoven",
+    "toward": "codex-vision-movement",
+    "tags": [
+      "shapes",
+      "change"
+    ],
+    "links": [
+      "frag-the-endless-chain",
+      "frag-the-chase",
+      "frag-keplers-world",
+      "frag-spiral",
+      "frag-footprints",
+      "frag-magic-word",
+      "frag-the-lancers-heart"
+    ],
+    "backlinks": [
+      "frag-footprints",
+      "frag-keplers-world",
+      "frag-spiral",
+      "frag-the-chase",
+      "frag-the-clover",
+      "frag-the-endless-chain",
+      "frag-the-lancers-heart",
+      "frag-the-wonderland-society",
+      "frag-waves",
+      "gettingstarted",
+      "prim-loop"
+    ]
+  },
+  "frag-shapeshifting": {
+    "name": "shapeshifting",
+    "title": "Shapeshifting",
+    "type": "pattern",
+    "theme": "Change",
+    "invariance": "progress",
+    "state": "interwoven",
+    "toward": "codex-vision-movement",
+    "tags": [
+      "change"
+    ],
+    "links": [
+      "frag-the-endless-chain",
+      "frag-spiral",
+      "frag-waves"
+    ],
+    "backlinks": [
+      "frag-keplers-world",
+      "frag-spiral",
+      "frag-the-endless-chain",
+      "frag-waves"
+    ]
+  },
+  "frag-spiral": {
+    "name": "spirals",
+    "title": "Unending Spirals — Spiralling to the End",
+    "type": "pattern",
+    "theme": "Shapes Change Process",
+    "invariance": "progress",
+    "state": "interwoven",
+    "toward": "codex-vision-movement",
+    "tags": [
+      "shapes",
+      "change",
+      "process"
+    ],
+    "links": [
+      "frag-roundness",
+      "frag-the-endless-chain",
+      "frag-shapeshifting",
+      "frag-the-whirlpool",
+      "frag-magic-word",
+      "prim-def",
+      "prim-when",
+      "frag-waves"
+    ],
+    "backlinks": [
+      "frag-follow-the-leader",
+      "frag-magic-word",
+      "frag-roundness",
+      "frag-shapeshifting",
+      "frag-the-endless-chain",
+      "frag-the-lancers-heart",
+      "frag-the-whirlpool",
+      "frag-waves",
+      "prim-def",
+      "prim-loop",
+      "prim-when"
+    ]
+  },
+  "frag-the-chase": {
+    "name": "the-chase",
+    "title": "The Chase",
+    "type": "pattern",
+    "theme": "Form Process",
+    "invariance": "tentative",
+    "state": "interwoven",
+    "toward": "codex-vision-shared-room",
+    "tags": [
+      "form",
+      "process"
+    ],
+    "links": [
+      "frag-follow-the-leader",
+      "frag-roundness",
+      "frag-the-whirlpool",
+      "frag-a-corner",
+      "prim-as",
+      "prim-faceto"
+    ],
+    "backlinks": [
+      "frag-a-corner",
+      "frag-follow-the-leader",
+      "frag-roundness",
+      "frag-the-clover",
+      "frag-the-whirlpool",
+      "prim-as",
+      "prim-color",
+      "prim-faceto",
+      "prim-when",
+      "prim-world"
+    ]
+  },
+  "frag-the-clover": {
+    "name": "the-clover",
+    "title": "The Clover",
+    "type": "pattern",
+    "theme": "Form Process",
+    "invariance": "progress",
+    "state": "interwoven",
+    "toward": "codex-vision-movement",
+    "tags": [
+      "form",
+      "process",
+      "harmony"
+    ],
+    "links": [
+      "frag-roundness",
+      "prim-time",
+      "prim-as",
+      "frag-the-chase"
+    ],
+    "backlinks": [
+      "frag-the-lancers-heart",
+      "frag-the-whirlpool"
+    ]
+  },
+  "frag-the-endless-chain": {
+    "name": "the-endless-chain",
+    "title": "The Endless Chain",
+    "type": "pattern",
+    "theme": "Change Form",
+    "invariance": "invariant",
+    "state": "interwoven",
+    "toward": "codex-vision-movement",
+    "tags": [
+      "change",
+      "form"
+    ],
+    "links": [
+      "frag-magic-word",
+      "frag-spiral",
+      "frag-shapeshifting",
+      "frag-footprints",
+      "frag-roundness"
+    ],
+    "backlinks": [
+      "frag-magic-word",
+      "frag-roundness",
+      "frag-shapeshifting",
+      "frag-spiral",
+      "frag-the-wonderland-society",
+      "prim-def",
+      "prim-faceto"
+    ]
+  },
+  "frag-the-lancers-heart": {
+    "name": "the-lancers-heart",
+    "title": "The Lancer's Heart",
+    "type": "pattern",
+    "theme": "Form Movement",
+    "invariance": "progress",
+    "state": "interwoven",
+    "toward": "codex-vision-movement",
+    "tags": [
+      "form",
+      "movement",
+      "continuity",
+      "cardioid"
+    ],
+    "links": [
+      "frag-roundness",
+      "frag-spiral",
+      "frag-waves",
+      "frag-the-clover",
+      "frag-the-looking-glass",
+      "frag-the-whirlpool",
+      "prim-as",
+      "prim-world",
+      "prim-fw",
+      "prim-rt",
+      "prim-loop",
+      "prim-wait",
+      "prim-color"
+    ],
+    "backlinks": [
+      "frag-roundness",
+      "prim-world"
+    ]
+  },
+  "frag-the-looking-glass": {
+    "name": "the-looking-glass",
+    "title": "Through the Looking-Glass",
+    "type": "pattern",
+    "theme": "Symmetry Movement",
+    "invariance": "progress",
+    "state": "interwoven",
+    "toward": "codex-vision-maker",
+    "tags": [
+      "symmetry",
+      "movement",
+      "mirror"
+    ],
+    "links": [
+      "frag-keplers-world",
+      "frag-the-wonderland-society",
+      "prim-roll",
+      "prim-as",
+      "prim-color",
+      "frag-footprints"
+    ],
+    "backlinks": [
+      "frag-the-lancers-heart",
+      "frag-the-wonderland-society",
+      "prim-color",
+      "prim-roll"
+    ]
+  },
+  "frag-the-whirlpool": {
+    "name": "the-whirlpool",
+    "title": "The Dancers' Whirlpool",
+    "type": "pattern",
+    "theme": "Form Process",
+    "invariance": "progress",
+    "state": "interwoven",
+    "toward": "codex-vision-shared-room",
+    "tags": [
+      "form",
+      "process",
+      "pursuit"
+    ],
+    "links": [
+      "frag-the-chase",
+      "frag-spiral",
+      "frag-magic-word",
+      "frag-the-clover",
+      "prim-as",
+      "prim-faceto",
+      "prim-world"
+    ],
+    "backlinks": [
+      "frag-follow-the-leader",
+      "frag-spiral",
+      "frag-the-chase",
+      "frag-the-lancers-heart",
+      "prim-color"
+    ]
+  },
+  "frag-the-wonderland-society": {
+    "name": "the-wonderland-society",
+    "title": "The Wonderland Society",
+    "type": "pattern",
+    "theme": "Symmetry Movement",
+    "invariance": "progress",
+    "state": "interwoven",
+    "toward": "codex-vision-worthy",
+    "tags": [
+      "symmetry",
+      "movement"
+    ],
+    "links": [
+      "frag-the-endless-chain",
+      "frag-roundness",
+      "frag-the-looking-glass",
+      "frag-footprints"
+    ],
+    "backlinks": [
+      "frag-the-looking-glass",
+      "gettingstarted"
+    ]
+  },
+  "frag-waves": {
+    "name": "waves",
+    "title": "Waves",
+    "type": "pattern",
+    "theme": "Shapes Change",
+    "invariance": "progress",
+    "state": "interwoven",
+    "toward": "codex-vision-movement",
+    "tags": [
+      "shapes",
+      "change"
+    ],
+    "links": [
+      "frag-spiral",
+      "frag-shapeshifting",
+      "frag-footprints",
+      "frag-roundness"
+    ],
+    "backlinks": [
+      "frag-shapeshifting",
+      "frag-spiral",
+      "frag-the-lancers-heart"
+    ]
+  },
+  "gettingstarted": {
+    "name": "getting_started",
+    "title": "The Dark Flat World, and the Thing That Walks It",
+    "type": "reference",
+    "tags": [
+      "gettingstarted"
+    ],
+    "links": [
+      "prim-jmp",
+      "prim-head",
+      "prim-path",
+      "prim-fw",
+      "prim-rt",
+      "prim-position",
+      "prim-heading",
+      "prim-loop",
+      "frag-roundness",
+      "frag-the-wonderland-society",
+      "prim-wait",
+      "prim-time",
+      "prim-state",
+      "prim-as",
+      "prim-world",
+      "frag-keplers-world"
+    ],
+    "backlinks": [
+      "frag-a-corner",
+      "frag-footprints",
+      "frag-keplers-world",
+      "prim-as",
+      "prim-fw",
+      "prim-head",
+      "prim-heading",
+      "prim-path",
+      "prim-position",
+      "prim-state",
+      "prim-time",
+      "prim-world"
+    ]
+  },
+  "prim-as": {
+    "name": "primitives/control/as",
+    "title": "as — Summon a Friend",
+    "type": "primitive",
+    "primitive": "gesture",
+    "of": "codex-prim-ambient",
+    "toward": "codex-vision-shared-room",
+    "tags": [
+      "control",
+      "communication"
+    ],
+    "links": [
+      "gettingstarted",
+      "frag-the-chase",
+      "prim-world",
+      "prim-position",
+      "prim-heading",
+      "prim-faceto",
+      "prim-shout",
+      "prim-when",
+      "frag-follow-the-leader"
+    ],
+    "backlinks": [
+      "frag-a-corner",
+      "frag-follow-the-leader",
+      "frag-the-chase",
+      "frag-the-clover",
+      "frag-the-lancers-heart",
+      "frag-the-looking-glass",
+      "frag-the-whirlpool",
+      "gettingstarted",
+      "prim-faceto",
+      "prim-let",
+      "prim-world"
+    ]
+  },
+  "prim-color": {
+    "name": "primitives/command/color",
+    "title": "color — The Ink the Trail Remembers",
+    "type": "primitive",
+    "primitive": "member",
+    "of": "codex-prim-arrowhead",
+    "toward": "codex-vision-movement",
+    "tags": [
+      "command",
+      "style"
+    ],
+    "links": [
+      "prim-position",
+      "prim-heading",
+      "frag-the-chase",
+      "frag-the-whirlpool",
+      "frag-the-looking-glass",
+      "prim-path",
+      "prim-fw"
+    ],
+    "backlinks": [
+      "frag-the-lancers-heart",
+      "frag-the-looking-glass"
+    ]
+  },
+  "prim-def": {
+    "name": "primitives/control/def",
+    "title": "def — Name Your Own Command",
+    "type": "primitive",
+    "primitive": "gesture",
+    "of": "codex-primitives",
+    "tags": [
+      "control",
+      "process"
+    ],
+    "links": [
+      "prim-fn",
+      "prim-fw",
+      "prim-loop",
+      "frag-magic-word",
+      "frag-spiral",
+      "frag-the-endless-chain"
+    ],
+    "backlinks": [
+      "frag-keplers-world",
+      "frag-magic-word",
+      "frag-spiral"
+    ]
+  },
+  "prim-dive": {
+    "name": "primitives/command/dive",
+    "title": "dive — Tip",
+    "type": "primitive",
+    "primitive": "gesture",
+    "of": "codex-prim-se3",
+    "tags": [
+      "command",
+      "movement"
+    ],
+    "links": [
+      "prim-heading"
+    ],
+    "backlinks": [
+      "frag-keplers-world",
+      "prim-heading"
+    ]
+  },
+  "prim-erase": {
+    "name": "primitives/command/erase",
+    "title": "erase — Wipe Clean",
+    "type": "primitive",
+    "primitive": "state",
+    "of": "codex-prim-arrowhead",
+    "tags": [
+      "command",
+      "form"
+    ],
+    "links": [
+      "prim-path",
+      "prim-wait"
+    ],
+    "backlinks": [
+      "prim-path"
+    ]
+  },
+  "prim-faceto": {
+    "name": "primitives/command/faceto",
+    "title": "faceto — Face a Point",
+    "type": "primitive",
+    "primitive": "gesture",
+    "of": "codex-prim-se3",
+    "toward": "codex-vision-shared-room",
+    "tags": [
+      "command",
+      "movement",
+      "communication"
+    ],
+    "links": [
+      "prim-rt",
+      "prim-world",
+      "prim-as",
+      "frag-follow-the-leader",
+      "frag-the-chase",
+      "prim-heading",
+      "prim-position",
+      "frag-the-endless-chain"
+    ],
+    "backlinks": [
+      "frag-follow-the-leader",
+      "frag-the-chase",
+      "frag-the-whirlpool",
+      "prim-as",
+      "prim-goto",
+      "prim-heading",
+      "prim-position",
+      "prim-state",
+      "prim-world"
+    ]
+  },
+  "prim-fn": {
+    "name": "primitives/command/fn",
+    "title": "fn — Make Your Own Name",
+    "type": "primitive",
+    "primitive": "gesture",
+    "of": "codex-primitives",
+    "tags": [
+      "command",
+      "process"
+    ],
+    "links": [
+      "prim-state",
+      "prim-fw"
+    ],
+    "backlinks": [
+      "prim-def",
+      "prim-label",
+      "prim-let",
+      "prim-state",
+      "prim-time",
+      "prim-when"
+    ]
+  },
+  "prim-fw": {
+    "name": "primitives/command/fw",
+    "title": "fw — Move Forward",
+    "type": "primitive",
+    "primitive": "gesture",
+    "of": "codex-prim-se3",
+    "tags": [
+      "command",
+      "movement"
+    ],
+    "links": [
+      "prim-position",
+      "prim-path",
+      "gettingstarted"
+    ],
+    "backlinks": [
+      "frag-footprints",
+      "frag-the-lancers-heart",
+      "gettingstarted",
+      "prim-color",
+      "prim-def",
+      "prim-fn",
+      "prim-goto",
+      "prim-heading",
+      "prim-path",
+      "prim-position"
+    ]
+  },
+  "prim-goto": {
+    "name": "primitives/command/goto",
+    "title": "goto — Draw Straight to a Star",
+    "type": "primitive",
+    "primitive": "member",
+    "of": "codex-prim-se3",
+    "toward": "codex-vision-movement",
+    "tags": [
+      "command",
+      "motion"
+    ],
+    "links": [
+      "prim-position",
+      "prim-path",
+      "prim-heading",
+      "prim-jmpto",
+      "prim-grid",
+      "prim-let",
+      "prim-fw",
+      "prim-faceto"
+    ],
+    "backlinks": [
+      "prim-jmpto",
+      "prim-let",
+      "prim-position"
+    ]
+  },
+  "prim-grid": {
+    "name": "primitives/command/grid",
+    "title": "grid — The Measured Floor",
+    "type": "primitive",
+    "primitive": "state",
+    "of": "codex-prim-frame-target",
+    "tags": [
+      "command",
+      "form"
+    ],
+    "links": [],
+    "backlinks": [
+      "prim-goto",
+      "prim-jmpto"
+    ]
+  },
+  "prim-head": {
+    "name": "primitives/state/head",
+    "title": "head — The Arrowhead",
+    "type": "primitive",
+    "primitive": "member",
+    "of": "codex-prim-arrowhead",
+    "toward": "codex-vision-movement",
+    "tags": [
+      "state"
+    ],
+    "links": [
+      "prim-show",
+      "prim-hide",
+      "prim-state",
+      "gettingstarted"
+    ],
+    "backlinks": [
+      "gettingstarted",
+      "prim-hide",
+      "prim-show",
+      "prim-state"
+    ]
+  },
+  "prim-heading": {
+    "name": "primitives/state/heading",
+    "title": "heading — Which Way You Face",
+    "type": "primitive",
+    "primitive": "member",
+    "of": "codex-prim-se3",
+    "toward": "codex-vision-movement",
+    "tags": [
+      "state"
+    ],
+    "links": [
+      "prim-rt",
+      "prim-lt",
+      "prim-roll",
+      "prim-dive",
+      "prim-faceto",
+      "prim-fw",
+      "prim-state",
+      "gettingstarted"
+    ],
+    "backlinks": [
+      "gettingstarted",
+      "prim-as",
+      "prim-color",
+      "prim-dive",
+      "prim-faceto",
+      "prim-goto",
+      "prim-jmpto",
+      "prim-lt",
+      "prim-roll",
+      "prim-rt",
+      "prim-state",
+      "prim-world"
+    ]
+  },
+  "prim-hide": {
+    "name": "primitives/command/hide",
+    "title": "hide — Hide the Head",
+    "type": "primitive",
+    "primitive": "state",
+    "of": "codex-prim-arrowhead",
+    "tags": [
+      "command",
+      "form"
+    ],
+    "links": [
+      "prim-head",
+      "prim-show"
+    ],
+    "backlinks": [
+      "prim-head",
+      "prim-show"
+    ]
+  },
+  "prim-jmp": {
+    "name": "primitives/command/jmp",
+    "title": "jmp — Jump",
+    "type": "primitive",
+    "primitive": "gesture",
+    "of": "codex-prim-se3",
+    "tags": [
+      "command",
+      "movement"
+    ],
+    "links": [
+      "prim-position",
+      "prim-path"
+    ],
+    "backlinks": [
+      "gettingstarted",
+      "prim-jmpto",
+      "prim-path",
+      "prim-position"
+    ]
+  },
+  "prim-jmpto": {
+    "name": "primitives/command/jmpto",
+    "title": "jmpto — Leap Dark to a Star",
+    "type": "primitive",
+    "primitive": "member",
+    "of": "codex-prim-se3",
+    "toward": "codex-vision-movement",
+    "tags": [
+      "command",
+      "motion"
+    ],
+    "links": [
+      "prim-position",
+      "prim-path",
+      "prim-heading",
+      "prim-goto",
+      "prim-grid",
+      "prim-jmp"
+    ],
+    "backlinks": [
+      "prim-goto",
+      "prim-position"
+    ]
+  },
+  "prim-label": {
+    "name": "primitives/command/label",
+    "title": "label — Write in Space",
+    "type": "primitive",
+    "primitive": "state",
+    "of": "codex-prim-arrowhead",
+    "tags": [
+      "command",
+      "form"
+    ],
+    "links": [
+      "prim-position",
+      "prim-fn",
+      "prim-state"
+    ]
+  },
+  "prim-let": {
+    "name": "primitives/command/let",
+    "title": "let — Stretch a Law Between Things",
+    "type": "primitive",
+    "primitive": "member",
+    "of": "codex-primitives",
+    "toward": "codex-vision-worthy",
+    "tags": [
+      "command",
+      "law"
+    ],
+    "links": [
+      "prim-fn",
+      "prim-as",
+      "prim-position",
+      "prim-goto",
+      "prim-world"
+    ],
+    "backlinks": [
+      "prim-goto"
+    ]
+  },
+  "prim-loop": {
+    "name": "primitives/control/loop",
+    "title": "loop — Do It Again",
+    "type": "primitive",
+    "primitive": "gesture",
+    "of": "codex-primitives",
+    "tags": [
+      "control",
+      "process"
+    ],
+    "links": [
+      "prim-rt",
+      "frag-magic-word",
+      "frag-roundness",
+      "frag-spiral",
+      "prim-state"
+    ],
+    "backlinks": [
+      "frag-keplers-world",
+      "frag-the-lancers-heart",
+      "gettingstarted",
+      "prim-def",
+      "prim-rt"
+    ]
+  },
+  "prim-lt": {
+    "name": "primitives/command/lt",
+    "title": "lt — Turn Left",
+    "type": "primitive",
+    "primitive": "gesture",
+    "of": "codex-prim-se3",
+    "tags": [
+      "command",
+      "movement"
+    ],
+    "links": [
+      "prim-heading"
+    ],
+    "backlinks": [
+      "frag-footprints",
+      "prim-heading"
+    ]
+  },
+  "prim-path": {
+    "name": "primitives/state/path",
+    "title": "path — The Line You Remember",
+    "type": "primitive",
+    "primitive": "member",
+    "of": "codex-prim-arrowhead",
+    "toward": "codex-vision-movement",
+    "tags": [
+      "state"
+    ],
+    "links": [
+      "prim-fw",
+      "prim-jmp",
+      "prim-erase",
+      "prim-state",
+      "gettingstarted"
+    ],
+    "backlinks": [
+      "gettingstarted",
+      "prim-color",
+      "prim-erase",
+      "prim-fw",
+      "prim-goto",
+      "prim-jmp",
+      "prim-jmpto",
+      "prim-state"
+    ]
+  },
+  "prim-position": {
+    "name": "primitives/state/position",
+    "title": "position — Where You Are",
+    "type": "primitive",
+    "primitive": "member",
+    "of": "codex-prim-se3",
+    "toward": "codex-vision-movement",
+    "tags": [
+      "state"
+    ],
+    "links": [
+      "prim-fw",
+      "prim-jmp",
+      "prim-goto",
+      "prim-jmpto",
+      "prim-faceto",
+      "prim-state",
+      "gettingstarted"
+    ],
+    "backlinks": [
+      "gettingstarted",
+      "prim-as",
+      "prim-color",
+      "prim-faceto",
+      "prim-fw",
+      "prim-goto",
+      "prim-jmp",
+      "prim-jmpto",
+      "prim-label",
+      "prim-let",
+      "prim-state",
+      "prim-world"
+    ]
+  },
+  "prim-roll": {
+    "name": "primitives/command/roll",
+    "title": "roll — Lean",
+    "type": "primitive",
+    "primitive": "gesture",
+    "of": "codex-prim-se3",
+    "tags": [
+      "command",
+      "movement"
+    ],
+    "links": [
+      "prim-heading",
+      "frag-the-looking-glass"
+    ],
+    "backlinks": [
+      "frag-the-looking-glass",
+      "prim-heading"
+    ]
+  },
+  "prim-rt": {
+    "name": "primitives/command/rt",
+    "title": "rt — Turn Right",
+    "type": "primitive",
+    "primitive": "gesture",
+    "of": "codex-prim-se3",
+    "tags": [
+      "command",
+      "movement"
+    ],
+    "links": [
+      "prim-heading",
+      "prim-loop"
+    ],
+    "backlinks": [
+      "frag-footprints",
+      "frag-the-lancers-heart",
+      "gettingstarted",
+      "prim-faceto",
+      "prim-heading",
+      "prim-loop"
+    ]
+  },
+  "prim-shout": {
+    "name": "primitives/command/shout",
+    "title": "shout — Shout a Message",
+    "type": "primitive",
+    "primitive": "gesture",
+    "of": "codex-prim-communication",
+    "toward": "codex-vision-shared-room",
+    "tags": [
+      "command",
+      "communication"
+    ],
+    "links": [
+      "prim-when",
+      "frag-follow-the-leader"
+    ],
+    "backlinks": [
+      "prim-as",
+      "prim-when",
+      "prim-world"
+    ]
+  },
+  "prim-show": {
+    "name": "primitives/command/show",
+    "title": "show — Show the Head",
+    "type": "primitive",
+    "primitive": "state",
+    "of": "codex-prim-arrowhead",
+    "tags": [
+      "command",
+      "form"
+    ],
+    "links": [
+      "prim-hide",
+      "prim-head"
+    ],
+    "backlinks": [
+      "prim-head",
+      "prim-hide"
+    ]
+  },
+  "prim-state": {
+    "name": "primitives/state/state",
+    "title": "state — All You Carry",
+    "type": "primitive",
+    "primitive": "member",
+    "of": "codex-prim-arrowhead",
+    "toward": "codex-vision-worthy",
+    "tags": [
+      "state"
+    ],
+    "links": [
+      "prim-fn",
+      "prim-head",
+      "prim-position",
+      "prim-heading",
+      "prim-path",
+      "prim-time",
+      "prim-world",
+      "prim-faceto",
+      "gettingstarted"
+    ],
+    "backlinks": [
+      "gettingstarted",
+      "prim-fn",
+      "prim-head",
+      "prim-heading",
+      "prim-label",
+      "prim-loop",
+      "prim-path",
+      "prim-position",
+      "prim-time",
+      "prim-when",
+      "prim-world"
+    ]
+  },
+  "prim-time": {
+    "name": "primitives/state/time",
+    "title": "time — One Moment After the Next",
+    "type": "primitive",
+    "primitive": "member",
+    "of": "codex-prim-ambient",
+    "toward": "codex-vision-movement",
+    "tags": [
+      "state"
+    ],
+    "links": [
+      "prim-fn",
+      "prim-wait",
+      "prim-world",
+      "prim-state",
+      "gettingstarted"
+    ],
+    "backlinks": [
+      "frag-the-clover",
+      "gettingstarted",
+      "prim-state",
+      "prim-wait",
+      "prim-world"
+    ]
+  },
+  "prim-wait": {
+    "name": "primitives/command/wait",
+    "title": "wait — The Beat",
+    "type": "primitive",
+    "primitive": "gesture",
+    "of": "codex-prim-ambient",
+    "tags": [
+      "command",
+      "process"
+    ],
+    "links": [
+      "prim-time"
+    ],
+    "backlinks": [
+      "frag-the-lancers-heart",
+      "gettingstarted",
+      "prim-erase",
+      "prim-time"
+    ]
+  },
+  "prim-when": {
+    "name": "primitives/control/when",
+    "title": "when — Do This If",
+    "type": "primitive",
+    "primitive": "gesture",
+    "of": "codex-prim-communication",
+    "toward": "codex-vision-shared-room",
+    "tags": [
+      "control",
+      "communication"
+    ],
+    "links": [
+      "prim-state",
+      "prim-fn",
+      "prim-world",
+      "frag-the-chase",
+      "frag-spiral",
+      "frag-follow-the-leader",
+      "prim-shout"
+    ],
+    "backlinks": [
+      "frag-follow-the-leader",
+      "frag-spiral",
+      "prim-as",
+      "prim-shout",
+      "prim-world"
+    ]
+  },
+  "prim-world": {
+    "name": "primitives/state/world",
+    "title": "world — The Names the Room Keeps",
+    "type": "primitive",
+    "primitive": "member",
+    "of": "codex-prim-communication",
+    "toward": "codex-vision-shared-room",
+    "tags": [
+      "state",
+      "communication"
+    ],
+    "links": [
+      "prim-state",
+      "prim-as",
+      "prim-shout",
+      "prim-when",
+      "prim-time",
+      "prim-position",
+      "prim-heading",
+      "prim-faceto",
+      "frag-follow-the-leader",
+      "frag-the-chase",
+      "frag-the-lancers-heart",
+      "gettingstarted"
+    ],
+    "backlinks": [
+      "frag-the-lancers-heart",
+      "frag-the-whirlpool",
+      "gettingstarted",
+      "prim-as",
+      "prim-faceto",
+      "prim-let",
+      "prim-state",
+      "prim-time",
+      "prim-when"
+    ]
+  }
+}

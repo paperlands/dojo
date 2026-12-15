@@ -1,7 +1,29 @@
 import { frameExtent } from './frame.js'
+import { worldTransform } from './frame_tree.js'
+import { SE3 } from './se3.js'
+import { flowPolyline } from './flow.js'
+import { recordPlace } from './geometry.js'
 import { argumentRange } from './parse.js'
 import { tracePoints } from './trace_builder.js'
 import { createProvenanceTable } from './provenance.js'
+
+export function walkRunsAt(frame, state, t) {
+    const builder = state.traceBuilder
+    const runs = builder.materializeRuns()
+    const flow = frame.awaitingFlow ?? frame.inFlight
+    if (!flow?.trace || !(t > flow.t0)) return runs
+    const wt = worldTransform(flow.target ?? frame, t)
+    const result = runs.slice()
+    const { continuous, fromWorld } = flow.trace
+    if (continuous && (state.rebased || !builder.pointCount)) {
+        recordPlace(result, fromWorld ?? SE3.apply(wt, flow.q0), false)
+    } else if (continuous) {
+        result[result.length - 1] = result.at(-1).slice()
+    }
+    const points = flowPolyline(flow, t)
+    for (let i = 1; i < points.length; i++) recordPlace(result, SE3.apply(wt, points[i]), continuous)
+    return result
+}
 
 export function sourceAdmission(ast, basis) {
     if (typeof basis?.docId !== 'string' || !(typeof basis.sourceRev === 'string' || Number.isSafeInteger(basis.sourceRev))) return null

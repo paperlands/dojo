@@ -50,15 +50,43 @@ const readMeta = (value) => {
     return typeof value === 'object' ? Object.freeze({ ...value }) : value
 }
 
-const isStill = (ghost) =>
-    ghost.mode === 'hand-hold' ||
-    ghost.mode === 'previous-walk' ||
-    ghost.voice === 'potential' ||
-    ghost.voice === 'peer'
+export const isStillGhost = ({ mode, voice }) =>
+    mode === 'hand-hold' || mode === 'previous-walk' || voice === 'potential' || voice === 'peer'
 
-const sampleAt = (ghost, tMs) => {
-    const tSec = Math.min(Math.max(tMs / 1000, ghost.epoch.t0), ghost.epoch.t1)
-    return Object.freeze({ tMs, reading: ghost.epoch.sample(tSec) })
+const describe = ({ epoch, ...fields }) => ({
+    ...fields, pickable: false, timed: epoch.timed === true,
+    fidelity: epoch.fidelity ?? null, witness: epoch.witness ?? null,
+})
+
+const readingAt = (epoch, tMs) => epoch.sample(Math.min(Math.max(tMs / 1000, epoch.t0), epoch.t1))
+const stepsOf = (value, fallback) => Number.isFinite(value) ? Math.max(1, Math.min(256, Math.floor(value))) : fallback
+
+function samplesOf(ghost, lo, hi, whole, count) {
+    const { epoch } = ghost
+    const samples = []
+    if (whole && (epoch.runs?.length || Array.isArray(epoch.knots) && epoch.knots.length >= 2)) {
+        for (const run of epoch.runs?.length ? epoch.runs : [epoch]) {
+            const start = Math.max(lo, run.t0 * 1000)
+            const end = Math.min(hi, run.t1 * 1000)
+            if (end < start) continue
+            const add = tMs => samples.push(Object.freeze({
+                tMs, reading: readingAt(run, tMs), breakBefore: tMs === start && samples.length > 0,
+            }))
+            add(start)
+            for (const sec of run.knots) {
+                const tMs = sec * 1000
+                if (start < tMs && tMs < end) add(tMs)
+            }
+            if (end > start) add(end)
+        }
+    } else {
+        const steps = hi === lo ? 0 : count
+        for (let i = 0; i <= steps; i++) {
+            const tMs = i === steps ? hi : lo + (hi - lo) * i / steps
+            samples.push(Object.freeze({ tMs, reading: readingAt(epoch, tMs) }))
+        }
+    }
+    return Object.freeze(samples)
 }
 
 export function createGhostLedger() {
@@ -72,34 +100,24 @@ export function createGhostLedger() {
         for (const fn of [...watchers]) fn(revision)
     }
 
-    const active = (tMs) => {
-        const out = []
-        for (const ghost of byId.values()) {
-            if (tMs < ghost.t0Ms || tMs > ghost.t1Ms) continue
-            out.push(Object.freeze({
-                id: ghost.id,
-                subjectFrameId: ghost.subjectFrameId,
-                subjectRetired: ghost.subjectRetired,
-                pickable: false,
-                mode: ghost.mode,
-                voice: ghost.voice,
-                group: ghost.group,
-                tint: ghost.tint,
-                pick: ghost.pick,
-                meta: ghost.meta,
-                origin: ghost.origin,
-                systemLabel: ghost.systemLabel,
-                t0Ms: ghost.t0Ms,
-                t1Ms: ghost.t1Ms,
-                basisSampleKind: ghost.basisSampleKind,
-                timed: ghost.epoch.timed === true,
-                pivot: ghost.pivot,
-                anchor: ghost.anchor,
-                reading: ghost.epoch.sample(Math.min(Math.max(tMs / 1000, ghost.epoch.t0), ghost.epoch.t1)),
-                witness: ghost.epoch.witness ?? null,
-            }))
+    const current = (id, from) => {
+        const g = byId.get(id)
+        return from == null || (g?.group === null && g.mode === from) ? g : null
+    }
+    const remove = matches => {
+        let count = 0
+        for (const [id, ghost] of byId) {
+            if (!matches(ghost)) continue
+            byId.delete(id)
+            count++
         }
-        return Object.freeze(out)
+        if (count) changed()
+        return count
+    }
+
+    function* entries(id) {
+        if (id == null) yield* byId.values()
+        else if (byId.has(id)) yield byId.get(id)
     }
 
     return {
@@ -169,15 +187,15 @@ export function createGhostLedger() {
             }
             return count
         },
-        clearUngrouped(mode = null) {
-            let removed = 0
-            for (const [id, ghost] of byId) {
-                if (ghost.group !== null || (mode != null && ghost.mode !== mode)) continue
-                byId.delete(id)
-                removed += 1
+        ungrouped() {
+            const out = []
+            for (const ghost of byId.values()) {
+                if (ghost.group === null) out.push(Object.freeze(describe(ghost)))
             }
-            if (removed > 0) changed()
-            return removed
+            return Object.freeze(out)
+        },
+        clearUngrouped(mode = null) {
+            return remove(g => g.group === null && (mode == null || g.mode === mode))
         },
         byGroup(group) {
             if (group == null) return Object.freeze([])
@@ -195,108 +213,42 @@ export function createGhostLedger() {
             return false
         },
         removeGroup(group) {
-            if (group == null) return 0
-            let removed = 0
-            for (const [id, ghost] of byId) {
-                if (ghost.group !== group) continue
-                byId.delete(id)
-                removed += 1
-            }
-            if (removed > 0) changed()
-            return removed
+            return group == null ? 0 : remove(g => g.group === group)
         },
-        sample(tMs) {
+        sample(tMs, id = null) {
             if (!Number.isFinite(tMs)) return Object.freeze([])
-            return active(tMs)
+            const out = []
+            for (const ghost of entries(id)) {
+                if (tMs < ghost.t0Ms || tMs > ghost.t1Ms) continue
+                out.push(Object.freeze({ ...describe(ghost), reading: readingAt(ghost.epoch, tMs) }))
+            }
+            return Object.freeze(out)
         },
         sampleSpan(tStartMs, tEndMs, { steps = 24, stillSteps = null, id = null } = {}) {
-            if (!Number.isFinite(tStartMs) || !Number.isFinite(tEndMs) || tEndMs < tStartMs) {
-                return Object.freeze([])
-            }
-            const n = Number.isFinite(steps) ? Math.max(1, Math.min(256, Math.floor(steps))) : 24
+            if (!Number.isFinite(tStartMs) || !Number.isFinite(tEndMs) || tEndMs < tStartMs) return Object.freeze([])
+            const count = stepsOf(steps, 24)
             const out = []
-            for (const ghost of byId.values()) {
-                if (id != null && ghost.id !== id) continue
-                const still = isStill(ghost)
-                const pointQuery = id != null && tStartMs === tEndMs
-                const lo = still && !pointQuery ? ghost.t0Ms : Math.max(tStartMs, ghost.t0Ms)
-                const hi = still && !pointQuery ? ghost.t1Ms : Math.min(tEndMs, ghost.t1Ms)
+            for (const ghost of entries(id)) {
+                const whole = isStillGhost(ghost) && !(id != null && tStartMs === tEndMs)
+                const lo = whole ? ghost.t0Ms : Math.max(tStartMs, ghost.t0Ms)
+                const hi = whole ? ghost.t1Ms : Math.min(tEndMs, ghost.t1Ms)
                 if (hi < lo) continue
-                const samples = []
-                if (hi === lo) {
-                    samples.push(sampleAt(ghost, lo))
-                } else if (still && !pointQuery && Array.isArray(ghost.epoch.runs) && ghost.epoch.runs.length > 0) {
-                    for (let r = 0; r < ghost.epoch.runs.length; r++) {
-                        const run = ghost.epoch.runs[r]
-                        for (let i = 0; i < run.knots.length; i++) {
-                            const kMs = run.knots[i] * 1000
-                            if (!Number.isFinite(kMs)) continue
-                            const tMs = Math.min(Math.max(kMs, lo), hi)
-                            samples.push(Object.freeze({
-                                tMs,
-                                reading: run.sample(tMs / 1000),
-                                breakBefore: r > 0 && i === 0,
-                            }))
-                        }
-                    }
-                } else if (still && !pointQuery && Array.isArray(ghost.epoch.knots) && ghost.epoch.knots.length >= 2) {
-                    for (let i = 0; i < ghost.epoch.knots.length; i++) {
-                        const kMs = ghost.epoch.knots[i] * 1000
-                        if (!Number.isFinite(kMs)) continue
-                        samples.push(sampleAt(ghost, Math.min(Math.max(kMs, lo), hi)))
-                    }
-                } else {
-                    const count = still && Number.isFinite(stillSteps)
-                        ? Math.max(1, Math.min(256, Math.floor(stillSteps)))
-                        : n
-                    for (let i = 0; i <= count; i++) samples.push(sampleAt(ghost, lo + ((hi - lo) * i) / count))
-                }
-                if (!samples.length) continue
-                out.push(Object.freeze({
-                    id: ghost.id,
-                    subjectFrameId: ghost.subjectFrameId,
-                    subjectRetired: ghost.subjectRetired,
-                    pickable: false,
-                    mode: ghost.mode,
-                    voice: ghost.voice,
-                    group: ghost.group,
-                    tint: ghost.tint,
-                    pick: ghost.pick,
-                    meta: ghost.meta,
-                    origin: ghost.origin,
-                    systemLabel: ghost.systemLabel,
-                    t0Ms: ghost.t0Ms,
-                    t1Ms: ghost.t1Ms,
-                    basisSampleKind: ghost.basisSampleKind,
-                    timed: ghost.epoch.timed === true,
-                    pivot: ghost.pivot,
-                    anchor: ghost.anchor,
-                    turn: ghost.epoch.turn ?? null,
-                    witness: ghost.epoch.witness ?? null,
-                    samples: Object.freeze(samples),
-                }))
+                const samples = samplesOf(ghost, lo, hi, whole, whole ? stepsOf(stillSteps, count) : count)
+                if (samples.length) out.push(Object.freeze({ ...describe(ghost), turn: ghost.epoch.turn ?? null, samples }))
             }
             return Object.freeze(out)
         },
         prune(tMs) {
-            if (!Number.isFinite(tMs)) return
-            let removed = 0
-            for (const [id, ghost] of byId) {
-                if (isStill(ghost)) continue
-                if (tMs > ghost.t1Ms) {
-                    byId.delete(id)
-                    removed += 1
-                }
-            }
-            if (removed > 0) changed()
+            if (Number.isFinite(tMs)) remove(g => !isStillGhost(g) && tMs > g.t1Ms)
         },
-        dismiss(id) {
-            if (!byId.delete(id)) return false
+        dismiss(id, from) {
+            if (!current(id, from)) return false
+            byId.delete(id)
             changed()
             return true
         },
-        freeze(id, patch = {}) {
-            const ghost = byId.get(id)
+        freeze(id, patch = {}, from) {
+            const ghost = current(id, from)
             if (!ghost) return false
             const nextMode = patch.mode != null ? patch.mode : ghost.mode
             let nextVoice = ghost.voice
@@ -342,7 +294,9 @@ export function createGhostLedger() {
             let t0Ms = Infinity
             let t1Ms = -Infinity
             for (const ghost of byId.values()) {
-                if (filter != null && ghost.mode !== filter && ghost.voice !== filter && ghost.group !== filter) continue
+                if (filter != null && typeof filter === 'object') {
+                    if (ghost.mode !== filter.mode || ghost.group !== filter.group) continue
+                } else if (filter != null && ghost.mode !== filter && ghost.voice !== filter && ghost.group !== filter) continue
                 if (ghost.t0Ms < t0Ms) t0Ms = ghost.t0Ms
                 if (ghost.t1Ms > t1Ms) t1Ms = ghost.t1Ms
             }

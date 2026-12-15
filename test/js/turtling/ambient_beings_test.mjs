@@ -212,6 +212,10 @@ describe('generic ambient beings', () => {
             ambients: { ...ambients, beacon: { position: [3, 2, 0], rotation: yaw(0) } },
         })
         assert.notEqual(moved.basis.digest, a.basis.digest)
+        const fixed = evaluateCandidate('goto beacon', {
+            ambients: { ...ambients, beacon: { ...ambients.beacon, spawn: false } },
+        })
+        assert.notEqual(fixed.basis.digest, a.basis.digest)
         const withFacet = evaluateCandidate('goto beacon', {
             ambients: [{
                 name: 'beacon',
@@ -229,6 +233,16 @@ describe('generic ambient beings', () => {
         }).reason, 'invalid-ambient')
     })
 
+    test('an explicit one-off measurement can run but its name cannot certify a reusable digest', () => {
+        for (const x of [41, 97]) {
+            let calls = 0
+            const lens = { position: [7,0,0], rotation: yaw(0), facets: { x: () => { calls++; return x } } }
+            const res = evaluateCandidate('fw lens.x', { ambients: { lens } })
+            assert.equal(res.terminalPose.position[0], x)
+            assert.equal(res.basis.digest, null)
+            assert.equal(calls, 1)
+        }
+    })
     test('vocabulary surfaces any mounted ambient and its custom facet metadata', () => {
         const scheduler = makeScheduler()
         scheduler.ambients.mount('beacon', {

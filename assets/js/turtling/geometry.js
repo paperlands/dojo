@@ -2,6 +2,7 @@ import { DomainRefusal, KIND, asKind } from './mafs/tower.js'
 import { toSpace } from './space.js'
 import { cross, dot, finite3 as finitePoint, len, sub } from './laws/vec3.js'
 import { dyadicUnits, dyadicValue, roundedDyadicRatio } from './mafs/dyadic.js'
+import { tracePoints } from './trace_builder.js'
 
 const RELATIVE = 1e-9
 
@@ -24,6 +25,18 @@ export function makePath(runs = []) {
     return tag({ runs: copyRuns(runs) }, 'path')
 }
 
+export function pathFromTrace(cut, project) {
+    let runs
+    return tag({ get runs() {
+        if (cut.truncatedAtTail) throw new Error(`No path: trace exceeded its bound of ${cut.pointCount} places`)
+        if (!runs) {
+            runs = []
+            for (const { pt, cont } of tracePoints(cut)) recordPlace(runs, project(pt), cont)
+            Object.freeze(runs)
+        }
+        return runs
+    } }, 'path')
+}
 export function makeCrossing(points = []) {
     return tag({ points: Object.freeze(copyRun(points)) }, 'crossing')
 }
@@ -266,6 +279,11 @@ export function intersectPaths(a, b) {
     return makeCrossing(points)
 }
 
+export function* visits(path) {
+    for (const run of path.runs) {
+        for (let i = 0; i < run.length; i++) yield { place: run[i], start: i === 0 }
+    }
+}
 export const isWalkName = (name) => name === 'path'
 
 export const CALLABLE_ARITY = Object.freeze({ path: '*', intersect: 2 })

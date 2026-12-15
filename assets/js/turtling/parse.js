@@ -866,11 +866,11 @@ const touchHead = (rest) => {
     return !inner || !parses(inner) || tokenizeLine(call).length !== 1 ? { refused: true } : { inner }
 }
 
-function declarationEquals(source) {
+function declarationOperator(source) {
     const stack = []
     for (let i = 0; i < source.length; i++) {
         const ch = source[i], closer = stack.at(-1)
-        if (ch === '=' && stack.length === 0) return i
+        if (stack.length === 0 && '=<>≤≥'.includes(ch)) return i
         if (ch === closer) stack.pop()
         else if (CLOSERS[ch] && closer !== '"' && closer !== "'") stack.push(CLOSERS[ch])
     }
@@ -913,9 +913,22 @@ function parseStatement(rawTokens, state, rec) {
         if (len < 2) return errorNode(rec, "a name after 'let'", 'end of statement')
 
         const source = tokens.slice(1).join(' ')
-        const eqAt = declarationEquals(source)
-        const lhs = (eqAt < 0 ? source : source.slice(0, eqAt)).trim()
-        let expr = eqAt < 0 ? null : source.slice(eqAt + 1).trim()
+        const opAt = declarationOperator(source)
+        const lhs = (opAt < 0 ? source : source.slice(0, opAt)).trim()
+        let expr = opAt < 0 ? null : source.slice(opAt + 1).trim()
+        if (opAt >= 0 && source[opAt] !== '=') {
+            const token = source[opAt]
+            const op = token === '≤' ? '<=' : token === '≥' ? '>=' : source.slice(opAt, opAt + 2)
+            const dot = lhs.lastIndexOf('.')
+            const target = lhs.slice(0, dot)
+            const parsed = parseProperty(lhs.slice(dot + 1))
+            if (dot < 1 || !names(target) || parsed?.feature !== 'coordinate' || !['<=', '>='].includes(op))
+                return errorNode(rec, 'a coordinate bound like A.x <= 10 or A.x >= 0', source)
+            if (token === '<' || token === '>') expr = source.slice(opAt + 2).trim()
+            if (!expr || declarationOperator(expr) >= 0 || !parses(expr))
+                return errorNode(rec, 'one expression after ' + op, expr || 'end of statement')
+            return stamp(new ASTNode('Law', parsed.feature, [], { target, expr, ...parsed, op }), rec)
+        }
         const named = /^(distance|length)\s*\(/.exec(lhs)?.[1]
         if (named || /\bdistance\s*\(/.test(lhs) && lhs.startsWith('(')) {
             let head
@@ -965,7 +978,7 @@ function parseStatement(rawTokens, state, rec) {
                 subjects, expr, ...(spanSum ? { spanSum: true } : {}), ...(oneSpan ? { spelling: 'length' } : {}),
             }), rec)
         }
-        if (eqAt < 0 && tokens.length > 2) return errorNode(rec, "'=' after a name", tokens[2])
+        if (opAt < 0 && tokens.length > 2) return errorNode(rec, "'=' after a name", tokens[2])
         if (expr === null) return stamp(new ASTNode('Existence', lhs), rec)
         if (!expr) return errorNode(rec, 'a value after =', 'end of statement')
 
@@ -981,7 +994,7 @@ function parseStatement(rawTokens, state, rec) {
             if (!affine) return errorNode(rec, 'an affine equality between points or between displacements', lhs)
             return stamp(new ASTNode('Law', 'affine', [], { ...affine, lhs, expr }), rec)
         }
-        const dot = lhs.indexOf('.')
+        const dot = lhs.startsWith('"') ? lhs.lastIndexOf('.') : lhs.indexOf('.')
         if (dot > 0) {
             const target = lhs.slice(0, dot)
             const property = lhs.slice(dot + 1)
@@ -1033,6 +1046,13 @@ function parseStatement(rawTokens, state, rec) {
 
     if (kw === 'for' || kw === 'loop') {
         const head = tokens.slice(1, len - 1)
+        if (kw === 'loop' && head[1] === 'in' && head[0] !== 'when' && head[0] !== 'until') {
+            const path = head.slice(2).join(' ')
+            if (!/^[A-Za-z_]\w*$/.test(head[0]) || head[0].startsWith('__') || !parses(path)) {
+                return errorNode(rec, 'a name and a path in loop p in ink do', head.join(' '))
+            }
+            return blockNode((block) => new ASTNode('Loop', path, block, { visit: head[0] }))
+        }
         if (kw === 'loop' && head[0] === 'until') {
             const expr = head.slice(1).join(' ')
             const touch = touchHead(head.slice(1))
@@ -1058,7 +1078,7 @@ function parseStatement(rawTokens, state, rec) {
 
         if (head.length !== 1) {
             const wanted = kw === 'loop'
-                ? `one count, 'forever', or 'until'/'when <fact>' after '${kw}'`
+                ? `one count, 'p in <path>', 'forever', or 'until'/'when <fact>' after '${kw}'`
                 : `one count after '${kw}'`
             return errorNode(rec, wanted, head.join(' ') || DO)
         }
@@ -1161,7 +1181,8 @@ export function printAST(ast) {
 
             case 'Loop': {
 
-                const head = node.meta?.touch != null
+                const head = node.meta?.visit != null ? ` ${node.meta.visit} in ${node.value}`
+                    : node.meta?.touch != null
                     ? ` ${node.meta.touchMode === 'while' ? 'when' : 'until'} touch(${node.meta.touch})`
                     : node.meta?.until != null ? ` until ${node.meta.until}`
                     : node.meta?.while != null ? ` when ${node.meta.while}`
@@ -1227,7 +1248,7 @@ export function printAST(ast) {
                         : `${node.meta.spelling ?? node.value}(${args.join(', ')})`
                     out.push(`${indent}let ${lhs}=${node.meta.expr}${margin}`)
                 } else {
-                    out.push(`${indent}let ${node.meta.target}.${propertyOf(node.value, node.meta.axis)}=${node.meta.expr}${margin}`)
+                    out.push(`${indent}let ${node.meta.target}.${propertyOf(node.value, node.meta.axis)}${node.meta.op ?? '='}${node.meta.expr}${margin}`)
                 }
                 break
             }

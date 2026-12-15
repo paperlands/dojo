@@ -25,7 +25,7 @@ describe("the wire's vocabulary", () => {
     test("the scheduler routes exactly these verbs — a new one is an edit here", () => {
         assert.deepEqual(Object.keys(EFFECTS).sort(), [
             "birth", "blocked", "breakpoint", "breath", "construct", "flow", "law", "limitMailbox", "motion",
-            "motionUnresolved", "notice", "parameter", "scalar", "shout", "spawn",
+            "motionUnresolved", "notice", "parameter", "scalar", "shout", "spawn", "trace",
             "wait", "yield",
         ])
     })

@@ -10,6 +10,7 @@ import {
     formOf,
     previewTextOf,
     insertionOf,
+    preludeBindingNames,
     openSlotAt,
     branchSlotAt,
     blockHeaderJumpAt,
@@ -26,7 +27,7 @@ describe('forms canonical lexicon', () => {
         assert.ok(Object.isFrozen(FORMS))
         assert.ok(Object.isFrozen(FORM_LIST))
         assert.ok(Object.isFrozen(FORM_BY_ID))
-        assert.deepEqual(LAW_ATTRS, ['distance', 'x', 'y', 'z', 'tilt', 'bearing'])
+        assert.deepEqual(LAW_ATTRS, ['distance', 'position', 'x', 'y', 'z', 'tilt', 'bearing'])
 
         for (const spec of COMMAND_SPECS) {
             const canonical = canonicalCommandName(spec)
@@ -49,6 +50,54 @@ describe('forms canonical lexicon', () => {
             const result = evaluateCandidate(source, { allowSideEffects: true })
             assert.equal(result.status, 'ready', `${form.id}: ${result.reason ?? ''}`)
         }
+    })
+
+    test('the trace card asks for a point and leaves the optional receiver to the editor', () => {
+        const form = formOf('trace')
+        assert.ok(form)
+        assert.equal(form.deck, true)
+        assert.equal(form.icon, 'trace')
+        assert.equal(form.slots[1].deck, false)
+        assert.equal(form.section, 'Control')
+        assert.deepEqual(form.slots.map((slot) => slot.name), ['point', 'frame'])
+        assert.equal(form.slots[1].optional, true)
+        assert.equal(form.prelude, 'let {point}')
+        assert.equal(previewTextOf(form), 'let A\ntrace A')
+        assert.deepEqual(insertionOf('trace'), {
+            text: 'let A\ntrace A',
+            cursorOffset: 13,
+            opensSlot: false,
+            snippet: 'let ${1:A}\ntrace ${2:A}${}',
+        })
+        assert.deepEqual(preludeBindingNames(form), ['A'])
+        assert.equal(previewTextOf(form, ['B'], { prelude: false }), 'trace B')
+        assert.deepEqual(insertionOf('trace', 0, { values: ['B'], prelude: false }), {
+            text: 'trace B',
+            cursorOffset: 7,
+            opensSlot: false,
+            snippet: 'trace ${1:B}${}',
+        })
+    test('give a law uses the same prelude and statement template machinery', () => {
+        const form = formOf('let')
+        assert.equal(form.prelude, 'let {name}')
+        assert.equal(form.statement, 'let {name}.{attr}{eq}{number}')
+        assert.equal(previewTextOf(form), 'let A\nlet A.distance=50')
+        assert.equal(previewTextOf(form, ['B', 'x', '=', 0]), 'let B\nlet B.x=0')
+        assert.deepEqual(preludeBindingNames(form, ['B', 'x', '=', 0]), ['B'])
+        assert.deepEqual(insertionOf('let', 0, { values: ['A', 'distance', '=', 50] }), {
+            text: 'let A\nlet A.distance=50',
+            cursorOffset: 23,
+            opensSlot: false,
+            snippet: 'let ${1:A}\nlet ${2:A}.${3:distance}${4:=}${5:50}${}',
+        })
+        assert.deepEqual(insertionOf('let', 0, { values: ['A', 'distance', '=', 50], prelude: false }), {
+            text: 'let A.distance=50',
+            cursorOffset: 17,
+            opensSlot: false,
+            snippet: 'let ${1:A}.${2:distance}${3:=}${4:50}${}',
+        })
+        assert.deepEqual(insertionOf('let'), { text: 'let ', cursorOffset: 4, opensSlot: true, snippet: null })
+    })
     })
 
     test('insertionOf autofills previewed args with tabstops while keeping branching forms open', () => {
@@ -283,6 +332,17 @@ describe('blockOpenAt and pickMatchingParam', () => {
         assert.equal(openSlotAt('as ', 3), null)
         assert.equal(openSlotAt('let A ', 6), null)
         assert.equal(openSlotAt('let size ', 9).needsLeadingSpace, false)
+        const tracePoint = openSlotAt('trace ', 6)
+        assert.equal(tracePoint.command, 'trace')
+        assert.equal(tracePoint.argIndex, 0)
+        assert.equal(tracePoint.slot.name, 'point')
+        assert.equal(tracePoint.optional, false)
+
+        const traceFrame = openSlotAt('trace world ', 12)
+        assert.equal(traceFrame.command, 'trace')
+        assert.equal(traceFrame.argIndex, 1)
+        assert.equal(traceFrame.slot.name, 'frame')
+        assert.equal(traceFrame.optional, true)
     })
 
     test('blockOpenAt pairs unclosed do headers, respects nesting, jumps on closed blocks, and ignores inline do', () => {

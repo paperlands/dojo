@@ -2,11 +2,12 @@ import { affineResidual, affineProject, affineCoefficients } from "./affine.js"
 import { AXES, wrapDegrees, realizeBearing } from "./relationships.js"
 import { forwardOf, DEG, headingOf, compassOf, wrapPositive, upOf } from "./relations.js"
 import { realizeDistance, realizeFreeDistance, validateDistance, realizeTilt, ACCEPT_TOL } from "./realize.js"
-import { nearest as meetNearest, plane as planeSet, sphere as sphereSet, point as pointSet, cone as coneSet, halfplane as halfplaneSet, twoFocus, meetAll, EMPTY, SPACE, UNRESOLVED } from "./meet.js"
+import { nearest as meetNearest, plane as planeSet, axisBound, sphere as sphereSet, point as pointSet, cone as coneSet, halfplane as halfplaneSet, twoFocus, meetAll, EMPTY, SPACE, UNRESOLVED } from "./meet.js"
 import { SE3 } from "../se3.js"
 import { add, sub, scale, dot, len, finite3 } from "./vec3.js"
 
 const AXIS_IDX = { x: 0, y: 1, z: 2 }
+export const axisMask = property => Object.hasOwn(AXIS_IDX, property) ? 1 << AXIS_IDX[property] : 7
 const axisOk = (axis) => AXES.includes(axis)
 
 const missing = (law, what) => ({ status: "cannot-measure", law, reason: `the ${law.feature} has a missing bound ${what}` })
@@ -15,9 +16,9 @@ const violation = (law, residual) => ({ status: "violation", law, residual })
 
 const verdict = (law, residual) => !Number.isFinite(residual) ? unreadable(law)
     : Math.abs(residual) > ACCEPT_TOL ? violation(law, residual) : { status: "valid" }
-const residualOf = (row, got, want) => (row.residual ? row.residual(got, want) : got - want)
+const residualOf = (row, law, got, want) => row.residual ? row.residual(got, want, law) : got - want
 const assess = (row, law, got, want) => (got == null || want == null)
-    ? unreadable(law) : verdict(law, residualOf(row, got, want))
+    ? unreadable(law) : verdict(law, residualOf(row, law, got, want))
 
 const payloadSlot = (field) => ({
     payload: (term) => term[field],
@@ -25,7 +26,11 @@ const payloadSlot = (field) => ({
 })
 
 const one = (endpoints) => [endpoints[0]]
-const oneAxis = (endpoints, law) => [endpoints[0], law.axis]
+const coordinateOp = law => law?.expression?.op === undefined ? "=" : law.expression.op
+const oneAxis = (endpoints, law) => {
+    const op = coordinateOp(law)
+    return op === "=" ? [endpoints[0], law.axis] : [endpoints[0], law.axis, op]
+}
 const targetObserver = ({ target, observer }) => [target.id, observer.id]
 const targetOnly = ({ target }) => [target.id]
 
@@ -58,7 +63,7 @@ function coneOf(pose, halfAngle) {
 
 function asLaw(row, spec) {
     const endpoints = row.endpoints(spec)
-    const binding = { endpoints, frame: spec.observer.id, axis: spec.axis, predicate: spec.value, source: spec.expression ?? null }
+    const binding = { endpoints, frame: spec.observer.id, axis: spec.axis, op: spec.op, predicate: spec.value, source: spec.expression ?? null }
     return { feature: row.name, ...binding, expression: normalizeExpression(row.name, binding) }
 }
 
@@ -74,14 +79,16 @@ function defaults(row) {
             if (!at) return missing(law, "reference")
             return assess(row, law, row.read(law, at, ctx), expectedOf(row, law, ctx))
         }),
-        propose: row.propose ?? ((spec) => {
+        propose: row.propose ?? ((spec, candidates) => {
             const bound = boundLaw(row, spec)
 
             const value = payloadOf(row.name, boundTerm(bound)) ?? spec.value
             if (row.guard?.finite && !Number.isFinite(value)) {
                 return { ok: false, kind: "relation", reason: `a ${row.name} needs a finite value` }
             }
-            const set = row.set(bound, spec)
+            const set = candidates?.length > 1
+                ? meetAll(candidates.map(law => row.set(law, spec)))
+                : row.set(bound, spec)
             if (!set) return { ok: false, kind: "unresolved", reason: `no ${row.name} locus` }
             const near = meetNearest(set, spec.worldOf(spec.target))
             return near.ok ? { ok: true, world: near.at,
@@ -93,9 +100,10 @@ function defaults(row) {
             const got = row.read(law, spec.world, spec)
             const want = expectedOf(row, law, spec)
             const check = assess(row, law, got, want)
+            const expected = law.expression?.op && law.expression.op !== "=" ? `${law.expression.op} ${want}` : want
             return check.status === "valid"
-                ? { ok: true, residual: residualOf(row, got, want) }
-                : { ok: false, reason: got == null ? `cannot read the ${row.name}` : `the ${row.name} is ${got}, not ${want}` }
+                ? { ok: true, residual: residualOf(row, law, got, want) }
+                : { ok: false, reason: got == null ? `cannot read the ${row.name}` : `the ${row.name} is ${got}, not ${expected}` }
         }),
     }
 }
@@ -506,7 +514,7 @@ function affineTerm(law) {
         t.value.reduce((a, b) => a + b, 0) === 0 ? t : null
 }
 
-export function affineEdits(laws, seeds, ctx, movable) {
+export function affinePlan(laws, seeds, movable) {
     const pending = laws.filter((law) => law.feature === 'affine').map((law) => [affineTerm(law), law.endpoints, law.witnesses ?? []])
     const island = new Set(seeds), rows = []
     const witnesses = new Set()
@@ -527,10 +535,36 @@ export function affineEdits(laws, seeds, ctx, movable) {
     const axes = new Map([...island].filter(movable).map((id) => [id, new Set([0, 1, 2])]))
     for (const law of laws) {
         const id = law.endpoints[0]
-        if (law.feature === 'coordinate') axes.get(id)?.delete(AXIS_IDX[law.axis])
+        if (law.feature === 'coordinate' && coordinateOp(law) === '=') axes.get(id)?.delete(AXIS_IDX[law.axis])
         if (law.feature === 'position') axes.delete(id)
     }
-    return affineProject(rows, ctx.worldOf, (id) => [...(axes.get(id) ?? [])], witnesses)
+    for (const [id, free] of axes) if (!free.size) axes.delete(id)
+    const project = (ctx, responds) => affineProject(rows, ctx.worldOf,
+        id => responds && !responds(id) ? [] : [...(axes.get(id) ?? [])], witnesses)
+    return { axes, project }
+}
+
+export function clipAffineDrag(laws, proposed, start) {
+    const travel = [1, 1, 1]
+    for (const law of laws) {
+        if (law.feature === 'affine' || law.feature === 'position') continue
+        if (law.feature !== 'coordinate') return null
+        const id = law.endpoints[0]
+        if (!proposed.has(id) || coordinateOp(law) === '=') continue
+        const axis = AXIS_IDX[law.axis], limit = boundTerm(law).value
+        const to = proposed.get(id)[axis]
+        if (Math.abs(coordinate.residual(to, limit, law)) <= ACCEPT_TOL) continue
+        const from = start(id)[axis]
+        if (from === to) return null
+        travel[axis] = Math.min(travel[axis], Math.max(0, (limit - from) / (to - from)))
+    }
+    if (travel.every(t => t === 1)) return null
+    const clipped = new Map()
+    for (const [id, to] of proposed) {
+        const from = start(id)
+        clipped.set(id, travel.map((t, i) => t === 1 ? to[i] : from[i] + t * (to[i] - from[i])))
+    }
+    return clipped
 }
 
 const affine = {
@@ -578,11 +612,22 @@ const affine = {
     },
     propose(spec) {
         const picture = pictured(spec)
-        if (!picture.law.witnesses?.length && affine.measure(picture.law, picture).status === 'valid')
+        if (!spec.provisional && !spec.law.witnesses?.length &&
+            affine.measure(picture.law, picture).status === 'valid')
             return sourcePlacement(picture)
-        const worlds = affineEdits(picture.retained, picture.law.endpoints, picture, (id) =>
-            picture.operation.movable.includes(id) || picture.privateMovers?.includes(id))
-        return worlds ? { ok: true, worlds } : { ok: false, kind: 'unresolved', reason: 'no bounded affine placement' }
+        const plan = affinePlan(spec.retained, spec.law.endpoints, id =>
+            spec.operation.movable.includes(id) || spec.privateMovers?.includes(id))
+        if (!plan) return { ok: false, kind: 'unresolved', reason: 'no bounded affine placement' }
+        const inputs = new Set()
+        for (const law of spec.retained) {
+            if (['position', 'coordinate', 'affine'].includes(law.feature)) continue
+            for (const id of law.endpoints) if (plan.axes.has(id)) inputs.add(id)
+        }
+        const responds = id => plan.axes.has(id) && !inputs.has(id)
+        const source = { worldOf: id => responds(id) ? spec.worldOf(id) : picture.worldOf(id) }
+        const worlds = plan.project(source, responds) ?? (inputs.size ? plan.project(picture) : null)
+        return worlds ? { ok: true, worlds, plan }
+            : { ok: false, kind: 'unresolved', reason: 'no bounded affine placement' }
     },
     validate(spec) {
         const picture = pictured(spec)
@@ -593,6 +638,26 @@ const affine = {
     },
 }
 
+function fixedCoordinateVerdict(candidate, _pinOf, surviving = []) {
+    const term = boundTerm(candidate)
+    if (!term) return null
+    for (const prior of surviving) {
+        if (prior.endpoints?.[0] !== term.references[0]) continue
+        if (prior.feature !== 'position' && prior.feature !== 'coordinate') continue
+        if (coordinateOp(candidate) === '=' && coordinateOp(prior) === '=') continue
+        const sets = [candidate, prior].map(law => AUTHORED[law.feature].set(law))
+        if (meetAll(sets) !== EMPTY) continue
+        const axis = term.axis ?? prior.axis
+        const describe = law => {
+            const value = law.feature === 'position' ? law.expression.value[AXIS_IDX[axis]] : law.expression.value
+            return `${axis} ${coordinateOp(law)} ${value}`
+        }
+        const where = prior.owner?.line != null ? ` at line ${prior.owner.line}` : ''
+        return { status: 'contradiction', reason: `${describe(candidate)} conflicts with ${describe(prior)}${where}` }
+    }
+    return null
+}
+
 const position = defaults({
     name: "position",
     family: "spatial", kind: "point",
@@ -601,6 +666,7 @@ const position = defaults({
 
     drive: true,
 
+    fixedVerdict: fixedCoordinateVerdict,
     mayEstablish: true,
     address: one,
     endpoints: targetOnly,
@@ -618,6 +684,7 @@ const position = defaults({
         const t = boundTerm(law)
         return t ? [...t.value] : null
     },
+    agrees: (a, b) => !!a && !!b && a.every((x, i) => x === b[i]),
     residual: (got, want) => Math.hypot(got[0] - want[0], got[1] - want[1], got[2] - want[2]),
     propose({ law, target, conflictAt, ownerOf, value }) {
 
@@ -655,13 +722,24 @@ const coordinate = defaults({
     guard: { finite: true }, bounds: null,
     properties: ["x", "y", "z"],
     form: (property) => ({ feature: "coordinate", axis: property }),
+    fixedVerdict: fixedCoordinateVerdict,
     address: oneAxis,
     endpoints: targetOnly,
     participants: (law) => [law.endpoints[0]],
     references: (law) => [{ id: law.endpoints[0], aspect: "position" }],
-    term: (law) => checkedValueTerm(law, "coordinate", Number.isFinite),
+    term: (law) => ["=", "<=", ">="].includes(coordinateOp(law))
+        ? checkedValueTerm(law, "coordinate", Number.isFinite) : null,
     ...payloadSlot("value"),
-    normalizeTerm: ({ endpoints, axis, predicate, source }) => makeValueTerm("coordinate", { references: endpoints, axis, value: predicate, source: source ?? null }),
+    normalizeTerm: ({ endpoints, axis, op = "=", predicate, source }) => ({
+        ...makeValueTerm("coordinate", { references: endpoints, axis, value: predicate, source }),
+        op,
+    }),
+    residual(got, want, law) {
+        const op = coordinateOp(law)
+        if (op === "<=") return Math.max(0, got - want)
+        if (op === ">=") return Math.min(0, got - want)
+        return got - want
+    },
     meet: true,
     measure(law, { worldOf }) {
         const t = boundTerm(law)
@@ -669,7 +747,16 @@ const coordinate = defaults({
         if (!axisOk(t.axis)) return { status: "cannot-measure", law, reason: `the ${law.feature} has an unknown axis '${t.axis}'` }
         const at = worldOf(t.references[0])
         if (!at) return missing(law, "reference")
-        return assess(coordinate, law, coordinate.read(law, at), t.value)
+        return coordinate.measureAt(law, at, t.value)
+    },
+    measureAt(law, at, value, clearance) {
+        const got = coordinate.read(law, at)
+        if (got == null || !Number.isFinite(value)) return unreadable(law)
+        if (clearance && coordinateOp(law) !== '=') {
+            clearance.set(law, coordinateOp(law) === '<=' ? value - got : got - value)
+        }
+        const residual = coordinate.residual(got, value, law)
+        return Number.isFinite(residual) ? verdict(law, residual) : violation(law, null)
     },
     read(law, at) {
         const t = boundTerm(law)
@@ -678,6 +765,7 @@ const coordinate = defaults({
     set(law) {
         const t = boundTerm(law)
         if (!t || !axisOk(t.axis)) return null
+        if (coordinateOp(law) !== "=") return axisBound(AXIS_IDX[t.axis], t.op, t.value)
         const point = [0, 0, 0], normal = [0, 0, 0], index = AXIS_IDX[t.axis]
         point[index] = t.value
         normal[index] = 1
@@ -685,7 +773,7 @@ const coordinate = defaults({
     },
     constraint(law) {
         const t = boundTerm(law), set = coordinate.set(law)
-        return set ? { feature: "coordinate", axis: t.axis, value: t.value, set } : null
+        return set ? { feature: "coordinate", axis: t.axis, value: t.value, op: coordinateOp(law), set } : null
     },
     points: (law) => [law.endpoints[0]],
 })
@@ -798,6 +886,35 @@ const bearing = defaults({
 
 export const AUTHORED = { distance, position, coordinate, tilt, bearing, length, affine }
 
+export const placementTerm = law => law.feature === 'position' || law.feature === 'coordinate'
+
+export function prescribedPoint(constraints) {
+    const sets = constraints.filter(c => (c.pinned || c.feature === 'coordinate') && c.set).map(c => c.set)
+    const locus = sets.length && meetAll(sets)
+    return locus?.kind === 'point' ? locus.at : null
+}
+
+export function placementPoint(laws, id) {
+    const constraints = []
+    for (const law of laws) {
+        if (!placementTerm(law) || law.endpoints[0] !== id) continue
+        const constraint = AUTHORED[law.feature].constraint(law)
+        if (constraint) constraints.push(constraint)
+    }
+    return prescribedPoint(constraints)
+}
+
+export function placementCoordinate(laws, axis) {
+    const sets = laws.filter(law => law.feature === 'coordinate' && law.axis === axis)
+        .map(law => coordinate.set(law))
+    if (!sets.length || !sets.every(Boolean)) return null
+    const locus = meetAll(sets)
+    return locus.kind === 'plane' ? locus.point[AXIS_IDX[axis]] : null
+}
+export function samePlacementFrame(a, b) {
+    const world = law => law.frame === law.scope && law.expression?.frame == null
+    return (a.scope === b.scope && a.frame === b.frame) || (world(a) && world(b))
+}
 export const driveOf = (feature) => AUTHORED[feature]?.drive ?? null
 
 export const mayEstablishOf = (feature) => AUTHORED[feature]?.mayEstablish === true

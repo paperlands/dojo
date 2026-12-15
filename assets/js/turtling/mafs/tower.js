@@ -22,6 +22,24 @@ function integerDiv(a, b) {
     return Math.floor(a / b)
 }
 
+const divisor = (cells, a, b) => cells.push('side', Math.sign(b))
+const quotient = (cells, a, b) => cells.push('side', Math.sign(b), 'choice', integerDiv(+a, +b))
+const nearest = (cells, x, step = 1) => cells.push('side', Math.sign(step), 'choice', Math.round(x / step))
+const tangent = (cells, x) => cells.push('side', Math.floor((+x + 90) / 180))
+
+export function boundaryBetween(a, b) {
+    if (a === b) return null
+    if (!a || !b || a.length !== b.length) return 'gap'
+    let cut = null
+    for (let i = 0; i < a.length; i += 2) {
+        if (a[i] !== b[i]) return 'gap'
+        if (a[i + 1] === b[i + 1]) continue
+        if (a[i] !== 'choice') return 'gap'
+        cut = 'visits'
+    }
+    return cut
+}
+
 function baseTypeOf(value) {
     if (typeof value === 'number') return 'number'
     if (typeof value === 'string') return 'string'
@@ -72,6 +90,7 @@ export class RegistrySealed extends Error {
 export function createTower() {
 
     const table = new Map()
+    const domains = new Map()
     const unary = new Map()
     const binary = new Map()
     const names = new Set()
@@ -104,9 +123,12 @@ export function createTower() {
             return found ?? baseTypeOf(value)
         },
 
-        define(op, types, fn) {
+        define(op, types, fn, domain) {
             if (sealed) throw new RegistrySealed('define')
-            table.set(`${op}:${types.join(':')}`, fn)
+            const key = `${op}:${types.join(':')}`
+            table.set(key, fn)
+            if (domain) domains.set(key, domain)
+            else domains.delete(key)
             if (types.length === 1) {
                 let byT0 = unary.get(op)
                 if (!byT0) unary.set(op, byT0 = new Map())
@@ -127,6 +149,15 @@ export function createTower() {
         keys() { return [...table.keys()] },
         get(op, types) { return table.get(`${op}:${types.join(':')}`) },
 
+        applyIn(cells, op, ...args) {
+            const types = args.map(api.typeOf)
+            const key = `${op}:${types.join(':')}`
+            const handler = table.get(key)
+            if (!handler) throw new TowerRefusal(op, types)
+            const result = handler(...args)
+            if (cells) domains.get(key)?.(cells, ...args)
+            return result
+        },
         apply(op, a, b) {
             if (arguments.length === 2) {
                 const t0 = api.typeOf(a)
@@ -141,32 +172,25 @@ export function createTower() {
                 if (fn) return fn(a, b)
                 throw new TowerRefusal(op, [t0, t1])
             }
-            const args = []
-            const types = []
-            for (let i = 1; i < arguments.length; i++) {
-                args.push(arguments[i])
-                types.push(api.typeOf(arguments[i]))
-            }
-            const handler = table.get(`${op}:${types.join(':')}`)
-            if (handler) return handler(...args)
-            throw new TowerRefusal(op, types)
+            return api.applyIn(null, ...arguments)
         },
     }
 
     return api
 }
 
-const builtin = (name, arity, fn, shadowable = false) => Object.freeze({
+const builtin = (name, arity, fn, shadowable = false, domain) => Object.freeze({
     name,
     arity: Array.isArray(arity) ? Object.freeze([...arity]) : arity,
     fn,
     shadowable,
+    ...(domain && { domain }),
 })
 
 export const SCALAR_BUILTINS = Object.freeze([
     builtin('sin', 1, (x) => Math.sin(toRadians(x))),
     builtin('cos', 1, (x) => Math.cos(toRadians(x))),
-    builtin('tan', 1, (x) => Math.tan(toRadians(x))),
+    builtin('tan', 1, (x) => Math.tan(toRadians(x)), false, tangent),
     builtin('asin', 1, (x) => toDegrees(Math.asin(x))),
     builtin('acos', 1, (x) => toDegrees(Math.acos(x))),
     builtin('atan', 1, (x) => toDegrees(Math.atan(x))),
@@ -175,8 +199,8 @@ export const SCALAR_BUILTINS = Object.freeze([
     builtin('exp', 1, (x) => Math.exp(x)),
     builtin('abs', 1, (x) => Math.abs(x)),
     builtin('atan2', 2, (y, x) => toDegrees(Math.atan2(y, x))),
-    builtin('round', [1, 2], (x, to = 1) => Math.round(x / to) * to, true),
-    builtin('mod', 2, (a, b) => integerMod(a, b), true),
+    builtin('round', [1, 2], (x, to = 1) => Math.round(x / to) * to, true, nearest),
+    builtin('mod', 2, integerMod, true, quotient),
 ])
 
 export const COLOR_BUILTIN_SPECS = Object.freeze([
@@ -213,8 +237,8 @@ const tuplesOf = (kinds, arity) => {
     for (let i = 0; i < arity; i++) tuples = tuples.flatMap((prefix) => kinds.map((kind) => [...prefix, kind]))
     return tuples
 }
-const across = (tower, op, kinds, fn) => {
-    for (const types of tuplesOf(kinds, 2)) tower.define(op, types, fn)
+const across = (tower, op, kinds, fn, domain) => {
+    for (const types of tuplesOf(kinds, 2)) tower.define(op, types, fn, domain)
 }
 const acrossUnary = (tower, op, kinds, fn) => {
     for (const types of tuplesOf(kinds, 1)) tower.define(op, types, fn)
@@ -224,10 +248,10 @@ export function installScalarFloor(tower) {
     across(tower, '+', SCALAR_KINDS, (a, b) => plus(asNum(a), asNum(b)))
     across(tower, '-', SCALAR_KINDS, (a, b) => minus(asNum(a), asNum(b)))
     across(tower, '*', SCALAR_KINDS, (a, b) => asNum(a) * asNum(b))
-    across(tower, '/', SCALAR_KINDS, (a, b) => asNum(a) / asNum(b))
+    across(tower, '/', SCALAR_KINDS, (a, b) => asNum(a) / asNum(b), divisor)
     across(tower, '^', SCALAR_KINDS, (a, b) =>
         Number.isNaN(a) || Number.isNaN(b) ? NaN : Math.pow(asNum(a), asNum(b)))
-    across(tower, '//', SCALAR_KINDS, (a, b) => integerDiv(asNum(a), asNum(b)))
+    across(tower, '//', SCALAR_KINDS, (a, b) => integerDiv(asNum(a), asNum(b)), quotient)
 
     across(tower, '&&', VALUE_KINDS, (a, b) => Number.isNaN(a) ? a : a && b)
     across(tower, '||', VALUE_KINDS, (a, b) => Number.isNaN(a) ? a : a || b)
@@ -262,7 +286,7 @@ export function installScalarFloor(tower) {
     acrossUnary(tower, '!', VALUE_KINDS, (x) =>
         typeof x === 'number' && Number.isNaN(x) ? x : !x)
 
-    for (const { name, arity, fn } of SCALAR_BUILTINS) {
+    for (const { name, arity, fn, domain } of SCALAR_BUILTINS) {
         for (const n of (Array.isArray(arity) ? arity : [arity])) {
             for (const types of tuplesOf(SCALAR_KINDS, n)) {
                 const allNum = types.every((t) => t === 'number')
@@ -270,7 +294,7 @@ export function installScalarFloor(tower) {
                     : n === 1 ? (a) => fn(asNum(a))
                     : n === 2 ? (a, b) => fn(asNum(a), asNum(b))
                     : (...args) => fn(...args.map(asNum))
-                tower.define(name, types, handler)
+                tower.define(name, types, handler, domain)
             }
         }
     }
@@ -307,7 +331,7 @@ export function installVectorFloor(tower) {
 
     tower.define('*', ['number', 'vector'], (s, v) => pervade('*', [s, v]))
     tower.define('*', ['vector', 'number'], (v, s) => pervade('*', [v, s]))
-    tower.define('/', ['vector', 'number'], (v, s) => pervade('/', [v, s]))
+    tower.define('/', ['vector', 'number'], (v, s) => pervade('/', [v, s]), divisor)
 
     tower.define('+', ['vector', 'vector'], (a, b) => pervade('+', [a, b]))
     tower.define('+', ['point', 'vector'], (p, v) => pervade('+', [p, v], 'point'))
@@ -317,11 +341,15 @@ export function installVectorFloor(tower) {
     tower.define('-', ['point', 'point'], (a, b) => pervade('-', [a, b]))
     tower.define('-', ['point', 'vector'], (p, v) => pervade('-', [p, v], 'point'))
 
-    for (const { name, arity } of SCALAR_BUILTINS) {
+    for (const { name, arity, domain } of SCALAR_BUILTINS) {
+        const region = domain && ((cells, ...args) => {
+            const shape = args.find(Array.isArray)
+            for (let i = 0; i < shape.length; i++) domain(cells, ...args.map(a => Array.isArray(a) ? a[i] : a))
+        })
         for (const n of (Array.isArray(arity) ? arity : [arity])) {
             for (const types of tuplesOf([...SCALAR_KINDS, 'vector'], n)) {
                 if (!types.includes('vector')) continue
-                tower.define(name, types, (...args) => pervade(name, args))
+                tower.define(name, types, (...args) => pervade(name, args), region)
             }
         }
     }

@@ -695,6 +695,17 @@ describe('clearing completion arbitration', () => {
         harness.clearing.dispose()
     })
 
+    test('two close pointer positions can give visibly different answers', () => {
+        const doc = 'def go(step) do\n  fw step\n  fw st\nend\ngo pointer.x*1000'
+        const pos = doc.lastIndexOf('fw st') + 5
+        const h = makeHarness(doc, pos)
+        for (const x of [1.01, 1.04, 1.01]) {
+            h.setPointer({ present: true, position: [x,0,0], rotation: { w:1, x:0, y:0, z:0 } })
+            const step = h.runSource(doc, pos).options.find(opt => opt.label === 'step')
+            assert.ok(step.detail.includes('= ' + x * 1000), step.detail)
+        }
+        h.clearing.dispose()
+    })
     test('witness cache invalidates when ambient position moves', () => {
         const doc = 'def go(step) do\n  fw step\n  fw st\nend\ngo pointer.distance'
         const cursor = doc.lastIndexOf('fw st') + 5

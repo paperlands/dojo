@@ -19,6 +19,7 @@ const ALLOWED_IMPORTS = new Set([
     "./mafs/evaluate.js",
     "./mafs/term_readings.js",
     "./mafs/versors.js",
+    "./trial_inputs.js",
     "./se3.js",
     "./frame_tree.js",
     "./cue_ledger.js",
@@ -126,6 +127,36 @@ test("nested as frames emit settled and in-flight epochs honestly in world coord
     const wingEpoch = flying.epochs[1].epoch
     assert.ok(near3(wingEpoch.sample(wingEpoch.t0).position, [10, 0, 0]))
     assert.ok(near3(wingEpoch.sample(wingEpoch.t1).position, [10, 10, 0]), "in-flight nested frame projects in world coordinates")
+})
+
+test("a focus skips visits without welding their neighbours, even on the same loop line", () => {
+    for (const [tail, runs] of [["rt 0", 1], ["jmp 0", 3], ["fw 5\n fw -5", 3]]) {
+        const code = `loop 3 do\n fw 10\n ${tail}\nend`
+        const focused = evaluateCandidate(code, { focus: { line: 2 } })
+        assert.equal(focused.status, "ready")
+        assert.equal(focused.cue.segments.length, 3)
+        assert.equal(focused.epochs.length, runs, tail)
+    }
+})
+
+test("a parked stroke cannot spend a later lift before it reaches the sink", () => {
+    for (const pace of ["", "speed 100\n"]) {
+        const code = pace + "fw 1\njmp 0\nfw 1\njmp 0\nfw 1"
+        const focused = evaluateCandidate(code, { focus: { line: 1, endLine: code.split("\n").length } })
+        assert.equal(focused.status, "ready")
+        assert.equal(focused.epochs.length, 3)
+    }
+})
+
+test("focus never joins two owners or two lifts, but keeps one curved glide together", () => {
+    const focus = code => evaluateCandidate(code, { focus: { line: 1, endLine: code.split("\n").length } })
+    const siblings = focus("as A do\n fw 10\nend\nas B do\n jmpto 10 0\n fw 10\nend")
+    assert.equal(siblings.epochs.length, 2)
+    assert.equal(focus("jmp 10\njmp 0\njmp 10").epochs.length, 2)
+    const arc = evaluateCandidate("speed 100\narc 100 360", { focus: { line: 2 }, env: { penDown: false } })
+    assert.equal(arc.cue.segments.length, 0)
+    assert.equal(arc.epochs.length, 1)
+    assert.equal(arc.epochs[0].epoch.knots.length, arc.cue.glides.length + 1)
 })
 
 test("focus isolates only the candidate tail epochs inside a full program with def, loop, and let", () => {

@@ -47,17 +47,16 @@ export function materialize(event, groups, ctx, frame = null) {
     MATERIALIZERS[event.type]?.(event, groups, ctx, frame)
 }
 
-function polyline(points, material, tags = null, tagSpace = null) {
+function polyline(points, material, tags = null, tagSpace = null, geometry = new LineGeometry()) {
     const positions = new Float32Array(points.length * 3)
     for (let i = 0; i < points.length; i++) {
         positions[i * 3] = points[i][0]
         positions[i * 3 + 1] = points[i][1]
         positions[i * 3 + 2] = points[i][2]
     }
-    const geometry = new LineGeometry()
     geometry.setPositions(positions)
     if (tags && points.length > 1) {
-        const segCount = points.length - 1
+        const segCount = geometry.instanceCount
         const tagBuf = new Float32Array(segCount)
         for (let i = 0; i < segCount; i++) tagBuf[i] = tags[i] ?? tags[0] ?? 0
         geometry.setAttribute('instanceTag', new InstancedBufferAttribute(tagBuf, 1))
@@ -153,6 +152,7 @@ export function syncLiveTip(layer, from, to, color, thickness, materials, tag = 
         return
     }
     const curved = Array.isArray(points) && points.length > 2
+    if (!curved && (!from || !to)) return hideLiveTip(layer)
     if (!curved && from[0] === to[0] && from[1] === to[1] && from[2] === to[2]) {
         hideLiveTip(layer)
         return
@@ -174,25 +174,30 @@ export function syncLiveTip(layer, from, to, color, thickness, materials, tag = 
             layer.tip.geometry.dispose()
             mesh.geometry = geometry
         } else {
-            mesh._ephemeralTip = true
+            mesh._ephemeralTip = layer.event?.type !== 'pathmark'
             mesh.frustumCulled = false
             layer.group.add(mesh)
         }
         layer.tip = { capacity, coords, tags, pbuf, tbuf, geometry, mesh, active: null }
     }
     const { coords, tags, pbuf, tbuf, geometry, mesh } = layer.tip
+    let drawn = 0
     for (let i = 0; i < segCount; i++) {
-        const a = curved ? points[i] : from, b = curved ? points[i + 1] : to, j = i * 6
+        const a = curved ? points[i] : from, b = curved ? points[i + 1] : to
+        if (!a || !b) continue
+        const j = drawn * 6
         coords[j] = a[0]; coords[j + 1] = a[1]; coords[j + 2] = a[2]
         coords[j + 3] = b[0]; coords[j + 4] = b[1]; coords[j + 5] = b[2]
-        tags[i] = tag
+        tags[drawn++] = tag
     }
-    geometry.instanceCount = segCount
+    if (!drawn) return hideLiveTip(layer)
+    geometry.instanceCount = drawn
     pbuf.needsUpdate = true
     tbuf.needsUpdate = true
     mesh._tagSpace = tagSpace
     if (mesh.material !== mat) mesh.material = mat
     layer.tip.mesh.visible = true
+    if (!mesh._ephemeralTip) return
     layer.tip.active = {
         from: [from[0], from[1], from[2]],
         to: [to[0], to[1], to[2]],
@@ -264,15 +269,22 @@ function materializePathMark(event, groups, ctx) {
     const store = ctx.paths
     if (!store || !event.key) return
 
-    const runs = (event.runs ?? []).filter((run) => Array.isArray(run) && run.length > 1)
+    const runs = [], dots = []
+    for (const run of event.runs ?? []) {
+        if (!Array.isArray(run) || !run.length) continue
+        if (run.length === 1) dots.push(run[0], run[0])
+        else runs.push(run)
+    }
+    if (dots.length) runs.push(dots)
     let entry = store.get(event.key)
     if (!entry) {
-        entry = { lines: [], event }
+        entry = { lines: [], event, group: groups.pathGroup, tip: null }
         store.set(event.key, entry)
     }
     const material = ctx.materials?.get(event.color, event.thickness)
     for (let i = 0; i < runs.length; i++) {
-        const fresh = polyline(runs[i], material, event.tag ? [event.tag] : null, event.tagSpace)
+        const fresh = polyline(runs[i], material, event.tag ? [event.tag] : null, event.tagSpace,
+            runs[i] === dots ? new LineSegmentsGeometry() : new LineGeometry())
         const prior = entry.lines[i]
         if (prior) {
 
@@ -288,9 +300,11 @@ function materializePathMark(event, groups, ctx) {
     }
     for (const stale of entry.lines.slice(runs.length)) {
         groups.pathGroup?.remove?.(stale)
+        ctx.materials?.release?.(stale)
         stale.traverse?.(disposeMarkMesh)
     }
     entry.lines.length = runs.length
+    hideLiveTip(entry)
     entry.event = event
     ctx.requestRender?.()
 }

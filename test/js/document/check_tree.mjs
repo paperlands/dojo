@@ -22,8 +22,13 @@ export const META_LEDGER = new Set([
     // a node's own/opening line, meta.endComment on a block's `end`.
     'comment', 'endComment',
     // meta.lit is now ONLY meadow prose (content), never a comment.
-    'lit', 'meadow', 'meadowOpen', 'meadowClose', 'cellFence', 'args',
-    'event', 'binding', 'frame', 'expected', 'found', 'kind',
+    'lit', 'meadow', 'meadowOpen', 'meadowClose', 'meadowCloseImplicit', 'cellFence',
+    'info', 'implicit', 'args', 'event', 'binding', 'frame', 'expected', 'found', 'kind',
+    // Declarations and laws — the expression and its named subject/features.
+    'expr', 'op', 'target', 'axis', 'feature', 'lhs', 'subjects', 'weights',
+    'spanSum', 'spelling',
+    // Loop heads — visits, touch, and the bounded/condition forms.
+    'visit', 'touch', 'touchMode', 'until', 'while',
 ])
 
 function checkNode(node, path) {

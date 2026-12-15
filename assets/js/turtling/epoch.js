@@ -1,18 +1,18 @@
-import { flowStateAt } from './flow.js'
-import { SE3 } from './se3.js'
-import { Versor } from './mafs/versors.js'
+import { flowKnots, flowPoseAt } from './flow.js'
+import { prefixLength } from './timeline.js'
+import { cloneQuat, SE3 } from './se3.js'
 import { ancestorMovedDuring, basisAt, localPoseFromSamples, worldTransform } from './frame_tree.js'
-import { cloneVec3, sameVec3, unitDir3 as unitDir } from './vec3.js'
+import { cloneVec3, cross3, sameVec3, sweep3, unitDir3 as unitDir } from './vec3.js'
 
 const MOVE_EPS = 1e-3
 const distance3 = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
 
-const cloneQuat = (q) => Versor.raw(q.w, q.x, q.y, q.z)
 export const isQuat = (q) => q != null && [q.w, q.x, q.y, q.z].every(Number.isFinite)
 export function staticPointEpoch(position, tSec = 0) {
     const pos = cloneVec3(position)
     const reading = Object.freeze({ position: pos })
     return Object.freeze({
+        fidelity: 'direct',
         t0: tSec,
         t1: tSec,
         sample: () => reading,
@@ -35,6 +35,8 @@ export function turnEpoch(rawTurn, { t0Sec = 0, durationSec = 1 } = {}) {
     const tangent = unitVec3(rawTurn.tangent)
     const end = unitVec3(rawTurn.end)
     if (!start || !tangent || !end) return null
+    const axis = unitVec3(rawTurn.axis ?? cross3(start, tangent))
+    if (!axis) return null
     const rollOnly = rawTurn.rollOnly === true
     const forward = unitVec3(rawTurn.forward) ?? (rollOnly ? null : end)
     const up = unitVec3(rawTurn.up) ?? (rollOnly ? end : Object.freeze([0, 0, 1]))
@@ -43,6 +45,7 @@ export function turnEpoch(rawTurn, { t0Sec = 0, durationSec = 1 } = {}) {
     const position = cloneVec3(rawTurn.position)
     const angleRad = rawTurn.angleRad
     const turn = Object.freeze({
+        axis,
         position,
         start,
         tangent,
@@ -60,22 +63,18 @@ export function turnEpoch(rawTurn, { t0Sec = 0, durationSec = 1 } = {}) {
         if (u >= 1 || Math.abs(angleRad) < 1e-9) {
             return Object.freeze({ position, forward, up })
         }
-        const theta = u * angleRad
-        const c = Math.cos(theta)
-        const s = Math.sin(theta)
-        const swept = Object.freeze([
-            c * start[0] + s * tangent[0],
-            c * start[1] + s * tangent[1],
-            c * start[2] + s * tangent[2],
-        ])
-        return Object.freeze(rollOnly
-            ? { position, forward, up: swept }
-            : { position, forward: swept, up })
+        const remaining = (u - 1) * angleRad
+        return Object.freeze({
+            position,
+            forward: Object.freeze(sweep3(forward, axis, remaining)),
+            up: Object.freeze(sweep3(up, axis, remaining)),
+        })
     }
 
     return Object.freeze({
         t0: t0Sec,
         t1: t1Sec,
+        fidelity: 'direct',
         turn,
         sample,
     })
@@ -87,7 +86,7 @@ export function contiguousRuns(pieces) {
     let points = null
     for (const piece of pieces) {
         if (!Array.isArray(piece?.from) || !Array.isArray(piece?.to)) continue
-        const joins = points !== null && sameVec3(points[points.length - 1], piece.from)
+        const joins = points !== null && piece.breakBefore === false && sameVec3(points[points.length - 1], piece.from)
         if (!joins) {
             if (points && points.length > 1) runs.push(points)
             points = [piece.from]
@@ -126,8 +125,7 @@ export function polylineEpoch(rawPoints, { t0Sec = 0, durationSec = 1 } = {}) {
     const sample = (tSec) => {
         const u = Math.min(1, Math.max(0, (tSec - t0Sec) / dur))
         const targetS = u * total
-        let idx = 0
-        while (idx + 1 < cum.length - 1 && cum[idx + 1] < targetS) idx += 1
+        const idx = Math.max(0, prefixLength(cum, s => s < targetS) - 1)
         const segLen = cum[idx + 1] - cum[idx]
         const alpha = segLen > 1e-9 ? Math.min(1, Math.max(0, (targetS - cum[idx]) / segLen)) : 0
         const a = pts[idx], b = pts[idx + 1]
@@ -143,39 +141,49 @@ export function polylineEpoch(rawPoints, { t0Sec = 0, durationSec = 1 } = {}) {
     return Object.freeze({
         t0: t0Sec,
         t1: t1Sec,
+        fidelity: 'polyline',
         knots: Object.freeze(knots),
         sample,
     })
 }
 
-export function flowEpoch(member, tCutMs) {
-    if (!member || !Number.isFinite(member.t0) || !Number.isFinite(member.t1)) return null
-    const loMs = Math.max(member.t0, Number.isFinite(tCutMs) ? tCutMs : member.t0)
-    if (!(member.t1 > loMs + 1e-3)) return null
-    const wt = member.target ? worldTransform(member.target, loMs) : SE3.identity()
-    const parentWt = Object.freeze({
-        position: cloneVec3(wt.position),
-        rotation: cloneQuat(wt.rotation),
-    })
-    const moving = Boolean(member.target && ancestorMovedDuring(member.target, loMs, member.t1))
-    if (moving) {
-        return sampledPoseEpoch(bakeFlowSamples(member, loMs, member.t1, (tMs) => basisAt(member.target, tMs)))
-    }
-    if (member.kind === 'curve' && member.pureSampler !== true) {
-        return sampledPoseEpoch(bakeFlowSamples(member, loMs, member.t1, () => parentWt))
-    }
-    const t0 = loMs / 1000
-    const t1 = member.t1 / 1000
+const borrowed = flow => flow?.kind === 'curve' && flow.pureSampler !== true
+
+function poseSource({ kind, t0, t1, u0, u1, segments, q0, q1, r0, r1, vBody, omegaBody, sample, pureSampler }) {
+    const rotation = Object.freeze(cloneQuat(r0))
     return Object.freeze({
-        timed: true,
-        t0,
-        t1,
-        sample(tSec) {
-            const tMs = Math.min(member.t1, Math.max(member.t0, tSec * 1000))
-            const world = SE3.compose(parentWt, flowStateAt(member, tMs))
-            return Object.freeze({ position: Object.freeze(world.position), rotation: world.rotation })
-        },
+        kind, t0, t1, u0, u1, segments, q0, q1, rotation, r0: rotation, r1: Object.freeze(cloneQuat(r1)),
+        vBody, omegaBody, sample, pureSampler,
     })
+}
+
+function captureInterval(target, flow, t0, t1, archive = false) {
+    const moving = target && ancestorMovedDuring(target, t0, t1)
+    const base = moving ? null : target ? worldTransform(target, t0) : SE3.identity()
+    const parentWt = base && Object.freeze({ position: cloneVec3(base.position), rotation: Object.freeze(cloneQuat(base.rotation)) })
+    if (!moving && !borrowed(flow)) return Object.freeze({ t0, t1, flow: poseSource(flow), parentWt })
+
+    const basisOf = moving ? t => basisAt(target, t) : () => parentWt
+    const localSamples = archive && borrowed(flow) ? bakeFlowSamples(flow, t0, t1) : null
+    const samples = localSamples
+        ? Object.freeze(localSamples.map(local => projectSample(local.tMs, local, basisOf)))
+        : bakeFlowSamples(flow, t0, t1, basisOf)
+    const localFlow = archive && !localSamples ? poseSource(flow) : null
+    return Object.freeze({ t0, t1, flow: null, samples, localSamples, localFlow })
+}
+
+export function captureFlowSegment(target, flow, tEnd, { archive = false } = {}) {
+    if (!flow || (flow.group && flow !== flow.group.members[0])) return null
+    const t1 = Math.min(tEnd, flow.t1)
+    return t1 > flow.t0 ? captureInterval(target, flow, flow.t0, t1, archive) : null
+}
+
+export function flowEpoch(member, tCutMs, tEndMs) {
+    if (!member || !Number.isFinite(member.t0) || !Number.isFinite(member.t1)) return null
+    const lo = Number.isFinite(tCutMs) ? Math.max(member.t0, tCutMs) : member.t0
+    const hi = Number.isFinite(tEndMs) ? Math.min(member.t1, tEndMs) : member.t1
+    if (!(hi > lo + 1e-3)) return null
+    return flowHistoryEpoch([captureInterval(member.target, member, lo, hi)])
 }
 
 const FLOW_KNOT_FALLBACK = 24
@@ -202,6 +210,7 @@ export function sampledPoseEpoch(rawSamples, { shiftMs = 0 } = {}) {
     }
     return Object.freeze({
         timed: true,
+        fidelity: 'sampled',
         t0: samples[0].tMs / 1000,
         t1: samples[samples.length - 1].tMs / 1000,
         knots: Object.freeze(knots),
@@ -215,40 +224,36 @@ export function sampledPoseEpoch(rawSamples, { shiftMs = 0 } = {}) {
     })
 }
 
+function projectSample(tMs, pose, basisOf) {
+    const world = SE3.compose(basisOf(tMs), pose)
+    return Object.freeze({ tMs, position: Object.freeze(world.position), rotation: Object.freeze(world.rotation) })
+}
+
 export function bakeFlowSamples(flow, loMs, hiMs, basisOf = null) {
     const steps = Math.max(2, Math.min(256, flow.segments ?? FLOW_KNOT_FALLBACK))
     const samples = []
     for (let i = 0; i <= steps; i++) {
         const tMs = loMs + ((hiMs - loMs) * i) / steps
-        const state = flowStateAt(flow, tMs)
-        const place = basisOf === null ? state : SE3.compose(basisOf(tMs), state)
-        samples.push(Object.freeze({
-            tMs,
-            position: Object.freeze(basisOf === null ? [...place.position] : place.position),
-            rotation: place.rotation,
-        }))
+        const pose = flowPoseAt(flow, tMs)
+        if (basisOf) samples.push(projectSample(tMs, pose, basisOf))
+        else {
+            const rotation = borrowed(flow) ? Object.freeze(cloneQuat(pose.rotation)) : pose.rotation
+            samples.push(Object.freeze({ tMs, position: cloneVec3(pose.position), rotation }))
+        }
     }
     return Object.freeze(samples)
 }
 
 function spanWorldPose(span, tMs) {
     const localMs = Math.min(span.to, Math.max(span.from, tMs - span.shift))
-    if (span.samples) {
-        const at = localPoseFromSamples(span.samples, localMs)
-        return { position: at.position, rotation: at.rotation }
-    }
-    const world = SE3.compose(span.parentWt, flowStateAt(span.flow, localMs))
-    return { position: world.position, rotation: world.rotation }
+    return span.samples ? localPoseFromSamples(span.samples, localMs)
+        : SE3.compose(span.parentWt, flowPoseAt(span.flow, localMs))
 }
 
 function sampleSpans(spans, tSec) {
     const tMs = tSec * 1000
-    let pick = spans[0]
-    for (let i = 0; i < spans.length; i++) {
-        if (spans[i].t0 > tMs) break
-        pick = spans[i]
-    }
-    const at = spanWorldPose(pick, tMs)
+    const i = Math.max(0, prefixLength(spans, span => span.t0 <= tMs) - 1)
+    const at = spanWorldPose(spans[i], tMs)
     return Object.freeze({
         position: cloneVec3(at.position),
         rotation: isQuat(at.rotation) ? cloneQuat(at.rotation) : null,
@@ -259,10 +264,7 @@ function spanKnots(span, shiftMs) {
     if (span.samples) {
         return span.samples.map((sample) => (sample.tMs + shiftMs) / 1000)
     }
-    const steps = span.flow.kind === 'linear' ? 1 : Math.max(2, span.flow.segments ?? FLOW_KNOT_FALLBACK)
-    const out = []
-    for (let s = 0; s <= steps; s++) out.push((span.t0 + ((span.t1 - span.t0) * s) / steps) / 1000)
-    return out
+    return Array.from(flowKnots(span.flow, span.from, span.to), t => (t + shiftMs) / 1000)
 }
 
 export function flowHistoryEpoch(entries, { shiftMs = 0 } = {}) {
@@ -274,16 +276,15 @@ export function flowHistoryEpoch(entries, { shiftMs = 0 } = {}) {
         if (!(entry.t1 > entry.t0)) continue
         const parentWt = entry.parentWt ?? SE3.identity()
         let samples = entry.samples ?? null
-        if (!samples && entry.flow) {
-            if (entry.flow.kind === 'curve' && entry.flow.pureSampler !== true) {
-                samples = bakeFlowSamples(entry.flow, entry.t0, entry.t1, () => parentWt)
-            }
+        if (!samples && borrowed(entry.flow)) {
+            samples = bakeFlowSamples(entry.flow, entry.t0, entry.t1, () => parentWt)
         }
         if (!samples && !entry.flow) continue
         spans.push({
-            flow: entry.flow ?? null,
+            flow: samples ? null : entry.flow,
             samples,
             parentWt,
+            coverage: entry.coverage,
             from: entry.t0,
             to: entry.t1,
             shift: shiftMs,
@@ -301,7 +302,9 @@ export function flowHistoryEpoch(entries, { shiftMs = 0 } = {}) {
         const next = spans[i]
         const before = spanWorldPose(prev, prev.t1)
         const after = spanWorldPose(next, next.t0)
-        if (distance3(before.position, after.position) > MOVE_EPS) {
+        const a = prev.coverage, b = next.coverage
+        const gap = a && b && (a.source !== b.source || a.end !== b.start)
+        if (gap || distance3(before.position, after.position) > MOVE_EPS) {
             runs.push(current)
             current = [next]
         } else {
@@ -311,23 +314,17 @@ export function flowHistoryEpoch(entries, { shiftMs = 0 } = {}) {
     runs.push(current)
 
     const knots = []
-    const pushKnot = (sec) => {
-        if (!Number.isFinite(sec)) return
-        if (knots.length > 0 && sec <= knots[knots.length - 1]) return
-        knots.push(sec)
+    const append = (list, sec) => {
+        if (Number.isFinite(sec) && (!list.length || sec > list.at(-1))) list.push(sec)
     }
-
-    const built = runs.map((runSpans) => {
+    const built = runs.map(runSpans => {
         const runKnots = []
-        const pushRunKnot = (sec) => {
-            if (!Number.isFinite(sec)) return
-            if (runKnots.length > 0 && sec <= runKnots[runKnots.length - 1]) return
-            runKnots.push(sec)
+        for (const span of runSpans) {
+            for (const sec of spanKnots(span, shiftMs)) {
+                append(runKnots, sec)
+                append(knots, sec)
+            }
         }
-        for (let i = 0; i < runSpans.length; i++) {
-            for (const sec of spanKnots(runSpans[i], shiftMs)) pushRunKnot(sec)
-        }
-        for (const sec of runKnots) pushKnot(sec)
         return Object.freeze({
             t0: runSpans[0].t0 / 1000,
             t1: runSpans[runSpans.length - 1].t1 / 1000,
@@ -338,6 +335,7 @@ export function flowHistoryEpoch(entries, { shiftMs = 0 } = {}) {
 
     return Object.freeze({
         timed: true,
+        fidelity: spans.some(span => span.samples) ? 'sampled' : 'direct',
         t0: spans[0].t0 / 1000,
         t1: spans[spans.length - 1].t1 / 1000,
         knots: Object.freeze(knots),

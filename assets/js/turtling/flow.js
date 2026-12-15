@@ -1,9 +1,10 @@
 import { Versor } from "./mafs/versors.js"
+import { identicalPose, SE3 } from "./se3.js"
 import { finite3 } from "./laws/vec3.js"
+import { DEFAULT_CURVE_SEGMENTS, pencilGrid, pencilPrefix, sharedSample } from "./pencil.js"
 
 const IDENTITY_ROTATION = Object.freeze(Versor.raw(1, 0, 0, 0))
 const ZERO_VEC = Object.freeze([0, 0, 0])
-const DEFAULT_CURVE_SEGMENTS = 24
 
 function assertInterval(kind, t0, t1) {
     if (!Number.isFinite(t0) || !Number.isFinite(t1) || !(t1 > t0)) {
@@ -68,6 +69,38 @@ export function screwPosition(q0, r0, omega, v, tau) {
     return [q0[0] + wx, q0[1] + wy, q0[2] + wz]
 }
 
+export function screwVertices(start, rotation, omega, velocity, duration, segments, end) {
+    const points = []
+    for (let i = 1; i < segments; i++) {
+        points.push(screwPosition(start, rotation, omega, velocity, duration * (i / segments)))
+    }
+    points.push(end)
+    return points
+}
+export function screwExtrema(rotation, { omegaRad, vDisp }) {
+    const angle = Math.hypot(...omegaRad)
+    if (angle < 1e-12) return []
+    const axis = omegaRad.map(x => x / angle)
+    const sine = cross(axis, vDisp)
+    const cosine = cross(sine, axis)
+    const drift = rotation.rotateVec(...vDisp.map((x, i) => x - cosine[i]))
+    const a = rotation.rotateVec(...cosine), b = rotation.rotateVec(...sine)
+    const times = new Set()
+    const turn = 2 * Math.PI
+    for (let i = 0; i < 3; i++) {
+        const amplitude = Math.hypot(a[i], b[i])
+        if (amplitude <= Math.abs(drift[i])) continue
+        const phase = Math.atan2(b[i], a[i])
+        const offset = Math.acos(-drift[i] / amplitude)
+        for (const root of [phase - offset, phase + offset]) {
+            const first = root < 0 ? root + turn : root
+            if (first > angle) continue
+            times.add(first / angle)
+            times.add((first + turn * Math.floor((angle - first) / turn)) / angle)
+        }
+    }
+    return [...times]
+}
 export function shortestArcTwist(r0, r1) {
     const rel = Versor.raw(r0.w, -r0.x, -r0.y, -r0.z).multiply(r1).canonical()
     const sinHalf = Math.hypot(rel.x, rel.y, rel.z)
@@ -116,115 +149,76 @@ function curveStateAt(flow, t) {
     }
 }
 
-function curvePolyline(flow, tEnd, segments) {
-    const tc = clampTime(flow, tEnd)
-    if (tc <= flow.t0) return [flow.q0]
-    const frac = (tc - flow.t0) / (flow.t1 - flow.t0)
-    const steps = Math.max(2, Math.ceil(segments * frac))
-    const pts = [flow.q0]
-    for (let i = 1; i < steps; i++) pts.push(flowPositionAt(flow, flow.t0 + (tc - flow.t0) * (i / steps)))
-    pts.push(flowPositionAt(flow, tc))
-    return pts
+export function* flowKnots(flow, lo = flow.t0, hi = flow.t1, segments = flow.segments ?? DEFAULT_CURVE_SEGMENTS) {
+    yield lo
+    if (hi <= lo) return
+    if (flow.kind !== "linear") {
+        const { u0 = 0, u1 = 1 } = flow
+        const steps = Math.max(2, segments)
+        const span = (flow.t1 - flow.t0) / (u1 - u0)
+        const at = t => (u0 + (t - flow.t0) / span) * steps
+        const eps = 32 * Number.EPSILON * steps
+        const last = at(hi) - eps
+        for (let i = Math.floor(at(lo) + eps) + 1; i < last; i++) {
+            yield flow.t0 + (i / steps - u0) * span
+        }
+    }
+    yield hi
 }
 
-function screwStateAt(flow, t) {
+function driverStateAt(flow, t) {
     const tc = clampTime(flow, t)
-    const tau = (tc - flow.t0) / 1000
+    const { position, rotation } = flowPoseAt(flow, tc)
     return {
-        position: flowPositionAt(flow, tc),
-        rotation: flowRotationAt(flow, tc),
-        velocity: flowVelocityAt(flow, tc),
-        angularVelocity: flow.omegaBody,
+        position, rotation,
+        velocity: flow.v ?? Object.freeze(rotation.rotateVec(...flow.vBody)),
+        angularVelocity: flow.omegaBody ?? ZERO_VEC,
         phase: flow.group?.phaseAt ? flow.group.phaseAt(tc) : null,
         t: tc,
     }
 }
 
-function linearStateAt(flow, t) {
-    const tc = clampTime(flow, t)
-    return {
-        position: flowPositionAt(flow, tc),
-        rotation: flow.rotation,
-        velocity: flow.v,
-        angularVelocity: ZERO_VEC,
-        phase: flow.group?.phaseAt ? flow.group.phaseAt(tc) : null,
-        t: tc,
-    }
+function timed(spec, geometry) {
+    return Object.freeze({
+        ...geometry,
+        t0: spec.t0, t1: spec.t1,
+        u0: spec.u0 ?? 0, u1: spec.u1 ?? 1,
+        sample: geometry.kind === "curve" || spec.pureSampler ? spec.sample : undefined,
+        pureSampler: spec.pureSampler === true,
+        draw: Boolean(spec.draw ?? true),
+        pass: spec.pass === true,
+        color: spec.color ?? "silver",
+        thickness: spec.thickness ?? 2,
+        headSize: spec.headSize ?? 10,
+        frameTarget: spec.frameTarget ?? null,
+        frameTransform: spec.frameTransform ?? null,
+        owner: spec.owner ?? null,
+        target: spec.target ?? null,
+        tag: spec.tag ?? 0,
+        trace: spec.trace ?? null,
+        group: spec.group ?? null,
+    })
 }
 
 const KINDS = {
     linear: {
         create(spec) {
             assertInterval("LinearFlow", spec.t0, spec.t1)
-            const start = freezeVec3(spec.q0)
-            const end = freezeVec3(spec.q1)
-            const dtSec = (spec.t1 - spec.t0) / 1000
-            return Object.freeze({
-                kind: "linear",
-                q0: start,
-                q1: end,
-                v: Object.freeze([
-                    (end[0] - start[0]) / dtSec,
-                    (end[1] - start[1]) / dtSec,
-                    (end[2] - start[2]) / dtSec,
-                ]),
-                rotation: spec.rotation ?? IDENTITY_ROTATION,
-                r0: spec.rotation ?? IDENTITY_ROTATION,
-                r1: spec.rotation ?? IDENTITY_ROTATION,
+            const q0 = freezeVec3(spec.q0), q1 = freezeVec3(spec.q1)
+            const rotation = spec.rotation ?? IDENTITY_ROTATION
+            const dt = (spec.t1 - spec.t0) / 1000
+            return timed(spec, {
+                kind: "linear", q0, q1, rotation, r0: rotation, r1: rotation,
+                advance: spec.advance ?? null,
+                v: Object.freeze(q1.map((x, i) => (x - q0[i]) / dt)),
                 omega: ZERO_VEC,
-                t0: spec.t0,
-                t1: spec.t1,
-                draw: Boolean(spec.draw ?? true),
-                color: spec.color ?? "silver",
-                thickness: spec.thickness ?? 2,
-                headSize: spec.headSize ?? 10,
-                frameTarget: spec.frameTarget ?? null,
-                frameTransform: spec.frameTransform ?? null,
-                owner: spec.owner ?? null,
-                target: spec.target ?? null,
-                tag: spec.tag ?? 0,
-                trace: spec.trace ?? null,
-                group: spec.group ?? null,
             })
         },
 
-        positionAt(flow, t) {
-            const tc = clampTime(flow, t)
-            if (tc <= flow.t0) return flow.q0
-            if (tc >= flow.t1) return flow.q1
-            return lerp3(flow.q0, flow.q1, (tc - flow.t0) / (flow.t1 - flow.t0))
-        },
+        velocityAt: flow => flow.v,
+        omegaAt: () => ZERO_VEC,
+        stateAt: driverStateAt,
 
-        rotationAt(flow) {
-            return flow.rotation
-        },
-
-        velocityAt(flow) {
-            return flow.v
-        },
-
-        omegaAt() {
-            return ZERO_VEC
-        },
-
-        poseAt(flow, t) {
-            return { rotation: flow.rotation, position: flowPositionAt(flow, t) }
-        },
-
-        stateAt: linearStateAt,
-
-        polyline(flow, tEnd) {
-            const tc = clampTime(flow, tEnd)
-            if (tc <= flow.t0) return [flow.q0]
-            return [flow.q0, flowPositionAt(flow, tc)]
-        },
-
-        split(flow, knot, state) {
-            return {
-                closed: this.create({ ...flow, group: null, q0: flow.q0, q1: knot, t0: flow.t0, t1: state.t }),
-                remainder: this.create({ ...flow, group: null, q0: knot, q1: flow.q1, t0: state.t, t1: flow.t1 }),
-            }
-        },
     },
 
     screw: {
@@ -234,153 +228,53 @@ const KINDS = {
             const r0 = spec.r0 ?? spec.rotation ?? IDENTITY_ROTATION
             const omegaBody = freezeVec3(spec.omegaBody ?? spec.omega)
             const vBody = freezeVec3(spec.vBody ?? spec.v)
-            const dtSec = (spec.t1 - spec.t0) / 1000
-            const r1 = spec.r1 ?? screwRotation(r0, omegaBody, dtSec)
-            const q1 = spec.q1 ?? screwPosition(q0, r0, omegaBody, vBody, dtSec)
-            return Object.freeze({
-                kind: "screw",
-                q0,
-                q1: freezeVec3(q1),
-                r0,
-                r1,
-                rotation: r1,
-                omegaBody,
-                vBody,
-                t0: spec.t0,
-                t1: spec.t1,
-                segments: spec.segments ?? DEFAULT_CURVE_SEGMENTS,
-                draw: Boolean(spec.draw ?? true),
-                color: spec.color ?? "silver",
-                thickness: spec.thickness ?? 2,
-                headSize: spec.headSize ?? 10,
-                frameTarget: spec.frameTarget ?? null,
-                frameTransform: spec.frameTransform ?? null,
-                owner: spec.owner ?? null,
-                target: spec.target ?? null,
-                tag: spec.tag ?? 0,
-                trace: spec.trace ?? null,
-                group: spec.group ?? null,
+            const dt = (spec.t1 - spec.t0) / 1000
+            const r1 = spec.r1 ?? screwRotation(r0, omegaBody, dt)
+            const q1 = spec.q1 ?? screwPosition(q0, r0, omegaBody, vBody, dt)
+            return timed(spec, {
+                kind: "screw", q0, q1: freezeVec3(q1), r0, r1, rotation: r1,
+                omegaBody, vBody, segments: spec.segments ?? DEFAULT_CURVE_SEGMENTS,
             })
         },
 
-        positionAt(flow, t) {
-            const tc = clampTime(flow, t)
-            if (tc <= flow.t0) return flow.q0
-            if (tc >= flow.t1) return flow.q1
-            return screwPosition(flow.q0, flow.r0, flow.omegaBody, flow.vBody, (tc - flow.t0) / 1000)
-        },
-
-        rotationAt(flow, t) {
-            const tc = clampTime(flow, t)
-            if (tc <= flow.t0) return flow.r0
-            if (tc >= flow.t1) return flow.r1
-            return screwRotation(flow.r0, flow.omegaBody, (tc - flow.t0) / 1000)
-        },
-
-        velocityAt(flow, t) {
-            const tc = clampTime(flow, t)
-            const rotation = flowRotationAt(flow, tc)
-            return Object.freeze(rotation.rotateVec(flow.vBody[0], flow.vBody[1], flow.vBody[2]))
-        },
-
-        omegaAt(flow) {
-            return flow.omegaBody
-        },
-
-        poseAt(flow, t) {
-            const tc = clampTime(flow, t)
-            return { rotation: flowRotationAt(flow, tc), position: flowPositionAt(flow, tc) }
-        },
-
-        stateAt: screwStateAt,
-
-        polyline(flow, tEnd, segments) {
-            return curvePolyline(flow, tEnd, segments)
-        },
-
-        split(flow, knot, state) {
-            return {
-                closed: this.create({ ...flow, group: null, q0: flow.q0, r0: flow.r0, q1: knot, r1: state.rotation, t0: flow.t0, t1: state.t }),
-                remainder: this.create({ ...flow, group: null, q0: knot, r0: state.rotation, q1: flow.q1, r1: flow.r1, t0: state.t, t1: flow.t1 }),
-            }
-        },
+        velocityAt: (flow, t) => Object.freeze(flowRotationAt(flow, t).rotateVec(...flow.vBody)),
+        omegaAt: flow => flow.omegaBody,
+        stateAt: driverStateAt,
     },
 
     curve: {
         create(spec) {
             assertInterval("CurveFlow", spec.t0, spec.t1)
-            if (typeof spec.sample !== "function") {
-                throw new TypeError("CurveFlow requires a sample(t) function")
-            }
-            const s0 = spec.sample(spec.t0)
-            const s1 = spec.sample(spec.t1)
-            const q0 = freezeVec3(s0.position)
-            const q1 = freezeVec3(s1.position)
-            const r0 = s0.rotation ?? IDENTITY_ROTATION
-            const r1 = s1.rotation ?? r0
-            return Object.freeze({
-                kind: "curve",
-                pureSampler: spec.pureSampler === true,
+            if (typeof spec.sample !== "function") throw new TypeError("CurveFlow requires a sample(t) function")
+            const s0 = spec.sample(spec.t0), s1 = spec.sample(spec.t1)
+            const r0 = s0.rotation ?? IDENTITY_ROTATION, r1 = s1.rotation ?? r0
+            return timed(spec, {
+                kind: "curve", r0, r1, rotation: r1,
+                q0: freezeVec3(s0.position), q1: freezeVec3(s1.position),
                 suspendOwner: spec.suspendOwner !== false,
-                sample: spec.sample,
-                q0,
-                q1,
-                r0,
-                r1,
-                rotation: r1,
+                plotPath: spec.plotPath === true,
                 v0: s0.velocity ? freezeVec3(s0.velocity) : null,
                 v1: s1.velocity ? freezeVec3(s1.velocity) : null,
                 omega: s0.angularVelocity ? freezeVec3(s0.angularVelocity) : ZERO_VEC,
                 segments: spec.segments ?? DEFAULT_CURVE_SEGMENTS,
-                t0: spec.t0,
-                t1: spec.t1,
-                draw: Boolean(spec.draw ?? true),
-                color: spec.color ?? "silver",
-                thickness: spec.thickness ?? 2,
-                headSize: spec.headSize ?? 10,
-                frameTarget: spec.frameTarget ?? null,
-                frameTransform: spec.frameTransform ?? null,
-                owner: spec.owner ?? null,
-                target: spec.target ?? null,
-                tag: spec.tag ?? 0,
-                trace: spec.trace ?? null,
-                group: spec.group ?? null,
             })
-        },
-
-        positionAt(flow, t) {
-            if (t <= flow.t0) return flow.q0
-            if (t >= flow.t1) return flow.q1
-            return flow.sample(t).position
-        },
-
-        rotationAt(flow, t) {
-            if (t <= flow.t0) return flow.r0
-            if (t >= flow.t1) return flow.r1
-            return flow.sample(t).rotation ?? flow.r0
         },
 
         velocityAt(flow, t) {
             const tc = clampTime(flow, t)
-            const s = flow.sample(tc)
-            return s.velocity ?? curveFiniteVelocity(flow, tc)
+            return flow.sample(tc).velocity ?? curveFiniteVelocity(flow, tc)
         },
 
-        omegaAt(flow, t) {
-            return flow.sample(clampTime(flow, t)).angularVelocity ?? ZERO_VEC
-        },
-
-        poseAt: curvePoseAt,
+        omegaAt: (flow, t) => flow.sample(clampTime(flow, t)).angularVelocity ?? ZERO_VEC,
         stateAt: curveStateAt,
-        polyline: curvePolyline,
-
-        split(flow, knot, state) {
-            return {
-                closed: this.create({ ...flow, group: null, t0: flow.t0, t1: state.t }),
-                remainder: this.create({ ...flow, group: null, t0: state.t, t1: flow.t1 }),
-            }
-        },
     },
+}
+
+export function linearContinuation(remainder, pose) {
+    if (remainder.advance != null && !identicalPose(pose, { position: remainder.from, rotation: remainder.cutRotation })) {
+        return SE3.translateLocal(pose, remainder.advance, 0, 0)
+    }
+    return { position: remainder.to, rotation: pose.rotation }
 }
 
 export function createLinearFlow(spec) {
@@ -454,23 +348,47 @@ export function createEpochFlow({
     })
 }
 
-function attachGroup(member, group) {
-    return KINDS[member.kind].create({ ...member, group })
+const parameter = (u0, fraction) => u0 + (1 - u0) * fraction
+
+
+export function paceMotion(step, binding, styleOf) {
+    const { t0, t1, owner, target } = binding
+    const { coupledFlow: path, segments, color } = step
+    const driver = { ...step, ...binding, kind: step.kind ?? "linear", q0: step.from, q1: step.to, u0: path?.u0 ?? step.u0 }
+    if (!path) return [KINDS[driver.kind].create(driver)]
+
+    const sampleAtU = sharedSample(path.sampleAtU)
+    const u0 = path.u0 ?? 0
+    const project = id => t => sampleAtU(t <= t0 ? u0 : t >= t1 ? 1 : parameter(u0, (t - t0) / (t1 - t0))).get(id)
+    const sample = project(target.id)
+    const start = sample(t0), end = sample(t1)
+    const members = [{
+        ...driver, sample, pureSampler: true,
+        q0: start.position, q1: end.position, r0: start.rotation, r1: end.rotation,
+    }]
+    for (const { frame } of path.component) {
+        members.push({
+            kind: "curve", sample: project(frame.id), pureSampler: true,
+            target: frame, segments, u0: path.u0, plotPath: path.plotPath, draw: false,
+            ...styleOf(frame, color),
+        })
+    }
+    return createCoupledFlow({ t0, t1, owner, members, sampleAtU }).members
 }
 
-export function createCoupledFlow({ t0, t1, members, owner = null, phaseAt = null }) {
+export function createCoupledFlow({ t0, t1, members, owner = null, phaseAt = null, sampleAtU = null }) {
     assertInterval("CoupledFlow", t0, t1)
     if (!Array.isArray(members) || members.length === 0) {
         throw new RangeError("CoupledFlow requires at least one member flow")
     }
-    const group = { kind: "coupled", t0, t1, owner, phaseAt, members: null }
+    const group = { kind: "coupled", t0, t1, owner, phaseAt, sampleAtU, members: null }
     const bound = members.map((spec) => {
-        const flow = attachGroup({
-            ...spec,
+        const flow = KINDS[spec.kind].create({
+            ...spec, group,
             t0: spec.t0 ?? t0,
             t1: spec.t1 ?? t1,
             owner: spec.owner ?? owner,
-        }, group)
+        })
         if (flow.t0 !== t0 || flow.t1 !== t1) {
             throw new RangeError(`CoupledFlow member interval [${flow.t0}, ${flow.t1}] must match group [${t0}, ${t1}]`)
         }
@@ -480,20 +398,41 @@ export function createCoupledFlow({ t0, t1, members, owner = null, phaseAt = nul
     return Object.freeze(group)
 }
 
+export function flowPositionAtU(flow, u) {
+    if (u === flow.u0) return flow.q0
+    if (u === flow.u1) return flow.q1
+    const fraction = (u - flow.u0) / (flow.u1 - flow.u0)
+    return positionOnCurve(flow, flow.t0 + fraction * (flow.t1 - flow.t0))
+}
+
 export function flowPositionAt(flow, t) {
     if (t <= flow.t0) return flow.q0
     if (t >= flow.t1) return flow.q1
-    return KINDS[flow.kind].positionAt(flow, t)
+    return positionOnCurve(flow, t)
 }
 
+function positionOnCurve(flow, t) {
+    if (flow.sample) return flow.sample(t).position
+    if (flow.kind === "linear") return lerp3(flow.q0, flow.q1, (t - flow.t0) / (flow.t1 - flow.t0))
+    return screwPosition(flow.q0, flow.r0, flow.omegaBody, flow.vBody, (t - flow.t0) / 1000)
+}
+
+export function turnSweepAt(flow, t) {
+    if (flow.kind !== 'screw' || flow.vBody.some(x => x !== 0) || t <= flow.t0) return null
+    const seconds = (clampTime(flow, t) - flow.t0) / 1000
+    return flow.omegaBody.map(x => x * seconds)
+}
 export function flowRotationAt(flow, t) {
     if (t <= flow.t0) return flow.r0 ?? flow.rotation
     if (t >= flow.t1) return flow.r1 ?? flow.rotation
-    return KINDS[flow.kind].rotationAt(flow, t)
+    if (flow.sample) return flow.sample(t).rotation ?? flow.r0
+    if (flow.kind === "linear") return flow.rotation
+    return screwRotation(flow.r0, flow.omegaBody, (t - flow.t0) / 1000)
 }
 
 export function flowPoseAt(flow, t) {
-    return KINDS[flow.kind].poseAt(flow, t)
+    if (flow.sample) return curvePoseAt(flow, t)
+    return { rotation: flowRotationAt(flow, t), position: flowPositionAt(flow, t) }
 }
 
 export function flowVelocityAt(flow, t) {
@@ -548,8 +487,53 @@ export function readFlowState(flow, t) {
     })
 }
 
-export function flowPolyline(flow, tEnd = flow.t1, segments = flow.segments ?? DEFAULT_CURVE_SEGMENTS) {
-    return KINDS[flow.kind].polyline(flow, tEnd, segments)
+export function flowPolyline(flow, tEnd = flow.t1, segments) {
+    if (flow.plotPath && flow.group?.sampleAtU && segments == null) return flowPolylines([flow], tEnd).get(flow)
+    const times = flowKnots(flow, flow.t0, clampTime(flow, tEnd), segments)
+    return Array.from(times, t => flowPositionAt(flow, t))
+}
+
+export function pencilParameter(flow, t) {
+    const { t0, t1, u0, u1 } = flow
+    return u0 + (u1 - u0) * ((clampTime(flow, t) - t0) / (t1 - t0))
+}
+
+function pencilLines(members, tEnd, curve, grid) {
+    const { group, segments, t0, u0 } = curve
+    const lines = new Map()
+    const end = pencilParameter(curve, tEnd)
+    if (!grid) {
+        const columns = members.filter(m => m.plotPath || m.segments > 1)
+            .map(m => ({ frame: m.target, fixedGrid: !m.plotPath }))
+        grid = pencilGrid(group.sampleAtU, columns, segments > 1 ? segments : 0, u0, end)
+    }
+    for (const member of members) {
+        const line = [member.q0]
+        if (tEnd > t0) {
+            const column = grid.get(member.target), last = flowPositionAt(member, tEnd)
+            if (column) pencilPrefix(column, end, last, line)
+            else line.push(last)
+        }
+        lines.set(member, line)
+    }
+    return lines
+}
+
+export function flowPolylines(members, tEnd, grid) {
+    const curve = members.find(member => member.plotPath && member.group?.sampleAtU)
+    if (curve) return pencilLines(members, tEnd, curve, grid)
+    const rows = new Map(), lines = new Map()
+    for (const member of members) {
+        lines.set(member, [])
+        for (const t of flowKnots(member, member.t0, tEnd)) {
+            if (!rows.has(t)) rows.set(t, [])
+            rows.get(t).push(member)
+        }
+    }
+    for (const t of [...rows.keys()].sort((a, b) => a - b)) {
+        for (const member of rows.get(t)) lines.get(member).push(flowPositionAt(member, t))
+    }
+    return lines
 }
 
 export function splitFlow(flow, tSplit) {
@@ -563,8 +547,15 @@ export function splitFlow(flow, tSplit) {
     }
     const state = flowStateAt(flow, tSplit)
     const knot = freezeVec3(state.position)
-    const halves = KINDS[flow.kind].split(flow, knot, state)
-    return { knot, rotation: state.rotation, velocity: state.velocity, state, closed: halves.closed, remainder: halves.remainder }
+    const fraction = (state.t - flow.t0) / (flow.t1 - flow.t0)
+    const cut = flow.u0 + (flow.u1 - flow.u0) * fraction
+    const part = amount => flow.advance == null ? null : flow.advance * amount
+    const create = KINDS[flow.kind].create
+    const closed = create({ ...flow, group: null, q1: knot, r1: state.rotation,
+        t1: state.t, u1: cut, advance: part(fraction) })
+    const remainder = create({ ...flow, group: null, q0: knot, r0: state.rotation,
+        t0: state.t, u0: cut, advance: part(1 - fraction) })
+    return { knot, rotation: state.rotation, velocity: state.velocity, state, closed, remainder }
 }
 
 export function splitCoupledFlow(group, tSplit) {

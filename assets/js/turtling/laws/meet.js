@@ -7,24 +7,42 @@ const unit = (v) => unitKernel(v, REL_TOL)
 
 const ACCEPT_TOL2 = ACCEPT_TOL * ACCEPT_TOL
 
-export function basisOf(normal) {
+export function basisOf(normal, axis = null) {
     const n = unit(normal)
     if (!n) return null
     const seed = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]
-    const u = unit(cross(n, seed)) ?? [1, 0, 0]
+    const u = axis ? unit(sub(axis, scale(n, dot(axis, n)))) : unit(cross(n, seed))
+    if (!u) return null
     return { n, u, v: cross(n, u) }
 }
 
-export function ringOf(center, normal, radius, segments = 72) {
-    const b = basisOf(normal)
-    if (!b || !finite3(center) || !(radius > 0)) return null
-    const out = []
-    for (let i = 0; i <= segments; i++) {
-        const a = (i / segments) * Math.PI * 2
-        const c = Math.cos(a), s = Math.sin(a)
-        out.push(add(center, add(scale(b.u, radius * c), scale(b.v, radius * s))))
+export function circleDomain({ center, normal, radius, keep, keepAt }) {
+    if (!finite3(center) || !finite3(normal) || !(radius > 0)) return null
+    const basis = basisOf(normal, keep)
+    if (!basis) return null
+    const { u, v } = basis
+    const offset = keep ? dot(sub(keepAt ?? center, center), u) : -radius
+    const end = keep ? Math.acos(clamp(offset / radius, -1, 1)) : 2 * Math.PI
+    const start = keep ? -end : 0
+    const point = phi => add(center, add(scale(u, radius * Math.cos(phi)), scale(v, radius * Math.sin(phi))))
+    const phaseOf = p => {
+        const d = sub(p, center)
+        return Math.atan2(dot(d, v), dot(d, u))
     }
+    return { point, phaseOf, start, end, offset, bounded: !!keep }
+}
+
+export function circleSamples(locus, segments = 72) {
+    const arc = circleDomain(locus)
+    if (!arc) return null
+    const out = []
+    for (let i = 0; i <= segments; i++)
+        out.push(arc.point(arc.start + (arc.end - arc.start) * (i / segments)))
     return out
+}
+
+export function ringOf(center, normal, radius, segments = 72) {
+    return circleSamples({ center, normal, radius }, segments)
 }
 
 export const SPACE = Object.freeze({ kind: "space" })
@@ -83,7 +101,111 @@ function ellipsoidDistance(e, at) {
 
 const samePoint = (a, b) => len(sub(a, b)) <= ACCEPT_TOL
 
+const axes = [0, 1, 2]
+const unbounded = () => ({ kind: "box", min: axes.map(() => -Infinity), max: axes.map(() => Infinity) })
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
+
+export function axisBound(axis, op, value) {
+    if (!axes.includes(axis) || !Number.isFinite(value) || !["<=", ">="].includes(op)) return UNRESOLVED
+    const box = unbounded()
+    if (op === ">=") box.min[axis] = value
+    else box.max[axis] = value
+    return box
+}
+
+function boxOf(set) {
+    if (set.kind === "box") return set
+    if (set.kind === "segment") {
+        if (!finite3(set.from) || !finite3(set.to) || axes.filter(i => set.from[i] !== set.to[i]).length > 1) return null
+        return { min: axes.map(i => Math.min(set.from[i], set.to[i])),
+            max: axes.map(i => Math.max(set.from[i], set.to[i])) }
+    }
+    if (!["plane", "line", "ray"].includes(set.kind)) return null
+    const dir = set.normal ?? set.dir
+    if (!finite3(set.point) || !finite3(dir)) return null
+    const aligned = axes.filter(i => dir[i] !== 0)
+    if (aligned.length !== 1) return null
+    const axis = aligned[0], box = unbounded()
+    const fixed = set.kind === "plane" ? [axis] : axes.filter(i => i !== axis)
+    for (const i of fixed) box.min[i] = box.max[i] = set.point[i]
+    if (set.kind === "ray") {
+        if (dir[axis] > 0) box.min[axis] = set.point[axis]
+        else box.max[axis] = set.point[axis]
+    }
+    return box
+}
+
+const freeAxes = ({ min, max }) => axes.filter(i => min[i] !== max[i])
+
+function boxLocus(box) {
+    const { min, max } = box
+    if (axes.some(i => Number.isNaN(min[i]) || Number.isNaN(max[i]))) return UNRESOLVED
+    if (axes.some(i => min[i] > max[i])) return EMPTY
+    const free = freeAxes(box)
+    if (!free.length) return point(min)
+    const at = axes.map(i => clamp(0, min[i], max[i]))
+    if (free.length === 2 && free.every(i => min[i] === -Infinity && max[i] === Infinity))
+        return plane(at, axes.map(i => min[i] === max[i] ? 1 : 0))
+    if (free.length > 1) return box
+    const k = free[0], dir = axes.map(i => i === k ? 1 : 0)
+    const lo = Number.isFinite(min[k]), hi = Number.isFinite(max[k])
+    if (lo && hi) return { kind: "segment", from: min, to: max }
+    if (lo || hi) return ray(lo ? min : max, lo ? dir : scale(dir, -1))
+    return line(at, dir)
+}
+
+const boxFoot = (p, box) => axes.map(i => clamp(p[i], box.min[i], box.max[i]))
+
+const intersectBoxes = (a, b) => ({ kind: "box",
+    min: axes.map(i => Math.max(a.min[i], b.min[i])),
+    max: axes.map(i => Math.min(a.max[i], b.max[i])) })
+
+const finiteLocus = roots => !roots.length ? EMPTY : roots.length === 1 ? point(roots[0]) : points(roots)
+
+function meetBox(box, set) {
+    const region = boxLocus(box)
+    if (set.kind === "space" || region === EMPTY || region === UNRESOLVED) return region
+    if (set.kind === 'circle' || set.kind === 'sphere') {
+        let cut = null, count = 0
+        for (const i of axes) {
+            const radius = set.kind === 'sphere' ? set.radius : set.radius * Math.hypot(...set.normal.filter((_, j) => j !== i))
+            const lo = set.center[i] - radius, hi = set.center[i] + radius
+            if (hi < box.min[i] - ACCEPT_TOL || lo > box.max[i] + ACCEPT_TOL) return EMPTY
+            for (const sign of [1, -1]) {
+                const limit = sign > 0 ? box.min[i] : box.max[i]
+                if (sign * (set.center[i] - limit) >= radius - ACCEPT_TOL) continue
+                count++
+                if (set.kind !== 'circle' || count > 1) continue
+                const dir = basisOf(set.normal, axes.map(j => i === j ? sign : 0))?.u
+                if (!dir) continue
+                const offset = (limit - set.center[i]) / dir[i]
+                cut = halfplane(add(set.center, scale(dir, offset)), set.normal, dir)
+            }
+        }
+        if (!count) return set
+        if (count === 1 && cut) return clipToHalf(set, cut)
+    }
+    if (set.kind === "point" || set.kind === "points") {
+        const roots = set.kind === "point" ? [set.at] : set.at
+        if (!roots.every(finite3)) return UNRESOLVED
+        const keep = roots.filter(p => axes.every(i => p[i] >= box.min[i] - ACCEPT_TOL && p[i] <= box.max[i] + ACCEPT_TOL))
+        return finiteLocus(keep)
+    }
+    const other = boxOf(set)
+    if (!other) return region.kind === "box" ? UNRESOLVED : meet(set, region)
+    const clipped = intersectBoxes(box, other)
+    if (set.kind !== "box") {
+        for (const i of axes) {
+            if (other.min[i] === other.max[i] && clipped.min[i] - clipped.max[i] <= ACCEPT_TOL)
+                clipped.min[i] = clipped.max[i] = other.min[i]
+        }
+    }
+    return boxLocus(clipped)
+}
+
 function segmentFoot(p, s) {
+    const box = boxOf(s)
+    if (box) return boxFoot(p, box)
     const arm = sub(s.to, s.from), length = len(arm)
     const dir = arm.map((x) => x / length)
     const t = Math.max(0, Math.min(length, dot(sub(p, s.from), dir)))
@@ -96,6 +218,7 @@ function cutSegment(s, other) {
     const cut = meet(line(s.from, sub(s.to, s.from)), other)
     if (cut.kind === 'line') return s
     if (cut.kind === 'point') return onSegment(cut.at, s) ? cut : EMPTY
+    if (cut.kind === 'points') return finiteLocus(cut.at.filter((p) => onSegment(p, s)))
     return cut
 }
 
@@ -126,13 +249,25 @@ function supporting(hp) {
     return plane(hp.point, hp.normal)
 }
 
+function arcHalf({ keep, keepAt, center, normal }) {
+    return { kind: "halfplane", point: keepAt ?? center, normal, dir: keep }
+}
+
+function meetArc(arc, other) {
+    const { keep, keepAt, ...full } = arc
+    const cut = meet(full, other)
+    const half = arcHalf(arc)
+    return cut.kind === "circle" && cut.keep
+        ? meet(full, meetHalfplane(half, arcHalf(cut)))
+        : clipToHalf(cut, half)
+}
 function clipToHalf(set, hp) {
     if (!set || set.kind === "empty") return EMPTY
     if (set.kind === "uncertain" || set.kind === "unresolved") return set
     if (set.kind === "point") return onHalf(hp, set.at) ? set : EMPTY
     if (set.kind === "points") {
         const keep = set.at.filter((p) => onHalf(hp, p))
-        return keep.length === 0 ? EMPTY : keep.length === 1 ? point(keep[0]) : points(keep)
+        return finiteLocus(keep)
     }
     if (set.kind === "plane") {
         if (Math.abs(Math.abs(dot(set.normal, hp.normal)) - 1) <= 1e-9) return hp
@@ -154,7 +289,15 @@ function clipToHalf(set, hp) {
         if (!finite3(origin)) return UNRESOLVED
         return ray(origin, gd > 0 ? set.dir : scale(set.dir, -1))
     }
-    if (set.kind === "circle") return { ...set, keep: [...hp.dir] }
+    if (set.kind === "circle") {
+        const dir = basisOf(set.normal, hp.dir)?.u
+        if (!dir) return onHalf(hp, set.center) ? set : EMPTY
+        const offset = dot(sub(hp.point, set.center), dir)
+        if (offset > set.radius + ACCEPT_TOL) return EMPTY
+        if (offset >= set.radius) return point(add(set.center, scale(dir, set.radius)))
+        if (offset <= -set.radius) return set
+        return { ...set, keep: [...hp.dir], keepAt: [...hp.point] }
+    }
     return UNRESOLVED
 }
 
@@ -190,15 +333,19 @@ function meetPlaneLine(pl, ln) {
 }
 
 function meetLineSphere(ln, sp) {
-    const m = sub(ln.point, sp.center)
-    const b = dot(m, ln.dir)
-    const c = dot(m, m) - sp.radius * sp.radius
-    const disc = b * b - c
-
-    if (disc < -2 * sp.radius * ACCEPT_TOL) return EMPTY
-    const s = Math.sqrt(Math.max(0, disc))
-    if (s <= ACCEPT_TOL) return point(add(ln.point, scale(ln.dir, -b)))
-    return points([add(ln.point, scale(ln.dir, -b + s)), add(ln.point, scale(ln.dir, -b - s))])
+    if (!finite3(ln.dir) || Math.abs(len(ln.dir) - 1) > REL_TOL || sp.radius < 0) return UNRESOLVED
+    const normal = cross(sub(ln.point, sp.center), ln.dir)
+    const distance = len(normal)
+    if (!Number.isFinite(distance) || !Number.isFinite(sp.radius)) return UNRESOLVED
+    const gap = sp.radius - distance
+    if (gap < -ACCEPT_TOL) return EMPTY
+    const foot = add(sp.center, cross(ln.dir, normal))
+    const half = Math.sqrt(Math.max(0, gap) * (sp.radius + distance))
+    if (!finite3(foot) || !Number.isFinite(half)) return UNRESOLVED
+    if (half <= ACCEPT_TOL) return point(foot)
+    const offset = scale(ln.dir, half)
+    const ends = [add(foot, offset), sub(foot, offset)]
+    return ends.every(finite3) && !samePoint(...ends) ? points(ends) : UNRESOLVED
 }
 
 function meetSphereSphere(a, b) {
@@ -229,7 +376,7 @@ function meetsPoint(pt, set) {
     }
 }
 
-const ORDER = ["space", "empty", "uncertain", "unresolved", "point", "points", "ray", "line", "segment", "circle", "halfplane", "plane", "sphere", "angle", "cone", "conic", "ellipsoid"]
+const ORDER = ["space", "empty", "uncertain", "unresolved", "point", "points", "ray", "line", "segment", "circle", "halfplane", "plane", "sphere", "angle", "cone", "conic", "ellipsoid", "box"]
 const rank = (k) => ORDER.indexOf(k)
 
 export function copyLocus(set) {
@@ -246,20 +393,35 @@ export function meet(a, b) {
     if (a.kind === "empty" || b.kind === "empty") return EMPTY
     if (a.kind === "uncertain" || b.kind === "uncertain") return UNCERTAIN
     if (a.kind === "unresolved" || b.kind === "unresolved") return UNRESOLVED
+    if (a.kind === "circle" && a.keep) return meetArc(a, b)
+    if (b.kind === "circle" && b.keep) return meetArc(b, a)
+    if (a.kind === "box") return meetBox(a, b)
+    if (b.kind === "box") return meetBox(b, a)
     if (a.kind === "halfplane") return meetHalfplane(a, b)
     if (b.kind === "halfplane") return meetHalfplane(b, a)
+    if (a.kind === 'points' || b.kind === 'points') {
+        const [roots, other] = a.kind === 'points' ? [a, b] : [b, a]
+        const keep = []
+        for (const p of roots.at) {
+            const cut = other.kind === 'points'
+                ? (other.at.some(q => samePoint(p, q)) ? point(p) : EMPTY)
+                : meet(point(p), other)
+            if (cut.kind === 'point') keep.push(p)
+            else if (cut.kind !== 'empty') return cut
+        }
+        return finiteLocus(keep)
+    }
+    if (a.kind === 'ray') return clipToHalf(meet(line(a.point, a.dir), b), a)
+    if (b.kind === 'ray') return clipToHalf(meet(a, line(b.point, b.dir)), b)
     const [x, y] = rank(a.kind) <= rank(b.kind) ? [a, b] : [b, a]
     switch (`${x.kind}∩${y.kind}`) {
         case "point∩point": return samePoint(x.at, y.at) ? x : EMPTY
-        case "points∩point": return x.at.some((p) => samePoint(p, y.at)) ? y : EMPTY
         case "point∩line": return meetsPoint(x, y) ? x : EMPTY
         case "point∩circle": return Math.abs(dot(y.normal, sub(x.at, y.center))) <= ACCEPT_TOL
             && Math.abs(len(sub(x.at, y.center)) - y.radius) <= ACCEPT_TOL ? x : EMPTY
         case "point∩plane": return meetsPoint(x, y) ? x : EMPTY
         case "point∩sphere": return meetsPoint(x, y) ? x : EMPTY
         case "point∩cone": return meetsPoint(x, y) ? x : EMPTY
-        case "points∩cone": return points(x.at.filter((p) => meetsCone({ at: p }, y)))
-        case "points∩points": return points(x.at.filter((p) => y.at.some((q) => samePoint(p, q))))
         case "line∩line": return meetLineLine(x, y)
         case "line∩circle": return meetLineCircle(x, y)
         case "line∩plane": return meetPlaneLine(y, x)
@@ -277,7 +439,7 @@ export function meet(a, b) {
         case "cone∩cone": return UNRESOLVED
         case "point∩conic": return meetsConic(x, y) ? x : EMPTY
         case "line∩conic": return meetLineConic(x, y)
-        case "plane∩conic": return meetConicPlane(x, y)
+        case "plane∩conic": return meetConicPlane(y, x)
         case "circle∩conic": return UNRESOLVED
         case "sphere∩conic": return UNRESOLVED
         case "cone∩conic": return UNRESOLVED
@@ -286,7 +448,11 @@ export function meet(a, b) {
         case "plane∩ellipsoid": return centralSection(y, x)
         case "point∩segment": return onSegment(x.at, y) ? x : EMPTY
         case "line∩segment": return cutSegment(y, x)
-        case "segment∩plane": return cutSegment(x, y)
+        case "segment∩circle":
+        case "segment∩plane":
+        case "segment∩sphere":
+        case "segment∩cone":
+        case "segment∩conic": return cutSegment(x, y)
         default: return UNRESOLVED
     }
 }
@@ -525,18 +691,43 @@ export function conicSamples(co, { range: rangeOverride = null, steps = 96 } = {
 }
 
 export function meetAll(sets) {
-    let cur = SPACE
+    let limits = null, cur = SPACE
+    const rest = []
     for (const s of sets) {
         if (!s) continue
+        if (s.kind === 'plane' || s.kind === 'line') {
+            cur = meet(cur, s)
+            continue
+        }
+        const box = boxOf(s)
+        if (box) limits = limits ? intersectBoxes(limits, box) : box
+        else rest.push(s)
+    }
+    if (limits) {
+        const region = boxLocus(limits)
+        if ((!rest.length && cur === SPACE) || region === EMPTY || region === UNRESOLVED) return region
+        const free = freeAxes(limits)
+        if (free.length < 3) {
+            const support = { min: [...limits.min], max: [...limits.max] }
+            for (const i of free) {
+                support.min[i] = -Infinity
+                support.max[i] = Infinity
+            }
+            cur = meet(cur, boxLocus(support))
+        }
+        if (!free.some(i => Number.isFinite(limits.min[i]) || Number.isFinite(limits.max[i]))) limits = null
+    }
+    for (const s of rest) {
         cur = meet(cur, s)
         if (cur.kind === "empty" || cur.kind === "uncertain" || cur.kind === "unresolved") return cur
     }
-    return cur
+    return limits ? meet({ ...limits, kind: 'box' }, cur) : cur
 }
 
 export function dofOf(set) {
     switch (set?.kind) {
         case "space": return 3
+        case "box": return freeAxes(set).length
         case "plane": return 2
         case "halfplane": return 2
         case "sphere": return 2
@@ -560,6 +751,7 @@ export function nearest(set, target, { keep = null, margin = 0, policy = null } 
     if (!set || !finite3(target)) return { ok: false, kind: "unresolved" }
     switch (set.kind) {
         case "space": return { ok: true, at: [...target] }
+        case "box": return { ok: true, at: boxFoot(target, set) }
         case "point": return { ok: true, at: [...set.at] }
         case "points": {
             const candidates = set.at
@@ -588,6 +780,8 @@ export function nearest(set, target, { keep = null, margin = 0, policy = null } 
             return { ok: true, at: add(set.point, scale(set.dir, t)) }
         }
         case "ray": {
+            const box = boxOf(set)
+            if (box) return { ok: true, at: boxFoot(target, box) }
             const t = Math.max(0, dot(sub(target, set.point), set.dir))
             return { ok: true, at: add(set.point, scale(set.dir, t)) }
         }
@@ -597,18 +791,17 @@ export function nearest(set, target, { keep = null, margin = 0, policy = null } 
             return { ok: true, at: add(set.center, scale(u ?? [1, 0, 0], set.radius)) }
         }
         case "circle": {
-            const n = set.normal
-            const off = dot(sub(target, set.center), n)
-            let u = sub(target, set.center).map((x, i) => x - off * n[i])
-            if (len(u) <= REL_TOL) u = basisOf(n)?.u ?? [1, 0, 0]
-            let at = add(set.center, scale(unit(u) ?? [1, 0, 0], set.radius))
-            if (set.keep) {
-                const k = sub(set.keep, scale(n, dot(set.keep, n)))
-                const ku = unit(k)
-                const s = ku ? dot(sub(at, set.center), ku) : 0
-                if (s < -REL_TOL) at = sub(at, scale(ku, 2 * s))
+            if (!set.keep) {
+                const d = sub(target, set.center)
+                const u = unit(sub(d, scale(set.normal, dot(d, set.normal)))) ?? basisOf(set.normal)?.u
+                return u ? { ok: true, at: add(set.center, scale(u, set.radius)) } : { ok: false, kind: "unresolved" }
             }
-            return { ok: true, at }
+            const arc = circleDomain(set)
+            if (!arc) return { ok: false, kind: "unresolved" }
+            const phi = arc.phaseOf(target)
+            if (Math.abs(phi) <= arc.end) return { ok: true, at: arc.point(phi) }
+            const inside = arc.offset + Math.min(2 * REL_TOL, (set.radius - arc.offset) / 2)
+            return { ok: true, at: arc.point(Math.sign(phi) * Math.acos(inside / set.radius)) }
         }
         case "cone": {
             const d = sub(target, set.apex)

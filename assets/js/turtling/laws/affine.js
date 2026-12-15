@@ -1,6 +1,18 @@
 import { finite3 } from './vec3.js'
 import { ACCEPT_TOL } from './realize.js'
 
+export function affineImage(plan, source, origin) {
+    const zero = [0, 0, 0]
+    const responses = zero.map((_, axis) => {
+        const unit = zero.with(axis, 1)
+        return plan.project({ worldOf: id => id === source ? unit : zero })
+    })
+    return (id, position) => {
+        const gain = responses.map((response, i) => response?.get(id)?.[i])
+        const at = (x, i) => position[i] + (gain[i] ?? 0) * (x - origin[i])
+        return { gain, at }
+    }
+}
 export function affineSyntax(lhs, rhs) {
     const subjects = [], weights = []
     function visit(node, sign) {

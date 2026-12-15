@@ -24,6 +24,103 @@ function play(source, origin) {
     return { scheduler, host, frame, point, drag }
 }
 
+const driven = `${midpoint}
+jmpto 5 0
+let G
+let P = (2,3,0)
+let M = (G.x,P.y,0)
+let Q
+let bar = midpoint P M Q`
+
+function guide(p, x) {
+    assert.equal(p.drag('G',x,0).kind,'accept')
+    const s = p.scheduler
+    drive(s)
+    assert.ok(s.done && s.isSettledThrough(Infinity))
+    assert.deepEqual(s.errors,[])
+}
+
+test('a moving pin and the midpoint response land with one accepted law and no split view', () => {
+    for (const src of [driven, driven.replace('let M = (G.x,P.y,0)', 'let M\nlet M.x = G.x\nlet M.y = P.y\nlet M.z = 0')]) {
+        const p = play(src)
+        const law = () => p.scheduler.laws.active().find(l => l.endpoints[0] === p.frame('M').id &&
+            (l.feature === 'position' || (l.feature === 'coordinate' && l.axis === 'x')))
+        const original = law(), cuts = []
+        for (const name of ['M','Q']) p.frame(name).transform.watch('bar', () => {
+            const x = p.point('M')[0]
+            cuts.push([x,p.point('Q')[0],law().predicate,p.scheduler.motionRevision])
+        })
+        for (const x of [6,2,0,5]) {
+            cuts.length = 0
+            guide(p,x)
+            near(p.point('P'),[2,3,0])
+            near(p.point('M'),[x,3,0])
+            near(p.point('Q'),[2*x-2,3,0])
+            assert.equal(cuts.length,2)
+            assert.deepEqual(cuts[0],cuts[1])
+            assert.equal(cuts[0][2][0] ?? cuts[0][2],x)
+            assert.equal(law().address,original.address)
+            assert.equal(law().owner,original.owner)
+        }
+    }
+})
+
+test('a free point read through a scalar supplies the driver, not a second movable end', () => {
+    const p = play(driven.replace('let P = (2,3,0)','jmpto 2 3\nlet P\njmpto 8 3\nlet height = P.y')
+        .replace('G.x,P.y','G.x,height'))
+    guide(p,6)
+    near(p.point('P'),[2,3,0])
+    near(p.point('Q'),[10,3,0])
+})
+
+test('a stop on Q vetoes the whole revision; a different feasible request still lands', () => {
+    const p = play(driven+'\nlet Q.x <= 9')
+    const { address } = p.scheduler.laws.active().find(l => l.feature === 'position' && l.endpoints[0] === p.frame('M').id)
+    const accepted = p.scheduler.laws.lawAt(address)
+    guide(p,6)
+    near(p.point('G'),[6,0,0])
+    near(p.point('M'),[5,3,0])
+    near(p.point('Q'),[8,3,0])
+    assert.equal(p.scheduler.laws.lawAt(accepted.address),accepted)
+    guide(p,4)
+    near(p.point('M'),[4,3,0])
+    near(p.point('Q'),[6,3,0])
+})
+
+test('revisiting the same pin does not accumulate machines or grant a new writer permission', () => {
+    const p = play(`${midpoint}
+let P = (2,3,0)
+let M
+let Q
+loop 6 do
+  let M = (count,3,0)
+  midpoint P M Q
+end`)
+    near(p.point('Q'),[8,3,0])
+    assert.equal(p.scheduler.laws.active().filter(l=>l.feature === 'affine').length,1)
+    assert.equal(p.scheduler.laws.active().length,3)
+    const another = play(driven+'\nlet M = (10,3,0)')
+    near(another.point('Q'),[8,3,0])
+    assert.ok(another.host.unresolved)
+})
+test('one pin drives a quarter-mark through a private midpoint', () => {
+    const p = play(`${midpoint}
+def quarter a x b do
+  let h
+  midpoint a h b
+  midpoint a x h
+end
+let G
+let A = (0,0,0)
+let X = (G.x,0,0)
+let B
+let gauge = quarter A X B`)
+    const h = p.frame('gauge').children.get('h')
+    guide(p,6)
+    near(p.point('X'),[6,0,0])
+    near(worldOf(h),[12,0,0])
+    near(p.point('B'),[24,0,0])
+})
 test('a named recipe binds actuals; pinned ends place M with no output role on the law', () => {
     const p = play(`${midpoint}
 let A = (-60, 0)

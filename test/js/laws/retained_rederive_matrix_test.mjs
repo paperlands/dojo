@@ -100,10 +100,9 @@ for (const fixture of cases) {
             const A = worldOf(p.host().children.get('A'))
             const B = worldOf(p.host().children.get('B'))
             near(worldOf(p.point()).map((v, i) => 2 * v - A[i] - B[i]), [0, 0, 0])
-        } else {
-            near(worldOf(p.point()), accepted)
-            near(p.home(), sourceHome)
         }
+        near(worldOf(p.point()), accepted)
+        near(p.home(), sourceHome)
     })
 
     test(`${fixture.name}: a world-reference request does not record a hand choice`, () => {

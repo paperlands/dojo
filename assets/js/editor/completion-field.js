@@ -65,11 +65,10 @@ function prepareControlWrap(snapshot, target, form) {
     const wrapped = applyControlWrap(snapshot.source, target, form)
     if (!wrapped) return null
     const { from, to, insert } = wrapped
-    const change = Object.freeze({ from, to, insert })
-    const checked = applyCheckedSplice(snapshot, { ...change, expectedText: snapshot.source.slice(from, to) })
+    const checked = applyCheckedSplice(snapshot, { from, to, insert, expectedText: snapshot.source.slice(from, to) })
     if (!checked.ok) return null
     return Object.freeze({
-        change,
+        change: checked.edit.change,
         candidateDoc: checked.toSnapshot.source,
         selection: headerSeedSelection(wrapped, form),
         focus: Object.freeze({ line: wrapped.flashFromLine + 1, endLine: wrapped.flashToLine + 1 }),
@@ -871,8 +870,7 @@ export function createCompletionField(cm6, {
         close(view, { dismissWrap = false } = {}) {
             wrapBasis = null
             wrapSeed = null
-            if (dismissWrap) wrapSyncPending = null
-            else if (wrapSyncPending) wrapSyncPending = () => {}
+            wrapSyncPending = null
             dismissedWrapSig = null
             clearPointerWait()
             if (dismissWrap && view?.state) {

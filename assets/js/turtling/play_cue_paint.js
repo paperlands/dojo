@@ -74,6 +74,9 @@ function buildActionLayers({
     return layers
 }
 
+function beforeImage(removed, envelope, frameId) {
+    return removed.length ? [makeStrokeLayer({ segments: removed, tone: 'ash', envelope, frameId })] : []
+}
 export function makeProposalCue({
     cue = null,
     stale = false,
@@ -81,6 +84,9 @@ export function makeProposalCue({
     reducedMotion = false,
     immediate = false,
     exhaling = null,
+    diff = null,
+    pivotPose = null,
+    kind = 'proposal',
 } = {}) {
     const tone = stale ? 'ghost' : 'continuation'
     const layers = []
@@ -105,21 +111,26 @@ export function makeProposalCue({
         }))
     }
 
-    const segments = cue?.segments ?? EMPTY_SEGS
+    const segmentsOverflow = cue?.segmentsOverflow === true
+    const segments = segmentsOverflow ? EMPTY_SEGS : cue?.segments ?? EMPTY_SEGS
     const turns = cue?.turns ?? EMPTY_SEGS
     const glides = cue?.glides ?? EMPTY_SEGS
     const heads = cue?.heads ?? EMPTY_SEGS
-    const anchors = cue?.anchors ?? EMPTY_SEGS
-    const hasTarget = segments.length > 0 || turns.length > 0 || glides.length > 0 || heads.length > 0 || anchors.length > 0
+    const anchors = pivotPose?.position
+        ? Object.freeze([Object.freeze({ position: pivotPose.position, kind: 'from-here' })])
+        : cue?.anchors ?? EMPTY_SEGS
+    const delta = !stale && diff?.status === 'ready' ? diff : null
+    const removed = delta?.ink?.status === 'ready' ? delta.ink.removed : EMPTY_SEGS
+    const actions = delta?.previewTails ?? { segments, turns, glides, heads }
+    const hasTarget = removed.length || anchors.length || actions.segments.length || actions.turns.length ||
+        actions.glides.length || actions.heads.length
     const envelope = hasTarget
         ? kindleEnvelope(startedAt, { ...(immediate ? { riseMs: 0 } : {}), reducedMotion })
         : null
     if (envelope) {
+        layers.push(...beforeImage(removed, envelope, cue?.frameId ?? null))
         layers.push(...buildActionLayers({
-            segments,
-            turns,
-            glides,
-            heads,
+            ...actions,
             anchors,
             envelope,
             frameId: cue?.frameId ?? null,
@@ -131,7 +142,12 @@ export function makeProposalCue({
     }
 
     const composed = composeCue(layers, {
-        kind: 'proposal',
+        kind,
+        pivotPose,
+        segmentsOverflow,
+        removed,
+        coverage: delta?.ink ?? null,
+        pose: delta?.pose ?? null,
         tone,
         stale: Boolean(stale),
         segments: Object.freeze([...segments]),
@@ -150,10 +166,7 @@ export function makeProposalCue({
             const fromIntensity = envelope?.intensity(now) ?? 0
             if (fromIntensity <= 1e-3 || !hasTarget) return null
             return Object.freeze({
-                segments: composed.segments,
-                turns: composed.turns,
-                glides: composed.glides,
-                heads: composed.heads,
+                ...actions,
                 anchors: composed.anchors,
                 tone,
                 fromIntensity,
@@ -162,65 +175,9 @@ export function makeProposalCue({
     })
 }
 
-export function makeAuditionCue({
-    candidate = null,
-    diff = null,
-    pivotPose = null,
-    startedAt = 0,
-    reducedMotion = false,
-    immediate = false,
-} = {}) {
-    const segmentsOverflow = candidate?.segmentsOverflow === true
-    const segments = !segmentsOverflow && Array.isArray(candidate?.segments) ? candidate.segments : EMPTY_SEGS
-    const removed = diff?.status === 'ready' && diff.ink?.status === 'ready' && Array.isArray(diff.ink.removed)
-        ? diff.ink.removed
-        : EMPTY_SEGS
-    const turns = Array.isArray(candidate?.turns) ? candidate.turns : EMPTY_SEGS
-    const glides = Array.isArray(candidate?.glides) ? candidate.glides : EMPTY_SEGS
-    const heads = Array.isArray(candidate?.heads) ? candidate.heads : EMPTY_SEGS
-    const anchors = Array.isArray(pivotPose?.position)
-        ? Object.freeze([Object.freeze({ position: pivotPose.position, kind: 'from-here' })])
-        : EMPTY_SEGS
-    const hasTarget = segments.length > 0 || removed.length > 0 || turns.length > 0 || glides.length > 0 || heads.length > 0 || anchors.length > 0
-    const envelope = hasTarget
-        ? kindleEnvelope(startedAt, { ...(immediate ? { riseMs: 0 } : {}), reducedMotion })
-        : null
-    const layers = []
-    if (envelope) {
-        if (removed.length) {
-            layers.push(makeStrokeLayer({ segments: removed, tone: 'ash', envelope, frameId: null }))
-        }
-        layers.push(...buildActionLayers({
-            segments,
-            turns,
-            glides,
-            heads,
-            anchors,
-            envelope,
-            frameId: null,
-            tone: 'continuation',
-            turnTone: 'continuation',
-            headPool: false,
-            headScale: 0.92,
-        }))
-    }
-    return composeCue(layers, {
-        kind: 'slot-audition',
-        tone: 'continuation',
-        segments: Object.freeze([...segments]),
-        removed: Object.freeze([...removed]),
-        segmentsOverflow,
-        turns: Object.freeze([...turns]),
-        glides: Object.freeze([...glides]),
-        heads: Object.freeze([...heads]),
-        anchors,
-        pivotPose: pivotPose ?? null,
-        startedAt,
-        envelope,
-        reducedMotion,
-    })
+export function makeAuditionCue({ candidate, ...options } = {}) {
+    return makeProposalCue({ ...options, cue: candidate, kind: 'slot-audition' })
 }
-
 export function makeWalkHighlightCue({
     segments = [],
     memory = [],
@@ -502,10 +459,7 @@ export function makeChangeFlashCue({
     const removed = coverage?.status === 'ready' ? coverage.removed : []
     const poseReady = pose?.status === 'ready' && pose.changed
 
-    const layers = []
-    if (removed.length) {
-        layers.push(makeStrokeLayer({ segments: removed, tone: 'ash', envelope, frameId }))
-    }
+    const layers = beforeImage(removed, envelope, frameId)
     if (added.length) {
         layers.push(makeStrokeLayer({ segments: added, tone: 'kindle', envelope, frameId }))
     }

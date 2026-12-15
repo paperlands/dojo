@@ -29,9 +29,10 @@ export function addressOf(law) {
     return JSON.stringify([feature, canonical, tagged(scope), tagged(frame)])
 }
 
-export function bindLaw({ feature, endpoints, scope, frame, predicate, owner = null, axis = null, guards = null, bounds = null, sourceIds = [], witnesses = [], source = null, expression = null }) {
 
-    const raw = expression ?? normalizeExpression(feature, { endpoints, frame, axis, predicate, source })
+export function bindLaw({ feature, endpoints, scope, frame, predicate, owner = null, axis = null, op, guards = null, bounds = null, sourceIds = [], witnesses = [], source = null, expression = null }) {
+
+    const raw = expression ?? normalizeExpression(feature, { endpoints, frame, axis, op, predicate, source })
     const freezeRef = (r) => (r != null && typeof r === 'object' && !Array.isArray(r))
         ? Object.freeze({ ...r, ...(Array.isArray(r.value) ? { value: Object.freeze([...r.value]) } : {}) })
         : r
@@ -59,6 +60,14 @@ export function bindLaw({ feature, endpoints, scope, frame, predicate, owner = n
     return law
 }
 
+export function installedDriver(law, readouts) {
+    if (!law) return null
+    const answer = readouts.drivenAnswer(law.scope, law.address)
+    if (answer?.drives.kind !== 'place') return null
+    const { spec } = answer.drives
+    if (spec.owner !== law.owner || spec.observer.id !== law.scope || !law.endpoints.includes(spec.target.id)) return null
+    return { law, spec, node: answer.id, raw: answer.value }
+}
 export function createLawStore() {
     const byAddress = new Map()
     let version = 0
@@ -98,6 +107,13 @@ export function createLawStore() {
             byAddress.set(key, { ...law })
             changed()
             return key
+        },
+
+        applyAll(laws) {
+            const records = laws.map(law => [addressOf(law), { ...law }])
+            for (const [key, law] of records) byAddress.set(key, law)
+            if (records.length) changed()
+            return records.map(([key]) => key)
         },
 
         edit(owner, law) {

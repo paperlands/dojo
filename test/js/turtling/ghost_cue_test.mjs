@@ -1235,3 +1235,41 @@ describe('Ghost Cue — delta-only previous-walk projection against live composi
         compositor.dispose()
     })
 })
+
+test('the live and hovered heads follow their own run, never a chord to the last run', () => {
+    const first = sampledPoseEpoch([{ tMs: 0, position: [0,0,0] }, { tMs: 1000, position: [0,10,0] }])
+    const next = sampledPoseEpoch([{ tMs: 2000, position: [80,0,0] }, { tMs: 3000, position: [90,0,0] }])
+    const ghosts = createGhostLedger()
+    ghosts.add({ mode: 'previous-walk', epoch: {
+        timed: true, t0: 0, t1: 3, runs: [first,next],
+        sample: t => (t < 2 ? first : next).sample(t),
+    } })
+    const see = ms => buildGhostGeometry({ ghosts, nowMs: ms, held: true, hoverMs: ms })
+    for (const ms of [500,1000]) {
+        const { beadHeads, liveHeads } = see(ms)
+        assert.deepEqual(beadHeads[0].forward, [0,1,0])
+        assert.deepEqual(liveHeads[0].forward, [0,1,0])
+    }
+    assert.deepEqual(see(1500).beadHeads, [])
+    assert.deepEqual(see(1500).liveHeads, [])
+    assert.deepEqual(see(2500).beadHeads[0].forward, [1,0,0])
+})
+
+test('an inspection accepts its position from the clock, not from its visible chord', () => {
+    const ghosts = createGhostLedger()
+    const reads = []
+    ghosts.add({ mode: 'previous-walk', epoch: {
+        t0: 0, t1: 1, timed: true, knots: [0, 1],
+        sample: t => ({ position: [10*t, 4*t*t, 0] }),
+    } })
+    for (const voice of ['potential', 'peer']) {
+        ghosts.add({ voice, group: voice, epoch: {
+            t0: 0, t1: 1, knots: [0,1],
+            sample(t) { reads.push(t); return { position: [t,4,0] } },
+        } })
+    }
+    const g = buildGhostGeometry({ ghosts, held: true, nowMs: 500, hoverMs: 250 })
+    assert.deepEqual(g.liveHeads[0].position, [5,1,0])
+    assert.deepEqual(g.beadHeads[0].position, [2.5,0.25,0])
+    assert.deepEqual(reads, [0,1,0,1])
+})

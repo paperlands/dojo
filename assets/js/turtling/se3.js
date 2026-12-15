@@ -4,6 +4,7 @@ export const AXIS_X = Object.freeze({ x: 1, y: 0, z: 0 })
 export const AXIS_Y = Object.freeze({ x: 0, y: 1, z: 0 })
 export const AXIS_Z = Object.freeze({ x: 0, y: 0, z: 1 })
 
+export const cloneQuat = q => Versor.raw(q.w, q.x, q.y, q.z)
 export const SO3 = {
     canonical(q) {
         if (typeof q?.canonical === "function") return q.canonical()
@@ -18,6 +19,10 @@ export const SO3 = {
             (a.w === -b.w && a.x === -b.x && a.y === -b.y && a.z === -b.z)
     },
 }
+
+export const identicalPose = (a, b) => a && b &&
+    a.position[0] === b.position[0] && a.position[1] === b.position[1] && a.position[2] === b.position[2] &&
+    SO3.eq(a.rotation, b.rotation)
 
 export const SE3 = {
     identity() {
@@ -72,7 +77,7 @@ export const SE3 = {
     clone(t) {
         const q = SO3.canonical(t.rotation)
         return {
-            rotation: Versor.raw(q.w, q.x, q.y, q.z),
+            rotation: cloneQuat(q),
             position: [t.position[0], t.position[1], t.position[2]]
         }
     },

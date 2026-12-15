@@ -66,6 +66,7 @@ describe('the head grammar', () => {
             'loop until x >= 6 do\n  fw 4\nend',
             'loop when x < 6 do\n  fw 4\nend',
             'loop when touch(guide.path) do\n  fw 4\nend',
+            'loop p in guide.path do\n  jmpto p\nend',
         ]) {
             assert.equal(roundtrip(src), src)
             assert.equal(roundtrip(roundtrip(src)), src)
@@ -88,6 +89,51 @@ const play = (source, opts = {}) => {
     }
 }
 
+describe('each place in a drawing', () => {
+    test('each visit can draw its own stroke, including repeated places', () => {
+        const result = play(`loop p in path((1,2,0),(3,4,0),(1,2,0)) do
+  jmpto p
+  fw p.y+count
+end`)
+        assert.deepEqual(result.errors,[])
+        assert.deepEqual(result.strokes.map(stroke=>stroke.points.at(-1)),[[3,2,0],[8,4,0],[5,2,0]])
+    })
+
+    test('a place keeps its coordinates through a recipe and a same-named function input', () => {
+        const result = play(`def mark q do
+  fw q.x
+end
+loop p in path((1,2,0),(3,4,0)) do
+  fn first(p) (p.x)
+  mark p
+  fw first([20,0,0])
+end`)
+        assert.deepEqual(result.errors,[])
+        assert.deepEqual(result.pose(),[44,0,0])
+    })
+    test('nested visits restore the outer place and stop only the inner loop', () => {
+        const result = play(`let p = 3
+loop p in path((10,0,0),(20,0,0)) do
+  loop p in path((4,0,0),(5,0,0)) do
+    fw p.x
+    stop
+  end
+  fw p.x
+end
+fw p`)
+        assert.deepEqual(result.errors,[])
+        assert.deepEqual(result.pose(),[41,0,0])
+    })
+
+    test('a visit needs a name and a path; for still counts', () => {
+        for (const head of ['loop p in', 'loop 2 in ink', 'for p in ink']) {
+            assert.ok(errorsIn(head+' do\n  fw 1\nend').length)
+        }
+        const result = play('loop p in 5 do\n  fw 1\nend')
+        assert.match(result.errors[0],/needs a path/)
+        assert.deepEqual(result.pose(),[0,0,0])
+    })
+})
 describe('the fact is asked before the body', () => {
     test('while the fact holds, the body runs; then it stops short', () => {
         const run = play('loop when x < 6 do\n  fw 4\nend\nlabel after')

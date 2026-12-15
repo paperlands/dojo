@@ -128,7 +128,7 @@ export function createGesture(deps) {
                 let hand = handFor(locus)
                 let handState = null
                 if (hand) {
-                    handState = hand.freeze({ anchor, ray, facing: face, pointer: { x, y }, project, locus })
+                    handState = hand.freeze({ anchor, ray, facing: face, pointer: { x, y }, project, locus, detents })
                     if (!handState) {
                         if (hand.rejects) return { claimed: false }
                         hand = null
@@ -187,6 +187,7 @@ export function createGesture(deps) {
 
             const birth = birthOf(grab.frame)
             let request = null
+            const intent = grab.hand?.drag?.(grab.handState, grab.previous, detents) ?? { drag: true }
             if (detents?.origin === true) {
                 const originScreen = project(grab.origin) ?? grab.down
                 const originDist = Math.hypot(x - originScreen.x, y - originScreen.y)
@@ -207,7 +208,8 @@ export function createGesture(deps) {
                 const ray = rayAt(x, y)
                 if (!ray) return { moved: false }
                 const placed = grab.hand
-                    ? grab.hand.place(grab.handState, { ray, pointer: { x, y }, project, detents, anchor: anchorOf(grab.frame).position })
+                    ? grab.hand.place(grab.handState, { ray, pointer: { x, y }, project, detents,
+                        anchor: anchorOf(grab.frame).position, intent })
                     : null
                 request = placed
                 if (!request) {
@@ -217,7 +219,10 @@ export function createGesture(deps) {
                 }
             }
             const requested = requestedPose(accepted, birthLocal(request, birth))
-            return { moved: true, outcome: submit(grab.frame, grab.name, accepted, requested) }
+            const active = grab
+            const outcome = submit(active.frame, active.name, accepted, requested, intent)
+            if (outcome === OUTCOME.accepted) active.previous = intent
+            return { moved: true, outcome }
         },
 
         pointerUp({ pointerId, x = grab?.down.x, y = grab?.down.y }) {

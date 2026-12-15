@@ -18,18 +18,54 @@ export function evalOrBlock(expr, scope, deps, domain = 'measure') {
     return retryBlocked(() => evaluateExpr(expr, scope, deps, domain))
 }
 
+export function bindingReader(expr, scope, deps, domain, term = null) {
+    let prior
+    return () => {
+        let index = 0
+        const replay = prior?.length ? name => {
+            const held = prior[index++]
+            return held?.[0] === name ? held[1] : deps.mathEvaluator.constants[name]()
+        } : null
+        const reading = readExpr(expr, scope, deps, domain, replay, null, term)
+        const blockedFrame = reading.reads.waiting
+        if (blockedFrame || reading.error?.blocked) {
+            prior = reading.reads.samples
+            if (blockedFrame) throw Object.assign(new Error('waiting for a position'), { blocked: true, blockedFrame })
+        }
+        return reading
+    }
+}
+
 export function readOrBlock(expr, scope, deps, term = null) {
+    const read = bindingReader(expr, scope, deps, 'measure', term)
     return retryBlocked(() => {
-        const reading = readExpr(expr, scope, deps, 'measure', null, null, term)
+        const reading = read()
         if (reading.error) throw reading.error
         return reading
     })
 }
 
-export function readsDeferred(tree, names) {
-    if (!tree) return false
-    if (tree.type === 'operand' && names.has(tree.value)) return true
-    return (tree.children ?? []).some(child => readsDeferred(child, names))
+export function readsDeferred(tree, evaluator, scope) {
+    for (const name of evaluator.deferred ?? []) {
+        if (name in scope) continue
+        const seen = new Set()
+        function reads(node) {
+            if (node.type === 'operand') return node.value === name
+            if (node.type === 'string') {
+                let found = false
+                evaluator.interpolate(node.value, scope, expr => { found ||= reads(expr) })
+                return found
+            }
+            if (node.children?.some(reads)) return true
+            if (node.type !== 'function') return false
+            const entry = evaluator.userEntry(node.value, node.children.length)
+            if (!entry || entry[1].includes(name) || seen.has(entry)) return false
+            seen.add(entry)
+            return reads(entry[0])
+        }
+        if (reads(tree)) return true
+    }
+    return false
 }
 
 export function readExpr(expr, scope, deps, domain = 'measure', sample = null, bind = null, term = null) {
@@ -64,9 +100,8 @@ function evaluateExprBody(expr, scope, { mathParser, mathEvaluator }, domain, te
     const tree = domain === 'word' && /^[A-Za-z_]\w*-[\w-]*$/.test(expr)
         ? { type: 'operand', value: expr, children: [] } : parseMemo(mathParser, expr, term)
 
-    if (tree.type === 'string') return mathEvaluator.run(tree, scope)
-    if (tree.type === 'literal') return mathEvaluator.readLiteral ? mathEvaluator.readLiteral(tree, scope) : tree.value
-    if (tree.children.length > 0 || mathEvaluator.namespace_check(tree.value)) {
+    if (tree.type === 'string' || tree.type === 'literal') return mathEvaluator.run(tree, scope)
+    if (tree.type === 'function' || tree.children.length > 0 || mathEvaluator.namespace_check(tree.value)) {
         return mathEvaluator.run(tree, scope)
     }
     if (typeof tree.value === 'string' && IDENT_HEAD_RE.test(tree.value)) {

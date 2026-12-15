@@ -129,6 +129,33 @@ export function diffWalkCoverage(before, after, { maxSegments = MAX_SEGMENTS } =
 }
 
 
+const samePoint = (a, b) => a === b || (a && b && a.every((x, i) => x === b[i]))
+const sameLeg = (a, b) => samePoint(a.from, b.from) && samePoint(a.to, b.to)
+const sameHead = (a, b) => samePoint(a.position, b.position) && samePoint(a.forward, b.forward) && samePoint(a.up, b.up)
+const sameTurn = (a, b) => a.angleRad === b.angleRad && a.rollOnly === b.rollOnly && samePoint(a.axis, b.axis) &&
+    sameHead(a, b) && samePoint(a.start, b.start) && samePoint(a.tangent, b.tangent) && samePoint(a.end, b.end)
+
+function changedTail(before, after, same) {
+    let i = 0
+    while (i < before.length && i < after.length && same(before[i], after[i])) i++
+    return Object.freeze(after.slice(i))
+}
+
+export function previewTails(before, after) {
+    return Object.freeze({
+        segments: after.segmentsOverflow ? Object.freeze([]) :
+            changedTail(before.segmentsOverflow ? [] : before.segments, after.segments, sameLeg),
+        glides: changedTail(before.glides, after.glides, sameLeg),
+        turns: changedTail(before.turns, after.turns, sameTurn),
+        heads: changedTail(before.heads, after.heads, sameHead),
+    })
+}
+export function diffWalk(before, after) {
+    const ink = before.segmentsOverflow || after.segmentsOverflow || !before.segments || !after.segments
+        ? unavailable('segments-overflow')
+        : diffWalkCoverage(before.segments, after.segments)
+    return { ink, pose: diffTerminalPose(before.terminalPose, after.terminalPose) }
+}
 export function readTerminalPose(scheduler, path, owner) {
     if (!scheduler?.root || !Array.isArray(path) || !path.length) return null
     if (!Number.isSafeInteger(owner?.frameId) || !Number.isSafeInteger(owner?.runIncarnation)) return null

@@ -395,6 +395,8 @@ export class Turtle {
             get canvas() { return self.stage?.canvas ?? null },
             arena,
             view: () => self._view(),
+            viewSnapshot: () => self.viewSnapshot(),
+            onViewFrame: fn => self.onViewFrame(fn),
             get scheduler() { return self.scheduler },
             onScheduler,
             activePose: () => self.activeAnchorPose(),
@@ -1051,7 +1053,7 @@ export class Turtle {
             facing: () => this._view().facing(),
 
             locusOf: frame => this._stateOf(frame).locus,
-            originOf: frame => findStandingOrigin(scheduler, frame.id, playhead()),
+            originOf: frame => findStandingOrigin(scheduler, frame.id),
 
             detents: { paper: true, poles: true, origin: true },
             capture: ({ pointerId, frame }) => {

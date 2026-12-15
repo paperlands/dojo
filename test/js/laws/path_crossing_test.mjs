@@ -105,7 +105,7 @@ let rail = path((-6, 0, 0), (6, 0, 0))
 let cross = intersect(rail.path, guide.path)`)
     assert.deepEqual(value.errors, [])
     assert.equal(value.host.children.has('guide'), false)
-    assert.deepEqual(value.host.params.get('guide').runs, [[[0, -6, 0], [0, 6, 0]]])
+    assert.deepEqual(value.scheduler.bindings.raw(value.host, 'guide').runs, [[[0, -6, 0], [0, 6, 0]]])
     assert.deepEqual([...value.ink.values()].flat().filter((e) => e.type === 'path'), [])
     near(placeOf(value.host, 'cross'), [0, 0, 0], 'crossing')
 
@@ -116,12 +116,12 @@ let cross = intersect(rail.path, guide.path)`)
 })
 
 test('a trace is the geometry a declaration would have made', () => {
-    const { host, errors } = play(walked)
+    const { host, errors, scheduler } = play(walked)
     assert.deepEqual(errors, [])
     // The pen walked the guide, with no span invented for the jmpto.
     assert.deepEqual(traceOf(host.children.get('pen')), [[[0, -6, 0], [0, 6, 0]]])
     // `pen.path` retained as a value is the same runs a declaration would hold.
-    assert.deepEqual(host.params.get('guide').runs, [[[0, -6, 0], [0, 6, 0]]])
+    assert.deepEqual(scheduler.bindings.raw(host, 'guide').runs, [[[0, -6, 0], [0, 6, 0]]])
     // And `.path` on a retained path is that path: the read does not change the shape.
     const again = play(`${walked}
 let twice = intersect(guide.path, guide.path)`)
@@ -149,7 +149,7 @@ let none = intersect(rail.path, guide.path)
 as probe do
   path none (2, 2, 0)
 end`)
-    const none = host.params.get('none')
+    const none = scheduler.bindings.raw(host, 'none')
     assert.ok(isCrossing(none))
     assert.deepEqual(none.points, [])
     // Nothing was walked, and the author was told at the line that asked.
@@ -161,7 +161,7 @@ end`)
 })
 
 test('a jump is not a bridge: the gap is provably empty', () => {
-    const { host, errors } = play(`as pen do
+    const { host, errors, scheduler } = play(`as pen do
   path (-6, 0, 0) (-1, 0, 0)
   path (1, 0, 0) (6, 0, 0)
 end
@@ -171,7 +171,7 @@ let none = intersect(guide.path, wall.path)`)
     assert.deepEqual(errors, [])
     assert.deepEqual(traceOf(host.children.get('pen')),
         [[[-6, 0, 0], [-1, 0, 0]], [[1, 0, 0], [6, 0, 0]]])
-    assert.deepEqual(host.params.get('none').points, [])
+    assert.deepEqual(scheduler.bindings.raw(host, 'none').points, [])
 })
 
 test('two hits are a place set, and a set is not a walk', () => {
@@ -182,7 +182,7 @@ let hits = intersect(zig.path, line.path)
 as probe do
   path hits (9, 9, 0)
 end`)
-    const hits = host.params.get('hits')
+    const hits = scheduler.bindings.raw(host, 'hits')
     assert.ok(isCrossing(hits))
     assert.deepEqual(hits.points, [[0, 5, 0], [5, 5, 0]])
     // The author must choose; walking a set would be an arbitrary pick.

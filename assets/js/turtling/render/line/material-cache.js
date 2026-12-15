@@ -139,7 +139,7 @@ export function createMaterialCache(opts = {}) {
 function defaultLineMaterial(color, thickness, opts = {}) {
     const op = quantizeOpacity(opts.opacity ?? 1)
     const resolved = opts.vertexColors ? 0xffffff : (colorToThreeHex(color) ?? (color || INK))
-    return new LineMaterial({
+    const material = new LineMaterial({
         color: resolved,
         linewidth: thickness || 2,
         vertexColors: !!opts.vertexColors,
@@ -148,4 +148,7 @@ function defaultLineMaterial(color, thickness, opts = {}) {
         transparent: op < 1,
         depthWrite: op >= 1,
     })
+    material.vertexShader = material.vertexShader.replace('dir = normalize( dir );',
+        'dir = length(dir) > 0.0 ? normalize(dir) : vec2(1.0, 0.0);')
+    return material
 }

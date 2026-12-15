@@ -86,6 +86,10 @@ Runbook: [[file:ops/prodkeep.org][ops/prodkeep.org]] =ops-prodkeep=.
 | screenshot | =node scripts/play/play_cdp.mjs shot <out.png> [--bare]= |
 | eval | =node scripts/play/play_cdp.mjs eval '<js>'= |
 | UI journey | =node scripts/verify/sill_browser.mjs --flow [--narrow] [--paper]= · [[id:codex-play-flow][compare by gesture]] |
+| compare a thread's possible and accepted arrangements | =python3 -m http.server 8473 --bind 127.0.0.1= from the repo root, then [[http://127.0.0.1:8473/scripts/play/footprints/][Two ways round]] · [[id:laws-footprints-fork-study][readings]] |
+| turn the fork into a drawing tool | same server · [[http://127.0.0.1:8473/scripts/play/footprints/wheel.html][A wheel for the crossing]] · [[id:laws-footprints-wheel][two visits, one mark]] |
+| graft and remix eight machines | same server · [[http://127.0.0.1:8473/scripts/play/footprints/bench.html][Machine garden]] · [[id:laws-machine-garden][which joins stay live?]] |
+| draw through a midpoint by hand or by program | same server · [[http://127.0.0.1:8473/scripts/play/footprints/trace.html][Two pencils, one bar]] · [[id:laws-standing-trace][keep the pencils, change the handle]] |
 
 Protocol: [[file:../codex/play.org][codex/play.org]].
 

@@ -11,6 +11,11 @@ import {
 } from '../../../assets/js/editor/numeric-scrubber.js'
 import { createNumberScrubExtension } from '../../../assets/js/editor/number-scrub-extension.js'
 import { createClearing, resolveClearingEscapeOwner } from '../../../assets/js/hooks/shell/clearing.js'
+import { createViewPlug } from '../../../assets/js/turtling/plugs/view_plug.js'
+import { createPointerPlug } from '../../../assets/js/turtling/plugs/pointer_plug.js'
+import { createViewSnapshot } from '../../../assets/js/turtling/view_snapshot.js'
+import { Matrix4 } from '../../../assets/js/utils/three-entry.js'
+import { buildWorld } from '../laws/harness.mjs'
 
 describe('numeric-scrubber — declared command table & anchor-locked relative drag', () => {
     test('declared command specs stay stationary regardless of current magnitude', () => {
@@ -490,10 +495,31 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
         h.win.emit('pointermove', { clientX: 96, clientY: 18, shiftKey: false, altKey: false })
         h.win.emit('pointerup', { type: 'pointerup' })
         assert.equal(h.doc, 'let angle = 101\nrt angle')
+        const last = h.changes.at(-1)
+        assert.equal(last.edit.fromSnapshot, h.changes[0].edit.fromSnapshot)
+        assert.equal(last.edit.expectedText, '90')
+        assert.equal(last.edit.toSnapshot.source, h.doc)
+        assert.equal(h.dispatches.find(d => d.changes).changes, last.edit.change)
         assert.equal(h.view.state.selection.main.anchor, h.doc.length, 'caret stays on dragged variable handle instead of jumping to let line')
         assert.equal(h.dispatches.filter(d => d.changes).length, 1)
     })
 
+    test('a second pointer cannot replace, move, cancel or commit the held edit', () => {
+        const h = makeScrubEditorHarness('fw 50')
+        const press = pointerId => h.handlers.pointerdown({
+            pointerId, button: 0, clientX: 40, clientY: 18, preventDefault() {},
+        }, h.view)
+        press(5)
+        h.win.emit('pointermove', { pointerId: 5, clientX: 80 })
+        assert.equal(press(98), false)
+        for (const type of ['pointermove', 'pointercancel', 'pointerup']) {
+            h.win.emit(type, { pointerId: 98, clientX: 100 })
+        }
+        assert.equal(h.doc, 'fw 50')
+        assert.equal(h.changes.length, 1)
+        h.win.emit('pointerup', { pointerId: 5 })
+        assert.equal(h.doc, 'fw 60')
+    })
     test('single click places caret and double tap selects token for typing', () => {
         const h = makeScrubEditorHarness('fw 50')
 
@@ -562,13 +588,25 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
     test('clearing coalesces scrub previews to one animation frame, publishes continuation cue, clears on magnet home and release', () => {
         const cueEvents = []
         const activeCues = new Map()
+        const world = buildWorld()
+        const host = {
+            mountAmbient: world.ambients.mount,
+            arena: { add() {}, on() {} },
+            onViewFrame() {},
+            viewSnapshot: () => createViewSnapshot({
+                status: 'ready', width: 800, height: 600,
+                worldToView: new Matrix4(), projection: new Matrix4(),
+            }),
+        }
+        createViewPlug()(host)
+        createPointerPlug()(host)
         const turtle = {
             setCue(key, cue) {
                 cueEvents.push({ key, cue })
                 if (cue == null) activeCues.delete(key)
                 else activeCues.set(key, cue)
             },
-            ambientsSnapshot() { return [] },
+            ambientsSnapshot: world.ambients.snapshot,
             moonState: { grabbing: false, comparing: false },
         }
 
@@ -588,6 +626,7 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
         }
 
         let docText = 'fw 50\nrt 90\nfw 50'
+        let cursor = 4
         let docChanges = 0
         const winListeners = new Map()
         const win = {
@@ -642,7 +681,7 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
                 selection: { main: { from: 0, to: 0, head: 0, anchor: 0 } },
             },
             focus() {},
-            posAtCoords() { return 4 },
+            posAtCoords() { return cursor },
             coordsAtPos() { return { left: 30, right: 60, top: 10, bottom: 26 } },
             dispatch(tr) {
                 if (tr?.changes) {
@@ -654,6 +693,7 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
         }
 
         const clearing = createClearing({
+            bufferIdOf: () => 'slot-a',
             cm6: { EditorView, StateEffect, StateField, Decoration, WidgetType },
             turtle,
             viewOf: () => view,
@@ -661,7 +701,7 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
             cancelFrame,
         })
 
-        scrubHandlers.pointerdown({
+        const start = () => scrubHandlers.pointerdown({
             button: 0,
             clientX: 40,
             clientY: 18,
@@ -669,6 +709,7 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
             target: view.dom,
             preventDefault() {},
         }, view)
+        start()
         win.emit('pointermove', { clientX: 60, clientY: 18, shiftKey: false, altKey: false })
         win.emit('pointermove', { clientX: 80, clientY: 18, shiftKey: false, altKey: false })
 
@@ -704,6 +745,68 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
         assert.equal(docChanges, 1, 'releasing commits exactly once')
         assert.ok(docText.startsWith('fw 62\n') || docText.startsWith('fw 63\n') || docText.startsWith('fw 65\n'))
         assert.equal(activeCues.has('number-scrub'), false, 'scrub end clears candidate cue')
+
+        docText = 'loop 5 do\n  fw 100\n  rt 90\nend'
+        cursor = docText.indexOf('90') + 1
+        const aim = x => win.emit('pointermove', { clientX: x, clientY: 18, shiftKey: false, altKey: false })
+        start()
+        aim(-32)
+        flushFrames()
+        const pentagon = activeCues.get('number-scrub')
+        assert.equal(pentagon.segments.length, 5)
+        assert.deepEqual(pentagon.anchors[0].position, [100,0,0])
+        assert.equal(clearing.faces.audition.suppressesLamp('slot-a'), true)
+        assert.equal(clearing.faces.audition.suppressesLamp('slot-b'), false)
+        const proposed = pentagon.layers.find(l => l.tone === 'continuation' && l.kind === 'stroke-layer')
+        assert.equal(proposed.segments.length, 4, 'first leg is unchanged')
+        assert.ok(pentagon.removed.length > 0)
+        assert.ok(pentagon.coverage.changed)
+        assert.ok(pentagon.pose.turned)
+        assert.equal(pentagon.turns.length, 5)
+        assert.ok(Math.abs(pentagon.turns[0].angleRad + 72 * Math.PI / 180) < 1e-8)
+        assert.ok(Math.hypot(...pentagon.pose.after.position) < 1e-8)
+        assert.equal(docChanges, 1)
+        aim(-36)
+        flushFrames()
+        assert.deepEqual(activeCues.get('number-scrub').pose.before, pentagon.pose.before)
+        view.state.readOnly = true
+        win.emit('pointerup', { type: 'pointerup' })
+        assert.equal(docChanges, 1, 'write permission was revoked')
+        assert.equal(activeCues.has('number-scrub'), false)
+        view.state.readOnly = false
+
+        start()
+        aim(-32)
+        turtle.moonState.grabbing = true
+        flushFrames()
+        assert.equal(activeCues.has('number-scrub'), false)
+        win.emit('pointerup', { type: 'pointerup' })
+        assert.equal(docChanges, 1, 'the hand took over before the queued sample')
+        turtle.moonState.grabbing = false
+
+        start()
+        aim(-32)
+        flushFrames()
+        assert.deepEqual(activeCues.get('number-scrub').coverage, pentagon.coverage)
+        win.emit('pointerup', { type: 'pointerup' })
+        assert.equal(docChanges, 2)
+        assert.equal(docText, 'loop 5 do\n  fw 100\n  rt 72\nend')
+        assert.equal(activeCues.has('number-scrub'), false)
+        assert.equal(clearing.faces.audition.suppressesLamp('slot-a'), false)
+        for (const held of [false, true]) {
+            const before = docText
+            start()
+            if (held) aim(84)
+            for (const next of ['fw 1', before]) {
+                docText = next
+                clearing.onDoc({ text: next, local: false })
+            }
+            aim(120)
+            flushFrames()
+            win.emit('pointerup', { pointerId: 5 })
+            assert.equal(docChanges, 2, 'restoring the bytes cannot revive an old gesture')
+            assert.equal(activeCues.has('number-scrub'), false)
+        }
         clearing.dispose()
     })
 })

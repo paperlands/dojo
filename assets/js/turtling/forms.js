@@ -66,41 +66,85 @@ export function requiredSlotsOf(form) {
     return form.slots.filter((slot) => !slot.optional)
 }
 
-export function previewTextOf(form, values = null) {
-    const resolved = typeof form === "string" ? formOf(form) : form
-    if (!resolved) return ""
-    if (resolved.shape === "law") {
-        const list = Array.isArray(values) && values.length >= 4
-            ? values
-            : resolved.slots.map((slot) => slot.seed)
-        const [name, attr, eq, num] = list
-        return `let ${name}\nlet ${name}.${attr}${eq}${num}`
-    }
-    const rawValues = Array.isArray(values)
-        ? values
-        : requiredSlotsOf(resolved).map((slot) => slot.seed)
-    const args = rawValues
-        .filter((v) => v !== undefined && v !== null && v !== "" && v !== "?")
-        .map((v) => String(v))
-    const head = args.length > 0 ? `${resolved.id} ${args.join(" ")}` : resolved.id
-    if (resolved.wrap) {
-        return `${head} ${resolved.wrap.open}\n  \n${resolved.wrap.close}`
-    }
-    return head
+const escapeSnippet = (value) => String(value).replace(/[\\$}]/g, "\\$&")
+
+const slotValuesOf = (form, values) => {
+    const required = requiredSlotsOf(form)
+    const map = new Map()
+    form.slots.forEach((slot) => {
+        if (!slot.name) return
+        const at = required.indexOf(slot)
+        map.set(slot.name, (at >= 0 && Array.isArray(values) ? values[at] : undefined) ?? slot.seed)
+    })
+    return map
 }
 
-const escapeSnippet = (value) => String(value).replace(/[\\$}]/g, "\\$&")
+const fillPrelude = (template, values) =>
+    String(template ?? "").replace(/\{([A-Za-z_][\w-]*)\}/g, (_, name) => String(values.get(name) ?? ""))
+
+const fillPreludeSnippet = (template, values, next = 1) => {
+    let out = ""
+    let pos = 0
+    const re = /\{([A-Za-z_][\w-]*)\}/g
+    let match
+    while ((match = re.exec(template)) !== null) {
+        out += template.slice(pos, match.index) + `\${${next++}:${escapeSnippet(String(values.get(match[1]) ?? ""))}}`
+        pos = match.index + match[0].length
+    }
+    return { text: out + template.slice(pos), next }
+}
+
+export function preludeBindingNames(form, values = null) {
+    const resolved = typeof form === "string" ? formOf(form) : form
+    if (!resolved?.prelude) return []
+    const map = slotValuesOf(resolved, Array.isArray(values) ? values : null)
+    const names = []
+    const re = /\blet\s+\{([A-Za-z_][\w-]*)\}/g
+    let match
+    while ((match = re.exec(String(resolved.prelude))) !== null) {
+        const value = map.get(match[1])
+        if (typeof value === "string" && /^[A-Za-z_][\w-]*$/.test(value)) names.push(value)
+    }
+    return names
+}
+
+export function previewTextOf(form, values = null, { prelude = true } = {}) {
+    const resolved = typeof form === "string" ? formOf(form) : form
+    if (!resolved) return ""
+    let head
+    if (resolved.statement) {
+        head = fillPrelude(resolved.statement, slotValuesOf(resolved, Array.isArray(values) ? values : null))
+    } else {
+        const rawValues = Array.isArray(values)
+            ? values
+            : requiredSlotsOf(resolved).map((slot) => slot.seed)
+        const args = rawValues
+            .filter((v) => v !== undefined && v !== null && v !== "" && v !== "?")
+            .map((v) => String(v))
+        head = args.length > 0 ? `${resolved.id} ${args.join(" ")}` : resolved.id
+    }
+    const body = resolved.wrap
+        ? `${head} ${resolved.wrap.open}\n  \n${resolved.wrap.close}`
+        : head
+    if (resolved.prelude && prelude) {
+        const preludeText = fillPrelude(resolved.prelude, slotValuesOf(resolved, Array.isArray(values) ? values : null))
+        return `${preludeText}\n${body}`
+    }
+    return body
+}
 
 const requiredSeedsOf = (form) => requiredSlotsOf(form)
     .map((slot) => slot.seed)
     .filter((v) => v !== undefined && v !== null && v !== "" && v !== "?")
     .map((v) => String(v))
 
-export function insertionOf(form, indent = 0) {
+export function insertionOf(form, indent = 0, options = null) {
     const resolved = typeof form === "string" ? formOf(form) : form
     if (!resolved) return Object.freeze({ text: "", cursorOffset: 0, opensSlot: false, snippet: null })
+    const values = Array.isArray(options) ? options : options?.values ?? null
+    const includePrelude = options?.prelude !== false
     const pad = " ".repeat(Math.max(0, indent))
-    if (resolved.branching === true) {
+    if (resolved.branching === true && !Array.isArray(values)) {
         if (resolved.wrap) {
             const text = `${resolved.id}  ${resolved.wrap.open}\n${pad}  \n${pad}${resolved.wrap.close}`
             return Object.freeze({
@@ -117,7 +161,49 @@ export function insertionOf(form, indent = 0) {
             snippet: null,
         })
     }
-    const seeds = requiredSeedsOf(resolved)
+    const seeds = Array.isArray(values)
+        ? requiredSlotsOf(resolved)
+            .map((slot, i) => values[i] ?? slot.seed)
+            .filter((v) => v !== undefined && v !== null && v !== "" && v !== "?")
+            .map((v) => String(v))
+        : requiredSeedsOf(resolved)
+    if (resolved.statement) {
+        const map = slotValuesOf(resolved, Array.isArray(values) ? values : null)
+        let text = ""
+        let snippet = ""
+        let next = 1
+        if (resolved.prelude && includePrelude) {
+            const filled = fillPreludeSnippet(resolved.prelude, map, next)
+            text += `${fillPrelude(resolved.prelude, map)}\n${pad}`
+            snippet += `${filled.text}\n${pad}`
+            next = filled.next
+        }
+        const statement = fillPreludeSnippet(resolved.statement, map, next)
+        text += fillPrelude(resolved.statement, map)
+        snippet += `${statement.text}\${}`
+        return Object.freeze({
+            text,
+            cursorOffset: text.length,
+            opensSlot: false,
+            snippet,
+        })
+    }
+    if (resolved.prelude && includePrelude) {
+        const map = slotValuesOf(resolved, Array.isArray(values) ? values : null)
+        const preludeText = fillPrelude(resolved.prelude, map)
+        const filled = fillPreludeSnippet(resolved.prelude, map, 1)
+        const argText = seeds.length > 0 ? ` ${seeds.join(" ")}` : ""
+        const text = `${preludeText}\n${pad}${resolved.id}${argText}`
+        let next = filled.next
+        const argSnippet = seeds.map((seed) => `\${${next++}:${escapeSnippet(seed)}}`).join(" ")
+        const snippet = `${filled.text}\n${pad}${resolved.id}${argSnippet ? ` ${argSnippet}` : ""}\${}`
+        return Object.freeze({
+            text,
+            cursorOffset: text.length,
+            opensSlot: false,
+            snippet,
+        })
+    }
     if (resolved.wrap) {
         const argText = seeds.length > 0 ? ` ${seeds.join(" ")}` : ""
         const text = `${resolved.id}${argText} ${resolved.wrap.open}\n${pad}  \n${pad}${resolved.wrap.close}`

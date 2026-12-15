@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "law_attrs": ["distance", "x", "y", "z", "tilt", "bearing"],
+  "law_attrs": ["distance", "position", "x", "y", "z", "tilt", "bearing"],
   "forms": [
     {
       "id": "fw",
@@ -179,11 +179,27 @@
       "section": "Control",
       "icon": "let",
       "gloss": "Give a Law",
+      "prelude": "let {name}",
+      "statement": "let {name}.{attr}{eq}{number}",
       "slots": [
         { "name": "name", "kind": "name", "seed": "A" },
         { "name": "attr", "kind": "law_attr", "seed": "distance" },
         { "name": "eq", "kind": "op", "seed": "=" },
         { "name": "number", "kind": "length", "seed": 50 }
+      ]
+    },
+    {
+      "id": "trace",
+      "role": "command",
+      "deck": true,
+      "section": "Control",
+      "icon": "trace",
+      "gloss": "Leave a Trail",
+      "detail": "follow a point's path",
+      "prelude": "let {point}",
+      "slots": [
+        { "name": "point", "kind": "point", "seed": "A" },
+        { "name": "frame", "kind": "name", "seed": "origin", "optional": true, "deck": false }
       ]
     },
     {

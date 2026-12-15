@@ -1279,6 +1279,15 @@ Session id is a cookie, not a person ([[file:specs/weave/keep-carve.org][keep-ca
 :ID: nav-turtling
 :END:
 
+** The second author — can another hand change the rule?
+:PROPERTIES:
+:ID: nav-second-author
+:KEYWORDS: North Star shinzui play square thread second author headwinds tailwinds handover
+:PATH: assets/js/turtling/scheduler.js::inspectPlacement
+:END:
+[[file:specs/turtle/the-second-author.org][The second author]] · [[id:second-author-page][Hand over the page]] · [[id:second-author-ruling][Should the point move?]] · [[id:journey-placement-reading][the line we took away]].
+[[id:second-author-compounding][What compounds what compounds?]] · [[id:second-author-two-moves][One hand keeps the area, the other the shape]] · [[id:second-author-inheritance][What we can pass on]].
+
 ** PaperLang builtins — what words the turtle knows
 :PROPERTIES:
 :ID: nav-commands
@@ -1337,6 +1346,9 @@ own polar (D038, D039) — the pointer's screen angle dials the azimuth so a cir
 holds the height, the screen radius spends it at a drawn-scale rate, eased. The
 cone's geometry (=coneFrame=, =touchCone=) is =laws/cone.js=; the tuning numbers are
 =laws/feel.js=.
+[[id:journey-sphere-hand][Circle on paper, depth after tilt]] · =sphereHand.freeze= chooses the grip;
+=sphereTravel= lends the accepted disk step to =handPassage=, not the law store.
+[[id:journey-one-turn-three-walks][One turn, three walks]] · [[id:journey-two-charts][two charts at a pole]] → =scripts/play/rungs/one-turn-three-walks.plang=, =test/js/laws/passage_reading_test.mjs=.
 A *circle* — a distance met by a plane — follows its own projected ring instead of the
 camera plane through it, because the law clamps a plane's request back onto the curve and
 in an oblique view that clamp IS the whole error. The hand seeds from the accepted point's
@@ -1788,6 +1800,77 @@ conditioning, behavioral substitution and logical/physical time; none earns a fr
 [[id:laws-priors-data-structures]] ranks retained incidence, typed event worklists,
 separator/Bayes trees and reversible sparse sets, with concrete source and benchmark limits.
 
+** form solver — legality, drag error and latency
+:PROPERTIES:
+:ID: nav-laws-form-audit
+:KEYWORDS: form realization inequality ALM augmented Lagrangian projection KKT complementarity antipode solver p95 scaling
+:PATH: specs/compiler/laws-prior-art.org::laws-form-audit
+:END:
+[[id:laws-form-audit]] records the measured bridge versus scheduler, an exact
+circle and sphere reference, a wall-release experiment and dense chain costs.
+Local instruments: =node probe/form-audit/measure.mjs= and
+=node probe/form-audit/sample.mjs chain= (requires the form-realization probe).
+
+** moving stops — two clearances in series
+:PROPERTIES:
+:ID: nav-laws-sliding-window
+:KEYWORDS: moving window live bounds backlash hysteresis stop operator play operator projection jump refusal simultaneous paired revision
+:PATH: test/js/laws/play_in_series_test.mjs
+:MODULE: assets/js/turtling/scheduler.js assets/js/turtling/laws/verdict.js test/js/laws/play_rig.mjs
+:END:
+Drag the bottom hand in =scripts/play/rungs/play-in-series.plang=. Why do
+6 and 10 act like 16? [[id:laws-sliding-window]] gives the proof and separates
+memory of the last placement from a retained hand adjustment. For crossed
+limits, cached answers and owner withdrawal see =moving_window_test.mjs=
+and [[id:laws-sliding-window-revision]].
+A redundant bound changes the midpoint? [[id:laws-driven-coordinate-revision][One coordinate]] ·
+[[id:laws-driven-placement-revision][a position and its projections]] · =laws/readout.js::producerKeys= →
+=laws/verdict.js::liveRevision= → =revisionInputs= → =realizeReach=.
+Two owners or an apparent affine loop? [[id:laws-driven-world-fields][World coordinates, read axes and clearance]] ·
+=laws/readout.js::readsink= → =laws/verdict.js::revisionPlan= → =responseProducers=.
+Replay =node probe/driven-intent/window.mjs --split-scopes= or =node probe/substitution-fields.mjs=.
+A ceiling flattens a traced arc? [[id:laws-driven-guarded-passage][Check the same sampled position]] ·
+=laws/reading_plan.js::placementOf= → =laws/authored.js::coordinate.measureAt= →
+=standing_trace.js::observedGrid= → =pencil.js::deniedBetween= · =test/js/laws/observed_passage_test.mjs=.
+
+** parallel play — a weighted reading is not another bead
+:PROPERTIES:
+:ID: nav-laws-parallel-play
+:KEYWORDS: parallel play hysteresis Prandtl Ishlinskii weighted sum return point memory glitch degree driven frontier producer order deferred stale diamond
+:PATH: test/js/laws/driven_frontier_test.mjs
+:MODULE: assets/js/turtling/scheduler.js assets/js/turtling/laws/readout.js test/js/laws/play_in_parallel_test.mjs
+:END:
+=scripts/play/rungs/play-in-parallel.plang= puts a movable pointer on two
+sliding beads. [[id:laws-parallel-play]] separates their memory from the
+reading. [[id:laws-driven-frontier]]: =revisionInputs= checks the live slot;
+=drainDerivedMoves= → =revisionOrder= → =redrawDerivedLaw=. A reader
+of a geometric follower: [[id:laws-response-producers][possible writers]], =responseProducers= in
+=laws/verdict.js=. Display cadence: =figure_cadence_test.mjs=.
+
+** lifetime of a reading — bindings, preflight and continuous travel
+:PROPERTIES:
+:ID: nav-laws-reading-lifetimes
+:KEYWORDS: scalar aliases static trace overlay preflight retirement affine wall pulled path singularity continuous response
+:PATH: test/js/runtime/lifecycle_bindings_test.mjs
+:MODULE: assets/js/turtling/value_bindings.js assets/js/turtling/laws/readout.js assets/js/turtling/laws/coupled_path.js assets/js/turtling/laws/pulled_path.js
+:END:
+[[id:laws-reading-lifetimes][Which act owns the state?]] =createValueBindings= replaces one name;
+=preflight= finds cold sources, =sample= observes. [[id:laws-motion-domain][A landing is not a path]]:
+=clipAffineDrag= for a hand; =coupledPath= and =pulledPath= for a paced
+program. Falsifiers: =readout_contract_test.mjs= and =trace_test.mjs=.
+
+** coordinate bounds — from a half-space to a slider
+:PROPERTIES:
+:ID: nav-laws-coordinate-bounds
+:KEYWORDS: inequality inequalities coordinate bound lower upper stop slider slab box interval segment ray clamp
+:PATH: test/js/laws/coordinate_bounds_test.mjs
+:MODULE: assets/js/turtling/laws/authored.js assets/js/turtling/laws/meet.js assets/js/turtling/laws/constraints.js
+:END:
+=let hand.x >= -30= and =let hand.x <= 30= restrict x, not y or z. Each side
+owns a separate address. Fix the other two axes to get a segment; remove a stop
+to get a ray. Play =scripts/play/rungs/bounded-mix.plang=. [[id:laws-coordinate-bounds]]
+separates exact interval order, numerical pose checks and retained hand input.
+
 ** meet axioms — ideal conjunction versus bounded reduction
 :PROPERTIES:
 :ID: nav-laws-meet-axioms
@@ -1798,6 +1881,9 @@ separator/Bayes trees and reversible sparse sets, with concrete source and bench
 soundness and half-plane/ray clipping have standing regressions in
 =test/js/laws/meet_line_line_test.mjs= and =meet_halfplane_test.mjs=. Missing reductions,
 tolerance matching and n-ary refusal remain separate limits; no universal semilattice claim.
+[[id:laws-signed-arc-domain][Signed circle cuts]]: =meet.js::meetArc= retains the half-plane; =circleDomain=
+supplies the interval to projection, marks and =hand.js::circleRig=.
+Placement versus live head: =test/js/laws/composition_test.mjs=.
 
 ** free-point relations — participants are not actors
 :PROPERTIES:
@@ -2114,14 +2200,53 @@ coordinate carries a scalar. Accepted publication owns driver installation;
 the shared preflight refuses directional own-target reads before replacement.
 Fences: =driven_installation_test.mjs= and =driven_coordinate_test.mjs=.
 Reasoning: [[id:relationships-driven-payloads]].
+[[id:laws-definition-currency][Why did a bare name outlive its call?]] =mafs/parse.js::parseIdentifier= preserves the
+expanded definition; =mafs/evaluate.js::observeDefinition= records both spellings.
+=tests=: =test/js/laws/definition_currency_test.mjs= (replacement during flight, frozen capture, no invented draws).
+[[id:laws-deferred-binding][Random freezes inside a helper or rerolls while idle?]] =expressions.js::readsDeferred= →
+=mafs/evaluate.js::userEntry= (inspect without drawing); =bindingReader= →
+=declarations.js::followBinding= (a let or figure input keeps one sample).
+Fences: =test/js/execute/random_late_eval_test.mjs= and =test/js/laws/reactive_randomness_test.mjs=.
+Try [[file:scripts/play/chance/index.html][Chance by hand]]: =scripts/play/rungs/globular.plang= gives a thousand stars
+one position or a thousand. =scripts/play/chance/field.mjs= runs the same
+programs as the workbench. [[file:scripts/play/rungs/README.org::#chance-by-hand][Four experiments and how to open them]].
 Reactive randomness: =assets/js/turtling/laws/reactive.js=; synchronous input questions
 gate intrinsic draws. Fence: =test/js/laws/reactive_randomness_test.mjs=. Reasoning: =laws-reactive-randomness=
 in =specs/compiler/relationships.org=; readings: =probe/reactive-randomness/RESULTS.org=.
 D059 payload boundary: =laws/verdict.js::applyLaw= and =laws/authored.js::withPayload=;
-=scheduler.js::redrawDerivedLaw= reads the accepted term. Fences:
+=laws/verdict.js::revisionInputs= reads the accepted terms; =scheduler.js::redrawDerivedLaw= publishes the result. Fences:
 =test/js/laws/payload_boundary_test.mjs=, =driven_revision_boundary_test.mjs=;
 reasoning: [[id:laws-payload-boundary]]. Step 4 (TBD): [[id:laws-driven-intent-experiments]];
 run =node probe/driven-intent/probe.mjs=; readings =probe/driven-intent/RESULTS.org=.
+Why is the point still here? =scripts/play/rungs/two-ceilings.plang= ·
+=scheduler.inspectPlacement(frame)= → =laws/verdict.js::placementRevisions= ·
+[[id:laws-driven-inspection][Installed, desired and admissible]] · =test/js/laws/placement_reading_test.mjs=.
+
+** Footprints — a crossing carries a thread
+:PROPERTIES:
+:ID: nav-footprints-knot
+:KEYWORDS: driven pin path intersection tree coordinate plane follower feedback bead knot
+:MODULE: scheduler.js verdict.js component.js readout.js
+:PATH: scripts/play/rungs/footprints-knot.plang
+:PATH: test/js/laws/footprints_knot_test.mjs
+:END:
+=redrawDerivedLaw= → =componentCandidate= → =realizeDistanceTree= with
+=conditionOnPlanes= at the proposed parent. =readsFollower= guards against
+feeding the response back into its own input. [[id:laws-footprints-knot][Experiments and limits]].
+
+[[id:laws-footprints-fork-study][Two ways round]]: =scripts/play/footprints/index.html= shows both bead positions
+and every checked ending in a detached trial. =meet.js::meetLineSphere= cuts
+the chord along the rail. Run =node --test scripts/play/footprints/fork_test.mjs=.
+
+[[id:laws-footprints-wheel][A wheel for the crossing]]: =scripts/play/rungs/footprints-wheel.plang= →
+=scripts/play/footprints/wheel.mjs= (=wheel= samples one turn; =drawing=
+re-reads it with a new pen; =visits= picks moments; =drop= runs a second
+walker). Open =wheel.html= beside it. Run =node --test scripts/play/footprints/*_test.mjs=.
+
+[[id:laws-machine-garden][Machine garden]]: =scripts/play/footprints/bench.html= → =bench.mjs= (inside,
+whole, kept pen) → =machines.mjs= (=chain=, =compose=, =follower=, =paperInk=).
+=scripts/play/rungs/mixing-bar.plang= checks the mix against a second hand.
+Run =node --test scripts/play/footprints/machines_test.mjs=.
 
 ** relationship contract — ordered construction, declarative truth
 :PROPERTIES:
@@ -2668,6 +2793,9 @@ a crowded cell) — used by =makeStrokeLayer=/=makeGlideLayer=, =makeHeadLayer= 
 whose sweep is the sum, and repeats that return to the vertex nest outward as rings. So
 =admitPoints= spends its cell budget *between* vertices, and a vertex's accumulated
 rotation is never collapsed to its last increment ([[id:play-cues-turn-pivots]]).
+For winding and cuts see [[id:rotational-action-reading][one more turn]]: =commands.js::arc= →
+=flow.js::turnSweepAt= → =cue_ledger.js::materializeTurn= → =epoch.js::turnEpoch= and
+=cue_primitives.js::projectTurnArc=. Compare =test/js/shell/turn_pivot_test.mjs= with =test/js/turtling/screw_pacing_test.mjs=.
 Per-kind *form* (bands, contour, =radiusForTurnCount=) stays per kind;
 *policy* (project, admit, memo) lives in the surface. The ledger keeps ordered
 travel geometry (=collectGlides= over a 4096 ring) and never samples it —
@@ -2882,6 +3010,67 @@ ambient reads the world, so a position in a stream is not its to promise — it 
 =Math.random=. Pins: =test/js/execute/keyed_stream_test.mjs=,
 =test/js/laws/figure_binding_test.mjs=.
 
+
+** A drawing as an argument — mirror star
+:PROPERTIES:
+:ID: nav-drawing-argument
+:KEYWORDS: drawing parameter higher-order recipe def mirror star forwarding
+:MODULE: bindings.js arguments.js executor.js declarations.js scheduler.js vocabulary.js
+:PATH: assets/js/turtling/arguments.js::function acquireArgumentSync
+:END:
+
+[[id:laws-drawing-argument][What stays bound]]: =Drawing= → =Call= or =declareFigure= → [[id:nav-figure-question][figure question]].
+Play =scripts/play/rungs/mirror.plang=. Run =node --test test/js/laws/drawing_argument_test.mjs=.
+
+** A movable mirror — reflect an existing walk
+:PROPERTIES:
+:ID: nav-looking-glass
+:KEYWORDS: looking glass mirror path trace loop p in ink visits stroke start point rule
+:MODULE: geometry.js parse.js executor.js bindings.js scheduler.js
+:PATH: assets/js/turtling/geometry.js::function* visits
+:END:
+
+[[id:laws-looking-glass][Build a mirror from a point rule]]: =visits= → =bindParameter= → authored =fold(p)=.
+Play =scripts/play/footprints/mirror.html=. Run =node --test test/js/laws/{loop_head,mirror}_test.mjs=.
+
+** A driven point carries a midpoint machine
+:PROPERTIES:
+:ID: nav-midpoint-response
+:KEYWORDS: driven affine pin revisit midpoint guide mirror atomic response
+:MODULE: laws/verdict.js laws/authored.js
+:PATH: assets/js/turtling/laws/verdict.js::function affineRevision
+:PATH: assets/js/turtling/laws/authored.js::export function affinePlan
+:PATH: test/js/laws/affine_picture_test.mjs
+:END:
+
+[[id:laws-midpoint-response][Move the guide]]: =revisesPlace= → =affineResponsePlan= → =settle=. The hand shares the response.
+[[id:hand-affine-reach][Drag M, then press Enter]]: =selectionWorld= → =affinePlan= → =preparePlacement=.
+Run =node --test test/js/laws/{affine_picture,retained_rederive_matrix}_test.mjs=.
+Play =scripts/play/rungs/midpoint-mirror.plang=. Run =node --test test/js/laws/{affine_recipe,mirror}_test.mjs=.
+
+** Trace a driven point — keep the pencils, change the handle
+:PROPERTIES:
+:ID: nav-standing-trace
+:KEYWORDS: trace projected ink path midpoint pantograph hand affine program following
+:MODULE: declarations.js scheduler.js standing_trace.js flow.js program_following.js coupled_path.js cue_ledger.js
+:PATH: scripts/play/rungs/trace.plang
+:PATH: scripts/play/rungs/trace-relay.plang
+:PATH: scripts/play/rungs/trace-hand.plang
+:PATH: assets/js/turtling/laws/hand.js::export function handPassage
+:PATH: assets/js/turtling/standing_trace.js
+:PATH: assets/js/turtling/flow.js::export function screwExtrema
+:PATH: assets/js/turtling/laws/coupled_path.js::export function coupledPath
+:PATH: test/js/laws/trace_test.mjs
+:PATH: test/js/runtime/standing_trace_test.mjs
+:END:
+=declareTrace= → =traceReadout= → =StandingTrace=. =commitFlowKnot= lands
+one interval. =coupledPath= supplies the same response to instant and paced
+arcs; =screwExtrema= bounds the driver, =pulledPath= covers the rail.
+[[id:laws-trace-correspondence][The 263 ms cut]] · =test/js/turtling/screw_pacing_test.mjs=.
+[[id:laws-standing-trace][Two pencils, one bar]] · [[id:laws-trace-cut-experiments][Which line remembers?]] · =scripts/play/footprints/trace.html#relay=.
+[[id:journey-hand-perception][Circle, clipped arc or isolated visits]] · drag M in =trace-hand.plang=.
+=continueLaws= → =handPassage= → =projectRoads=; singleton runs become
+dots only in =materializer.js= and =cue_ledger.js=, never connecting ink.
 
 ** figure question — the arguments, not the parent let list
 :PROPERTIES:
@@ -3216,6 +3405,39 @@ Fences: =backpressure_spike_test.mjs= (C3, S6, P5, park doors for S16),
 re-entry function; wall-sample reductions must preserve distinct reset boundaries.
 [[id:scheduler-data-state-shapes][State-shape witness]] — equal progress labels, distinct causal
 obligations; a nested work slice used to lose its caller's deadline.
+[[id:journey-restriction-landed][One motion, different participants]] · =test/js/turtling/journey_laws_test.mjs=.
+=scheduler.js::continuationCheck= guards the old response; =executor.js::runPacedMotion=
+restricts it. =flow.js::linearContinuation= distinguishes advance from destination.
+[[id:journey-boundaries][Before controls]] · =node probe/cut-instant/journey.mjs= (local).
+[[id:journey-common-evidence][Five boundary controls]] · =laws/coupled_path.js::coupledPath= → =epoch.js::flowEpoch=;
+=witness.js::visitEdges= → =visit_cue.js= and picking. =cue_ledger.js= supplies
+explicit breaks. =trace_builder.js::coverage= → =uncoveredRuns=.
+[[id:journey-one-parameter][Pacing a response]] · =flow.js::paceMotion= and =splitFlow=.
+[[id:journey-compose-response][A slider feeding an affine island]] · =laws/program_following.js::pullResponse= (endpoint) →
+=scheduler.js::preparePassage= → =laws/pulled_path.js::capture= (interval).
+[[id:journey-grid-restriction][Restrict the grid, share its rows]] · =flow.js::flowKnots= and =flowPolylines=.
+[[id:journey-pencil-resolution][A polygonal trace despite a smooth response]] · =assets/js/turtling/pencil.js::pencilInteriors= · compare =pencil-loop.plang= with a zero-turn arc.
+[[id:journey-pencil-memory][A straight trace spends its budget on probes?]] · =assets/js/turtling/pencil.js::retainTurns= · =test/js/laws/pencil_memory_test.mjs=.
+[[id:journey-live-pencil][Trace appears only at landing?]] · =compositor.js::updateTraceTips= → =standing_trace.js::preview= · =test/js/render/path_mark_compositor_test.mjs=.
+[[id:journey-trace-passage][Strokes, visits or breaks disagree at a cut?]] · =pencil.js::tracePrefix= → =trace_passage.js::TracePassage= → =standing_trace.js::record= · =test/js/laws/trace_passage_test.mjs=.
+[[id:journey-configuration-reading][Read without moving or drawing]] · =laws/readout.js::projectionOf= → =laws/reading_plan.js::readingPlan= → =passage_reading.js::readConfiguration= · =test/js/laws/passage_reading_test.mjs=.
+[[id:journey-coordinate-picture][Do separate coordinates have one curve?]] · =laws/reading_plan.js::placementOf= → =standing_trace.js::recordTravel= and =finishLandings=.
+[[id:journey-inkless-segment][Jump, lift or reset?]] =scheduler.js::observedStep= / =observedVisits= → =standing_trace.js::observeFlight= · =test/js/laws/trace_test.mjs=. Fixed depth from two limits: =laws/authored.js::placementCoordinate= · =test/js/laws/coordinate_passage_test.mjs=.
+Drag M in =scripts/play/rungs/wave-and-steps.plang= · =laws/authored.js::prescribedPoint= → =laws/constraints.js::stateOf= (offer), =laws/component.js::motionScope= (response).
+=laws/gesture.js::createGesture= → =scheduler.js::observedStep= → =standing_trace.js::projectRoads= (one passage for the point and its readings).
+Compare =test/js/laws/gesture_test.mjs= with =test/js/laws/coordinate_passage_test.mjs=.
+[[id:journey-borrowed-reading][A shadow returns empty, or the same midpoint draws a diamond?]] · =standing_trace.js::passageReadings= → =standing_trace.js::observedGrid= → =pencil.js::pencilGrid= · =test/js/laws/observed_passage_test.mjs=.
+[[id:journey-reading-continuity][A graph changes with speed, joins isolated choices or crosses a pole?]] · =scheduler.js::acceptVerdict= → =standing_trace.js::observeVisits= / =observedGrid= → =StandingTrace.record= · =test/js/render/path_mark_compositor_test.mjs= checks the live edges.
+[[id:journey-operation-domain][A staircase grows ramps, or a missing intersection connects across its absence?]] · =mafs/tower.js::applyIn= and =boundaryBetween= → =passage_reading.js::readConfiguration= → =pencil.js::pencilInteriors=. A lost place interrupts via =scheduler.js::redrawDerivedLaw=. Try =node probe/substitution-fields.mjs=.
+[[id:substitution-fields][Redundant laws change a midpoint, a lost crossing draws ink, or independent pens become one walk?]] · =node probe/substitution-fields.mjs= · paired readings across admission, trace, geometry and trial.
+[[id:journey-hand-and-eye][Hand moves but its image waits?]] [[id:nav-pointer-ambient][Ambient inputs]] → =ambient_beings.js::update= → =standing_trace.js::observeSample= and =scheduler.js::tick= → =figureQuestion=. =trace eye= observes the authored lens; =trace view= the effective camera. =plugs/view_plug.js= → =view_snapshot.js::projectedSpan=. Try =scripts/play/rungs/{hand-bloom,nearer,seeded-tree}.plang= · =test/js/laws/ambient_observation_test.mjs= · =test/js/turtling/view_plug_test.mjs=. =node probe/hand-and-eye.mjs= compares the ordinary drive to an explicit comparison and tests branch identity.
+[[id:response-substitution][Straight handle, closed loop]] · =scripts/play/rungs/pencil-loop.plang= ·
+=assets/js/turtling/laws/component.js::motionScope= separates input from influence.
+[[id:response-substitution-controls][5,040 orders and lifecycle forks]] · =test/js/laws/response_substitution_test.mjs=.
+[[id:shared-response-join][Two moving inputs, one trip]] · =laws/program_following.js::programFollowing= holds established inputs; =laws/pulled_path.js::follow= adds their displacements.
+[[id:shared-response-clocks][Two clocks]] · =scheduler.js::spawn= and =publishReach= protect a live trip. [[id:shared-response-futures][Same present, three futures]] · =test/js/laws/shared_response_test.mjs=.
+Play =scripts/play/rungs/two-ends.plang= and [[id:shared-response-trips][three-trips.plang]]: prediction before subdivision.
+[[id:journey-pencil-departure][Moving the sheet]] · =standing_trace.js::recordTravel= takes the departure.
 [[id:runtime-state-tla][Runtime TLA+ checks]] — restored nested deadlines; reset
 edges revoke the one in-flight allowance sample (no counter).
 [[id:probe-state-model-question][State-model crosses]] — exact-incarnation read records, dual revision
@@ -3335,6 +3557,7 @@ Realizes [[id:physis-clearing][specs/compiler/physis-clearing.org]] across six u
 - =assets/js/turtling/flow.js= & =scheduler.js= — general flow flags (=pureSampler=, =suspendOwner=), =createEpochFlow= (ms/sec boundary), =readFlowState= permitting frozen =Versor= + =sampleKind=, non-mutating =peekReading(frame, t)=, and =validateReadingBasis(basis)= (WeakMap-backed, zero live handles). Fence: =test/js/turtling/physis_peek_test.mjs=.
 - =assets/js/turtling/ghost_ledger.js= — zero-import pure runtime =createGhostLedger()= (=add=, =has=, =size=, =revision=, =watch=, =sample=, =sampleSpan=, =prune=, =dismiss=, =freeze=, =clear=, =range=, =byGroup=, =hasGroup=, =removeGroup=, =retireSubjects=) with declarative =voice= (='past' | 'hold' | 'potential' | 'peer'=), =group=, =tint=, =pick= (='scrub' | 'accept' | 'inspect' | null=), and =meta=; wired as =scheduler.ghosts= without entering =registry=. Fence: =test/js/turtling/ghost_ledger_test.mjs=.
 - =assets/js/turtling/carrier.js= — zero-import pure runtime =createCarrierStore({ host, ghosts, defaultModel })= wired via =carrierHost= as =scheduler.carriers= (=bind=, =unbind=, =has=, =admitIntervention=, =witness=): explicit model composition (=model.toFlow=), fixed-chunk D011 unfolding, single =poseOwnedExternally= guard on live write doors (=flowEffect=, =requestMotion=, =offerChoices=), and O3 retirement. Fence: =test/js/turtling/physis_carrier_test.mjs=.
+- [[id:carrier-local-landing][Controller retirement]]: =carrier.js::retire= → =unbind= → =scheduler.js::landFlow=, not the hand's =cutEpochAt=. Nested carriers: =test/js/runtime/lifecycle_bindings_test.mjs=.
 - To separate a physical edit from a numerical schedule difference at a held rotor cut: =node --test --test-name-pattern='fork attribution' test/js/turtling/physis_carrier_test.mjs= compares momentum and orientation on the live and ghost arms.
 - =assets/js/turtling/cue_primitives.js=, =ghost_cue.js=, =ink_subtract.js=, =hand_ghost.js=, =play_cue_paint.js= & =turtle.js= — reusable cue envelopes/sinks/layers live directly in =cue_primitives.js= (zero shims), including calm diaphanous =tone: 'peer'= (zero bloom on paper, GPU =gpuCueSink= parity) alongside Thoth =tone: 'ghost'= (eclipse cut and bead; =prepareGhostRibbon= caches arc-length bands per view, respecting =breakBefore= and =fadeFrom= from visible track samples; wakes brighten toward the head) and =tone: 'continuation'=; =ghost_cue.js= (=makeGhostCue=, =buildGhostGeometry=, =buildBeadGeometry=, =pickRibbonTime=) partitions geometry per group for independent kindle/exhale envelopes, clips =previous-walk= projection against live compositor ink via =ink_subtract.js::createInkCoverage= + =compositor.js::visibleInkSegments()= / =visibleInkSignature()= so moonlight appears only on uncovered deltas while keeping =ghost_ledger= intact, decouples hover-bead projection from group geometry via =cue_surface.js::createSolve=, paints ='potential'= / ='peer'= / ='past'= / ='hold'= voices, and supports voice-filtered ribbon picking; =hand_ghost.js= (=captureHandHoldGhosts=, =endHandHoldGhosts=, =capturePreviousWalkSpecs=, =collectFlowContinuations=) composes ='hand-hold'= and ='previous-walk'= moonlight comparisons over =epoch.js=. Live instrument: =probe/thoth-hand/serve.mjs= (=--verify=). Fences: =test/js/turtling/ink_subtract_test.mjs=, =test/js/turtling/ghost_cue_test.mjs=, =test/js/turtling/ghost_hover_cache_test.mjs=, =test/js/shell/play_cue_paint_test.mjs=, =test/js/turtling/turtle_lifecycle_test.mjs=.
 - =assets/js/turtling/physis_lens.js= — read-only =projectPoinsot(epoch)= (knots-only polhode on $S^2$, refuses forced/zero-momentum), =poinsotSeparatrix=, and D063 private candidate proposer =poinsotPull= (B11 thresholds + scalar/2D/off-sphere refusals). Fence: =test/js/turtling/physis_lens_test.mjs=.
@@ -3532,9 +3755,11 @@ A small corner marks the source slot; the tray shades away from it above or belo
 :PROPERTIES:
 :ID: nav-pointer-ambient
 :KEYWORDS: ambient being plug turtle.plug scheduler.ambients pointer spatial ghost solveSlotGhost eye plane facingPlane touchPlane rhythm engaged hand inheritance Tab Enter clearing
-:MODULE: ambient_beings.js, plugs/pointer_plug.js, pointer_field.js, forms.js, frame_tree.js, scheduler.js, executor.js, numerics.js, detached_eval.js, turtle.js, clearing.js, inner.js, vocabulary.js, proposal-field.js
+:MODULE: ambient_beings.js, ambient_facets.js, plugs/view_plug.js, plugs/pointer_plug.js, pointer_field.js, forms.js, frame_tree.js, scheduler.js, executor.js, numerics.js, detached_eval.js, turtle.js, clearing.js, inner.js, vocabulary.js, proposal-field.js
 :PATH: assets/js/turtling/ambient_beings.js
 :PATH: assets/js/turtling/plugs/pointer_plug.js
+:PATH: assets/js/turtling/ambient_facets.js
+:PATH: assets/js/turtling/plugs/view_plug.js
 :PATH: assets/js/turtling/pointer_field.js
 :PATH: test/js/turtling/ambient_beings_test.mjs
 :PATH: test/js/turtling/pointer_plug_test.mjs
@@ -3560,9 +3785,11 @@ Two generic extensibility seams with zero =pointer= hardcoding across core runti
 ** trial reading, whole-walk slot audition & occurrence watch — detached counterfactuals and lineage transport
 :PROPERTIES:
 :ID: nav-trial-reading-audition
-:KEYWORDS: trial_reading runTrial readWholeWalk compareWholeWalks createOccurrenceQuestion transportOccurrenceQuestion readOccurrence compareOccurrences createRayCrossingQuestion readRayCrossings readNthRayCrossing compareRayCrossings slot-audition solveRayOnOccurrencePose makeAuditionCue rayAtClient occurrence-watch literal lever
-:MODULE: trial_reading.js, slot-audition.js, occurrence-watch.js, cue_ledger.js, detached_eval.js, pointer_field.js, play_cue_paint.js, turtle.js, core-play-cues.js, clearing.js, inner.js, probe/math-lab/lab.mjs
+:KEYWORDS: turnResponse walkReference previewTails diffWalk turn-locus trial_reading runTrial readWholeWalk compareWholeWalks createOccurrenceQuestion transportOccurrenceQuestion readOccurrence compareOccurrences createRayCrossingQuestion readRayCrossings readNthRayCrossing compareRayCrossings slot-audition solveRayOnOccurrencePose makeAuditionCue rayAtClient occurrence-watch literal lever
+:MODULE: trial_reading.js, trial_inputs.js, turn_response.js, slot-audition.js, occurrence-watch.js, cue_ledger.js, detached_eval.js, pointer_field.js, play_cue_paint.js, turtle.js, core-play-cues.js, clearing.js, inner.js, probe/math-lab/lab.mjs
 :PATH: assets/js/turtling/trial_reading.js
+:PATH: assets/js/turtling/trial_inputs.js
+:PATH: assets/js/turtling/turn_response.js
 :PATH: assets/js/hooks/shell/slot-audition.js
 :PATH: assets/js/hooks/shell/occurrence-watch.js
 :PATH: test/js/turtling/trial_reading_test.mjs
@@ -3571,6 +3798,10 @@ Two generic extensibility seams with zero =pointer= hardcoding across core runti
 :PATH: test/js/shell/occurrence_watch_test.mjs
 :PATH: probe/math-lab/lab.mjs
 :END:
+[[id:turn-response-lifetime][Scrub or sweep: what changes?]] · =scripts/play/rungs/turn-locus.plang= → drag 60 or empty the turn and sweep. =slot-audition.js::walkReference= → =trial_reading.js::compareWholeWalks= → =play_cue_paint.js::makeProposalCue=. =walk_diff.js::diffWalk= also feeds Change Flash. [[id:turn-response-spans][All possible angles]] are a bench question: =node probe/math-lab/lab.mjs turn=.
+Scrub value changes but no projection → check =trial_inputs.js::captureAmbients= → =mountAmbients= with both live plugs mounted. =ambient_facets.js= supplies the pure measurements; =test/js/turtling/view_plug_test.mjs= checks a frozen lens, =test/js/editor/numeric_scrubber_test.mjs= the held drag.
+[[id:authoring-held-evidence][Which reference survives?]] · =clearing.js::createWitnessCache=, =trial_reading.js::applyCheckedSplice=, =slot-audition.js::refreshView=, =walk_diff.js::previewTails=.
+[[id:journey-placement-reading][Missing anchor or two clocks]] · =laws/reading_plan.js::readingPlan= → =standing_trace.js::finishReadings=.
 Pure turtling-only counterfactual algebra =trial_reading.js= (=captureConditions=, =createSourceSnapshot=, =applyCheckedSplice=, =runTrial=, =readWholeWalk= with =walkLength=/=displacement=, =compareWholeWalks=, =createOccurrenceQuestion=, =argumentRangeForQuestion=, =transportOccurrenceQuestion=, =readOccurrence=, =compareOccurrences=, plus generic ray-crossing readings =createRayCrossingQuestion=, =readRayCrossings=, =readNthRayCrossing=, =compareRayCrossings= with 3D plane basis, vertex/touch/along/behind classification, =differences=/=ratios=/=distinctPlaces=/=sideChanged=, and honest =not-observed= vs =not-observed-yet= boundaries) separates detached execution from question-domain reading and diffing with owned snapshot/edit/conditions branding, whole-subtree cue reads (=cue_ledger.js= =selection.whole === true= + =detached_eval.js::WHOLE_INTENT=), entry SE3 statement sightings (=executor.js= + =witness.js::freezeRotation=), temporary parse-error =pending= lineage transport for root-loop occurrences, and explicit overflow/incompleteness honesty. Generic experimentalist bench =probe/math-lab/lab.mjs= dogfoods these readings across spiral, circle, arc, star, ripple, and retracing discovery classes without evaluator changes. =slot-audition.js= (=createSlotAudition=) requires direct canvas =pointermove= to enter ray audition via =turtle.js::rayAtClient= (delegating to interactive =_view().rayAt=), then attaches =window= =pointermove=/=pointerdown= tracking once visible so sweeping over overlays (editor, deck, sill) stays live and retires cleanly on external click, intersects rays against the held occurrence's local turn plane in =pointer_field.js::solveRayOnOccurrencePose= (continuous 0.1-degree precision without 5-degree quantization), coalesces per rAF with monotonic =rafTicket=/=generation= isolation, paints whole counterfactual walks + ash diff + pivot anchor via =play_cue_paint.js::makeAuditionCue= on =slot-audition=, suppresses matching-buffer =core-walk-lamp= via =core-play-cues.js::isLampSuppressed= while active, and commits once through checked =Tab=/=Enter= validation in =clearing.js=. =occurrence-watch.js= (=createOccurrenceWatch=, exposed as shell controller API =clearing.faces.watch= — not yet bound to browser pointer gestures) holds an unambiguous drawn-ink root occurrence independent of =WitnessField=, transports lineage across single CM6 =ChangeSet= edits forwarded from =inner.js::onDoc=, and auditions bare syntactic =let= numeric RHS ranges through detached checked splices with explicit generation tokens, Escape restore, and single-edit commit. [[id:clearing-foundation][Clearing foundation]] · [[id:nav-witness-clearing][Witness clearing]].
 
 ** clearing-touch probe — tactile direct-manipulation UX playground
@@ -3591,8 +3822,14 @@ Live browser UX instrument over the real =Turtle= renderer, =detached_eval.js=, 
 :KEYWORDS: moonlight pauseStage pauseCutSpecs admitPauseComparison revertPauseComparison dismissMoonlight freezeMoonlight reconcileEdge handFocus
 :MODULE: moonlight.js, turtle.js
 :PATH: assets/js/turtling/moonlight.js
+:PATH: assets/js/turtling/ghost_ledger.js::export function createGhostLedger
+:PATH: assets/js/turtling/hand_ghost.js::export function freezeMoonlightForReplay
+:PATH: assets/js/turtling/ghost_cue.js::function trackPose
+:PATH: assets/js/turtling/timeline.js::export function prefixLength
 :END:
 =createMoonlight(host)= owns Pause-comparison staging (=recordHandRelease=, =admitPauseComparison=, =revertPauseComparison=, =prunePauseStage=), timestamp-guarded cut-spec caching (=rememberPauseSpecs= / =cachedPauseSpecs=), hold-edge reconciliation (=reconcileEdge=), baseline range (=baselineRange=), and freeze/dismiss/clear lifecycle; =Turtle= delegates through crisp one-liners and guards Escape against text/editor focus via layered =assets/js/utils/focus.js::isTextTarget= (library default) and =assets/js/editor/focus.js::isEditingTarget= (wired in =inner.js=). Fence: =test/js/turtling/moonlight_test.mjs=.
+[[id:journey-ghost-ownership][Keep the passage; change its role]]. Membership uses =ungrouped()=, not a drawing request.
+=trackPose= reads one epoch inside a visible run. Test =test/js/turtling/{moonlight,ghost_ledger,ghost_cue}_test.mjs=.
 
 ** cue pick — ordered canvas ghost hit-test stack
 :PROPERTIES:
@@ -3784,10 +4021,10 @@ lockstep with paced drivers), and unified straight travel (=commands.js::place=:
 compose with =fw=/=goto=, =speed=, and =touch= as stateless pen-up segments).
 Exemplars: =scripts/play/rungs/paced-spine.plang=, =paced-trammel.plang=,
 =twin-trammel.plang=, =paced-touch.plang=, =paced-pursuit.plang=,
-=paced-turns.plang=, =paced-helix.plang=.
+=paced-turns.plang=, =paced-helix.plang=, =one-more-turn.plang=.
 Fences: =test/js/turtling/readout_causal_fence_test.mjs= (9 fences),
 =test/js/turtling/flow_general_test.mjs= (20 fences),
-=test/js/turtling/screw_pacing_test.mjs= (14 fences), and
+=test/js/turtling/screw_pacing_test.mjs=, and
 =node probe/causal-readout-cadence.mjs= (green across 100/16/1000 ms reveal cadences).
 
 ** declared behaviour revision — question changes, accepted history remains

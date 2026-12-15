@@ -73,6 +73,36 @@ export class TraceBuilder {
         return true
     }
 
+    #source
+
+    coverage(start = this.#count) {
+        this.#source ??= Symbol()
+        return freeze({ source: this.#source, start, end: this.#count })
+    }
+
+    *uncoveredRuns(covered) {
+        const spans = covered.get(this.#source)
+        if (!spans) {
+            for (const [i, points] of this.materializeRuns().entries()) yield { points, birth: i === 0 }
+            return
+        }
+        if (spans.reduce((n, s) => n + s.end - s.start, 0) === this.#count) return
+        spans.sort((a, b) => a.start - b.start)
+        let i = 0, j = 0, previous, points
+        for (const { pt, cont } of tracePoints(this.seal())) {
+            while (j < spans.length && spans[j].end <= i) j++
+            if (cont && !(spans[j]?.start <= i)) {
+                points ??= [previous]
+                points.push(pt)
+            } else if (points) {
+                yield { points, birth: points.length === i }
+                points = null
+            }
+            previous = pt
+            i++
+        }
+        if (points) yield { points, birth: points.length === i }
+    }
     materializeRuns() {
         if (this.#runsVersion === this.#version) return this.#runs
         const chunks = []

@@ -43,6 +43,10 @@ export function rotateVec3ByQuatRaw(qx, qy, qz, qw, vx, vy, vz) {
     ]
 }
 
+export function sweep3(v, axis, angleRad) {
+    const s = Math.sin(angleRad / 2)
+    return rotateVec3ByQuatRaw(axis[0] * s, axis[1] * s, axis[2] * s, Math.cos(angleRad / 2), ...v)
+}
 export function rotateVec3ByQuat(rot, vx, vy, vz) {
     if (!rot) return null
     if (typeof rot.rotateVec === 'function') {

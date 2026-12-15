@@ -3,12 +3,16 @@ import { createTower, installScalarFloor, installVectorFloor, installColorFloor,
 import { isNamedInk } from "../color_ink.js"
 import { Parser } from "./parse.js"
 import { parseMemo } from "./parse_memo.js"
-import { isLocal, extend } from "../bindings.js"
+import { bindParameter, isLocal, extend } from "../bindings.js"
 import { isPath } from "../geometry.js"
 
 const DEFAULT_TOWER = Object.freeze(installColorFloor(installVectorFloor(installScalarFloor(createTower()))).seal())
 
 
+function observeDefinition(reads, name, arity, entry) {
+    ;(reads.functions ??= new Map()).set(`${name}:${arity}`, entry)
+    if (entry) reads.inputs.push(['function', name, ...entry])
+}
 export class Evaluator {
     constructor() {
         this.constants = {
@@ -40,7 +44,7 @@ export class Evaluator {
         return false
     }
 
-    interpolate(text, context) {
+    interpolate(text, context, read = tree => this.run(tree, context)) {
         let processed = text;
         let previous;
         do {
@@ -48,7 +52,7 @@ export class Evaluator {
             processed = processed.replace(/\[([^[\]](?:[^[\]]|\[(?:\\.|[^[\]])*\])*)\]/g, (match, expr) => {
                 if (expr.trim().match(/^`.*`$/)) return match;
                 const parser = this.parser ?? (this.parser = new Parser());
-                const value = this.run(parseMemo(parser, expr.trim()), context);
+                const value = read(parseMemo(parser, expr.trim()));
                 return value !== undefined ? String(value) : match;
             });
         } while (processed !== previous);
@@ -85,6 +89,10 @@ export class Evaluator {
 
     run(ast, context) {
         if (!ast) return 0;
+        if (this.reads?.inputs && ast.meta?.expansion) {
+            const { name, entry } = ast.meta.expansion
+            observeDefinition(this.reads, name, 0, entry)
+        }
 
         if (ast.type === 'literal') return ast.value;
         if (ast.type === 'string') return this.interpolate(ast.value, context);
@@ -135,6 +143,11 @@ export class Evaluator {
         }
     }
 
+    userEntry(name, arity) {
+        const entry = this.userFunctions?.get(`${name}:${arity}`)
+        if (entry && (this.shadowable.has(name) || !this.tower.known(name))) return entry
+    }
+
     applyFunction(func, args, context) {
         for (let i = 0; i < args.length; i++) {
             if (args[i] === null || args[i] === undefined) return null
@@ -151,24 +164,23 @@ export class Evaluator {
             }
         }
 
-        if (this.userFunctions) {
-            const key = `${func}:${args.length}`;
-            const entry = this.userFunctions.get(key);
-            if (entry && (this.shadowable.has(func) || !this.tower.known(func))) {
-                const [body, params] = entry;
-                const childContext = extend(context, params);
-                params.forEach((p, i) => { childContext[p] = args[i]; });
-                const reads = this.reads, locals = reads?.locals
-                if (reads) {
-                    reads.inputs?.push(['function', func, body, params])
-                    reads.locals = new Set([...(locals ?? []), ...params])
-                }
-                try { return this.run(body, childContext) }
-                finally { if (reads) reads.locals = locals }
+        const reads = this.reads
+        const entry = this.userEntry(func, args.length)
+        if (reads?.inputs && (entry || this.shadowable.has(func))) observeDefinition(reads, func, args.length, entry)
+        if (entry) {
+            const [body, params] = entry
+            const childContext = extend(context, params)
+            const locals = reads?.locals
+            if (reads) {
+                reads.locals = new Set([...(locals ?? []), ...params])
             }
+            params.forEach((p, i) => bindParameter(childContext, p, args[i], reads?.locals))
+            try { return this.run(body, childContext) }
+            finally { if (reads) reads.locals = locals }
         }
 
         if (this.tower.known(func)) {
+            if (this.domain) return this.tower.applyIn(this.domain, func, ...args)
             if (args.length === 1) return this.tower.apply(func, args[0])
             if (args.length === 2) return this.tower.apply(func, args[0], args[1])
             return this.tower.apply(func, ...args)
@@ -205,6 +217,7 @@ export class Evaluator {
     readConstant(name) {
         if (!this.reads) return this.constants[name]()
         const deferred = this.deferred.has(name)
+        if (deferred && this.reads.waiting) return null
         const provide = () => this.constants[name]()
         const value = deferred
             ? (this.reads?.sample ? this.reads.sample(name) : provide())
@@ -230,13 +243,14 @@ export class Evaluator {
         if (operand === null || operand === undefined) return null
         const row = getOperator(operator, 'prefix');
         if (!row) throw new Error('Unsupported operator');
-        return this.tower.apply(row.lexeme, operand)
+        return this.domain ? this.tower.applyIn(this.domain, row.lexeme, operand) : this.tower.apply(row.lexeme, operand)
     }
 
     applyOperator(operator, left, right) {
         if (left === null || left === undefined || right === null || right === undefined) return null
         const row = getOperator(operator, 'infix');
         if (!row) throw new Error(`Unknown operator: ${operator}`);
+        if (this.domain) return this.tower.applyIn(this.domain, row.lexeme, left, right)
         return this.tower.apply(row.lexeme, left, right)
     }
 }

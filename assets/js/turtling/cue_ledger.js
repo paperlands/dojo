@@ -1,9 +1,9 @@
-import { SE3 } from './se3.js'
-import { flowPolyline, flowPoseAt } from './flow.js'
+import { cloneQuat, SE3 } from './se3.js'
+import { flowPolyline, flowPoseAt, turnSweepAt } from './flow.js'
 import { frameAt, liveIn, ownedFrames } from './frame.js'
-import { allDone, hasFlyingAncestor, inkBasisOf, inkWorldTransform } from './frame_tree.js'
+import { allDone, hasFlyingAncestor, inkBasisOf, inkWorldTransform, worldTransform } from './frame_tree.js'
 import { readTerminalPose } from './walk_diff.js'
-import { distSq3 as distSq, rotateVec3ByQuatRaw as rotateByQuat } from './vec3.js'
+import { cross3, distSq3 as distSq, normalize3, rotateVec3ByQuatRaw as rotateByQuat } from './vec3.js'
 export { MAX_PROVENANCE_TAGS, createProvenanceTable } from './provenance.js'
 
 const MAX_TURNS_PER_TAG = 24
@@ -30,7 +30,6 @@ const REBASE_BIT = 0x200000
 
 const GLIDE_EPS_SQ = 1e-8
 const SAME_POS_EPS_SQ = 1e-6
-const DEG_TO_RAD = Math.PI / 180
 const QUAT_SCALE = 32767
 
 const isIdentitySE3 = (t) => {
@@ -154,7 +153,7 @@ export function createCueLedger(provenance, opts = {}) {
         let next = diffCap || INITIAL_DIFF_CAP
         while (next < need && next < maxDiffSegments) next = Math.min(maxDiffSegments, next * 2)
         const nextSegs = new Float32Array(next * 6)
-        const nextTags = new Uint16Array(next)
+        const nextTags = new Uint32Array(next)
         if (diffSegs) {
             nextSegs.set(diffSegs.subarray(0, diffCount * 6))
             nextTags.set(diffTags.subarray(0, diffCount))
@@ -188,7 +187,7 @@ export function createCueLedger(provenance, opts = {}) {
     function growGlides(next) {
         const from = new Float32Array(next * 3)
         const to = new Float32Array(next * 3)
-        const tags = new Uint16Array(next)
+        const tags = new Uint32Array(next)
         const seqs = new Uint32Array(next)
         for (let i = 0; i < glideCount; i++) {
             const k = (glideStart + i) % glideCap
@@ -285,7 +284,8 @@ export function createCueLedger(provenance, opts = {}) {
         get segmentCount() { return diffCount },
         get diffOverflow() { return diffOverflow },
         get tapeOverflow() { return tapeOverflow },
-        recordStroke(from, to, tag, rot, rebased = false, step = 0) {
+        recordStroke(from, to, tag, rot, breakBefore = strokeActive ? null : 'lift', step = 0) {
+            const cont = !breakBefore
             const t = tag & TAG_MASK
             strokeTags.add(t)
             if (!diffOverflow) {
@@ -294,14 +294,13 @@ export function createCueLedger(provenance, opts = {}) {
                     const o = diffCount * 6
                     diffSegs[o] = from[0]; diffSegs[o + 1] = from[1]; diffSegs[o + 2] = from[2]
                     diffSegs[o + 3] = to[0]; diffSegs[o + 4] = to[1]; diffSegs[o + 5] = to[2]
-                    diffTags[diffCount] = t
+                    diffTags[diffCount] = cont ? t | CONT_BIT : t
                     diffCount++
                 } else {
                     diffOverflow = true
                 }
             }
-            const cont = strokeActive && !rebased
-            pushTape(KIND_STROKE, t, cont, to, rot, rebased === true && strokeActive, step)
+            pushTape(KIND_STROKE, t, cont, to, rot, breakBefore === true || breakBefore === 'rebase', step)
             const s = ++seq
             if (rot) {
                 lastStrokeByTag.set(t, { seq: s, pos: [to[0], to[1], to[2]], qx: rot.x, qy: rot.y, qz: rot.z, qw: rot.w })
@@ -310,19 +309,20 @@ export function createCueLedger(provenance, opts = {}) {
             version++
         },
 
-        recordPolyline(points, tag, rot, draw = true, rebased = false, step = 0) {
+        recordPolyline(points, tag, rot, draw = true, breakBefore, step = 0) {
+            const before = seq
             for (let i = 1; i < points.length; i++) {
-                if (draw) this.recordStroke(points[i - 1], points[i], tag, rot, i === 1 && rebased, step)
-                else this.recordGlide(points[i - 1], points[i], tag, i === points.length - 1 ? rot : null, step)
+                if (draw) this.recordStroke(points[i - 1], points[i], tag, rot, i === 1 ? breakBefore : null, step)
+                else this.recordGlide(points[i - 1], points[i], tag, i === points.length - 1 ? rot : null, step, seq !== before)
             }
         },
 
-        recordGlide(from, to, tag, rot, step = 0) {
+        recordGlide(from, to, tag, rot, step = 0, cont = false) {
             const t = tag & TAG_MASK
             strokeActive = false
             if (distSq(from, to) > GLIDE_EPS_SQ) {
                 const s = ++seq
-                pushGlide(from, to, t, s)
+                pushGlide(from, to, cont ? t | CONT_BIT : t, s)
                 if (rot) lastGlideByTag.set(t, { seq: s, pos: [to[0], to[1], to[2]], qx: rot.x, qy: rot.y, qz: rot.z, qw: rot.w })
                 pushTape(KIND_GLIDE, t, false, to, rot, false, step)
             } else {
@@ -331,61 +331,11 @@ export function createCueLedger(provenance, opts = {}) {
             version++
         },
 
-        recordTurn(pos, name, args, fromRot, nextRot, tag, step = 0) {
-            if (!nextRot || !fromRot || nextRot === fromRot) return
+        recordTurn(pos, omegaRad, fromRot, nextRot, tag, step = 0) {
             const t = tag & TAG_MASK
-            let start, tangent, end, angleRad, rollOnly = false
-            if (name === 'rt' || name === 'right') {
-                angleRad = -Number(args[0] ?? 0) * DEG_TO_RAD
-                if (!Number.isFinite(angleRad)) return
-                start = fromRot.rotateVec(1, 0, 0)
-                tangent = fromRot.rotateVec(0, 1, 0)
-                end = nextRot.rotateVec(1, 0, 0)
-            } else if (name === 'lt' || name === 'left' || name === 'yaw') {
-                angleRad = Number(args[0] ?? 0) * DEG_TO_RAD
-                if (!Number.isFinite(angleRad)) return
-                start = fromRot.rotateVec(1, 0, 0)
-                tangent = fromRot.rotateVec(0, 1, 0)
-                end = nextRot.rotateVec(1, 0, 0)
-            } else if (name === 'pitch' || name === 'dive') {
-                angleRad = Number(args[0] ?? 0) * DEG_TO_RAD
-                if (!Number.isFinite(angleRad)) return
-                start = fromRot.rotateVec(1, 0, 0)
-                const up = fromRot.rotateVec(0, 0, 1)
-                tangent = [-up[0], -up[1], -up[2]]
-                end = nextRot.rotateVec(1, 0, 0)
-            } else if (name === 'roll') {
-                angleRad = Number(args[0] ?? 0) * DEG_TO_RAD
-                if (!Number.isFinite(angleRad)) return
-                start = fromRot.rotateVec(0, 0, 1)
-                const left = fromRot.rotateVec(0, 1, 0)
-                tangent = [-left[0], -left[1], -left[2]]
-                end = nextRot.rotateVec(0, 0, 1)
-                rollOnly = true
-            } else {
-                start = fromRot.rotateVec(1, 0, 0)
-                end = nextRot.rotateVec(1, 0, 0)
-                const dot = Math.max(-1, Math.min(1, start[0] * end[0] + start[1] * end[1] + start[2] * end[2]))
-                angleRad = Math.acos(dot)
-                if (!Number.isFinite(angleRad)) return
-                const tx = end[0] - dot * start[0], ty = end[1] - dot * start[1], tz = end[2] - dot * start[2]
-                const tLen = Math.hypot(tx, ty, tz)
-                tangent = tLen > 1e-6 ? [tx / tLen, ty / tLen, tz / tLen] : fromRot.rotateVec(0, 1, 0)
-            }
-            const headAxis = rollOnly ? nextRot.rotateVec(1, 0, 0) : nextRot.rotateVec(0, 0, 1)
             const s = ++seq
-            const entry = {
-                seq: s,
-                tag: t,
-                position: [pos[0], pos[1], pos[2]],
-                start,
-                tangent,
-                end,
-                angleRad,
-                rollOnly,
-                forward: rollOnly ? headAxis : end,
-                up: rollOnly ? end : headAxis,
-            }
+            const entry = { seq: s, tag: t, position: [...pos], omegaRad: [...omegaRad],
+                fromRot: cloneQuat(fromRot), nextRot: cloneQuat(nextRot) }
             pushSample(turnDetail, entry, MAX_TURN_DETAIL)
             pushReservoir(turnsByTag, t, entry, MAX_TURNS_PER_TAG)
             lastTurnByTag.set(t, { seq: s, pos: entry.position, qx: nextRot.x, qy: nextRot.y, qz: nextRot.z, qw: nextRot.w })
@@ -418,33 +368,24 @@ export function createCueLedger(provenance, opts = {}) {
         },
 
         collectAllSegments(wt, out, limit) {
-            if (diffOverflow) return false
-            if (out.length + diffCount > limit) return false
-            const id = isIdentitySE3(wt)
-            for (let i = 0; i < diffCount; i++) {
-                const o = i * 6
-                const a = [diffSegs[o], diffSegs[o + 1], diffSegs[o + 2]]
-                const b = [diffSegs[o + 3], diffSegs[o + 4], diffSegs[o + 5]]
-                out.push({
-                    from: applyPos(wt, id, a),
-                    to: applyPos(wt, id, b),
-                })
-            }
-            return true
+            return this.collectSelectedSegments(null, wt, out, limit)
         },
-        collectSelectedSegments(mask, wt, out, limit = Infinity) {
-            if (diffOverflow) return false
+
+        collectSelectedSegments(mask, wt, out, limit = Infinity, topology = false) {
+            if (diffOverflow || (!mask && out.length + diffCount > limit)) return false
             const id = isIdentitySE3(wt)
+            let next = -1
             for (let i = 0; i < diffCount; i++) {
-                if (!mask[diffTags[i]]) continue
+                const meta = diffTags[i]
+                if (mask && !mask[meta & TAG_MASK]) continue
                 if (out.length >= limit) return false
                 const o = i * 6
                 const a = [diffSegs[o], diffSegs[o + 1], diffSegs[o + 2]]
                 const b = [diffSegs[o + 3], diffSegs[o + 4], diffSegs[o + 5]]
-                out.push({
-                    from: applyPos(wt, id, a),
-                    to: applyPos(wt, id, b),
-                })
+                const piece = { from: applyPos(wt, id, a), to: applyPos(wt, id, b) }
+                if (topology) piece.breakBefore = next !== i || !(meta & CONT_BIT)
+                out.push(piece)
+                next = i + 1
             }
             return true
         },
@@ -462,17 +403,21 @@ export function createCueLedger(provenance, opts = {}) {
             for (const turn of raw) out.push({ turn, wt, identity })
         },
 
-        collectGlides(glideMask, wt, out, limit = Infinity) {
+        collectGlides(glideMask, wt, out, limit = Infinity, topology = false) {
             const id = isIdentitySE3(wt)
+            let next = -1
             for (let i = 0; i < glideCount; i++) {
                 const k = (glideStart + i) % glideCap
-                if (!glideMask[glideTags[k]]) continue
+                const meta = glideTags[k]
+                if (!glideMask[meta & TAG_MASK]) continue
                 if (out.length >= limit) return false
                 out.push(Object.freeze({
                     seq: glideSeq[k],
+                    ...(topology ? { breakBefore: next !== i || !(meta & CONT_BIT) } : null),
                     from: Object.freeze(applyPos(wt, id, [glideFrom[k * 3], glideFrom[k * 3 + 1], glideFrom[k * 3 + 2]])),
                     to: Object.freeze(applyPos(wt, id, [glideTo[k * 3], glideTo[k * 3 + 1], glideTo[k * 3 + 2]])),
                 }))
+                next = i + 1
             }
             return true
         },
@@ -574,6 +519,11 @@ function liveCueAt(entry, mask, glideMask, t, worldTransformOf, includeSegments,
     const rotation = pose.rotation
     const head = poseFromRawQuat(pose.position, rotation.x, rotation.y, rotation.z, rotation.w, wt, identity)
     const segments = []
+    const omegaRad = turnSweepAt(flow, t)
+    if (omegaRad) {
+        const turn = { seq: Infinity, position: flow.q0, omegaRad, fromRot: flow.r0, nextRot: rotation }
+        return { head, segments, draw: false, turn: { turn, wt, identity } }
+    }
     if (!flow.draw || includeSegments) {
         const points = flow.kind === 'linear' ? [flow.q0, pose.position] : flowPolyline(flow, Math.min(t, flow.t1))
         let from = applyPos(wt, identity, points[0])
@@ -590,7 +540,7 @@ function* markedRuns(entry, mask, whole = false) {
     for (const mark of entry.marks?.values() ?? []) {
         if (!maskHit(mask, mark.tag, whole)) continue
         if (mark.type === 'vector') yield [mark.from, mark.to]
-        else for (const run of mark.runs) if (run.length > 1) yield run
+        else for (const run of mark.runs) if (run.length) yield run.length === 1 ? [run[0], run[0]] : run
     }
 }
 function hasLiveStroke(entry, mask, whole = false) {
@@ -622,16 +572,21 @@ function runIndexByTag(provenance, runs) {
 }
 
 function materializeTurn({ turn, wt, identity }) {
+    const { fromRot, nextRot, omegaRad } = turn
+    const [x, y, z] = omegaRad
+    const rollOnly = x !== 0 && y === 0 && z === 0
+    const angleRad = Math.hypot(x, y, z) * Math.sign(z || y || x || 1)
+    const direction = (rot, v) => Object.freeze(applyDir(wt, identity, rot.rotateVec(...v)))
+    const axis = direction(fromRot, angleRad ? omegaRad.map(v => v / angleRad) : [0, 0, 1])
+    const start = direction(fromRot, rollOnly ? [0, 0, 1] : [1, 0, 0])
+    const forward = direction(nextRot, [1, 0, 0])
+    const up = direction(nextRot, [0, 0, 1])
     return Object.freeze({
         seq: turn.seq,
         position: Object.freeze(applyPos(wt, identity, turn.position)),
-        start: Object.freeze(applyDir(wt, identity, turn.start)),
-        tangent: Object.freeze(applyDir(wt, identity, turn.tangent)),
-        end: Object.freeze(applyDir(wt, identity, turn.end)),
-        angleRad: turn.angleRad,
-        rollOnly: turn.rollOnly,
-        forward: Object.freeze(applyDir(wt, identity, turn.forward)),
-        up: Object.freeze(applyDir(wt, identity, turn.up)),
+        axis, angleRad, rollOnly, start, forward, up,
+        tangent: Object.freeze(normalize3(cross3(axis, start), 0) ?? direction(fromRot, [0, 1, 0])),
+        end: rollOnly ? up : forward,
     })
 }
 
@@ -665,6 +620,7 @@ export function querySubtreeCues(frames, selection, worldTransformOf, opts = {})
     const segments = []
     let segmentsOverflow = false
     const includeSegments = opts.includeSegments !== false
+    const topology = selection.topology === true
     const maxSegments = Number.isSafeInteger(opts.maxSegments) && opts.maxSegments >= 0 ? opts.maxSegments : MAX_DIFF_SEGMENTS
     const rawTurns = []
     const rawGlides = []
@@ -674,16 +630,16 @@ export function querySubtreeCues(frames, selection, worldTransformOf, opts = {})
         const { frame, ledger } = frames[i]
         const wt = worldTransformOf ? worldTransformOf(frames[i].basis ?? frame) : null
         if (includeSegments && !segmentsOverflow) {
-            if (ledger && !ledger.collectSelectedSegments(matchMask, wt, segments, maxSegments)) {
+            if (ledger && !ledger.collectSelectedSegments(matchMask, wt, segments, maxSegments, topology)) {
                 segmentsOverflow = true
                 segments.length = 0
             }
         }
         ledger?.collectTurnCandidates(turnMask, wt, rawTurns)
-        ledger?.collectGlides(glideMask, wt, rawGlides, MAX_GLIDES_TOTAL)
+        ledger?.collectGlides(glideMask, wt, rawGlides, MAX_GLIDES_TOTAL, topology)
         ledger?.collectHeads(matchMask, glideMask, wt, rawHeads, runOf)
         if (includeSegments && !segmentsOverflow && frames[i].marks?.size) {
-            const markWorld = worldTransformOf?.(frame)
+            const markWorld = (opts.markWorldOf ?? worldTransformOf)?.(frame)
             for (const run of markedRuns(frames[i], matchMask, whole)) {
                 if (segments.length + run.length - 1 > maxSegments) {
                     segmentsOverflow = true
@@ -694,14 +650,16 @@ export function querySubtreeCues(frames, selection, worldTransformOf, opts = {})
                 let from = applyPos(markWorld, id, run[0])
                 for (let j = 1; j < run.length; j++) {
                     const to = applyPos(markWorld, id, run[j])
-                    segments.push({ from, to })
+                    segments.push(topology ? { from, to, breakBefore: j === 1 } : { from, to })
                     from = to
                 }
             }
         }
         const live = liveCueAt(frames[i], matchMask, glideMask, opts.time, worldTransformOf, includeSegments, whole)
         if (!live) continue
+        if (topology) live.segments.forEach((piece, j) => { piece.breakBefore = j === 0 })
         if (live.head) rawHeads.push(live.head)
+        if (live.turn) rawTurns.push(live.turn)
         if (!live.draw) rawGlides.push(...live.segments)
         else if (includeSegments && !segmentsOverflow) {
             if (segments.length + live.segments.length <= maxSegments) segments.push(...live.segments)
@@ -751,6 +709,16 @@ function seatSource(scheduler, slot, expectedSource) {
 
 function seatCueEntries(scheduler, rootFrame, sourceAdmission, pins = null) {
     const frames = []
+    const seen = new Set()
+    const marksOf = frame => {
+        if (!frame.cueMarks?.size || seen.has(frame)) return
+        seen.add(frame)
+        const marks = new Map()
+        for (const [key, mark] of frame.cueMarks) {
+            if (mark.tagSpace === sourceAdmission.provenance) marks.set(key, mark)
+        }
+        return marks
+    }
     const visit = (frame) => {
         if (frame.isLens) return
         if (pins && frame.pinCue?.tagSpace === sourceAdmission.provenance) pins.set(frame.id, frame.pinCue.tag)
@@ -759,14 +727,16 @@ function seatCueEntries(scheduler, rootFrame, sourceAdmission, pins = null) {
             const flight = frame.awaitingFlow ?? frame.inFlight
             const flow = flight && (flight.owner ?? frame) === frame ? flight : null
             const basis = state.cueBasis ?? frame
-            const marks = frame.cueMarks
+            const marks = marksOf(frame)
             if (liveIn(scheduler.registry, basis)) frames.push({ frame, basis, ledger: state.cueLedger, flow, marks })
             else if (flow || marks?.size) frames.push({ frame, basis: frame, ledger: null, flow, marks })
             for (const [basis, ledger] of state.hostedCueLedgers ?? []) {
                 if (liveIn(scheduler.registry, basis)) frames.push({ frame, basis, ledger, flow: null })
             }
-            for (const sink of state.cueSinks ?? []) {
+            for (const sink of state.cueSinks?.keys() ?? []) {
                 if (!liveIn(scheduler.registry, sink)) continue
+                const hosted = marksOf(sink)
+                if (hosted?.size) frames.push({ frame: sink, basis: sink, ledger: null, flow: null, marks: hosted, marksOnly: true })
                 const ledger = sink.sinkCueLedgers?.get(frame)
                 if (ledger) frames.push({ frame, basis: sink, ledger, flow: null })
             }
@@ -797,7 +767,7 @@ export function createSeatCueObserver(scheduler, slot, expectedSource, intent) {
             const frames = seatCueEntries(scheduler, frame, sourceAdmission, pinTags)
             const lawPins = new Set()
             if (intent?.hasBindings) {
-                const owned = new Set(frames.map(entry => entry.frame.id))
+                const owned = new Set(frames.filter(entry => !entry.marksOnly).map(entry => entry.frame.id))
                 for (const law of scheduler.laws.active()) {
                     if (owned.has(law.scope) && intent.coveredLines.has(law.owner?.line)) {
                         for (const id of law.endpoints) lawPins.add(id)
@@ -805,14 +775,14 @@ export function createSeatCueObserver(scheduler, slot, expectedSource, intent) {
                 }
             }
             const moving = frames.some(entry => entry.flow || hasFlyingAncestor(inkBasisOf(entry.basis)) ||
-                entry.marks?.size && hasFlyingAncestor(inkBasisOf(entry.frame)))
+                entry.marks?.size && hasFlyingAncestor(entry.frame))
             const time = moving ? scheduler.lastTickTime : undefined
             const contentStamp = frames.map(({ frame, basis, ledger, flow }) =>
                 `${frame.id}:${frame.runIncarnation}:${basis.id}:${ledger?.version ?? '-'}:${frame.cueMarkRevision ?? 0}:${flowKey(flow)}`).join(',')
             const key = `${Number(includeSegments)}:${sourceAdmission.provenance.size}:${contentStamp}:${[...pinTags].join(';')}:${[...lawPins].join(',')}|${scheduler.spatialRevision}:${time ?? ''}`
             const bucket = includeSegments ? 1 : 0
             if (key === cache[bucket]?.version) return cache[bucket]
-            const result = querySubtreeCues(frames, intent, f => inkWorldTransform(f, time), { includeSegments, time })
+            const result = querySubtreeCues(frames, intent, f => inkWorldTransform(f, time), { includeSegments, time, markWorldOf: f => worldTransform(f, time) })
             const pins = lawPins
             for (const [id, tag] of pinTags) if (result.matchMask?.[tag]) pins.add(id)
             return cache[bucket] = {

@@ -76,7 +76,7 @@ export function sameViewProjection(a, b) {
     return true
 }
 
-function pointInView(m, width, height, world) {
+function pointInView(m, width, height, world, clip = true) {
     const e = m.elements
     const x = world[0], y = world[1], z = world[2]
     const w = e[3] * x + e[7] * y + e[11] * z + e[15]
@@ -86,6 +86,7 @@ function pointInView(m, width, height, world) {
     const py = (e[1] * x + e[5] * y + e[9] * z + e[13]) * iw
     const pz = (e[2] * x + e[6] * y + e[10] * z + e[14]) * iw
     if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz)) return null
+    if (!clip) return { x: (px + 1) * width / 2, y: (1 - py) * height / 2 }
     const limit = 1 + CLIP_EPSILON
     if (Math.abs(px) > limit || Math.abs(py) > limit || Math.abs(pz) > limit) return null
     return {
@@ -94,6 +95,13 @@ function pointInView(m, width, height, world) {
     }
 }
 
+export function projectedSpan(view, a, b) {
+    const matrix = combined(view)
+    if (!matrix || !finite3(a) || !finite3(b)) return null
+    const p = pointInView(matrix, view.width, view.height, a, false)
+    const q = pointInView(matrix, view.width, view.height, b, false)
+    return p && q ? Math.hypot(q.x - p.x, q.y - p.y) : null
+}
 export function projectPoint(view, world) {
     if (!finite3(world) || !(view?.width > 0) || !(view?.height > 0)) return null
     const matrix = combined(view)

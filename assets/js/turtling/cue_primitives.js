@@ -1,6 +1,6 @@
 import { MIN_ARTIFACT_PX, admitPoints, admitStrokes, createSolve } from './cue_surface.js'
 import { FALLBACK_DARK_RGB, FALLBACK_LIGHT_RGB, parseHexRgb, resolveColorRgb, readCuePalette, rgbStr, rgbaStr } from './palette.js'
-import { cross3, normalize3 as normalizeVec3, sameVec3 } from './vec3.js'
+import { cross3, normalize3 as normalizeVec3, sameVec3, sweep3 } from './vec3.js'
 export { readCuePalette }
 const KINDLE_MS = 240
 const EXHALE_MS = 220
@@ -125,7 +125,7 @@ function headPoseFromTurn(turn) {
     if (turn.forward && turn.up) {
         return { position: turn.position, forward: turn.forward, up: turn.up }
     }
-    const axis = normalize3(cross3(turn.start, turn.tangent))
+    const axis = turnAxis(turn)
     if (turn.rollOnly) {
         return { position: turn.position, forward: turn.forward ?? axis ?? [1, 0, 0], up: turn.end }
     }
@@ -743,20 +743,13 @@ function projectTurnArc(turn, origin, radiusPx, projectPoint, scaleFactor = 1, k
         : turn.angleRad
     const steps = Math.max(10, Math.min(48, Math.ceil(Math.abs(sweep) / (Math.PI / 16))))
     const pts = []
-    const [px, py, pz] = turn.position
-    const [sx, sy, sz] = turn.start
-    const [tx, ty, tz] = turn.tangent
+    const axis = turnAxis(turn)
+    if (!axis) return null
 
     for (let i = 0; i <= steps; i++) {
         const u = i / steps
-        const theta = u * sweep
         const r = fullTurn ? worldR * (0.80 + 0.20 * u) : worldR
-        const c = Math.cos(theta), s = Math.sin(theta)
-        const pt = projectPoint([
-            px + r * (c * sx + s * tx),
-            py + r * (c * sy + s * ty),
-            pz + r * (c * sz + s * tz),
-        ])
+        const pt = projectRayTip(turn.position, sweep3(turn.start, axis, u * sweep), r, projectPoint)
         if (pt) pts.push(pt)
     }
     return pts.length >= 2 ? { pts, worldR, pxPerWorld } : null
@@ -1413,7 +1406,7 @@ function stopSpokes(visible, stops) {
 const dot3 = (a, b) => a && b ? a[0] * b[0] + a[1] * b[1] + a[2] * b[2] : 0
 
 // Position is where an accumulation lives: contiguity merges it, coincidence never does. (id:play-cues-turn-pivots)
-const turnAxis = (t) => normalizeVec3(cross3(t.start, t.tangent))
+const turnAxis = t => t.axis ?? normalizeVec3(cross3(t.start, t.tangent))
 
 const continues = (a, b) => {
     if (a.rollOnly !== b.rollOnly) return false

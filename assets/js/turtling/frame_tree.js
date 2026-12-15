@@ -1,5 +1,6 @@
 import { SE3 } from "./se3.js"
 import { flowPoseAt } from "./flow.js"
+import { prefixLength } from "./timeline.js"
 import { Versor } from "./mafs/versors.js"
 
 export function visitPostOrder(ctx, fn) {
@@ -9,8 +10,11 @@ export function visitPostOrder(ctx, fn) {
     fn(ctx)
 }
 
+export const atRest = frame => frame.done ||
+    (frame.suspension?.kind === 'presence' && !frame.suspension.on.present)
+
 export function allDone(ctx) {
-    if (!ctx.done) return false
+    if (!atRest(ctx)) return false
     if (ctx.inFlight) return false
     if (ctx.compareOwed === true) return false
     for (const record of ctx.installations?.values() ?? []) {
@@ -177,8 +181,7 @@ function blendQuat(a, b, u) {
 
 export function localPoseFromSamples(samples, tMs) {
     if (samples.length === 1) return samples[0]
-    let i = 0
-    while (i + 1 < samples.length && samples[i + 1].tMs <= tMs) i += 1
+    const i = Math.max(0, prefixLength(samples, sample => sample.tMs <= tMs) - 1)
     const a = samples[i]
     const b = samples[Math.min(samples.length - 1, i + 1)]
     if (a === b) return a
@@ -226,7 +229,9 @@ function historyLocalPoseAt(frame, tMs) {
 }
 
 export function ancestorMovedDuring(target, t0, t1) {
-    for (let node = target.parent; node; node = node.parent) {
+    for (let frame = target; frame.parent; frame = frame.parent) {
+        if (frame.origin) continue
+        const node = frame.parent
         const live = node.inFlight
         if (live && live.t1 > t0 && live.t0 < t1) return true
         const history = node._flowHistory

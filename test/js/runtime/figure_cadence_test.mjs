@@ -7,7 +7,7 @@ import { createCompositor } from '../../../assets/js/turtling/compositor.js'
 import { createFocus } from '../../../assets/js/turtling/focus.js'
 import { SE3 } from '../../../assets/js/turtling/se3.js'
 import { createPacer } from '../../../assets/js/turtling/pacer.js'
-import { buildWorld, fork } from '../laws/harness.mjs'
+import { at, buildWorld, fork, worldOf } from '../laws/harness.mjs'
 
 // A deterministic work clock: cadence is asserted logically, not decided by wall time.
 // Wall-time performance belongs in the probes. (id:render-construction-cadence)
@@ -225,6 +225,23 @@ let F=r size`)
     assert.ok(F.runIncarnation > run, 'the new question starts a fresh run')
     assert.equal(F.done, false, 'the restarted run is still drawing')
     assert.equal(r.segments(), 5, 'the restarted drawing is visible before it finishes')
+})
+
+test('with budget left, the display pump follows a dependent stop before the next hand sample', () => {
+    const { scheduler, host, compositor } = display(`let U
+let A
+let D
+let D.x >= U.x - A.x - 2
+let D.x <= U.x - A.x + 2
+let A.x = U.x/2`)
+    compositor.advance(0)
+    const { U, D } = Object.fromEntries(host.children)
+    const positions = [12, 24, 12, 0].map((x, i) => {
+        assert.equal(scheduler.requestMotion(U, at(x), scheduler.motionRevision).kind, 'accept')
+        compositor.advance(16 * (i + 1))
+        return worldOf(D)[0]
+    })
+    assert.deepEqual(positions, [4, 10, 8, 2])
 })
 
 test('a spent slice is crossed to the display cut: an instant lands whole, never a prefix', () => {

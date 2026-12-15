@@ -47,6 +47,18 @@ defmodule DojoWeb.Components.DeckTest do
     end
   end
 
+  test "the Firefly card inserts a traced point without forcing a receiver", %{html: html} do
+    doc = Floki.parse_document!(html)
+    assert [_] = Floki.find(doc, "#cmdicon-trace svg[aria-hidden='true']")
+    assert Floki.attribute(doc, "#cmdparam-trace-point", "value") == ["A"]
+
+    assert %{"args" => ["point"]} =
+             doc
+             |> Floki.attribute(".deck-card", "data-write")
+             |> Enum.map(&Jason.decode!/1)
+             |> Enum.find(&(&1["command"] == "trace"))
+  end
+
   test "every argument the shell reads back has a field to read", %{html: html} do
     details =
       html

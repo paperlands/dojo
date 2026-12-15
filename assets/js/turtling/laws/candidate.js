@@ -22,5 +22,7 @@ export function pinnedLaw(laws, frameId) {
     return null
 }
 
+export const availableToMove = frame => freePoint(frame) && !heldFrame(frame)
+
 export const canMove = (frame, laws) =>
-    freePoint(frame) && pinnedLaw(laws, frame.id) == null && !heldFrame(frame)
+    availableToMove(frame) && pinnedLaw(laws, frame.id) == null

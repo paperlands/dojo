@@ -2,7 +2,8 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createGhostLedger } from '../../../assets/js/turtling/ghost_ledger.js'
 import { createMoonlight } from '../../../assets/js/turtling/moonlight.js'
-import { freezeMoonlightForReplay } from '../../../assets/js/turtling/hand_ghost.js'
+import { captureHandHoldGhosts, endHandHoldGhosts, findStandingOrigin, freezeMoonlightForReplay } from '../../../assets/js/turtling/hand_ghost.js'
+import { buildWorld, drive, fork } from '../laws/harness.mjs'
 import { polylineEpoch } from '../../../assets/js/turtling/epoch.js'
 
 function makeHost({ held = true } = {}) {
@@ -253,4 +254,97 @@ describe('Moonlight — pause comparison staging, cut-spec cache, and hold-edge 
         assert.equal(ghosts.has(moonId2), false, 'clear removes ungrouped moonlight')
         assert.equal(ghosts.has(peerId), true, 'clear preserves grouped peer lease')
     })
+})
+
+test('local replay changes the role of a passage, not its geometry or a leased overlay', () => {
+    const { ghosts, moon } = makeHost()
+    let reads = 0
+    const alien = { t0: 0, t1: 1, sample(t) { reads++; return { position: [t,0,0] } } }
+    const peer = ghosts.add({ group: 'peer', mode: 'previous-walk', voice: 'peer', epoch: alien })
+    const proposal = ghosts.add({ group: 'previous-walk', voice: 'potential', epoch: alien })
+    const bend = polylineEpoch([[0,0,0],[1,0,0],[1,100,0]], { durationSec: 1 })
+    const id = ghosts.add({ epoch: bend, mode: 'counterfactual', subjectFrameId: 9 })
+    assert.equal(moon.baselineRange(), null)
+    assert.equal(moon.freeze(), 1)
+    assert.equal(reads, 0)
+    assert.deepEqual(ghosts.byGroup('peer'), [peer])
+    assert.deepEqual(ghosts.byGroup('previous-walk'), [proposal])
+    const [saved] = ghosts.sampleSpan(0, 1000, { id })
+    assert.equal(saved.pick, null)
+    assert.equal(saved.subjectFrameId, null)
+    assert.deepEqual(saved.samples.map(s => s.reading.position), [[0,0,0],[1,0,0],[1,100,0]])
+    assert.deepEqual(moon.baselineRange(), { t0Ms: 0, t1Ms: 1000 })
+})
+
+test('a hand finds exactly its own departure without walking the future or touching another lease', () => {
+    const s = buildWorld()
+    const host = s.hotSwapChild('hand', fork('hand', 'let P'))
+    drive(s)
+    const p = host.children.get('P')
+    const calls = []
+    const add = (group, t0) => s.ghosts.add({ group, subjectFrameId: p.id, mode: 'counterfactual',
+        epoch: { t0, t1: t0 + 1, sample(t) { calls.push([group,t]); return { position: [t,0,0] } } } })
+    add('peer', 0)
+    const id = add(null, 300)
+    assert.deepEqual(findStandingOrigin(s, p.id, 0), [300,0,0])
+    assert.deepEqual(calls, [[null,300]])
+    calls.length = 0
+    const capture = captureHandHoldGhosts(s, p, 0)
+    assert.deepEqual(capture.standingIds, [id])
+    assert.deepEqual(calls, [])
+    endHandHoldGhosts(s, capture, { docked: true })
+    assert.equal(s.ghosts.ungroupedSize, 0)
+    assert.equal(s.ghosts.hasGroup('peer'), true)
+})
+
+test('freeze keeps the whole clock and a detached reading even when the position is not a vector', () => {
+    const { ghosts, moon } = makeHost()
+    let calls = 0
+    const epoch = { t0: 0, t1: 650, sample(t) { calls++; return { x: t, v: 1 } } }
+    const id = ghosts.add({ epoch, mode: 'retained-suffix', t0Ms: 95000, t1Ms: 600000 })
+    assert.equal(moon.freeze(), 1)
+    assert.equal(calls, 0)
+    assert.deepEqual(moon.baselineRange(), { t0Ms: 95000, t1Ms: 600000 })
+    assert.equal(ghosts.sample(500000)[0].reading.x, 500)
+    assert.equal(ghosts.has(id), true)
+})
+
+test('release promotes the held identity without a disappearance or resurrection after dismissal', () => {
+    const s = buildWorld()
+    const host = s.hotSwapChild('hand', fork('hand', 'let P'))
+    drive(s)
+    const p = host.children.get('P')
+    const epoch = polylineEpoch([[1,0,0],[2,0,0]])
+    const grab = () => captureHandHoldGhosts(s, p, 0, { fallbackSpecs: [{ subjectFrameId: p.id, epoch }] })
+    const capture = grab()
+    const seen = []
+    const off = s.ghosts.watch(() => seen.push(s.ghosts.ungroupedSize))
+    const promoted = endHandHoldGhosts(s, capture, { armed: true })
+    off()
+    assert.deepEqual(seen, [1])
+    assert.deepEqual(promoted, capture.holdIds)
+    const [reading] = s.ghosts.sample(500)
+    assert.deepEqual([reading.mode, reading.voice, reading.pick], ['counterfactual','past','scrub'])
+    s.ghosts.dismiss(promoted[0])
+    const gone = grab()
+    s.ghosts.dismiss(gone.holdIds[0])
+    assert.deepEqual(endHandHoldGhosts(s, gone, { armed: true }), [])
+    assert.equal(s.ghosts.size, 0)
+})
+
+test('a late dock or revert cannot dismiss a passage that has already changed owners', () => {
+    const { scheduler, ghosts, moon } = makeHost()
+    const epoch = polylineEpoch([[0,0,0],[2,1,0]])
+    const id = ghosts.add({ epoch, mode: 'counterfactual' })
+    const other = ghosts.add({ epoch, mode: 'counterfactual' })
+    const capture = { preserving: true, standingIds: [id,other], holdIds: [] }
+    moon.recordHandRelease({ frame: {id: 12}, prePose: {}, armed: true, promoted: [id,other], pendingSeats: [] })
+    ghosts.freeze(other, { group: 'peer', voice: 'peer' })
+    freezeMoonlightForReplay(scheduler)
+    endHandHoldGhosts(scheduler, capture, { docked: true })
+    assert.equal(ghosts.size, 2)
+    moon.revertPauseComparison()
+    assert.equal(ghosts.size, 2)
+    assert.equal(ghosts.ungrouped()[0].mode, 'previous-walk')
+    assert.deepEqual(ghosts.byGroup('peer'), [other])
 })

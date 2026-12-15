@@ -48,6 +48,7 @@ export function formatAmbientSnapshot(name, descriptor, state) {
         name,
         detail: desc.detail ?? "ambient",
         spatial: desc.spatial === true,
+        spawn: desc.spawn !== false,
         present,
         position: present ? Object.freeze([state.position[0], state.position[1], state.position[2]]) : null,
         rotation: present ? state.rotation : null,
@@ -67,15 +68,16 @@ export function createAmbientStore({
     metaRoot,
     bumpTree,
     wake,
+    retire,
     findFrame,
     isLiveBeing,
 }) {
     const entries = new Map()
 
-    const noted = (entry) => {
+    const noted = (entry, from = null) => {
         if (!entry.observed) return
         bumpTree(root)
-        wake()
+        wake(entry.frame, from)
     }
 
     const resolveDelegate = (frame, raw, fallbackName = null) => {
@@ -178,6 +180,8 @@ export function createAmbientStore({
             frame.delegateName === delegate.name &&
             identicalPose(frame.transform.deref(), nextPose) &&
             sameShallow(frame.extra, nextExtra)) return false
+        const from = frame.present && frame.delegate === delegate.frame && frame.delegateName === delegate.name
+            ? frame.transform.deref().position : null
         frame.present = true
         frame.delegate = delegate.frame
         frame.delegateName = delegate.name
@@ -185,7 +189,7 @@ export function createAmbientStore({
         frame.transform.swap(() => nextPose)
         registry.set(frame.id, frame)
         frame._worldDirty = true
-        noted(entry)
+        noted(entry, from)
         return true
     }
 
@@ -231,6 +235,7 @@ export function createAmbientStore({
             noted(entry)
         }
         entries.delete(name)
+        retire?.(frame)
         return true
     }
 

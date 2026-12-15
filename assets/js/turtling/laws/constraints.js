@@ -1,8 +1,8 @@
-import { meetAll, copyLocus, dofOf, nearest, conicSamples, centralSection, basisOf, ringOf, sphere as sphereSet, point as pointSet } from "./meet.js"
+import { meetAll, copyLocus, dofOf, nearest, conicSamples, centralSection, basisOf, ringOf, circleSamples, sphere as sphereSet, point as pointSet } from "./meet.js"
 import { unionBounds } from "./fit.js"
 import { sub, dot, len, unit, finite3, directionBetween } from "./vec3.js"
 import { openAngle, coneLateral } from "./cone.js"
-import { boundTerm } from "./authored.js"
+import { boundTerm, prescribedPoint, placementPoint } from "./authored.js"
 
 function rankOf(normals) {
     const basis = []
@@ -39,12 +39,15 @@ export function stateOf({ at = null, headed = false, exposed = true, isPlace = t
         .filter((c) => c.feature === 'distance')
         .map(distanceFrom)
         .filter(Boolean)
-    const pinned = constraints.some((c) => c.pinned) || distances.some((d) => d.radius === 0 && d.held)
+    const placed = constraints.some(c => c.pinned) || prescribedPoint(constraints) !== null
+    const pinned = placed || distances.some((d) => d.radius === 0 && d.held)
     const coincident = distances.some((d) => d.radius === 0 && !d.held)
 
     const coordinates = constraints
-        .filter((c) => c.feature === 'coordinate' && c.set?.kind === 'plane')
-        .map((c) => ({ axis: c.axis, value: c.value, plane: { point: [...c.set.point], normal: [...c.set.normal] } }))
+        .filter((c) => c.feature === 'coordinate' && c.set)
+        .map((c) => c.set.kind === 'plane'
+            ? { axis: c.axis, value: c.value, plane: { point: [...c.set.point], normal: [...c.set.normal] } }
+            : { axis: c.axis, op: c.op, value: c.value })
 
     const cones = constraints
         .filter((c) => c.feature === 'tilt' && c.set?.kind === 'cone')
@@ -68,7 +71,7 @@ export function stateOf({ at = null, headed = false, exposed = true, isPlace = t
 
     const pointLocus = !known ? null
         : pinned
-            ? (constraints.some((c) => c.pinned) ? { kind: 'point', at: [...at] }
+            ? (placed ? { kind: 'point', at: [...at] }
                 : { kind: 'point', at: [...distances.find((d) => d.radius === 0 && d.held).other] })
             : (resolved.length === 1 ? resolved[0].locus : null)
 
@@ -115,7 +118,7 @@ export const hasBody = (frame) => frame?.generator != null || frame?.actorState 
 function directlyFixed(frame, laws) {
     if (!frame) return true
     if (hasBody(frame)) return true
-    return lawList(laws, frame.id).some((law) => law.feature === 'position' && law.endpoints[0] === frame.id)
+    return placementPoint(lawList(laws, frame.id), frame.id) !== null
 }
 
 export const heldFrame = (frame) => (frame?.heldAttempts?.size ?? 0) > 0
@@ -206,7 +209,7 @@ export function sphereCurves(locus, at, segments = 48) {
 
 export function circleCurve(locus, segments = 72) {
     if (!locus || locus.kind !== 'circle') return null
-    return ringOf(locus.center, locus.normal, locus.radius, segments)
+    return circleSamples(locus, segments)
 }
 
 export function coneCurve(cone, at, segments = 48) {
@@ -256,6 +259,23 @@ function rimReads(locus, viewDir, eye) {
     return !sight || Math.abs(dot(sight, POLE)) < RIM_AXIS_COS
 }
 
+function boxFaces({ min, max }, at, size) {
+    if (!finite3(at)) return []
+    const lo = min.map((x, i) => Number.isFinite(x) ? x : at[i] - size)
+    const hi = max.map((x, i) => Number.isFinite(x) ? x : at[i] + size)
+    const faces = []
+    for (const axis of [0, 1, 2]) {
+        const u = (axis + 1) % 3, v = (axis + 2) % 3
+        if (min[u] === max[u] || min[v] === max[v]) continue
+        for (const edge of new Set([min[axis], max[axis]])) {
+            if (!Number.isFinite(edge)) continue
+            const corner = (a, b) => at.map((_, i) => i === axis ? edge : i === u ? a[i] : b[i])
+            faces.push([corner(lo, lo), corner(hi, lo), corner(hi, hi), corner(lo, hi), corner(lo, lo)])
+        }
+    }
+    return faces
+}
+
 export function marksOf(locus, { at = null, size = 3.5, viewDir = null, eye = null, segments } = {}) {
     const empty = { curves: [], traces: [], axes: [], ghosts: [], rings: [], spokes: [] }
     if (!locus) return empty
@@ -273,11 +293,7 @@ export function marksOf(locus, { at = null, size = 3.5, viewDir = null, eye = nu
             return { ...empty, traces: conicSamples(locus),
                 spokes: finite3(at) && locus.foci ? [[locus.foci[0], at], [at, locus.foci[1]]] : [] }
         case 'circle': {
-            let c = circleCurve(locus, segments ?? 72)
-            if (c && locus.keep) c = c.filter((p) => {
-                const d = p.map((x, i) => x - locus.center[i])
-                return d[0] * locus.keep[0] + d[1] * locus.keep[1] + d[2] * locus.keep[2] >= -1e-9
-            })
+            const c = circleCurve(locus, segments ?? 72)
             const spokes = at && finite3(locus.center) ? [[[...locus.center], [...at]]] : []
             return c && c.length > 1 ? { ...empty, curves: [c], spokes } : { ...empty, spokes }
         }
@@ -311,6 +327,7 @@ export function marksOf(locus, { at = null, size = 3.5, viewDir = null, eye = nu
                 ? { ...empty, curves: [patch.corners], axes: patch.axes.map((ax) => [ax.from, ax.to]) }
                 : empty
         }
+        case 'box': return { ...empty, curves: boxFaces(locus, at, size) }
         case 'segment': return { ...empty, curves: [[locus.from, locus.to]] }
         case 'line': {
             if (!finite3(at) || !locus.dir) return empty
@@ -323,7 +340,7 @@ export function marksOf(locus, { at = null, size = 3.5, viewDir = null, eye = nu
             if (!finite3(at) || !locus.dir) return empty
             const half = Number.isFinite(size) ? size : 3.5
             const b = [0, 1, 2].map((k) => at[k] + locus.dir[k] * half)
-            return { ...empty, axes: [[at, b]] }
+            return { ...empty, axes: [[locus.point, b]] }
         }
         case 'points':
             return { ...empty, ghosts: locus.at ?? [] }
@@ -353,6 +370,12 @@ export function boundsOf(locus, at = null) {
             return finite3(locus.at) ? { center: [...locus.at], radius: 0 } : null
         case 'points':
             return unionBounds((locus.at ?? []).map((p) => ({ center: [...p], radius: 0 })))
+        case 'box': {
+            if (!finite3(at)) return null
+            return unionBounds([locus.min, locus.max].map(end => ({
+                center: end.map((x, i) => Number.isFinite(x) ? x : at[i]), radius: 0,
+            })))
+        }
         case 'segment': return unionBounds([locus.from, locus.to].map((center) => ({ center, radius: 0 })))
         case 'line':
         case 'ray':

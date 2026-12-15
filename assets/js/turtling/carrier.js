@@ -144,6 +144,7 @@ export function createCarrierStore({ host, ghosts = null, defaultModel = null } 
         const gone = ids instanceof Set ? ids : new Set(ids)
         for (const [token, entry] of carriers) {
             if (gone.has(entry.frameId)) carriers.delete(token)
+            else if (gone.has(entry.ownerId)) unbind(entry.frame)
         }
     }
 

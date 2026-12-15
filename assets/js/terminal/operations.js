@@ -1,5 +1,5 @@
 import { blockDelta } from "../turtling/parse.js"
-import { applyControlWrap } from "../turtling/forms.js"
+import { applyControlWrap, formOf, insertionOf, preludeBindingNames } from "../turtling/forms.js"
 
 const posToOffset = (state, pos) =>
     state.doc.line(pos.line + 1).from + pos.ch;
@@ -90,38 +90,33 @@ const commands = {
 
     cmd: (view, { command: cmd, args = [], batch = true }, cm6) => {
         const { view: v, cursor, line, indent, structIndent } = getContext(view);
-        const argText    = formatArgs(args || [], cmd);
+        const instructions = args || [];
+        const argText    = formatArgs(instructions, cmd);
         const currentCmd = line.trim().split(" ")[0];
-
-        if (cmd === "let" && argText) {
-            const n = (currentCmd === cmd && batch) ? indent : structIndent;
-            if (currentCmd === cmd && batch) {
-                const range = transform(v,
-                    { from: { line: cursor.line, ch: 0 }, to: { line: cursor.line, ch: line.length } },
-                    padBlock(argText, n));
-                flash(v, range, cm6);
-            } else {
-                const range = transform(v, { from: { line: cursor.line, ch: line.length } },
-                    `\n${padBlock(argText, n)}`);
-                flash(v, { from: { line: cursor.line + 1, ch: 0 }, to: range.to }, cm6);
-            }
-            return;
+        const form = formOf(cmd);
+        let body = null;
+        if (form?.prelude) {
+            const used = declaredBindings(v.state.doc.toString());
+            const names = preludeBindingNames(form, instructions);
+            const prelude = names.length === 0 || !names.every((name) => used.has(name));
+            body = insertionOf(form, 0, { values: instructions, prelude }).text;
         }
 
+
         if (currentCmd === cmd && batch) {
-            const newText = "".padEnd(indent) + cmd + argText;
+            const newText = padBlock(body ?? `${cmd}${argText}`, indent);
             const range = transform(v,
                 { from: { line: cursor.line, ch: 0 }, to: { line: cursor.line, ch: line.length } },
                 newText);
             flash(v, range, cm6);
         } else if ((currentCmd === "lt" || currentCmd === "rt") && (cmd === "lt" || cmd === "rt") && batch) {
-            const newText = "".padEnd(indent) + cmd + argText;
+            const newText = padBlock(body ?? `${cmd}${argText}`, indent);
             const range = transform(v,
                 { from: { line: cursor.line, ch: 0 }, to: { line: cursor.line, ch: line.length } },
                 newText);
             flash(v, range, cm6);
         } else {
-            const newText = `\n${"".padEnd(structIndent)}${cmd}${argText}`;
+            const newText = `\n${padBlock(body ?? `${cmd}${argText}`, structIndent)}`;
             const range = transform(v, { from: { line: cursor.line, ch: line.length } }, newText);
             flash(v, { from: { line: cursor.line + 1, ch: 0 }, to: range.to }, cm6);
         }
@@ -169,6 +164,9 @@ const formatArgs = (args = [], cmd) => {
 
 const padBlock = (text, n) =>
     text.split("\n").map((line) => "".padEnd(n) + line).join("\n");
+const declaredBindings = (text) =>
+    new Set([...String(text ?? "").matchAll(/\blet\s+([A-Za-z_][\w-]*)\b/g)].map((match) => match[1]));
+
 
 const execute = (view, instruction, cm6) => {
     try {

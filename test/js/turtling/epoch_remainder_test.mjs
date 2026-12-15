@@ -20,9 +20,10 @@ import { collectFlowContinuations } from "../../../assets/js/turtling/hand_ghost
 const near = (a, b, tol = 1e-6, msg = "") =>
     assert.ok(Math.abs(a - b) <= tol, `${msg}: expected ${a} ≈ ${b} (±${tol})`)
 
-function makeWorld() {
+function makeWorld(motionValidate) {
     const scheduler = createScheduler(metaRoot(), {
         rootName: "world",
+        motionValidate,
         createDeps: () => ({ mathParser: new Parser(), mathEvaluator: new Evaluator() }),
         clock: () => 0,
         onShout: () => {},
@@ -157,6 +158,32 @@ describe("Cut A remainder and cohort fences", () => {
         }
     })
 
+    test("a delayed release shifts the admitted path; replacing its law requires a new offer", () => {
+        for (const replace of [false, true]) {
+            let offers = 0
+            const w = makeWorld(({ request }) => {
+                if (request.command === "arc") offers++
+                return true
+            })
+            const host = w.seat("Host", "let B\njmpto 30 0\nlet M\nlet distance(B,M) = 30\nas B do\n speed 50\n arc 50 180\nend", { deferStart: true })
+            w.compositor.beginPlay()
+            w.compositor.advance(0)
+            w.run(1, 270)
+            const follower = host.children.get("M")
+            const expected = follower.inFlight.q1
+            const release = w.scheduler.defer(follower)
+            w.scheduler.cutEpochAt(follower, 270)
+            if (replace) w.scheduler.laws.apply(w.scheduler.laws.active()[0])
+            w.scheduler.lastTickTime = 600
+            release({ armed: true })
+            w.run(1, 650)
+            assert.equal(offers, replace ? 2 : 1)
+            near(follower.inFlight.t0, 600)
+            near(follower.inFlight.t1, 1330)
+            if (!replace) assert.deepEqual(follower.inFlight.q1, expected)
+        }
+    })
+
     test("the cohort cache is one version-keyed dependency set, not a per-query scan", () => {
         const store = createLawStore()
         for (let i = 0; i < 6; i++) {
@@ -276,12 +303,29 @@ describe("producer-owned continuation reads the cut's remainder", () => {
             "the empty leg adds nothing: exactly one vertex less than the flown leg")
     })
 
+    test("a bend can start at zero elapsed time or put the walker back at departure", () => {
+        const rotation = SE3.identity().rotation
+        for (const x of [0, 30]) {
+            const from = [x, 0, 0]
+            const bent = x ? [0, 0, 0] : [0, 20, 0]
+            const { flows } = runWalk({
+                first: {
+                    position: from, durationMs: x * 10, split: true,
+                    remainder: { from, to: [100, 0, 0], cutRotation: rotation, advance: 100 - x },
+                },
+                bend: state => { state.transform = { rotation, position: bent } },
+            })
+            assert.deepEqual(flows[1].from, bent)
+            assert.deepEqual(flows[1].to, [100 - x, bent[1], 0])
+        }
+    })
+
     test("a displaced walker keeps the remaining distance along its new heading", () => {
         const rotation = SE3.identity().rotation
         const { flows } = runWalk({
             first: {
                 position: [30, 0, 0], durationMs: 300, split: true, traceRecorded: true, cueRecorded: true,
-                remainder: { to: [100, 0, 0], rotation, draw: true },
+                remainder: { from: [30, 0, 0], to: [100, 0, 0], cutRotation: rotation, advance: 70 },
             },
             bend: (state) => { state.transform = { rotation, position: [30, 20, 0] } },
         })

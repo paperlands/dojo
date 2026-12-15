@@ -1,0 +1,13 @@
+let A = (0,0)
+let M
+let distance(A,M) = 50
+let M.z = 0
+
+let Q
+let Q.position - A.position = M.position - Q.position
+
+color red
+let rim = trace M
+color teal
+let half = trace Q
+hide

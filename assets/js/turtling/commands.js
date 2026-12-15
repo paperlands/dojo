@@ -2,7 +2,7 @@ import { Versor } from "./mafs/versors.js"
 import { SE3, AXIS_X, AXIS_Y, AXIS_Z } from "./se3.js"
 import { conditionOf, demand, measure, format, FINITE } from "./numerics.js"
 import { directionBetween } from "./laws/vec3.js"
-import { screwPosition, screwRotation } from "./flow.js"
+import { screwPosition, screwRotation, screwVertices, shortestArcTwist } from "./flow.js"
 import { kindOf } from "./mafs/tower.js"
 import { rgbToCss } from "./color_ink.js"
 
@@ -20,11 +20,10 @@ function fw(ctx, distance = 0) {
 }
 
 function relativeTravel(ctx, distance, ink, expr) {
-    const t = ctx.transform
-    const [dx, dy, dz] = t.rotation.rotateVec(distance, 0, 0)
-    const position = [t.position[0] + dx, t.position[1] + dy, t.position[2] + dz]
-    const proposal = place(ctx, position, ink, expr)
-    proposal.transform.rotation = t.rotation
+    const transform = SE3.translateLocal(ctx.transform, distance, 0, 0)
+    const proposal = place(ctx, transform.position, ink, expr)
+    proposal.transform = transform
+    proposal.advance = distance
     return proposal
 }
 
@@ -34,7 +33,7 @@ function place(ctx, position, ink = true, expr = "position") {
     if (ink && ctx.style.down) {
         return { transform, travel: "segment", stroke: "extend", point: position }
     }
-    return { transform, travel: "segment", stroke: "break" }
+    return { transform, travel: "segment", stroke: ink && ctx.lens ? "pass" : "break" }
 }
 
 function goTo(ctx, target) { return place(ctx, target, true) }
@@ -48,48 +47,27 @@ function jmp(ctx, distance = 0) {
 function arc(ctx, distance = 0, yawAngle = 0, pitchAngle = 0, rollAngle = 0) {
     const t = ctx.transform
     const omegaRad = [rollAngle * DEG_TO_RAD, pitchAngle * DEG_TO_RAD, yawAngle * DEG_TO_RAD]
+    const angleDeg = Math.hypot(rollAngle, pitchAngle, yawAngle)
+    const rotation = screwRotation(t.rotation, omegaRad, 1)
+    if (distance === 0) {
+        return { transform: { rotation, position: t.position }, turn: { omegaRad, angleDeg } }
+    }
     const vDisp = [distance, 0, 0]
     const q1 = screwPosition(t.position, t.rotation, omegaRad, vDisp, 1)
     refuseBadPose(ctx, q1, "arc position")
-    const r1 = screwRotation(t.rotation, omegaRad, 1)
-    const angleDeg = Math.hypot(rollAngle, pitchAngle, yawAngle)
     const segments = angleDeg > 1e-9 ? Math.max(24, Math.min(256, Math.ceil(angleDeg / 7.5))) : 1
     const screw = { omegaRad, vDisp, distance: Math.abs(distance), angleDeg, segments }
-    const transform = { rotation: r1, position: q1 }
-    if (distance === 0) {
-        return { transform, screw, turn: { omegaRad, angleDeg } }
-    }
-    if (ctx.style.down) {
-        const points = []
-        for (let i = 1; i < segments; i++) {
-            points.push(screwPosition(t.position, t.rotation, omegaRad, vDisp, i / segments))
-        }
-        points.push(q1)
-        return { transform, travel: "screw", screw, stroke: "extend", point: q1, points }
+    const transform = { rotation, position: q1 }
+    if (ctx.style.down || ctx.lens) {
+        const points = screwVertices(t.position, t.rotation, omegaRad, vDisp, 1, segments, q1)
+        return { transform, travel: "screw", screw, stroke: ctx.style.down ? "extend" : "pass", point: q1, points }
     }
     return { transform, travel: "screw", screw, stroke: "break" }
 }
 
-function yaw(ctx, angle = 0) {
-    return {
-        transform: SE3.rotateLocal(ctx.transform, AXIS_Z, angle),
-        turn: { axis: AXIS_Z, angle },
-    }
-}
-
-function pitch(ctx, angle = 0) {
-    return {
-        transform: SE3.rotateLocal(ctx.transform, AXIS_Y, angle),
-        turn: { axis: AXIS_Y, angle },
-    }
-}
-
-function roll(ctx, angle = 0) {
-    return {
-        transform: SE3.rotateLocal(ctx.transform, AXIS_X, angle),
-        turn: { axis: AXIS_X, angle },
-    }
-}
+function yaw(ctx, angle = 0) { return arc(ctx, 0, angle) }
+function pitch(ctx, angle = 0) { return arc(ctx, 0, 0, angle) }
+function roll(ctx, angle = 0) { return arc(ctx, 0, 0, 0, angle) }
 
 function right(ctx, angle = 0) {
     return yaw(ctx, -angle)
@@ -114,7 +92,7 @@ function faceto(ctx, target) {
     const pitchRotation = Versor.fromAxisAngle(AXIS_Y, pitchAngle)
     const rotation = yawRotation.multiply(pitchRotation)
 
-    return { transform: { rotation }, turn: { shortestArc: true } }
+    return { transform: { rotation }, turn: shortestArcTwist(ctx.transform.rotation, rotation) }
 }
 
 const nonFiniteIn = (value) => {

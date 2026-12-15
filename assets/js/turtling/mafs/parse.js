@@ -30,7 +30,12 @@ const operandNames = (ast, names = new Set()) => {
     return names
 }
 
-const checkCaptureSubjects = (ast, ctx, params) => {
+function bindOperands(ast, values, ctx, params) {
+    if (ast.type === 'operand' && values.has(ast.value)) {
+        ast.type = 'literal'
+        ast.value = heldValue(values.get(ast.value))
+        return
+    }
     if ((ast.type === 'operand' || ast.type === 'function') && typeof ast.value === 'string') {
         const dot = ast.value.indexOf('.')
         const subject = ast.value.slice(0, dot)
@@ -39,7 +44,7 @@ const checkCaptureSubjects = (ast, ctx, params) => {
             throw new Error(`cannot capture qualified binding '${subject}' in a numeric function; use explicit inputs`)
         }
     }
-    for (const child of ast.children ?? []) checkCaptureSubjects(child, ctx, params)
+    for (const child of ast.children) bindOperands(child, values, ctx, params)
 }
 
 export class Parser {
@@ -157,8 +162,11 @@ export class Parser {
             return this.parseFunctionCall(name, options);
         }
 
-        if (this.isConstant(name) && !options.skipValidation) {
-            return this.substituteUserFunction(name, [])
+        const entry = !options.skipValidation && this.userspace.get(this.makeKey(name, 0))
+        if (entry) {
+            const body = this.cloneAST(entry[0])
+            if (!options.capture) body.meta.expansion = { name, entry }
+            return body
         }
 
         return new ASTNode('operand', name);
@@ -263,24 +271,16 @@ export class Parser {
             throw new Error(`Cannot override built-in function ${name}`);
         }
 
-        const expressionAST = this.parse(expression);
-        const referenced = operandNames(expressionAST);
-
-        const substitutions = new Map();
-
+        const body = this.parse(expression, { capture: true })
+        const referenced = operandNames(body)
+        const values = new Map()
         for (const key of Object.keys(ctx)) {
-
-            if (!params.includes(key) && referenced.has(key)) {
-
-                substitutions.set(key, new ASTNode('literal', heldValue(ctx[key])));
+            if (referenced.has(key) && !params.includes(key) && !params.includes(key.split('.')[0])) {
+                values.set(key, heldValue(ctx[key]))
             }
         }
-
-        const subexpressionAST = this.substituteParameters(expressionAST, substitutions)
-        checkCaptureSubjects(subexpressionAST, ctx, params)
-
-        const key = this.makeKey(name, params.length);
-        this.userspace.set(key, [subexpressionAST, params]);
+        bindOperands(body, values, ctx, params)
+        this.userspace.set(this.makeKey(name, params.length), [body, params])
 
         this.epoch++;
     }
@@ -314,48 +314,9 @@ export class Parser {
         throw new Error('Invalid function signature format');
     }
 
-    substituteUserFunction(name, args) {
-        const [ast, params] = this.getUserFunction(name, args.length);
-
-        if (args.length === 0 ) {
-
-            return this.cloneAST(ast);
-        }
-
-        const substitutions = new Map();
-
-        for (let i = 0; i < params.length; i++) {
-            substitutions.set(params[i], args[i]);
-        }
-
-        return this.substituteParameters(this.cloneAST(ast), substitutions);
-    }
-
-    substituteParameters(ast, substitutions) {
-        if (ast.type === 'operand' && typeof ast.value === 'string') {
-
-            if (substitutions.has(ast.value)) {
-                return this.cloneAST(substitutions.get(ast.value));
-            }
-        }
-
-        if (ast.children) {
-            ast.children = ast.children.map(child =>
-                this.substituteParameters(child, substitutions)
-            );
-        }
-
-        return ast;
-    }
-
     cloneAST(ast) {
-
         const value = ast.type === 'literal' ? heldValue(ast.value) : ast.value
-        const cloned = new ASTNode(ast.type, value, [], { ...ast.meta });
-        if (ast.children) {
-            cloned.children = ast.children.map(child => this.cloneAST(child));
-        }
-        return cloned;
+        return new ASTNode(ast.type, value, ast.children.map(child => this.cloneAST(child)), { ...ast.meta })
     }
 
     makeKey(name, arity) {

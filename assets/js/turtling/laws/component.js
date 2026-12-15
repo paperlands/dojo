@@ -1,22 +1,38 @@
 import { sub, len, unit, finite3, directionBetween, INVALID } from "./vec3.js"
-import { boundReferences } from "./authored.js"
+import { boundReferences, placementPoint, indexByIdentities } from "./authored.js"
 
 export function componentOf(laws, seedIds) {
-    const byFrame = new Map()
-    for (const law of laws) {
-        for (const id of law.endpoints ?? []) {
-            if (!byFrame.has(id)) byFrame.set(id, [])
-            byFrame.get(id).push(law)
-        }
-    }
+    return componentLookup(laws)(seedIds)
+}
+
+export function motionScope(laws, seedIds) {
+    const pins = new Set()
+    const scope = componentLookup(laws, (id, incident) => {
+        if (!placementPoint(incident, id)) return false
+        pins.add(id)
+        return true
+    })(seedIds)
+    return { ...scope, pins }
+}
+
+export function componentLookup(laws, fixed) {
+    const byFrame = indexByIdentities(laws, law => law.endpoints ?? [])
+    return seeds => connected(byFrame, seeds, fixed)
+}
+
+function connected(byFrame, seedIds, fixed) {
     const frames = new Set()
     const found = new Set()
     const queue = [...(seedIds ?? [])]
+    const roots = fixed ? new Set(queue) : null
     while (queue.length > 0) {
         const id = queue.pop()
         if (frames.has(id)) continue
         frames.add(id)
-        for (const law of byFrame.get(id) ?? []) {
+        const incident = byFrame.get(id) ?? []
+        const stop = fixed?.(id, incident) && !roots.has(id)
+        for (const law of incident) {
+            if (stop && law.endpoints.length > 1) continue
             found.add(law)
             for (const other of law.endpoints) if (!frames.has(other)) queue.push(other)
         }
@@ -34,7 +50,7 @@ export function validityDependents(laws, changes) {
     return laws.filter((law) => boundReferences(law).some((r) => wanted.get(r.id)?.has(r.aspect)))
 }
 
-export function realizeDistanceTree(laws, anchorId, world, radiusOf) {
+export function realizeDistanceTree(laws, anchorId, world, radiusOf, condition = null) {
     if (!laws.length) return null
     const adj = new Map()
     for (const law of laws) {
@@ -72,7 +88,10 @@ export function realizeDistanceTree(laws, anchorId, world, radiusOf) {
             const dir = ask ?? [1, 0, 0]
             const r = radiusOf(law)
             if (!Number.isFinite(r) || r < 0) return null
-            positions.set(other, [from[0] + dir[0] * r, from[1] + dir[1] * r, from[2] + dir[2] * r])
+            const radial = [from[0] + dir[0] * r, from[1] + dir[1] * r, from[2] + dir[2] * r]
+            const at = condition ? condition(other, law, from, radial) : radial
+            if (!finite3(at)) return null
+            positions.set(other, at)
             origins.set(other, childOrigin)
             queue.push(other)
         }

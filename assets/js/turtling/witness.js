@@ -1,6 +1,7 @@
 import { isBeing } from './frame.js'
 import { polylineEpoch, staticPointEpoch } from './epoch.js'
 import { sameVec3 } from './vec3.js'
+import { forEachTracePoint } from './trace_builder.js'
 import { parseColor } from './color_ink.js'
 
 const MAX_VAR_DEPTH = 4
@@ -88,11 +89,29 @@ function freezeStack(callStack) {
     return Object.freeze(callStack.filter(name => typeof name === 'string'))
 }
 
+const interval = Symbol('visit interval')
+const hasMovement = row => row.endPosition && !row.displaced &&
+    (interval in row || !sameVec3(row.position, row.endPosition))
+
+export function visitEdges(row, emit) {
+    if (!hasMovement(row)) return
+    if (!row[interval]) return emit(row.position, row.endPosition, row.drew)
+    const { root, first, after } = row[interval]
+    let from = row.position
+    let i = first
+    forEachTracePoint(root, ({ pt, cont }) => {
+        if (!sameVec3(from, pt, 0)) emit(from, pt, cont === 1)
+        from = pt
+        return ++i < after
+    }, first)
+}
+
 export function createWitnessCollector({ basisDigest = null, lines = null, maxSightings = DEFAULT_MAX_SIGHTINGS } = {}) {
     const allow = lines == null ? null : lines instanceof Set ? lines : new Set(lines)
     const cap = Number.isInteger(maxSightings) && maxSightings > 0 ? maxSightings : DEFAULT_MAX_SIGHTINGS
     const root = { mark: null, turn: null, callStack: EMPTY, loopPath: EMPTY }
     const sightings = []
+    const pending = new Map()
     let seq = 0
     let dropped = 0
     let filtered = 0
@@ -130,7 +149,7 @@ export function createWitnessCollector({ basisDigest = null, lines = null, maxSi
             Number.isInteger(raw.nameRange.to) && typeof raw.nameRange.name === 'string'
             ? Object.freeze({ from: raw.nameRange.from, to: raw.nameRange.to, name: raw.nameRange.name })
             : null
-        sightings.push(Object.freeze({
+        const row = {
             seq: seq++,
             atMs: Number.isFinite(raw.atMs) ? zeroed(raw.atMs) : null,
             line: raw.line,
@@ -160,14 +179,34 @@ export function createWitnessCollector({ basisDigest = null, lines = null, maxSi
             position,
             rotation,
             endRotation: displaced ? null : rotationOf(raw.endRotation),
-            endPosition: displaced ? null : endPosition,
+            endPosition,
             vars,
             omittedVars: omitted,
-        }))
+        }
+        if (raw.readTrace && endPosition) {
+            if (!pending.has(raw.readTrace)) pending.set(raw.readTrace, [])
+            pending.get(raw.readTrace).push({ row, first: raw.firstPoint, after: raw.afterPoint })
+        } else Object.freeze(row)
+        sightings.push(row)
         return true
     }
 
     function seal(experiment = null) {
+        for (const [read, ranges] of pending) {
+            const root = read()
+            for (const { row, first, after } of ranges) {
+                row[interval] = Object.freeze({ root, first, after })
+                row.drew = false
+                let moved = false
+                visitEdges(row, (_, __, draw) => {
+                    moved = true
+                    row.drew ||= draw
+                })
+                if (!moved) delete row[interval]
+                Object.freeze(row)
+            }
+        }
+        pending.clear()
         return Object.freeze({
             basisDigest,
             experiment,
@@ -209,7 +248,7 @@ function indexOf(witness) {
             headers.get(row.turn.line).push(row)
         }
         branch.direct.push(row)
-        if (row.endPosition && !sameVec3(row.position, row.endPosition)) branch.walk.push(row)
+        if (hasMovement(row)) branch.walk.push(row)
     }
     for (const entries of headers.values()) Object.freeze(entries)
     for (const branch of groups.values()) Object.freeze(branch.direct)
@@ -331,82 +370,54 @@ function pointToSegment(point, from, to) {
     return Math.hypot(point[0] - cx, point[1] - cy, point[2] - cz)
 }
 
-function distanceToSighting(sighting, point) {
-    const segment = sighting.endPosition !== null && !sighting.displaced &&
-        !sameVec3(sighting.position, sighting.endPosition)
-    return segment ? pointToSegment(point, sighting.position, sighting.endPosition) : Math.hypot(
-        point[0] - sighting.position[0],
-        point[1] - sighting.position[1],
-        point[2] - sighting.position[2],
-    )
-}
-
-export function nearestSighting(witness, worldPoint, { line = null, maxDist = Infinity, tieEps = 1e-6 } = {}) {
-    if (!freezeVec(worldPoint)) return null
+function nearest(witness, point, line, limit, eps, project) {
     const pool = Number.isInteger(line) ? sightingsAtLine(witness, line) : sighted(witness)
-    if (pool.length === 0) return null
-    const scored = pool.map(sighting => ({ sighting, distance: distanceToSighting(sighting, worldPoint) }))
-    const best = Math.min(...scored.map(entry => entry.distance))
-    if (!(best <= maxDist)) return null
-    const eps = Number.isFinite(tieEps) && tieEps >= 0 ? tieEps : 1e-6
+    const scored = []
+    let best = Infinity
+    for (const sighting of pool) {
+        let a = project(sighting.position)
+        let distance = a ? pointToSegment(point, a, a) : Infinity
+        visitEdges(sighting, (_, to) => {
+            const b = project(to)
+            if (b) distance = Math.min(distance, pointToSegment(point, a ?? b, b))
+            a = b
+        })
+        if (distance <= limit + eps) {
+            best = Math.min(best, distance)
+            scored.push({ sighting, distance })
+        }
+    }
+    if (!Number.isFinite(best) || best > limit) return null
     const matches = scored.filter(entry => entry.distance <= best + eps).map(entry => entry.sighting)
     return Object.freeze({ distance: best, matches: Object.freeze(matches) })
 }
 
-function readScreen2D(pt) {
-    if (Array.isArray(pt) && pt.length >= 2 && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) {
-        return [pt[0], pt[1]]
-    }
-    if (pt && typeof pt === 'object' && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
-        return [pt.x, pt.y]
-    }
-    return null
+export function nearestSighting(witness, worldPoint, { line = null, maxDist = Infinity, tieEps = 1e-6 } = {}) {
+    if (!freezeVec(worldPoint)) return null
+    const eps = Number.isFinite(tieEps) && tieEps >= 0 ? tieEps : 1e-6
+    return nearest(witness, worldPoint, line, maxDist, eps, p => p)
 }
 
-function pointToSegment2D(point, from, to) {
-    const dx = to[0] - from[0]
-    const dy = to[1] - from[1]
-    const lengthSq = dx * dx + dy * dy
-    let t = lengthSq > 0 ? ((point[0] - from[0]) * dx + (point[1] - from[1]) * dy) / lengthSq : 0
-    t = Math.min(1, Math.max(0, t))
-    return Math.hypot(point[0] - (from[0] + dx * t), point[1] - (from[1] + dy * t))
+function readScreen2D(pt) {
+    const [x, y] = Array.isArray(pt) ? pt : [pt?.x, pt?.y]
+    return Number.isFinite(x) && Number.isFinite(y) ? [x, y, 0] : null
 }
 
 export function nearestSightingProjected(witness, screenPt, project, { line = null, maxDistPx = 18, tieEpsPx = 0.75 } = {}) {
     const target = readScreen2D(screenPt)
     if (!target || typeof project !== 'function') return null
     if (typeof witness?.basisDigest !== 'string' || witness.basisDigest.length === 0) return null
-    const pool = Number.isInteger(line) ? sightingsAtLine(witness, line) : sighted(witness)
-    if (pool.length === 0) return null
-    const scored = []
-    for (const sighting of pool) {
-        const a = readScreen2D(project(sighting.position))
-        const isSeg = sighting.endPosition !== null && !sighting.displaced &&
-            !sameVec3(sighting.position, sighting.endPosition)
-        const b = isSeg ? readScreen2D(project(sighting.endPosition)) : null
-        let distance = Infinity
-        if (a && b) distance = pointToSegment2D(target, a, b)
-        else if (a) distance = Math.hypot(target[0] - a[0], target[1] - a[1])
-        else if (b) distance = Math.hypot(target[0] - b[0], target[1] - b[1])
-        if (Number.isFinite(distance)) scored.push({ sighting, distance })
-    }
-    if (scored.length === 0) return null
-    const best = Math.min(...scored.map(entry => entry.distance))
     const limit = Number.isFinite(maxDistPx) && maxDistPx >= 0 ? maxDistPx : 18
-    if (!(best <= limit)) return null
     const eps = Number.isFinite(tieEpsPx) && tieEpsPx >= 0 ? tieEpsPx : 0.75
-    const matches = scored.filter(entry => entry.distance <= best + eps).map(entry => entry.sighting)
-    return Object.freeze({ distance: best, matches: Object.freeze(matches) })
+    return nearest(witness, target, line, limit, eps, p => readScreen2D(project(p)))
 }
 
 export function sightingEpoch(sighting) {
     if (sighting == null || !freezeVec(sighting.position)) return null
-    const segment = sighting.displaced !== true && sighting.endPosition !== null &&
-        !sameVec3(sighting.position, sighting.endPosition)
-    if (segment) {
-        const epoch = polylineEpoch([sighting.position, sighting.endPosition], { t0Sec: 0, durationSec: 1 })
-        if (epoch !== null) return Object.freeze({ epoch })
-    }
+    const points = [sighting.position]
+    visitEdges(sighting, (_, to) => points.push(to))
+    const epoch = polylineEpoch(points)
+    if (epoch) return Object.freeze({ epoch })
     return Object.freeze({ epoch: staticPointEpoch(sighting.position) })
 }
 

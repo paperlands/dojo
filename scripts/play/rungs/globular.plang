@@ -1,0 +1,35 @@
+hide
+fn exponential -log(1-random)
+fn normal sqrt(2*exponential)*cos(360*random)
+
+def star u v w light do
+  beColour rgb(116+139*light,175+55*light,255-115*light^6)
+  bold 0.55+1.4*light^8
+  jmpto u v w
+  fw 0.5
+end
+
+def wind u v w a do
+  star (u*cos(a)-v*sin(a)) (u*sin(a)+v*cos(a)) w random
+end
+
+def cluster flat curl do
+  let height = 55-52*flat
+  let depth = 55-52*curl
+  loop 1000 do
+    let across = 55*normal
+    wind across height*normal depth*normal curl*abs(across)*2
+  end
+end
+
+jmpto 0 -180
+let hand
+let hand.y = -180
+let hand.z = 0
+let hand.x >= -180
+let hand.x <= 180
+
+jmpto 0 0
+let flat = abs(hand.x)/180
+let curl = (hand.x+abs(hand.x))/360
+let sky = cluster flat curl

@@ -190,17 +190,18 @@ describe('buildBranchCompletions', () => {
         assert.equal(scoped.items[0].label, 'n')
     })
 
-    test('let offers fresh being, value, being law, and relation', () => {
+    test('let offers fresh being, value, being laws, and relation', () => {
         const fresh = buildBranchCompletions('let ', 4)
         assert.deepEqual(
             fresh.items.map((item) => item.label),
-            ['A', 'size =', 'A.distance =', 'distance(A, B) ='],
+            ['A', 'size =', 'A.distance =', 'A.position =', 'distance(A, B) ='],
         )
+        assert.equal(find(fresh.items, 'A.position =').previewText, 'A.position = (10, 20)')
 
         const withA = buildBranchCompletions('let A\nlet ', 10)
         assert.deepEqual(
             withA.items.map((item) => item.label),
-            ['B', 'size =', 'A.distance =', 'distance(A, B) ='],
+            ['B', 'size =', 'A.distance =', 'A.position =', 'distance(A, B) ='],
         )
     })
 
@@ -250,6 +251,34 @@ describe('buildCompletions', () => {
         assert.ok(found.has('pi'))
         assert.ok(found.has('e'))
         assert.ok(found.has('random'))
+    })
+
+    test('trace defaults to a fresh point, then prefers an authored point or pointer', () => {
+        const flat = find(buildCompletions('', 0), 'trace')
+        assert.equal(flat.section, 'Control')
+        assert.equal(flat.previewText, 'let A\ntrace A')
+        assert.equal(flat.snippet, 'let ${1:A}\ntrace ${2:A}${}')
+
+        const blank = 'let ink = '
+        const fallback = find(buildCompletions(blank, end(blank)), 'trace')
+        assert.equal(fallback.snippet, 'trace ${1:world}${}')
+        assert.equal(fallback.previewText, 'trace world')
+
+        for (const source of ['let A\nlet ink = ', 'let A = (0,0)\nlet ink = ']) {
+            const item = find(buildCompletions(source, end(source)), 'trace')
+            assert.equal(item.snippet, 'trace ${1:A}${}', source)
+            assert.equal(item.previewText, 'trace A', source)
+        }
+
+        const pointer = find(buildCompletions(blank, end(blank), { ambients: [{ name: 'pointer', present: true }] }), 'trace')
+        assert.equal(pointer.snippet, 'trace ${1:pointer}${}')
+        assert.equal(pointer.previewText, 'trace pointer')
+
+        const statement = find(buildCompletions('let A = (0,0)\n', end('let A = (0,0)\n')), 'trace')
+        assert.equal(statement.snippet, 'trace ${1:A}${}')
+        assert.equal(statement.previewText, 'trace A')
+
+        assert.equal(find(buildCompletions('fw ', 3), 'trace'), undefined)
     })
 
     test('only canonical verbs are offered with Deck seeds and icons', () => {
@@ -317,6 +346,22 @@ describe('buildCompletions', () => {
         assert.equal(find(items, 'random').readout, null)
     })
 
+    test('pass a drawing by name without inserting a call or its arguments', () => {
+        const prefix = 'def frame picture do\n  picture 30\nend\ndef petal size do\n  fw size\nend\n'
+        const offer = line => find(buildCompletions(prefix + line, end(prefix + line)), 'petal')
+        for (const line of ['frame pe', 'let copy = frame pe']) {
+            assert.equal(offer(line).snippet, 'petal')
+            assert.equal(offer(line).detail, 'pass drawing')
+        }
+        assert.equal(offer('fw pe'), undefined)
+        assert.equal(offer('frame 2*pe'), undefined)
+    })
+    test('a path visit offers the place and stroke start only inside its loop', () => {
+        const doc = 'loop p in ink do\n  jmpto p.\nend\nfw '
+        const items = buildCompletions(doc,doc.indexOf('p.')+2)
+        assert.deepEqual(labels(items),new Set(['x','y','z','start']))
+        assert.equal(find(buildCompletions(doc,end(doc)), 'p'),undefined)
+    })
     test('user defs and fns surface with autofilled preview tabstops and living previews', () => {
         const doc = [
             'def petal size angle do',

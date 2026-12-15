@@ -8,6 +8,8 @@ import { createWitnessLens } from "../../editor/witness-lens.js"
 import { createTermFocus, followPlay, termInspection } from "../../editor/term-focus.js"
 import { functionTrial } from "../../editor/function-trial.js"
 import { evaluateCandidate } from "../../turtling/detached_eval.js"
+import { captureAmbients } from "../../turtling/trial_inputs.js"
+import { captureConditions, runTrial } from "../../turtling/trial_reading.js"
 import { makeProposalCue } from "../../turtling/play_cue_paint.js"
 import { nearestSightingProjected } from "../../turtling/witness.js"
 import { classifyCursor, collectDocScope } from "../../turtling/vocabulary.js"
@@ -18,7 +20,7 @@ import { HIT_RADIUS } from "../../turtling/laws/feel.js"
 import { isTextTarget } from "../../utils/focus.js"
 import { createProposalField } from "./proposal-field-bind.js"
 import { createOccurrenceWatch } from "./occurrence-watch.js"
-import { createSlotAudition } from "./slot-audition.js"
+import { createSlotAudition, walkReference } from "./slot-audition.js"
 import { createWitnessField } from "./witness-field-bind.js"
 
 export function resolveClearingEscapeOwner({
@@ -108,25 +110,28 @@ const augmentWitness = (witness, docText, line) => {
     })
 }
 
-const ambientExtraKey = (extra) => {
-    if (extra == null) return ""
-    if (typeof extra !== "object") return String(extra)
-    return Object.keys(extra).sort().map((key) => `${key}=${String(extra[key])}`).join(",")
-}
-
-const ambientKey = (ambients) => {
-    if (!Array.isArray(ambients) || ambients.length === 0) return ""
-    let out = ""
-    for (const a of ambients) {
-        if (!a?.present) {
-            out += `${a?.name ?? ""}:0;`
-            continue
+function createWitnessCache(getAmbients) {
+    const entries = new Map()
+    let basis
+    function read(primary, fallback) {
+        const inputs = getAmbients()
+        const ambients = captureAmbients(inputs)
+        const key = ambients && JSON.stringify(ambients)
+        if (!key || key !== basis) entries.clear()
+        basis = key
+        const witness = source => {
+            if (entries.has(source)) return entries.get(source)
+            const result = evaluateCandidate(source, { ambients: ambients ?? inputs, witness: true, witnessOnly: true, caps: EVAL_CAPS })
+            const value = result.status === "ready" ? result.witness : null
+            if (key) {
+                if (entries.size === 2) entries.delete(entries.keys().next().value)
+                entries.set(source, value)
+            }
+            return value
         }
-        const p = a.position
-        const r = a.rotation
-        out += `${a.name}:1:${p ? `${Math.round(p[0] * 10)},${Math.round(p[1] * 10)},${Math.round(p[2] * 10)}` : ""}:${r ? `${Math.round(r.w * 1000)},${Math.round(r.x * 1000)},${Math.round(r.y * 1000)},${Math.round(r.z * 1000)}` : ""}:${a.delegate ?? ""}:${ambientExtraKey(a.extra)};`
+        return witness(primary) ?? (ambients && primary !== fallback ? witness(fallback) : null)
     }
-    return out
+    return { read, clear() { entries.clear(); basis = null } }
 }
 
 const isLiterateDoc = (source) => classify(splitLines(source)).some(row => row.role !== ROLE.code)
@@ -172,7 +177,6 @@ const showInlineReadout = (docText, context) => {
     return !"+-*/^%<>&|~,([".includes(before[before.length - 1])
 }
 
-const EMPTY_CACHE = Object.freeze({ docText: null, line: null, ambients: "", witness: null })
 
 const EVAL_CAPS = Object.freeze({ maxCommands: 2048 })
 
@@ -192,8 +196,6 @@ export function createClearing({
     let alive = true
     let docRevision = 0
     let bufferId = bufferIdOf?.() ?? null
-    let witnessCache = EMPTY_CACHE
-    let prismWitnessCache = EMPTY_CACHE
     let proposalField = null
     let slotAudition = null
     let occurrenceWatch = null
@@ -201,8 +203,8 @@ export function createClearing({
     let completionField = null
     let slotInstrument = null
     let numberScrub = null
-    let scrubCueActive = false
-    let scrubLastCue = null
+    let scrubCue = null
+    let scrubReference = null
     let scrubPending = null
     let scrubFrame = null
     let scrubToken = 0
@@ -219,6 +221,7 @@ export function createClearing({
     const isReducedMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true
 
     const getAmbients = () => turtle?.refreshAmbients?.() ?? turtle?.ambientsSnapshot?.() ?? []
+    const witnesses = createWitnessCache(getAmbients)
 
     const scheduleScrubFrame = (fn) => {
         if (typeof requestFrame === "function") return requestFrame(fn)
@@ -233,22 +236,24 @@ export function createClearing({
         else if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(id)
     }
 
-    const previewSeries = (candidate, site, witness) => {
+    const previewSeries = (candidate, change, witness) => {
         if (!visitComparison?.active) return
         const state = viewOf?.()?.state
-        let changes = null
-        if (candidate && site && state?.changes) {
-            const { from, to } = site
-            const end = candidate.length - (state.doc.length - to)
-            if (from >= 0 && to >= from && to <= state.doc.length && end >= from) {
-                const edit = state.changes({ from, to, insert: candidate.slice(from, end) })
-                if (edit.apply(state.doc).toString() === candidate) changes = edit
-            }
-        }
-        if (visitComparison.preview(changes ? candidate : null, witness, changes)) {
+        const changes = candidate && change && state?.changes ? state.changes(change) : null
+        const matches = changes && changes.apply(state.doc).toString() === candidate
+        if (visitComparison.preview(matches ? candidate : null, witness, matches ? changes : null)) {
             if (witnessField.state.docRevision === docRevision) witnessField.refresh()
             onVisitChange?.()
         }
+    }
+    const paintScrub = (cue = null, change = null, stale = false) => {
+        const next = cue && makeProposalCue({
+            cue, ...change, stale, startedAt: nowMs(), reducedMotion: isReducedMotion(), immediate: true,
+        })
+        const visible = Boolean(scrubCue)
+        scrubCue = next?.layers.length ? next : null
+        if (visible || scrubCue) turtle?.setCue?.("number-scrub", scrubCue)
+        if (visible !== Boolean(scrubCue)) onAuditionVisibilityChange?.({ visible: !!scrubCue, bufferId })
     }
     const clearScrubPreview = () => {
         previewSeries(null)
@@ -256,18 +261,26 @@ export function createClearing({
         scrubPending = null
         cancelScrubFrame(scrubFrame)
         scrubFrame = null
-        scrubLastCue = null
-        if (scrubCueActive) {
-            scrubCueActive = false
-            turtle?.setCue?.("number-scrub", null)
-        }
+        scrubReference = null
+        paintScrub()
     }
 
-    const evaluateScrubCandidate = (candidateDoc) => {
-        const ambients = getAmbients()
+    const evaluateScrubCandidate = ({ edit, target }) => {
+        const candidateDoc = edit.toSnapshot.source
+        if (!scrubReference) {
+            const ambient = getAmbients()
+            const { conditions } = captureConditions({ ambients: ambient, caps: EVAL_CAPS })
+            const command = target?.kind === "literal" ? target.commandName : null
+            const reference = conditions && walkReference(edit.fromSnapshot, conditions, { command, line: target?.line })
+            scrubReference = { reference, conditions, ambients: conditions?.ambients ?? ambient }
+        }
+        const { reference, conditions, ambients } = scrubReference
         const compare = visitComparison?.active === true
         const witness = compare && ambients.length === 0 ? termInspection.witness : null
-        let res = evaluateCandidate(candidateDoc, { ambients, caps: EVAL_CAPS, witness })
+        let res = conditions
+            ? runTrial(edit.toSnapshot, conditions, { witness: !!witness, ...witness })
+            : evaluateCandidate(candidateDoc, { ambients, caps: EVAL_CAPS, witness })
+        if (!conditions) return { res, comparisonWitness: null, change: null }
         if (res.status === "unavailable" && res.reason === "nondeterministic-random") {
             res = evaluateCandidate(candidateDoc, { ambients, caps: EVAL_CAPS, allowRandom: true })
         }
@@ -282,12 +295,8 @@ export function createClearing({
                 res = evaluateCandidate(candidateDoc, { ambients, caps: EVAL_CAPS, ageMs, allowRandom: true })
             }
         }
-        const comparisonWitness = compare
-            ? (ambients.length === 0
-                ? (res.status === "ready" ? res.witness : null)
-                : evaluateCandidate(candidateDoc, { ...termInspection, caps: EVAL_CAPS }).witness ?? null)
-            : null
-        return { res, comparisonWitness }
+        const comparisonWitness = witness ? (res.status === "ready" ? res.witness : null) : undefined
+        return { res, comparisonWitness, change: reference?.compare(res) }
     }
 
     const publishScrubPreview = (payload) => {
@@ -297,37 +306,13 @@ export function createClearing({
         }
         if (payload.changed === false) {
             previewSeries(null)
-            scrubLastCue = null
-            if (scrubCueActive) {
-                scrubCueActive = false
-                turtle?.setCue?.("number-scrub", null)
-            }
+            paintScrub()
             return
         }
-        const { res, comparisonWitness } = evaluateScrubCandidate(payload.candidateDoc)
-        previewSeries(payload.candidateDoc, payload.target, comparisonWitness)
-        if (res.status === "ready" && res.cue) {
-            scrubLastCue = res.cue
-            scrubCueActive = true
-            turtle?.setCue?.("number-scrub", makeProposalCue({
-                cue: res.cue,
-                stale: false,
-                startedAt: nowMs(),
-                reducedMotion: isReducedMotion(),
-                immediate: true,
-            }))
-            return
-        }
-        if (scrubLastCue) {
-            scrubCueActive = true
-            turtle?.setCue?.("number-scrub", makeProposalCue({
-                cue: scrubLastCue,
-                stale: true,
-                startedAt: nowMs(),
-                reducedMotion: isReducedMotion(),
-                immediate: true,
-            }))
-        }
+        const { res, change, comparisonWitness } = evaluateScrubCandidate(payload)
+        previewSeries(payload.edit.toSnapshot.source, payload.edit.change, comparisonWitness)
+        if (res.status === "ready") paintScrub(res.cue, change)
+        else if (scrubCue) paintScrub(scrubCue.snapshotForExhale(), null, true)
     }
 
     const queueScrubPreview = (payload) => {
@@ -336,8 +321,9 @@ export function createClearing({
         if (scrubFrame != null) return
         const token = scrubToken
         scrubFrame = scheduleScrubFrame(() => {
-            scrubFrame = null
             if (!alive || token !== scrubToken) return
+            scrubFrame = null
+            if (!numberScrub.canPreview()) return numberScrub.cancel()
             const next = scrubPending
             scrubPending = null
             if (next) publishScrubPreview(next)
@@ -355,42 +341,12 @@ export function createClearing({
         }
     }
 
-    const baselineWitness = (docText, line) => {
-        const active = witnessField?.state
-        if (active?.phase === "active" && active.witness && active.docRevision === docRevision) return active.witness
-        const blanked = blankLine(docText, line)
-        const ambients = getAmbients()
-        const ambKey = ambientKey(ambients)
-        if (witnessCache.docText === blanked && witnessCache.line === line && witnessCache.ambients === ambKey) {
-            return witnessCache.witness
-        }
-        const options = {
-            witness: true,
-            ambients,
-            witnessOnly: true,
-            caps: EVAL_CAPS,
-        }
-        let result = evaluateCandidate(blanked, options)
-        if (result.status !== "ready" && blanked !== docText) result = evaluateCandidate(docText, options)
-        const witness = result.status === "ready" ? augmentWitness(result.witness, docText, line) : null
-        witnessCache = Object.freeze({ docText: blanked, line, ambients: ambKey, witness })
-        return witness
+    const documentWitness = (docText, state) => witnesses.read(docText, blankLine(docText, lineOf(state)))
+    const getWitness = (docText, state) => {
+        const line = lineOf(state)
+        const witness = witnesses.read(blankLine(docText, line), docText)
+        return witness && augmentWitness(witness, docText, line)
     }
-
-    const documentWitness = (docText, state) => {
-        const ambients = getAmbients()
-        const ambKey = ambientKey(ambients)
-        if (prismWitnessCache.docText === docText && prismWitnessCache.ambients === ambKey) return prismWitnessCache.witness
-        const options = { witness: true, witnessOnly: true, ambients, caps: EVAL_CAPS }
-        let result = evaluateCandidate(docText, options)
-        const blanked = blankLine(docText, lineOf(state))
-        if (result.status !== "ready" && blanked !== docText) result = evaluateCandidate(blanked, options)
-        const witness = result.status === "ready" ? result.witness : null
-        prismWitnessCache = Object.freeze({ ...EMPTY_CACHE, docText, ambients: ambKey, witness })
-        return witness
-    }
-
-    const getWitness = (docText, state) => baselineWitness(docText, lineOf(state))
 
     const escapeOwner = (target = null, { inEditor = false } = {}) => {
         const view = viewOf?.()
@@ -485,7 +441,7 @@ export function createClearing({
         const id = `completion:${spliced.item.label}:${docRevision}`
         const source = view.state.doc.toString()
         const inlineReadout = showInlineReadout(source, spliced.context) ? spliced.readout : null
-        const meta = { readout: inlineReadout, completionLabel: spliced.item.label, site: spliced.change ?? spliced.context }
+        const meta = { readout: inlineReadout, completionLabel: spliced.item.label, change: spliced.change }
         const proposal = {
             id,
             kind: "completion",
@@ -721,6 +677,7 @@ export function createClearing({
         const extraTail = fillsAll ? "" : remainingSlotSeeds(open.form, open.argIndex)
         const evalInsert = extraTail ? `${text} ${extraTail}` : text
         const candidateDoc = `${docText.slice(0, head)}${evalInsert}${docText.slice(head)}`
+        if (!extraTail) meta.change = { from: head, to: head, insert: text }
         const reply = proposalField?.proposeCandidate(
             candidateDoc,
             {
@@ -903,7 +860,7 @@ export function createClearing({
         ghostText: proposalGhost,
         onStateChange: (next) => {
             const candidate = next.phase === "proposed" ? next.proposal : null
-            if (!numberScrub?.isScrubbing()) previewSeries(candidate?.candidateDoc, candidate?.meta?.site ?? candidate?.anchor)
+            if (!numberScrub?.isScrubbing()) previewSeries(candidate?.candidateDoc, candidate?.change)
             const aud = slotAudition?.state
             if (!aud?.armed) return
             const prop = next?.proposal
@@ -980,6 +937,7 @@ export function createClearing({
     })
 
     slotAudition = createSlotAudition({
+        getAmbients,
         turtle,
         proposalField,
         caps: EVAL_CAPS,
@@ -1009,6 +967,7 @@ export function createClearing({
     })
 
     occurrenceWatch = createOccurrenceWatch({
+        getAmbients,
         turtle,
         caps: EVAL_CAPS,
     })
@@ -1158,6 +1117,7 @@ export function createClearing({
         ],
         onDoc(meta = null) {
             if (!alive) return
+            numberScrub?.cancel(null, true)
             docRevision += 1
             exhaledAt = null
             pointerArmed = false
@@ -1239,10 +1199,10 @@ export function createClearing({
             occurrenceWatch.clear()
             clearTimeout(inspectionTimer)
             clearScrubPreview()
+            numberScrub?.cancel(null, true)
             bufferId = nextBufferId ?? bufferIdOf?.() ?? null
             docRevision += 1
-            witnessCache = EMPTY_CACHE
-            prismWitnessCache = EMPTY_CACHE
+            witnesses.clear()
             lastSpatialSig = null
             exhaledAt = null
             pointerArmed = false
@@ -1267,8 +1227,7 @@ export function createClearing({
             completionField?.close(view)
             proposalField.clear()
             witnessField.clear()
-            witnessCache = EMPTY_CACHE
-            prismWitnessCache = EMPTY_CACHE
+            witnesses.clear()
             lastSpatialSig = null
             exhaledAt = null
             pointerArmed = false
@@ -1302,6 +1261,10 @@ export function createClearing({
             },
             audition: {
                 read: () => slotAudition.state,
+                suppressesLamp: addr => {
+                    const slot = slotAudition.state
+                    return (scrubCue !== null && bufferId === addr) || (slot.visible && slot.bufferId === addr)
+                },
                 sampleRay: (ray) => slotAudition.sampleRay(ray),
                 sampleClient: (x, y) => slotAudition.sampleClient(x, y),
                 queueClientSample: (x, y) => slotAudition.queueClientSample(x, y),

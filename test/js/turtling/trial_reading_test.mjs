@@ -24,9 +24,9 @@ const near3 = (a, b, eps = 1e-3) => near(a[0], b[0], eps) && near(a[1], b[1], ep
 
 const ALLOWED_IMPORTS = new Set([
     "./detached_eval.js",
+    "./trial_inputs.js",
     "./parse.js",
     "./walk_diff.js",
-    "./mafs/versors.js",
 ])
 
 test("trial_reading obeys strict turtling-only import allowlist with zero DOM/editor/host coupling", () => {
@@ -97,6 +97,89 @@ test("falsifier 2: pure roll delta reports ink unchanged and pose rollOnly true"
     assert.equal(diff.pose.rollOnly, true)
     assert.equal(diff.asOfCut, false)
     assert.deepEqual(diff.extents, ["finished", "finished"])
+})
+
+test("a held trial retains the shadow of an opaque facet, never its implementation", () => {
+    let calls = 0
+    const row = { name: 'lens', position: [7,0,0], rotation: { w:1, x:0, y:0, z:0 }, spawn: false,
+        facets: { x: () => { calls++; return 41 } } }
+    const { conditions } = captureConditions({ ambients: [row] })
+    assert.ok(conditions)
+    const trial = source => runTrial(createSourceSnapshot(source), conditions)
+    const inert = trial('fw 60')
+    assert.equal(inert.status, 'ready')
+    assert.equal(trial('as lens do\n fw 10\nend\nfw 60').status, 'ready')
+    const dead = trial('loop 0 do\n fw lens.x\nend\nfw 60')
+    assert.equal(dead.status, 'ready')
+    assert.equal(compareWholeWalks(readWholeWalk(inert), readWholeWalk(dead)).status, 'ready')
+    row.facets = {}
+    for (const src of ['fw lens.x', 'loop 1 do\n fw lens.x\nend\nfw 60']) {
+        const live = trial(src)
+        assert.equal(live.status, 'unavailable')
+        assert.equal(live.reason, 'opaque-facet')
+        assert.equal(compareWholeWalks(readWholeWalk(inert), readWholeWalk(live)).reason, 'reading-unavailable')
+    }
+    assert.equal(calls, 0)
+    assert.equal(conditions.ambients[0].facets, undefined)
+    const facets = Object.defineProperty({}, 'x', { get() { calls++; return () => 0 } })
+    assert.equal(captureConditions({ ambients: [{ ...row, facets }] }).reason, 'unsupported-ambients')
+    assert.equal(calls, 0)
+})
+test("a turn carries the same action through every spelling, including winding and roll", () => {
+    const { conditions } = captureConditions({})
+    const read = src => readWholeWalk(runTrial(createSourceSnapshot(src), conditions))
+    for (const [a, b] of [['rt 360','arc 0 -360'], ['rt 270','arc 0 -270'], ['roll 90','arc 0 0 0 90'],
+        ['pitch -90','arc 0 0 -90'], ['yaw 720','arc 0 720'], ['yaw 456','arc 0 456']]) {
+        assert.deepEqual(compareWholeWalks(read(a), read(b)).previewTails.turns, [], a)
+    }
+    const spin = compareWholeWalks(read('arc 0 60 0 80'), read('arc 0 276 0 368'))
+    assert.equal(spin.pose.changed, false)
+    assert.equal(spin.ink.changed, false)
+    assert.equal(spin.previewTails.turns.length, 1)
+    assert.ok(Math.abs(spin.previewTails.turns[0].angleRad - 460*Math.PI/180) < 1e-10)
+})
+test("two full turns can share the initial tangent, final head and winding but not the axis", () => {
+    const { conditions } = captureConditions({})
+    const read = roll => readWholeWalk(runTrial(createSourceSnapshot('arc 0 216 0 ' + roll), conditions))
+    const diff = compareWholeWalks(read(288), read(-288))
+    assert.equal(diff.pose.changed, false)
+    assert.equal(diff.ink.changed, false)
+    assert.equal(diff.previewTails.turns.length, 1)
+    assert.deepEqual(diff.previewTails.turns[0].axis, [-.8, 0, .6])
+})
+test("empty candidate tails do not certify identical history or preserve a deleted turn", () => {
+    const { conditions } = captureConditions({})
+    const read = src => readWholeWalk(runTrial(createSourceSnapshot(src), conditions))
+    const path = 'fw 60\nfw -60'
+    const before = read('rt 360\n' + path)
+    for (const after of [read(path + '\nrt 360'), read(path)]) {
+        const diff = compareWholeWalks(before, after)
+        assert.equal(diff.pose.changed, false)
+        assert.equal(diff.ink.changed, false)
+        assert.ok(Object.values(diff.previewTails).every(channel => !channel.length))
+        assert.equal(diff.actions, undefined)
+        assert.notEqual(before.trial.snapshot.source, after.trial.snapshot.source)
+    }
+})
+test("coverage, signed motion and final pose answer separate questions", () => {
+    const conditions = captureConditions({}).conditions
+    const read = src => readWholeWalk(runTrial(createSourceSnapshot(src), conditions))
+    const change = (a, b) => compareWholeWalks(read(a), read(b))
+    const shorten = change("fw 100", "fw 60")
+    assert.equal(shorten.ink.added.length, 0)
+    assert.equal(shorten.ink.removed.length, 1)
+    assert.deepEqual(shorten.previewTails.segments, [{ from: [0,0,0], to: [60,0,0] }])
+    const rotate = change("fw 100\nrt 90\nfw 30", "fw 100\nrt 60\nfw 30")
+    assert.equal(rotate.previewTails.segments.length, 1)
+    assert.deepEqual(rotate.previewTails.segments[0].from, [100,0,0])
+    assert.ok(Math.abs(rotate.previewTails.turns[0].angleRad + Math.PI/3) < 1e-8)
+    const spin = change("rt 0", "rt 360")
+    assert.equal(spin.ink.changed, false)
+    assert.equal(spin.pose.changed, false)
+    assert.equal(spin.previewTails.turns[0].angleRad, -2 * Math.PI)
+    const still = change("fw 25\nlet n=3", "fw 25\nlet n=4")
+    assert.ok(Object.values(still.previewTails).every(channel => channel.length === 0))
+    assert.equal(change("jmp 20", "jmp 30").previewTails.glides.length, 1)
 })
 
 test("falsifier 3: pick side 3 -> type a * b through temporary parse error -> shift lines -> vary a -> side 3 responds intact", () => {

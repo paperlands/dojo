@@ -17,6 +17,7 @@ import {
     makeWalkHighlightCue,
     makeChangeFlashCue,
     makeProposalCue,
+    makeAuditionCue,
 } from "../../../assets/js/turtling/play_cue_paint.js"
 
 function mockCtx() {
@@ -499,6 +500,27 @@ test("peer tone paints calm diaphanous tint with zero bloom on paper and full GP
     gpuLayer.dispose()
 })
 
+test("a scrub and a slot project the same change, not the whole unedited prefix", () => {
+    const fixed = { from: [0,0,0], to: [10,0,0] }
+    const moved = { from: [10,0,0], to: [10,10,0] }
+    const old = { from: [10,0,0], to: [20,0,0] }
+    const cue = { segments: [fixed, moved] }
+    const previewTails = { segments: [moved], turns: [], glides: [], heads: [] }
+    const diff = { status: "ready", ink: { status: "ready", removed: [old] }, previewTails }
+    const options = { cue, candidate: cue, diff, reducedMotion: true }
+    const proposal = makeProposalCue(options)
+    const stale = makeProposalCue({ ...options, stale: true })
+    assert.deepEqual(stale.removed, [])
+    assert.deepEqual(proposal.snapshotForExhale(100).segments, [moved])
+    for (const view of [proposal, makeAuditionCue(options)]) {
+        assert.deepEqual(view.segments, cue.segments)
+        assert.deepEqual(view.layers.map(layer => layer.tone), ["ash", "continuation"])
+        const lines = []
+        const sink = { strokePolyline(runs) { lines.push(...runs) } }
+        view.paint({ ...ortho, sink, now: 300, palette: { light: true, moon: "#778899", sun: "#f5a552" } })
+        assert.deepEqual(lines, [ortho.project(old.from, old.to), ortho.project(moved.from, moved.to)])
+    }
+})
 test("makeProposalCue paints strokes, glides, turns with directional beam, heads, stale ghost tone, and gentle exhale", () => {
     const palette = { light: false, sun: "#f5a552", moon: "#fce8d4", ack: "#fee685", ink: "#5d4e6d" }
     const cueData = {

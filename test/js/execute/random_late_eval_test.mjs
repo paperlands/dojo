@@ -52,6 +52,59 @@ describe("deferred constants (numerical tower)", () => {
         assert.ok(distinct > N / 2, `expected many distinct draws, got ${distinct}`)
     })
 
+    test("a helper cannot spend a deferred draw while defining a name", () => {
+        for (const body of ["jitter[10]", "nested(10)", "round[10]", "twice(jitter[5])"]) {
+            const deps = realDeps()
+            let n = 0
+            deps.mathEvaluator.constants.random = () => ++n / 10
+            drainEvents(parseProgram(`fn jitter[v] v*random
+fn nested[t] jitter[t]
+fn twice[v] v+v
+fn round[t] nested[t]
+fn step ${body}`), deps)
+            assert.equal(n, 0, body)
+            assert.deepEqual([draw(deps, "step"), draw(deps, "step")], [1, 2], body)
+            assert.equal(n, 2, body)
+        }
+    })
+
+    test("a deferred body is not probed for either a live coordinate or a draw", () => {
+        const deps = realDeps()
+        let n = 0, reads = 0
+        deps.mathEvaluator.constants.random = () => ++n
+        deps.mathEvaluator.resolveExternal = name => name === "A.x" ? 10 * ++reads : undefined
+        drainEvents(parseProgram("fn jitter[t] t+random\nfn step jitter[A.x]"), deps)
+        assert.deepEqual([n, reads], [0, 0])
+        assert.deepEqual([draw(deps, "step"), draw(deps, "step")], [11, 22])
+    })
+
+    test("a zero-argument call and a bare name demand the same deferred body", () => {
+        const deps = realDeps()
+        let n = 0
+        deps.mathEvaluator.constants.random = () => ++n
+        const events = drainEvents(parseProgram("fn step random\nfn next step()\nfw next\nfw step()"), deps)
+        assert.equal(n, 2)
+        assert.equal(events.filter(e => e.type === "path").at(-1).points.at(-1)[0], 3)
+    })
+
+    test("a parameter named random and a different arity do not prevent an ordinary snapshot", () => {
+        const deps = realDeps()
+        let x = 3
+        deps.mathEvaluator.resolveExternal = name => name === "A.x" ? x : undefined
+        drainEvents(parseProgram("fn scale[random] random*2\nfn scale[v,w] v+w+random\nfn bottled scale[A.x]"), deps)
+        x = 20
+        assert.equal(draw(deps, "bottled"), 6)
+    })
+
+    test("an interpolated draw is also deferred, not consumed by inspecting a string", () => {
+        const deps = realDeps()
+        let n = 0
+        deps.mathEvaluator.constants.random = () => ++n
+        drainEvents(parseProgram('fn offset[t] t+random\nfn label "p[offset(2)]"'), deps)
+        assert.equal(n, 0)
+        assert.equal(draw(deps, "label"), "p3")
+        assert.equal(draw(deps, "label"), "p4")
+    })
     test("snapshot constants (count) stay frozen at definition time", () => {
         const deps = realDeps()
         // Inside a loop, define `frozen = count` on the last iteration (count = 2),

@@ -44,6 +44,39 @@ function drive(compositor, from, to, step = 16) {
     compositor.advance(to)
 }
 
+test('restrict the time window before sampling: earlier runs cannot reappear at the new start', () => {
+    const ledger = createGhostLedger()
+    const calls = []
+    const runs = [0, 2].map(t0 => ({
+        t0, t1: t0 + 1, knots: [t0, t0 + 0.5, t0 + 1],
+        sample(t) {
+            assert.ok(t >= t0 && t <= t0 + 1, 'run asked outside its interval')
+            calls.push(t)
+            return { position: [t * 1000,0,0] }
+        },
+    }))
+    const epoch = { t0: 0, t1: 3, runs, sample: t => runs[t < 2 ? 0 : 1].sample(t) }
+    ledger.add({ mode: 'previous-walk', epoch, t0Ms: 2300, t1Ms: 2800 })
+    const [span] = ledger.sampleSpan(0, 5000)
+    assert.deepEqual(calls, [2.3,2.5,2.8])
+    assert.deepEqual(span.samples.map(s => s.tMs), [2300,2500,2800])
+    assert.ok(!span.samples.some(s => s.breakBefore))
+})
+
+test('ungrouped descriptions are stable snapshots without geometry or epochs', () => {
+    const ledger = createGhostLedger()
+    const epoch = { t0: 0, t1: 2, sample() { assert.fail('membership evaluated a passage') } }
+    const id = ledger.add({ mode: 'hand-hold', subjectFrameId: 4, epoch })
+    ledger.add({ group: 'mine', voice: 'potential', epoch })
+    const local = ledger.ungrouped()
+    assert.equal(local.length, 1)
+    assert.equal(local[0].id, id)
+    assert.ok(Object.isFrozen(local) && Object.isFrozen(local[0]))
+    for (const key of ['epoch','reading','samples']) assert.equal(key in local[0], false)
+    ledger.freeze(id, { mode: 'previous-walk' })
+    assert.equal(local[0].subjectFrameId, 4)
+    assert.equal(ledger.ungrouped()[0].subjectFrameId, null)
+})
 describe('Pure ghost ledger and composition-based pause/debug workflow', () => {
     test('createGhostLedger is standalone, frozen, value-only, and validates inputs', () => {
         const ledger = createGhostLedger()

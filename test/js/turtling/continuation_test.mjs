@@ -35,7 +35,6 @@ const linearRemainder = (overrides = {}) => ({
     kind: 'linear',
     from: [0, 0, 0],
     to: [100, 0, 0],
-    originFrom: [0, 0, 0],
     cutRotation: identity(),
     rotation: identity(),
     draw: true,
@@ -68,7 +67,7 @@ describe('Continuation — the remainder the program will walk when Space is pre
     test('a cut records the remainder executor.js will walk, in the body frame', () => {
         const { scheduler, frame } = seated()
         scheduler.launchFlow(createLinearFlow({
-            t0: 0, t1: 1000, q0: [0, 0, 0], q1: [100, 0, 0],
+            t0: 0, t1: 1000, q0: [0, 0, 0], q1: [100, 0, 0], advance: 100,
             target: frame, owner: frame, color: 'gold', draw: true,
         }))
         scheduler.cutEpochAt(frame, 400)
@@ -79,7 +78,7 @@ describe('Continuation — the remainder the program will walk when Space is pre
         assert.equal(remainder.coupled, false)
         near(remainder.from[0], 40, 1e-6)
         near(remainder.to[0], 100, 1e-6)
-        near(remainder.originFrom[0], 0, 1e-6)
+        near(remainder.advance, 60, 1e-6)
         near(remainder.durationMs, 600, 1e-6)
         assert.ok(remainder.cutRotation)
     })
@@ -87,7 +86,7 @@ describe('Continuation — the remainder the program will walk when Space is pre
     test('a bend along the heading keeps the remaining distance, never stretches it', () => {
         const { scheduler, frame } = seated()
         poseAt(frame, [50, 0, 0])
-        outcome(frame, linearRemainder({ from: [40, 0, 0], originFrom: [0, 0, 0] }))
+        outcome(frame, linearRemainder({ from: [40, 0, 0], advance: 60 }))
         const [continuation] = collectFlowContinuations(scheduler, 500)
         assert.ok(continuation)
         near(continuation.segments[0].from[0], 50, 1e-9)
@@ -96,10 +95,10 @@ describe('Continuation — the remainder the program will walk when Space is pre
         near(continuation.endHead.forward[0], 1, 1e-9)
     })
 
-    test('a bend across the heading falls back to the declared destination', () => {
+    test('a destination remains fixed even after a change in heading', () => {
         const { scheduler, frame } = seated()
         poseAt(frame, [50, 0, 0], turn())
-        outcome(frame, linearRemainder({ from: [40, 0, 0], originFrom: [0, 0, 0] }))
+        outcome(frame, linearRemainder({ from: [40, 0, 0] }))
         const [continuation] = collectFlowContinuations(scheduler, 500)
         near(continuation.segments[0].to[0], 100, 1e-6)
     })
@@ -110,7 +109,7 @@ describe('Continuation — the remainder the program will walk when Space is pre
         const omega = [0, 0, Math.PI]
         const velocity = [10, 0, 0]
         outcome(frame, {
-            kind: 'screw', from: [0, 0, 0], to: [0, 0, 0], originFrom: [0, 0, 0],
+            kind: 'screw', from: [0, 0, 0], to: [0, 0, 0],
             cutRotation: identity(), rotation: identity(), draw: true, color: 'coral',
             t1: 1000, durationMs: 1000, targetId: null, coupled: false,
             omegaBody: omega, vBody: velocity, segments: 12,
@@ -126,7 +125,7 @@ describe('Continuation — the remainder the program will walk when Space is pre
     test('an untouched cut shows nothing; a pure turn still shows its line', () => {
         const { scheduler, frame } = seated()
         poseAt(frame, [40, 0, 0])
-        outcome(frame, linearRemainder({ from: [40, 0, 0], originFrom: [0, 0, 0] }))
+        outcome(frame, linearRemainder({ from: [40, 0, 0] }))
         assert.equal(collectFlowContinuations(scheduler, 500).length, 0)
 
         poseAt(frame, [40, 0, 0], turn())
@@ -138,14 +137,14 @@ describe('Continuation — the remainder the program will walk when Space is pre
         const follower = scheduler.hotSwapChild('joint', fork('joint', 'let B\njmp 0'))
         poseAt(follower, [30, 30, 0])
         poseAt(frame, [40, 0, 0])
-        outcome(frame, linearRemainder({ from: [40, 0, 0], originFrom: [0, 0, 0], targetId: frame.id, coupled: true }))
+        outcome(frame, linearRemainder({ from: [40, 0, 0], targetId: frame.id, coupled: true }))
         assert.equal(collectFlowContinuations(scheduler, 500).length, 0, 'the body decides, not the declarer')
     })
 
     test('consuming the outcome ends the continuation', () => {
         const { scheduler, frame } = seated()
         poseAt(frame, [50, 0, 0])
-        outcome(frame, linearRemainder({ from: [40, 0, 0], originFrom: [0, 0, 0] }))
+        outcome(frame, linearRemainder({ from: [40, 0, 0] }))
         assert.equal(collectFlowContinuations(scheduler, 500).length, 1)
         frame._flowOutcome = null
         assert.equal(collectFlowContinuations(scheduler, 500).length, 0)

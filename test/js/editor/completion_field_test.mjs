@@ -1127,6 +1127,24 @@ describe('createCompletionField', () => {
         assert.equal(applied, false)
     })
 
+    test('closing a wrap releases its wake; a late callback cannot consume the next selection', () => {
+        const callbacks = []
+        const harness = makeHarness({ schedule: run => callbacks.push(run) })
+        const doc = 'fw 50\nrt 90'
+        const select = () => {
+            harness.setSelection(doc, 0, doc.length)
+            harness.notify({ selectionSet: true })
+            assert.equal(callbacks.length, 1)
+            return callbacks.shift()
+        }
+        const old = select()
+        harness.field.close(harness.view)
+        const fresh = select()
+        old()
+        assert.equal(harness.starts, 0)
+        fresh()
+        assert.equal(harness.starts, 1)
+    })
     test('a wrap cannot outlive a buffer close, nor open a new buffer from a queued wake', () => {
         const callbacks = []
         const harness = makeHarness({ schedule: run => { callbacks.push(run) } })

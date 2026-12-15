@@ -96,10 +96,15 @@ export function createHandState(registry, world) {
         home,
         prepare,
 
-        selectionWorld(frame) {
-            if (!frame?.handBase || !bodyless(frame)) return world
+        selectionWorld(...subjects) {
+            if (!subjects.some(f => f?.handBase)) return world
+            const bases = new Map()
+            for (const frame of subjects) {
+                if (frame?.handBase && bodyless(frame)) bases.set(frame, frame.handBase)
+            }
+            if (!bases.size) return world
             return { ...world, read: (f, overrides) => world.read(f,
-                f === frame && !overrides?.has(f) ? new Map([...(overrides ?? []), [f, frame.handBase]]) : overrides) }
+                bases.has(f) && !overrides?.has(f) ? (overrides ? new Map([...bases, ...overrides]) : bases) : overrides) }
         },
 
         hasInput(frame) {
@@ -112,19 +117,19 @@ export function createHandState(registry, world) {
             const slot = slotOf(frame)
             if (slot === null || effective(slot) == null) return
             const [entry] = prepare([{ frame, pose: frame.transform.deref() }], [])
-            frame.handBase = entry.handBase
+            frame.handBase = { ...entry.handBase, provisional: true }
             frame.transform.swap(() => ({ rotation: SO3.canonical(entry.pose.rotation), position: entry.pose.position }))
         },
 
-        acceptance(request, verdict, laws) {
+        acceptance(request, verdict, laws, domain = null) {
             const { frame, reset = false } = request
             if (!freePoint(frame) || !frame.address) return null
             const current = frame.transform.deref(), base = home(frame)
             if (!reset && identicalPosition(current.position, verdict.pose.position)) return null
             const placement = world.transform(frame)
             const basis = toWorldPose(placement, base)
-            const overrides = new Map([[frame, verdict.pose], ...verdict.component.map(e => [e.frame, e.pose])])
-            const locus = locusOf(frame, laws, overrides)
+            const locus = domain ?? locusOf(frame, laws,
+                new Map([[frame, verdict.pose], ...verdict.component.map(e => [e.frame, e.pose])]))
             const accepted = toWorldPoint(placement, verdict.pose.position)
 
             const identity = !reset && locus != null && identicalPosition(basis.position, accepted)

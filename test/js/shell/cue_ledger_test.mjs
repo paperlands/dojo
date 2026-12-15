@@ -180,6 +180,21 @@ test('recursive fractal (polygon-style) keeps bounded tags, bounded reservoirs, 
     assert.equal(new Set(turnQuery.turns.map(t => t.seq)).size, turnQuery.turns.length, 'detail and per-tag samples merge without duplicates')
 })
 
+test('a recorded turn owns its local sweep and poses but takes the current placement at read time', () => {
+    const ledger = createCueLedger(createProvenanceTable())
+    const home = SE3.identity()
+    const quarter = SE3.rotateLocal(home, AXIS_Z, 90)
+    const omega = [0, 0, Math.PI / 2]
+    ledger.recordTurn(home.position, omega, home.rotation, quarter.rotation, 0)
+    omega[2] = home.rotation.w = quarter.rotation.w = 0
+    const read = wt => querySubtreeCues([{ ledger }], { whole: true }, () => wt).turns[0]
+    const first = read(SE3.identity())
+    assert.ok(near3(first.start, [1,0,0]) && near3(first.end, [0,1,0]))
+    assert.equal(first.angleRad, Math.PI / 2)
+    const placed = read(SE3.rotateLocal(SE3.identity(), AXIS_Z, 90))
+    assert.ok(near3(placed.start, [0,1,0]) && near3(placed.end, [-1,0,0]))
+    assert.ok(Object.isFrozen(first.axis))
+})
 test('the subtree budget cuts turn candidates before transforming their world poses', () => {
     const provenance = createProvenanceTable()
     const tag = provenance.intern(0, 1)
@@ -187,7 +202,7 @@ test('the subtree budget cuts turn candidates before transforming their world po
     const turned = SE3.rotateLocal(home, AXIS_Z, -90)
     const frames = Array.from({ length: 4 }, (_, frame) => {
         const ledger = createCueLedger(provenance)
-        for (let i = 0; i < 600; i++) ledger.recordTurn([100 + i, frame, 0], 'rt', [90], home.rotation, turned.rotation, tag)
+        for (let i = 0; i < 600; i++) ledger.recordTurn([100 + i, frame, 0], [0, 0, -Math.PI / 2], home.rotation, turned.rotation, tag)
         return { frame, ledger }
     })
     const transforms = frames.map(({ frame }) => ({ position: [3, frame * 17, 2], rotation: turned.rotation }))
@@ -400,7 +415,7 @@ test('a parked stroke lands after its turns but still folds them into the arriva
     const level = new Versor(1, 0, 0, 0)
     const quarter = Versor.fromAxisAngle(AXIS_Z, -90)
     // admission order: every turn lands before the ink it followed (step 1 < 2)
-    ledger.recordTurn([10, 0, 0], 'rt', [90], level, quarter, turn, 2)
+    ledger.recordTurn([10, 0, 0], [0, 0, -Math.PI / 2], level, quarter, turn, 2)
     ledger.recordStroke([10, 0, 0], [10, 0, 0], ink, level, false, 1)
     const mask = new Uint8Array(provenance.size).fill(1)
     mask[0] = 0
@@ -420,7 +435,7 @@ test('consecutive parked strokes of one tag stay separate walks instead of mergi
     const ledger = createCueLedger(provenance)
     const level = new Versor(1, 0, 0, 0)
     const quarter = Versor.fromAxisAngle(AXIS_Z, -90)
-    ledger.recordTurn([10, 0, 0], 'rt', [90], level, quarter, turn, 2)
+    ledger.recordTurn([10, 0, 0], [0, 0, -Math.PI / 2], level, quarter, turn, 2)
     ledger.recordStroke([0, 0, 0], [10, 0, 0], ink, level, false, 1)
     ledger.recordStroke([10, 0, 0], [10, 10, 0], ink, quarter, false, 3)
     const mask = new Uint8Array(provenance.size).fill(1)
@@ -447,7 +462,7 @@ test('whole query reads ledgerless marks and tag-0 strokes/turns without leaking
     const level = new Versor(1, 0, 0, 0)
     const quarter = Versor.fromAxisAngle(AXIS_Z, -90)
     ledger.recordStroke([0, 0, 0], [10, 0, 0], 0, level, false, 1)
-    ledger.recordTurn([10, 0, 0], 'rt', [90], level, quarter, 0, 2)
+    ledger.recordTurn([10, 0, 0], [0, 0, -Math.PI / 2], level, quarter, 0, 2)
 
     const whole = querySubtreeCues([{ frame: {}, ledger }], { whole: true }, null)
     assert.equal(whole.hasStrokes, true)

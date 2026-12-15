@@ -1,47 +1,84 @@
 import { boundParticipants, boundReferences, indexByIdentities, pointQuery } from "./authored.js"
-import { componentOf } from "./component.js"
+import { componentLookup, motionScope } from "./component.js"
 import { treeShape, treeFold, bondOf, nearestChild } from "./following.js"
-import { canMove, lawContext, pinnedLaw, positionPose } from "./candidate.js"
-import { heldFrame, lawViolation } from "./verdict.js"
+import { canMove, lawContext, positionPose } from "./candidate.js"
+import { affineResponsePlan, heldFrame, lawViolation } from "./verdict.js"
 import { directionBetween, INVALID, finite3 } from "./vec3.js"
 import { freePoint } from "./batch.js"
 import { meetAll, nearest as meetNearest } from "./meet.js"
 
-export function programFollowing(verdict, root, registry, laws, world) {
+export function programFollowing(verdict, root, registry, laws, world, travel = false) {
     if (!laws || !world || !root || verdict.kind !== 'accept') return null
     if ((verdict.component?.length ?? 0) > 0) return null
-    const activeLaws = laws.active()
-    const scope = componentOf(activeLaws, [root.id])
+    const scope = motionScope(laws.active(), [root.id])
+    const fixed = id => scope.pins.has(id)
+    const rows = scope.laws.filter(law => law.feature === 'affine')
+    const rest = scope.laws.filter(law => law.feature !== 'affine')
+    const direct = rows.length ? componentLookup(rest, fixed) : () => scope
+    const island = componentLookup(rows, fixed)
 
+    const work = new Map([[root, verdict.pose]])
+    const links = new Map()
+    const joined = new Set()
+    let pull = false
+    for (const frame of work.keys()) {
+        const input = links.get(frame.id)
+        if (!input || input.plan) {
+            const branch = direct([frame.id])
+            if (branch.laws.some(law => law.feature === 'distance')) {
+                const edges = pullResponse(frame, registry, scope.pins, world, branch, work)
+                if (!edges) return null
+                for (const edge of edges) links.set(edge.child, edge)
+                pull = true
+            }
+        }
+        if (!rows.length || input?.plan || joined.has(frame.id)) continue
+        if (!pull && !travel && verdict.pose.position.every((x, i) => x === root.transform.deref().position[i])) return null
+        const group = island([frame.id])
+        if (!group.laws.length) continue
+        const sources = [...group.frames].filter(id => work.has(registry.get(id)))
+        for (const id of sources) joined.add(id)
+        const plan = affineResponsePlan(frame, [...rest, ...group.laws], registry, target => work.has(target))
+        const edits = plan?.project(lawContext(registry, work, world, { writerId: frame.id }))
+        if (!edits?.size) return null
+        for (const [id, at] of edits) {
+            const target = registry.get(id)
+            if (work.has(target)) return null
+            work.set(target, positionPose(world, target, at))
+            links.set(id, { sources, plan })
+        }
+    }
+    if (!links.size) return null
+    work.delete(root)
+    return { ...verdict, pull, links, component: Array.from(work, ([frame, pose]) => ({ frame, pose })) }
+}
+
+function pullResponse(root, registry, pins, world, scope, work) {
     const coupling = scope.laws.filter((law) => law.feature === "distance" &&
         (law.endpoints ?? []).length === 2 && law.endpoints.every((id) => scope.frames.has(id)))
 
-    const anchors = new Set([...scope.frames].filter((id) => {
-        if (id === root.id) return false
+    const anchors = new Set()
+    for (const id of scope.frames) {
+        if (id === root.id || !pins.has(id)) continue
         const frame = registry.get(id)
-        return frame != null && frame.id === id && registry.get(frame.id) === frame &&
-            pinnedLaw(activeLaws, id) != null && freePoint(frame) && !heldFrame(frame)
-    }))
+        if (!frame || frame.id !== id || !freePoint(frame) || heldFrame(frame)) return null
+        anchors.add(id)
+    }
 
     const rootAnchorLaws = coupling.filter((law) => {
         const [a, b] = law.endpoints ?? []
         return (a === root.id && anchors.has(b)) || (b === root.id && anchors.has(a))
     })
-    if (rootAnchorLaws.length > 0) {
-        const premise = new Map([[root, verdict.pose]])
-        if (lawViolation(rootAnchorLaws, premise, registry, world).status !== 'valid') return null
-    }
+    if (rootAnchorLaws.length && lawViolation(rootAnchorLaws, work, registry, world).status !== 'valid') return null
 
-    const free = anchors.size === 0 ? scope.frames : componentOf(scope.laws.map((law) => ({
-        endpoints: (law.endpoints ?? []).filter((id) => !anchors.has(id)),
-    })), [root.id]).frames
+    const free = anchors.size ? new Set([...scope.frames].filter(id => !anchors.has(id))) : scope.frames
     const treeCoupling = coupling.filter((law) => (law.endpoints ?? []).every((id) => free.has(id)))
     const shape = treeShape(treeCoupling, free, root.id)
     if (!shape || shape.order.length === 0) return null
     for (const id of shape.members) {
         if (id === root.id) continue
         const member = registry.get(id)
-        if (!member || !canMove(member, activeLaws)) return null
+        if (!member || work.has(member) || !canMove(member, scope.laws)) return null
 
         if (member.parent !== root.parent && member.parent !== root) return null
     }
@@ -64,10 +101,9 @@ export function programFollowing(verdict, root, registry, laws, world) {
         if (!bond) return null
         edges.push({ parent, child, radius, at: here, bond })
     }
-    const wish = world.read(root, new Map([[root, verdict.pose]]))
+    const wish = world.read(root, work)
     if (!finite3(wish.position)) return null
 
-    const work = new Map([[root, verdict.pose]])
     const readyFor = (id) => {
         const positionKnown = (refId) => refId === id || !shape.members.has(refId) || work.has(registry.get(refId))
         return (readyIncidence.get(id) ?? []).filter((law) => {
@@ -93,7 +129,5 @@ export function programFollowing(verdict, root, registry, laws, world) {
             work.set(member, positionPose(world, member, near.at))
             return near.at
         } })
-    if (!placed || work.size !== shape.members.size) return null
-    const members = shape.order.map(({ child }) => registry.get(child))
-    return { ...verdict, component: members.map((m) => ({ frame: m, pose: work.get(m) })) }
+    return placed ? edges : null
 }

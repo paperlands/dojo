@@ -1,12 +1,14 @@
 import { facingPlane, touchPlane } from "./handle.js"
 import { coneFrame, isOpenCone } from "./cone.js"
-import { dot, unit, sub, add, scale, finite3 } from "./vec3.js"
-import { basisOf } from "./meet.js"
+import { add, dot, len, scale, sub, unit, finite3 } from "./vec3.js"
+import { circleDomain, line, meet, sphere } from "./meet.js"
+import { meetPlaneSphere } from "./relationships.js"
+import { affineImage } from "./affine.js"
 import { CONE_RATE, CONE_EASE, DETENT_BAND, DETENT_HOLD } from "./feel.js"
 
 const wrapPi = (t) => Math.atan2(Math.sin(t), Math.cos(t))
 
-const unit3 = (v) => unit(v, 0) ?? v
+const ROUND_OFF = 64 * Number.EPSILON
 
 export function coneRig(cone, anchor, x, y, project) {
     const frame = cone && typeof project === 'function' && Array.isArray(cone.apex) && Array.isArray(cone.axis)
@@ -50,45 +52,51 @@ export function coneTurn(rig, x, y) {
     return rig.point(rig.h, rig.phi)
 }
 
+const diskStep = Symbol('sphere drag')
+
+function onBall({ center, radius, plane, far, anchor }, v, detents) {
+    const r = len(v)
+    const point = r >= radius * (1 - 8 * Number.EPSILON)
+        ? add(center, scale(v, radius / r))
+        : add(add(center, v), scale(plane.normal, (far ? 1 : -1) * Math.sqrt(radius * radius - r * r)))
+    return detents ? magnet(center, radius, point, detents, anchor) : point
+}
+
 export const sphereHand = {
     rejects: true,
-    freeze({ anchor, ray, facing, locus }) {
-        const center = locus.center, radius = locus.radius
-        const h0 = touchPlane(ray, facingPlane(center, facing))
-        if (!h0) return null
-        const f = unit3(facing)
-        const ax = anchor[0] - center[0], ay = anchor[1] - center[1], az = anchor[2] - center[2]
-        const along = ax * f[0] + ay * f[1] + az * f[2]
-        return {
-            center: [...center], radius,
-            planeNormal: [...facing],
-            far: along > 0,
-            disk: [
-                ax - along * f[0] - (h0[0] - center[0]),
-                ay - along * f[1] - (h0[1] - center[1]),
-                az - along * f[2] - (h0[2] - center[2]),
-            ],
-        }
-    },
-    place(state, { ray, detents }) {
-        const hit = touchPlane(ray, facingPlane(state.center, state.planeNormal))
+    freeze({ anchor, ray, facing, locus, detents }) {
+        const center = [...locus.center], radius = locus.radius
+        const normal = unit(facing, 0)
+        if (!normal) return null
+        const faceOn = Math.hypot(normal[0], normal[1]) <= ROUND_OFF
+        const section = detents?.paper && faceOn && Math.abs(anchor[2]) <= ROUND_OFF * radius
+            ? meetPlaneSphere({ point: [0, 0, 0], normal: [0, 0, 1] }, center, radius) : null
+        const paper = section?.kind === 'circle' ? section : null
+        const plane = facingPlane(paper?.center ?? center, normal)
+        const hit = touchPlane(ray, plane)
         if (!hit) return null
-        const { center, radius, disk, far } = state
-        const f = unit3(state.planeNormal)
-        const vx = hit[0] - center[0] + disk[0]
-        const vy = hit[1] - center[1] + disk[1]
-        const vz = hit[2] - center[2] + disk[2]
-        const r = Math.hypot(vx, vy, vz)
-        let point
-        if (r >= radius) {
-            const k = radius / r
-            point = [center[0] + vx * k, center[1] + vy * k, center[2] + vz * k]
-        } else {
-            const lift = (far ? 1 : -1) * Math.sqrt(radius * radius - r * r)
-            point = [center[0] + vx + f[0] * lift, center[1] + vy + f[1] * lift, center[2] + vz + f[2] * lift]
+        const offset = sub(anchor, plane.origin)
+        const along = dot(offset, normal)
+        const start = sub(offset, scale(normal, along))
+        return { center, radius, plane, far: along > 0, start, anchor: [...anchor],
+            disk: sub(start, sub(hit, plane.origin)), paper }
+    },
+    drag(state, previous, detents) {
+        const start = previous?.[diskStep]?.end ?? state.start
+        return { drag: true, [diskStep]: { state, detents, start, end: state.start } }
+    },
+    place(state, { ray, detents, intent, anchor }) {
+        const hit = touchPlane(ray, state.plane)
+        if (!hit) return null
+        const end = add(sub(hit, state.plane.origin), state.disk)
+        if (intent?.[diskStep]) intent[diskStep].end = end
+        if (state.paper) {
+            const r = Math.hypot(end[0], end[1])
+            if (r <= ROUND_OFF * state.radius) return [...(anchor ?? state.anchor)]
+            const k = state.paper.radius / r
+            return [state.center[0] + k * end[0], state.center[1] + k * end[1], 0]
         }
-
-        return detents ? magnet(center, radius, point, detents) : point
+        return onBall(state, end, detents)
     },
 }
 
@@ -96,23 +104,15 @@ const RING = 96
 const GRAZE_PX = 2
 
 export function circleRig(locus, anchor, project) {
-    const center = locus?.center, r = locus?.radius
-    const b = basisOf(locus?.normal)
-    if (!b || !finite3(center) || !(r > 0) || !finite3(anchor)) return null
-    const phaseOf = (p) => {
-        const d = sub(p, center)
-        return Math.atan2(dot(d, b.v), dot(d, b.u))
-    }
-    const point = (phi) => add(center, add(scale(b.u, r * Math.cos(phi)), scale(b.v, r * Math.sin(phi))))
-    const index = (i) => ((i % RING) + RING) % RING
-    const keep = Array.isArray(locus.keep) ? locus.keep : null
+    const domain = locus && circleDomain(locus)
+    if (!domain || !finite3(anchor)) return null
+    const { point, phaseOf, start, end, bounded } = domain
+    const step = (end - start) / RING
+    const index = bounded ? i => Math.max(0, Math.min(i, RING)) : i => ((i % RING) + RING) % RING
     const samples = []
-    for (let i = 0; i < RING; i++) {
-        const phi = (i / RING) * Math.PI * 2
-        const p = point(phi)
-
-        const on = !keep || dot(sub(p, center), keep) >= -1e-9
-        samples.push({ phi, screen: on && typeof project === 'function' ? project(p) : null })
+    for (let i = 0; i < (bounded ? RING + 1 : RING); i++) {
+        const phi = start + i * step
+        samples.push({ phi, screen: typeof project === 'function' ? project(point(phi)) : null })
     }
     const seen = samples.filter((s) => s.screen && Number.isFinite(s.screen.x) && Number.isFinite(s.screen.y))
     if (seen.length < RING / 2) return null
@@ -129,7 +129,7 @@ export function circleRig(locus, anchor, project) {
     const half = Math.sqrt(Math.max(0, ((sxx - syy) / 2) ** 2 + sxy * sxy))
     const minorEig = Math.max(0, (sxx + syy) / 2 - half)
     return {
-        point, phaseOf, samples, index,
+        point, phaseOf, samples, index, start, end, step, bounded,
         observable: Math.sqrt(2 * minorEig) >= GRAZE_PX,
         phase: phaseOf(anchor),
     }
@@ -142,7 +142,7 @@ function circleTurn(rig, pointer, anchor, project) {
 
     if (!rig.observable) return held()
 
-    const i0 = rig.index(Math.round((seed / (Math.PI * 2)) * RING))
+    const i0 = rig.index(Math.round((seed - rig.start) / rig.step))
     if (!rig.samples[i0].screen) return held()
     const dist = (i) => {
         const s = rig.samples[i].screen
@@ -163,13 +163,16 @@ function circleTurn(rig, pointer, anchor, project) {
         }
     }
 
-    const arc = (Math.PI * 2) / RING
     const live = (phi) => {
         const s = typeof project === 'function' ? project(rig.point(phi)) : null
         return s && Number.isFinite(s.x) ? Math.hypot(pointer.x - s.x, pointer.y - s.y) : Infinity
     }
-    let lo = rig.samples[best].phi - arc
-    let hi = rig.samples[best].phi + arc
+    let lo = rig.samples[best].phi - rig.step
+    let hi = rig.samples[best].phi + rig.step
+    if (rig.bounded) {
+        lo = Math.max(lo, rig.start)
+        hi = Math.min(hi, rig.end)
+    }
     if (typeof project === 'function') {
         for (let n = 0; n < 14 && hi - lo > 1e-4; n++) {
             const m1 = lo + (hi - lo) / 3
@@ -179,8 +182,90 @@ function circleTurn(rig, pointer, anchor, project) {
         }
     }
     const phi = (lo + hi) / 2
+    const prior = live(seed)
+    if (prior - live(phi) <= 32 * Number.EPSILON * Math.max(1, prior)) return held()
+    const distance = Math.abs(wrapPi(phi - seed))
+    if (distance <= (hi - lo) / 2 || (!rig.bounded && Math.PI - distance <= (hi - lo) / 2)) return held()
     rig.phase = phi
     return rig.point(phi)
+}
+
+function circleTravel(locus, from, to) {
+    const arc = circleDomain(locus)
+    if (!arc) return null
+    const start = arc.phaseOf(from)
+    const delta = arc.phaseOf(to) - start
+    const sweep = arc.bounded ? delta : wrapPi(delta)
+    if (!arc.bounded && Math.abs(Math.abs(sweep) - Math.PI) < 1e-12) return null
+    return {
+        segments: Math.ceil(Math.abs(sweep) * RING / (2 * Math.PI)),
+        point: u => arc.point(start + u * sweep),
+    }
+}
+
+function sphereTravel(locus, from, to, { state, detents, start, end }) {
+    const { center, radius } = locus
+    const near = (a, b) => len(sub(a, b)) <= 1e-9 * radius
+    if (state.radius !== radius || !near(state.center, center)) return null
+    if (state.paper) {
+        if (Math.max(Math.abs(from[2]), Math.abs(to[2])) > ROUND_OFF * radius) return null
+        return circleTravel(state.paper, from, to)
+    }
+    if (!near(onBall(state, start, detents), from) || !near(onBall(state, end, detents), to)) return null
+    const delta = sub(end, start)
+    const length = len(delta)
+    const ticks = [0, 1]
+    if (length > 0 && Math.max(len(start), len(end)) > radius) {
+        const rim = meet(line(start, delta), sphere([0,0,0], radius))
+        if (rim.kind === 'points') {
+            for (const p of rim.at) {
+                const t = dot(sub(p, start), delta) / dot(delta, delta)
+                if (t > 0 && t < 1) ticks.push(t)
+            }
+            ticks.sort((a, b) => a - b)
+        }
+    }
+    const spans = ticks.length - 1
+    const steps = Math.ceil(length * RING / (2 * Math.PI * radius))
+    return {
+        segments: spans * Math.min(RING / 2, Math.max(1, steps)),
+        adaptive: true,
+        point(u) {
+            const i = Math.min(Math.floor(u * spans), spans - 1)
+            const t = ticks[i] + (ticks[i + 1] - ticks[i]) * smoothstep(u * spans - i)
+            return onBall(state, add(start, scale(delta, t)), detents)
+        },
+    }
+}
+
+export function handPassage({ locus, affine }, members, before, to, intent) {
+    if (members.length > 1 && !affine) return null
+    const [from] = before
+    const visits = () => ({ kind: 'visits', before })
+    if (locus?.kind === 'points') return visits()
+    let travel
+    if (locus?.kind === 'circle') travel = circleTravel(locus, from, to)
+    else if (locus?.kind === 'sphere' && intent?.[diskStep]) travel = sphereTravel(locus, from, to, intent[diskStep])
+    else return null
+    if (!travel) return visits()
+    const source = members[0].frame.id
+    const images = new Map()
+    if (affine && members.length > 1) {
+        const image = affineImage(affine, source, from)
+        for (let i = 1; i < members.length; i++) {
+            const id = members[i].frame.id
+            images.set(id, image(id, before[i]).at)
+        }
+    }
+    return {
+        kind: 'path', space: 'world', segments: travel.segments, adaptive: travel.adaptive,
+        sampleAtU(u) {
+            const at = u === 0 ? from : u === 1 ? to : travel.point(u)
+            const poses = new Map([[source, { position: at }]])
+            for (const [id, project] of images) poses.set(id, { position: at.map(project) })
+            return poses
+        },
+    }
 }
 
 export const circleHand = {
@@ -224,7 +309,7 @@ const slerp = (a, b, t) => {
     return [a[0] * ka + b[0] * kb, a[1] * ka + b[1] * kb, a[2] * ka + b[2] * kb]
 }
 
-export function magnet(center, radius, point, opts = {}) {
+export function magnet(center, radius, point, opts = {}, anchor = null) {
     const { paper = false, poles = false, band = DETENT_BAND, hold = DETENT_HOLD } = opts ?? {}
     if (!point || !(radius > 0) || !(band > 0) || (!paper && !poles)) return point
     const d = [point[0] - center[0], point[1] - center[1], point[2] - center[2]]
@@ -251,6 +336,8 @@ export function magnet(center, radius, point, opts = {}) {
     if (!best) return point
     const inner = Math.min(Math.max(hold, 0), band * 0.999)
     const w = bestAng <= inner ? 1 : smoothstep((band - bestAng) / (band - inner))
-    const bent = slerp(u, best, w)
+    const distance = len(sub(u, best)) * radius
+    const pull = anchor && distance ? Math.min(w, len(sub(point, anchor)) / distance) : w
+    const bent = slerp(u, best, pull)
     return [center[0] + radius * bent[0], center[1] + radius * bent[1], center[2] + radius * bent[2]]
 }

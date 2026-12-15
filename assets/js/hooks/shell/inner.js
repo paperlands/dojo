@@ -27,6 +27,7 @@ import { createPlayCues, createReaderSelection } from "./core-play-cues.js"
 import { createClearing } from "./clearing.js"
 import { createVisitComparison } from "../../editor/visit-comparison.js"
 import { createPointerPlug } from "../../turtling/plugs/pointer_plug.js"
+import { createViewPlug } from "../../turtling/plugs/view_plug.js"
 import { commands, listeners } from "./core.js"
 import { register, putSource, getSource, get as getTerm, seatOf as termSeatOf } from "./term-cell.js"
 import { selection, watchSelection } from "./selection-intent.js"
@@ -104,6 +105,7 @@ function mountInner(hook, { term, cm6 }) {
     const coreAttended = () => law?.attentionAt?.() === CORESHELL
     const catchMark = createCatchMark(cm6, catchFromEditor)
     turtle.plug(createPointerPlug())
+    turtle.plug(createViewPlug())
     const visitComparison = createVisitComparison()
     clearing = createClearing({
         cm6,
@@ -205,8 +207,7 @@ function mountInner(hook, { term, cm6 }) {
             if (!coreAttended()) return true
             const witness = clearing.faces.witness.read()
             if (witness.following || (witness.phase === "active" && witness.selectedSighting)) return true
-            const state = clearing.faces.audition.read()
-            return state.visible === true && state.bufferId === admitted.addr
+            return clearing.faces.audition.suppressesLamp(admitted.addr)
         },
     })
     arena.add(playCues.dispose)
