@@ -1,4 +1,5 @@
 import { cloneQuat, SE3 } from './se3.js'
+import { bindWorld, relationSpans } from './laws/authored.js'
 import { flowPolyline, flowPoseAt, turnSweepAt } from './flow.js'
 import { frameAt, liveIn, ownedFrames } from './frame.js'
 import { allDone, hasFlyingAncestor, inkBasisOf, inkWorldTransform, worldTransform } from './frame_tree.js'
@@ -747,6 +748,22 @@ function seatCueEntries(scheduler, rootFrame, sourceAdmission, pins = null) {
     return frames
 }
 
+function relationCues(relations, scheduler, time) {
+    if (!relations.length) return []
+    const poses = new Map()
+    const ctx = bindWorld(id => {
+        const point = scheduler.registry.get(id)
+        return point && !point.error && !point.unresolved ? point : null
+    }, {
+        live(point) {
+            if (!poses.has(point)) poses.set(point, scheduler.poseAt(point, time))
+            return poses.get(point)
+        },
+        placement: point => worldTransform(point, time),
+    })
+    return relations.flatMap(([law, vectors]) => relationSpans(law, ctx, vectors))
+}
+
 export function createSeatCueObserver(scheduler, slot, expectedSource, intent) {
     const cache = [null, null]
     const flows = new WeakMap()
@@ -765,29 +782,39 @@ export function createSeatCueObserver(scheduler, slot, expectedSource, intent) {
             const { frame, sourceAdmission } = seat
             const pinTags = new Map()
             const frames = seatCueEntries(scheduler, frame, sourceAdmission, pinTags)
-            const lawPins = new Set()
+            const pins = new Set(), relations = []
             if (intent?.hasBindings) {
                 const owned = new Set(frames.filter(entry => !entry.marksOnly).map(entry => entry.frame.id))
                 for (const law of scheduler.laws.active()) {
-                    if (owned.has(law.scope) && intent.coveredLines.has(law.owner?.line)) {
-                        for (const id of law.endpoints) lawPins.add(id)
-                    }
+                    const line = law.owner?.line
+                    if (!owned.has(law.scope) || !intent.coveredLines.has(line)) continue
+                    const { sections, references } = law.expression ?? {}
+                    const selected = intent.terms?.get(line)
+                    const parts = sections && (selected ? selected.map(i => sections[i]).filter(Boolean) : [sections.at(-1)])
+                    const ids = parts?.flatMap(({ first, end }) => references.slice(first, end)) ?? law.endpoints
+                    for (const id of ids) pins.add(id)
+                    const vectors = parts?.flatMap(part => part.vectors)
+                    if (vectors?.length || law.kind === 'length') relations.push([law, vectors])
                 }
             }
-            const moving = frames.some(entry => entry.flow || hasFlyingAncestor(inkBasisOf(entry.basis)) ||
+            const moving = relations.some(([law]) => law.sourceIds.some(id => {
+                const point = scheduler.registry.get(id)
+                return point && (point.inFlight || hasFlyingAncestor(point))
+            })) || frames.some(entry => entry.flow || hasFlyingAncestor(inkBasisOf(entry.basis)) ||
                 entry.marks?.size && hasFlyingAncestor(entry.frame))
             const time = moving ? scheduler.lastTickTime : undefined
             const contentStamp = frames.map(({ frame, basis, ledger, flow }) =>
                 `${frame.id}:${frame.runIncarnation}:${basis.id}:${ledger?.version ?? '-'}:${frame.cueMarkRevision ?? 0}:${flowKey(flow)}`).join(',')
-            const key = `${Number(includeSegments)}:${sourceAdmission.provenance.size}:${contentStamp}:${[...pinTags].join(';')}:${[...lawPins].join(',')}|${scheduler.spatialRevision}:${time ?? ''}`
+            const lawStamp = relations.length ? scheduler.laws.version : ''
+            const key = `${Number(includeSegments)}:${sourceAdmission.provenance.size}:${contentStamp}:${[...pinTags].join(';')}:${[...pins].join(',')}:${lawStamp}|${scheduler.spatialRevision}:${time ?? ''}`
             const bucket = includeSegments ? 1 : 0
             if (key === cache[bucket]?.version) return cache[bucket]
             const result = querySubtreeCues(frames, intent, f => inkWorldTransform(f, time), { includeSegments, time, markWorldOf: f => worldTransform(f, time) })
-            const pins = lawPins
             for (const [id, tag] of pinTags) if (result.matchMask?.[tag]) pins.add(id)
             return cache[bucket] = {
                 ...result,
                 pins,
+                spans: relationCues(relations, scheduler, time),
                 frameId: frame.id,
                 sourceAdmission,
                 provenance: sourceAdmission.provenance,

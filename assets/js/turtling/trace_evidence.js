@@ -1,5 +1,7 @@
 import { frameExtent } from './frame.js'
-import { worldTransform } from './frame_tree.js'
+import { metaRootFrame, worldTransform } from './frame_tree.js'
+import { paperPassage } from './paper_passage.js'
+import { unavailable } from './trace_passage.js'
 import { SE3 } from './se3.js'
 import { flowPolyline } from './flow.js'
 import { recordPlace } from './geometry.js'
@@ -7,21 +9,38 @@ import { argumentRange } from './parse.js'
 import { tracePoints } from './trace_builder.js'
 import { createProvenanceTable } from './provenance.js'
 
+export function worldWalk(target, flow, t, state, local = flowPolyline(flow, t)) {
+    const { continuous, fromWorld } = flow.trace
+    const projection = continuous && paperPassage(flow, { target, paper: metaRootFrame(target) }, t)
+    let runs
+    if (projection === unavailable) return { runs: [], continuous: false, start: true }
+    if (projection) {
+        const { path } = projection
+        runs = path.events.filter(e => e.kind === 'stroke').map(e => e.points)
+        if (!runs.length) runs.push([path.from])
+    } else {
+        const wt = worldTransform(target, t)
+        const points = local.map(p => SE3.apply(wt, p))
+        if (fromWorld) points[0] = fromWorld
+        runs = [points]
+    }
+    const last = state.traceBuilder.lastPoint
+    const start = state.rebased || !last || runs[0][0].some((x, i) => Math.abs(x - last[i]) > 1e-9)
+    return { runs, continuous, start }
+}
+
 export function walkRunsAt(frame, state, t) {
     const builder = state.traceBuilder
     const runs = builder.materializeRuns()
     const flow = frame.awaitingFlow ?? frame.inFlight
     if (!flow?.trace || !(t > flow.t0)) return runs
-    const wt = worldTransform(flow.target ?? frame, t)
+    const walk = worldWalk(flow.target ?? frame, flow, t, state)
     const result = runs.slice()
-    const { continuous, fromWorld } = flow.trace
-    if (continuous && (state.rebased || !builder.pointCount)) {
-        recordPlace(result, fromWorld ?? SE3.apply(wt, flow.q0), false)
-    } else if (continuous) {
-        result[result.length - 1] = result.at(-1).slice()
+    for (const [i, points] of walk.runs.entries()) {
+        if (walk.continuous && (i || walk.start)) recordPlace(result, points[0], false)
+        else if (walk.continuous) result[result.length - 1] = result.at(-1).slice()
+        for (let j = 1; j < points.length; j++) recordPlace(result, points[j], walk.continuous)
     }
-    const points = flowPolyline(flow, t)
-    for (let i = 1; i < points.length; i++) recordPlace(result, SE3.apply(wt, points[i]), continuous)
     return result
 }
 

@@ -21,9 +21,13 @@ export function createReaderSelection(viewOf, idOf) {
             const { doc, id } = live
             const ranges = (selection.ranges ?? [selection.main]).filter(Boolean).map((range) => {
                 const from = range.from ?? range.head, to = range.to ?? from
-                const line = doc.lineAt(from).number
+                const start = doc.lineAt(from), line = start.number
                 const end = to > from && doc.lineAt(to).from === to ? to - 1 : to
-                return { line, endLine: doc.lineAt(end).number }
+                const endLine = doc.lineAt(end).number
+                if (to > from && line === endLine && start.text != null) {
+                    return { line, endLine, text: start.text, column: from - start.from, endColumn: to - start.from }
+                }
+                return { line, endLine }
             })
             chosen = { id, doc, ranges }
         },

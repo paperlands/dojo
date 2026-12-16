@@ -1,9 +1,10 @@
 import { ASTNode } from "./ast.js"
 import { parseProperty, parseSupport, propertyOf } from "./laws/authored.js"
-import { affineSyntax } from "./laws/affine.js"
+import { linearForm } from "./laws/linear.js"
 import { getOperator } from "./mafs/operators.js"
 import { Lexer } from "./mafs/lexer.js"
 import { Parser as ExprParser } from "./mafs/parse.js"
+import { ReadingParser } from "./mafs/parse.js"
 
 export class ParserState {
     constructor(lines, locateArguments = false) {
@@ -251,11 +252,15 @@ function lineStarts(source) {
     return starts;
 }
 
+export function expressionSites(ast, node) {
+    return revisions.get(ast)?.locations.get(callUnits.get(node))?.sites.get(node)?.terms
+}
+
 export function argumentRange(ast, call, index) {
     const revision = revisions.get(ast);
     const unit = revision?.locations.get(callUnits.get(call));
     const site = unit?.sites.get(call);
-    const arg = Number.isSafeInteger(index) ? site?.args[index] : null;
+    const arg = Number.isSafeInteger(index) ? site?.args?.[index] : null;
     if (!arg) return null;
     const line = site.line + unit.delta, codeCol = site.col;
     const col = codeCol + arg.start, endCol = codeCol + arg.end;
@@ -851,6 +856,19 @@ function parseBlockLines(state) {
 }
 
 const syntaxReader = new ExprParser()
+function linearSyntax(sides, sites) {
+    try {
+        const reader = sites ? new ReadingParser() : syntaxReader
+        const form = sides.map(side => reader.parse(side, { skipValidation: true }))
+        if (!sites) return linearForm(form)
+        const right = reader.tokens
+        return linearForm(form, null, (node, index) => {
+            const { tokens, spans } = reader.positions.get(node)
+            const base = tokens === right ? sites.right : sites.left
+            for (const { from, to } of spans) sites.terms.push({ index, from: base + from, to: base + to })
+        })
+    } catch { return null }
+}
 const parses = (expr) => {
     try { return syntaxReader.parse(expr, { skipValidation: true }) !== null } catch { return false }
 }
@@ -876,6 +894,7 @@ function declarationOperator(source) {
     }
     return -1
 }
+
 
 const QUOTED_WORD = /^(?:'[^']*'|"[^"]*")$/
 const names = (lhs) => /^[A-Za-z_][\w-]*$/.test(lhs) || QUOTED_WORD.test(lhs)
@@ -986,18 +1005,25 @@ function parseStatement(rawTokens, state, rec) {
         const affineLhs = lhs.includes('.position') && !/^[A-Za-z_][\w-]*\.position$/.test(lhs)
             || lhs.startsWith('[') && expr.includes('.position')
         if (!names(lhs) && affineLhs) {
-            let affine
-            try {
-                const read = (text) => syntaxReader.parse(text, { skipValidation: true })
-                affine = affineSyntax(read(lhs), read(expr))
-            } catch {}
-            if (!affine) return errorNode(rec, 'an affine equality between points or between displacements', lhs)
-            return stamp(new ASTNode('Law', 'affine', [], { ...affine, lhs, expr }), rec)
+            const col = codeColumns.get(rec), start = chunks[1].start, eq = rec.text.indexOf('=')
+            const sites = state.locateArguments && col != null
+                ? { left: col + start, right: col + eq + 1, terms: [] } : null
+            const affine = linearSyntax([rec.text.slice(start, eq), rec.text.slice(eq + 1)], sites)
+            if (!affine) return errorNode(rec, 'an affine equality; scale a displacement like (B.position - A.position)/2, not a point', source)
+            const law = stamp(new ASTNode('Law', 'affine', [], { ...affine, lhs, expr }), rec)
+            if (sites) (state.argumentSites ??= new Map()).set(law, sites)
+            return law
         }
         const dot = lhs.startsWith('"') ? lhs.lastIndexOf('.') : lhs.indexOf('.')
         if (dot > 0) {
             const target = lhs.slice(0, dot)
             const property = lhs.slice(dot + 1)
+            if (property === 'turn' && PARAM_NAME.test(target)) {
+                const terms = linearSyntax([expr])
+                if (!terms) return errorNode(rec, 'a linear combination of turns, like (a.turn + b.turn)/2', expr)
+                return stamp(new ASTNode('Law', 'turn', [], { ...terms, target, lhs, expr,
+                    subjects: [target, ...terms.subjects] }), rec)
+            }
             const parsed = parseProperty(property)
             if (parsed) {
                 return stamp(new ASTNode('Law', parsed.feature, [], { target, expr, ...parsed }), rec)
@@ -1117,8 +1143,10 @@ function parseStatement(rawTokens, state, rec) {
 
     if (kw === 'as') {
         if (len < 3) return errorNode(rec, "an assistant name after 'as'", DO);
-        const meta = {}
-        if (len > 3) meta.frame = tokens[2]
+        if (len > 4 || (len === 4 && (tokens[2] === 'with' || tokens[2] === 'in'))) {
+            return errorNode(rec, "'as name do' or 'as name sheet do'", tokens.slice(2, -1).join(' '))
+        }
+        const meta = len === 4 ? { frame: tokens[2] } : {}
         return blockNode((block) => new ASTNode('Ambient', tokens[1], block, meta));
     }
 

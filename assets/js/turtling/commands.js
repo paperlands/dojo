@@ -2,7 +2,7 @@ import { Versor } from "./mafs/versors.js"
 import { SE3, AXIS_X, AXIS_Y, AXIS_Z } from "./se3.js"
 import { conditionOf, demand, measure, format, FINITE } from "./numerics.js"
 import { directionBetween } from "./laws/vec3.js"
-import { screwPosition, screwRotation, screwVertices, shortestArcTwist } from "./flow.js"
+import { screwPosition, screwRotation, screwSegments, screwVertices, shortestArcTwist } from "./flow.js"
 import { kindOf } from "./mafs/tower.js"
 import { rgbToCss } from "./color_ink.js"
 
@@ -45,18 +45,22 @@ function jmp(ctx, distance = 0) {
 }
 
 function arc(ctx, distance = 0, yawAngle = 0, pitchAngle = 0, rollAngle = 0) {
-    const t = ctx.transform
     const omegaRad = [rollAngle * DEG_TO_RAD, pitchAngle * DEG_TO_RAD, yawAngle * DEG_TO_RAD]
-    const angleDeg = Math.hypot(rollAngle, pitchAngle, yawAngle)
+    return screwTravel(ctx, { vDisp: [distance, 0, 0], omegaRad }, Math.hypot(rollAngle, pitchAngle, yawAngle))
+}
+
+export function screwTravel(ctx, { vDisp, omegaRad }, steeringDeg = 0) {
+    const angleDeg = steeringDeg || Math.hypot(...omegaRad) / DEG_TO_RAD
+    const distance = Math.hypot(...vDisp)
+    const t = ctx.transform
     const rotation = screwRotation(t.rotation, omegaRad, 1)
     if (distance === 0) {
         return { transform: { rotation, position: t.position }, turn: { omegaRad, angleDeg } }
     }
-    const vDisp = [distance, 0, 0]
     const q1 = screwPosition(t.position, t.rotation, omegaRad, vDisp, 1)
     refuseBadPose(ctx, q1, "arc position")
-    const segments = angleDeg > 1e-9 ? Math.max(24, Math.min(256, Math.ceil(angleDeg / 7.5))) : 1
-    const screw = { omegaRad, vDisp, distance: Math.abs(distance), angleDeg, segments }
+    const segments = screwSegments(omegaRad)
+    const screw = { omegaRad, vDisp, distance, angleDeg, steeringDeg, segments }
     const transform = { rotation, position: q1 }
     if (ctx.style.down || ctx.lens) {
         const points = screwVertices(t.position, t.rotation, omegaRad, vDisp, 1, segments, q1)
@@ -249,7 +253,7 @@ const def = (fn, names, ...holes) => {
 }
 
 const SPECS = [
-    def(fw, ["fw", "forward", "fd"], "finite", { strokeSpace: 'local' }),
+    def(fw, ["fw", "forward", "fd"], "finite", { strokeSpace: 'local', walk: true }),
     def(arc, ["arc"], "finite", "finite", "finite", "finite", { strokeSpace: 'local' }),
     def(right, ["rt", "right"], "finite", { strokeSpace: 'local' }),
     def(left, ["lt", "left"], "finite", { strokeSpace: 'local' }),
@@ -261,7 +265,7 @@ const SPECS = [
     def(jmp, ["jmp", "jump"], "finite"),
     def(bold, ["bold"], "finite"),
     def(grid, ["grid"], "finite", "finite"),
-    def(goTo, ["goto"], "target", { strokeSpace: 'world' }),
+    def(goTo, ["goto"], "target", { strokeSpace: 'world', walk: true }),
     def(faceto, ["faceto"], "target", { strokeSpace: 'world' }),
     def(jmpto, ["jmpto", "jumpto"], "target"),
     def(label, ["label"], "word", "finite", { display: true }),

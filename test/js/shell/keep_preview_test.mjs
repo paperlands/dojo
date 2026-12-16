@@ -121,7 +121,14 @@ function stage(saved, { id = 'exact', left = 80, loaded = true } = {}) {
     const seat = {
         dataset: { entryKeep: id }, left,
         getBoundingClientRect() { return box(this.left, 455, 160, 120) },
-        querySelector: name => name === '.rim' ? rim : { naturalWidth: loaded ? 100 : 0 },
+        querySelector(name) {
+            if (name === '.rim') return rim
+            return {
+                naturalWidth: loaded ? 160 : 0,
+                naturalHeight: loaded ? 120 : 0,
+                getBoundingClientRect: () => box(this.left, 455, 160, 120),
+            }
+        },
     }
     const strip = element({
         isConnected: true,
@@ -137,9 +144,14 @@ function stage(saved, { id = 'exact', left = 80, loaded = true } = {}) {
         }),
         getElementById: () => strip,
     })
+    const image = {
+        naturalWidth: 320,
+        naturalHeight: 200,
+        getBoundingClientRect: () => box(200, 100, 320, 200),
+    }
     const card = element({
         getBoundingClientRect: () => box(200, 100, 320, 200),
-        querySelector: () => ({ naturalWidth: 100 }),
+        querySelector: () => image,
     })
     card.style.removeProperty = name => delete card.style[name]
     const { attrs, style, setAttribute, removeAttribute } = element()
@@ -165,6 +177,7 @@ test('owned ink releases immediately; only the complete exact image can catch li
     assert.equal(saved.dataset.phase, 'assembly')
     receipts[0].draw()
     assert.equal(saved.dataset.phase, 'clearing')
+    assert.equal(saved.style.get('--keep-arrival-origin'), '0px 0px')
     assert.equal(saved.style.get('--keep-arrival-glide'), 'translate(-120px, 365px) scale(0.5)')
     assert.equal(pulses.length, 0)
     landed()

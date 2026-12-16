@@ -64,7 +64,10 @@ const stepsOf = (value, fallback) => Number.isFinite(value) ? Math.max(1, Math.m
 function samplesOf(ghost, lo, hi, whole, count) {
     const { epoch } = ghost
     const samples = []
-    if (whole && (epoch.runs?.length || Array.isArray(epoch.knots) && epoch.knots.length >= 2)) {
+    if (lo === hi) {
+        const reading = readingAt(epoch, lo)
+        if (reading != null) samples.push(Object.freeze({ tMs: lo, reading }))
+    } else if (epoch.runs?.length || (whole && epoch.knots?.length >= 2)) {
         for (const run of epoch.runs?.length ? epoch.runs : [epoch]) {
             const start = Math.max(lo, run.t0 * 1000)
             const end = Math.min(hi, run.t1 * 1000)
@@ -80,9 +83,8 @@ function samplesOf(ghost, lo, hi, whole, count) {
             if (end > start) add(end)
         }
     } else {
-        const steps = hi === lo ? 0 : count
-        for (let i = 0; i <= steps; i++) {
-            const tMs = i === steps ? hi : lo + (hi - lo) * i / steps
+        for (let i = 0; i <= count; i++) {
+            const tMs = i === count ? hi : lo + (hi - lo) * i / count
             samples.push(Object.freeze({ tMs, reading: readingAt(epoch, tMs) }))
         }
     }
@@ -220,7 +222,8 @@ export function createGhostLedger() {
             const out = []
             for (const ghost of entries(id)) {
                 if (tMs < ghost.t0Ms || tMs > ghost.t1Ms) continue
-                out.push(Object.freeze({ ...describe(ghost), reading: readingAt(ghost.epoch, tMs) }))
+                const reading = readingAt(ghost.epoch, tMs)
+                if (reading != null) out.push(Object.freeze({ ...describe(ghost), reading }))
             }
             return Object.freeze(out)
         },

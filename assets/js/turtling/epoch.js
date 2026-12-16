@@ -1,7 +1,10 @@
-import { flowKnots, flowPoseAt } from './flow.js'
+import { flowKnots, flowPoseAt, poseSource } from './flow.js'
 import { prefixLength } from './timeline.js'
 import { cloneQuat, SE3 } from './se3.js'
-import { ancestorMovedDuring, basisAt, localPoseFromSamples, worldTransform } from './frame_tree.js'
+import { localPoseFromSamples, placementChain, worldTransform } from './frame_tree.js'
+import { HISTORY_LIMIT, clockKnots, localSample, placementAt, placementIntervals } from './placement_passage.js'
+import { timedSamples } from './pencil.js'
+import { unavailable } from './trace_passage.js'
 import { cloneVec3, cross3, sameVec3, sweep3, unitDir3 as unitDir } from './vec3.js'
 
 const MOVE_EPS = 1e-3
@@ -149,33 +152,71 @@ export function polylineEpoch(rawPoints, { t0Sec = 0, durationSec = 1 } = {}) {
 
 const borrowed = flow => flow?.kind === 'curve' && flow.pureSampler !== true
 
-function poseSource({ kind, t0, t1, u0, u1, segments, q0, q1, r0, r1, vBody, omegaBody, sample, pureSampler }) {
-    const rotation = Object.freeze(cloneQuat(r0))
-    return Object.freeze({
-        kind, t0, t1, u0, u1, segments, q0, q1, rotation, r0: rotation, r1: Object.freeze(cloneQuat(r1)),
-        vBody, omegaBody, sample, pureSampler,
-    })
+
+
+export function archiveFlowSegment(target, flow, tEnd, coverage) {
+    const entry = captureFlowSegment(target, flow, tEnd, { archive: true })
+    if (!entry) return
+    const history = target._flowHistory ??= []
+    history.push(coverage ? Object.freeze({ ...entry, coverage }) : entry)
+    if (history.length > HISTORY_LIMIT) {
+        history.shift()
+        target._flowHistoryTruncated = true
+    }
+}
+
+export function carriedSamples(target, poses, spans, t0, t1, flow = null) {
+    const times = clockKnots(flow, spans, t1, t0)
+    if (times === unavailable) return null
+    const samples = timedSamples(t => {
+        const pose = placementAt(poses, spans, t)
+        const local = flow ? flowPoseAt(flow, t) : pose(target)
+        return projectSample(t, local, placementChain(target, pose))
+    }, times)
+    return samples && Object.freeze(samples)
+}
+
+export function carriedIntervals(target, from, to, flow = null) {
+    const entries = []
+    for (const { t0, t1, poses, spans, missing } of placementIntervals(target, from, to, { idle: !flow })) {
+        const samples = missing ? null : carriedSamples(target, poses, spans, t0, t1, flow)
+        entries.push(Object.freeze({ t0, t1, samples, basisOnly: !samples }))
+    }
+    return entries
 }
 
 function captureInterval(target, flow, t0, t1, archive = false) {
-    const moving = target && ancestorMovedDuring(target, t0, t1)
-    const base = moving ? null : target ? worldTransform(target, t0) : SE3.identity()
-    const parentWt = base && Object.freeze({ position: cloneVec3(base.position), rotation: Object.freeze(cloneQuat(base.rotation)) })
-    if (!moving && !borrowed(flow)) return Object.freeze({ t0, t1, flow: poseSource(flow), parentWt })
+    const parts = target ? carriedIntervals(target, t0, t1, flow) : []
+    if (parts.length) {
+        const local = archive ? localEvidence(flow, t1) : null
+        const world = parts.length === 1 ? parts[0] : { parts: Object.freeze(parts) }
+        return Object.freeze({ t0, t1, flow: null, ...world, ...local })
+    }
+    const base = target ? worldTransform(target, t0) : SE3.identity()
+    const parentWt = Object.freeze({ position: cloneVec3(base.position), rotation: Object.freeze(cloneQuat(base.rotation)) })
+    if (!borrowed(flow)) return Object.freeze({ t0, t1, flow: poseSource(flow), parentWt })
+    const localSamples = bakeFlowSamples(flow, t0, t1)
+    const samples = Object.freeze(localSamples.map(local => projectSample(local.tMs, local, parentWt)))
+    return Object.freeze({ t0, t1, flow: null, samples, localSamples: archive ? localSamples : null })
+}
 
-    const basisOf = moving ? t => basisAt(target, t) : () => parentWt
-    const localSamples = archive && borrowed(flow) ? bakeFlowSamples(flow, t0, t1) : null
-    const samples = localSamples
-        ? Object.freeze(localSamples.map(local => projectSample(local.tMs, local, basisOf)))
-        : bakeFlowSamples(flow, t0, t1, basisOf)
-    const localFlow = archive && !localSamples ? poseSource(flow) : null
-    return Object.freeze({ t0, t1, flow: null, samples, localSamples, localFlow })
+function localEvidence(flow, t1) {
+    return borrowed(flow) ? { localSamples: bakeFlowSamples(flow, flow.t0, t1) } : { localFlow: poseSource(flow) }
+}
+
+function basisOnly(flow, t1) {
+    return Object.freeze({ t0: flow.t0, t1, ...localEvidence(flow, t1), basisOnly: true })
 }
 
 export function captureFlowSegment(target, flow, tEnd, { archive = false } = {}) {
-    if (!flow || (flow.group && flow !== flow.group.members[0])) return null
+    if (!flow) return null
     const t1 = Math.min(tEnd, flow.t1)
-    return t1 > flow.t0 ? captureInterval(target, flow, flow.t0, t1, archive) : null
+    if (t1 <= flow.t0) return null
+    if (flow.group && flow !== flow.group.members[0]) {
+        if (!archive || !target.children?.size || !Array.from(target.children.values()).some(child => !child.origin)) return null
+        return basisOnly(flow, t1)
+    }
+    return captureInterval(target, flow, flow.t0, t1, archive)
 }
 
 export function flowEpoch(member, tCutMs, tEndMs) {
@@ -224,8 +265,8 @@ export function sampledPoseEpoch(rawSamples, { shiftMs = 0 } = {}) {
     })
 }
 
-function projectSample(tMs, pose, basisOf) {
-    const world = SE3.compose(basisOf(tMs), pose)
+function projectSample(tMs, pose, basis) {
+    const world = SE3.compose(basis, pose)
     return Object.freeze({ tMs, position: Object.freeze(world.position), rotation: Object.freeze(world.rotation) })
 }
 
@@ -235,11 +276,7 @@ export function bakeFlowSamples(flow, loMs, hiMs, basisOf = null) {
     for (let i = 0; i <= steps; i++) {
         const tMs = loMs + ((hiMs - loMs) * i) / steps
         const pose = flowPoseAt(flow, tMs)
-        if (basisOf) samples.push(projectSample(tMs, pose, basisOf))
-        else {
-            const rotation = borrowed(flow) ? Object.freeze(cloneQuat(pose.rotation)) : pose.rotation
-            samples.push(Object.freeze({ tMs, position: cloneVec3(pose.position), rotation }))
-        }
+        samples.push(basisOf ? projectSample(tMs, pose, basisOf(tMs)) : localSample(tMs, pose, borrowed(flow)))
     }
     return Object.freeze(samples)
 }
@@ -270,8 +307,15 @@ function spanKnots(span, shiftMs) {
 export function flowHistoryEpoch(entries, { shiftMs = 0 } = {}) {
     if (!Array.isArray(entries) || entries.length === 0) return null
     const spans = []
-    for (let i = 0; i < entries.length; i++) {
-        const entry = entries[i]
+    let interrupted = false
+    const pieces = entries.some(e => e?.parts)
+        ? entries.flatMap(e => e?.parts ? e.parts.map(part => ({ ...part, coverage: e.coverage })) : [e])
+        : entries
+    for (const entry of pieces) {
+        if (entry?.basisOnly) {
+            interrupted = true
+            continue
+        }
         if (!entry || !Number.isFinite(entry.t0) || !Number.isFinite(entry.t1)) continue
         if (!(entry.t1 > entry.t0)) continue
         const parentWt = entry.parentWt ?? SE3.identity()
@@ -284,13 +328,14 @@ export function flowHistoryEpoch(entries, { shiftMs = 0 } = {}) {
             flow: samples ? null : entry.flow,
             samples,
             parentWt,
-            coverage: entry.coverage,
+            coverage: entry.coverage, interrupted,
             from: entry.t0,
             to: entry.t1,
             shift: shiftMs,
             t0: entry.t0 + shiftMs,
             t1: entry.t1 + shiftMs,
         })
+        interrupted = false
     }
     if (spans.length === 0) return null
     spans.sort((a, b) => a.t0 - b.t0)
@@ -303,8 +348,8 @@ export function flowHistoryEpoch(entries, { shiftMs = 0 } = {}) {
         const before = spanWorldPose(prev, prev.t1)
         const after = spanWorldPose(next, next.t0)
         const a = prev.coverage, b = next.coverage
-        const gap = a && b && (a.source !== b.source || a.end !== b.start)
-        if (gap || distance3(before.position, after.position) > MOVE_EPS) {
+        const gap = a && b && a !== b && (a.source !== b.source || a.end !== b.start)
+        if (next.interrupted || gap || distance3(before.position, after.position) > MOVE_EPS) {
             runs.push(current)
             current = [next]
         } else {
@@ -340,6 +385,10 @@ export function flowHistoryEpoch(entries, { shiftMs = 0 } = {}) {
         t1: spans[spans.length - 1].t1 / 1000,
         knots: Object.freeze(knots),
         runs: Object.freeze(built),
-        sample: (tSec) => sampleSpans(spans, tSec),
+        sample(tSec) {
+            const i = Math.max(0, prefixLength(built, run => run.t0 <= tSec) - 1)
+            if (i + 1 < built.length && tSec > built[i].t1) return null
+            return built[i].sample(tSec)
+        },
     })
 }

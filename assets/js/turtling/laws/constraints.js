@@ -77,10 +77,13 @@ export function stateOf({ at = null, headed = false, exposed = true, isPlace = t
 
     const sets = constraints.map((c) => c.set).filter(Boolean)
     let locus = pointLocus
-    if (status === 'accepted' && role === 'point' && !pinned && sets.length > 0) {
+    if (status === 'accepted' && !pinned && sets.length > 0) {
         const met = meetAll(sets)
-        locus = copyLocus(met)
-        dof = dofOf(met)
+        truth.locus = copyLocus(met)
+        if (role === 'point') {
+            locus = truth.locus
+            dof = dofOf(met)
+        }
     }
     const held = finite3(at) ? [...distances.map((d) => [d.other, at]),
         ...spans.map(([other]) => [other, at]),

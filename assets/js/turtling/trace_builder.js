@@ -31,6 +31,7 @@ export class TraceBuilder {
     constructor(max = Infinity) { this.#max = max }
 
     get pointCount() { return this.#count }
+    get lastPoint() { return (this.#tail.at(-1) ?? this.#head?.points.at(-1))?.pt }
     get truncatedAtTail() { return this.#truncated }
     counters = { coordCopies: 0, tailRefCopies: 0, spineRefCopies: 0 }
 

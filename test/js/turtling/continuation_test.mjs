@@ -217,10 +217,11 @@ describe('Continuation — the palette is a living reading of the variables', ()
 })
 
 describe('Continuation — the focus is part of the cache key', () => {
-    test('changing only the focus frame reaches the continuation reader', () => {
+    test('a change of focus or laws reaches the continuation reader', () => {
         const ghosts = createGhostLedger()
         const calls = []
         let focus = 6
+        let lawRevision = 1
         const cue = makeGhostCue({
             ghosts,
             readContinuations: (frameId) => { calls.push(frameId); return [] },
@@ -229,6 +230,7 @@ describe('Continuation — the focus is part of the cache key', () => {
                 held: true,
                 motionRevision: 1,
                 continuationRevision: 1,
+                lawRevision,
                 focusFrameId: focus,
             }),
         })
@@ -237,5 +239,8 @@ describe('Continuation — the focus is part of the cache key', () => {
         focus = 3
         cue.active(1000)
         assert.deepEqual(calls, [6, 3], 'an unchanged frame is cached; a new focus is read')
+        lawRevision++
+        cue.active(1000)
+        assert.deepEqual(calls, [6, 3, 3])
     })
 })

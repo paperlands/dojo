@@ -434,7 +434,7 @@ test('changing the handle can turn the same midpoint into a regular distance dri
         near(read('B'), [m * (1 - scale), -6 * scale, 0], 'distance follower')
     }
 })
-test('a legal landing across a pinned circle does not authorize a paced chord', () => {
+test('a pinned distance permits a landing or a surface walk, not a chord through the interior', () => {
     const source = (act, pace) => `jmpto -6 0
 let B
 let M = (0,8)
@@ -444,14 +444,30 @@ as B do
   ${pace}
   ${act}
 end`
-    for (const act of ['fw 12', 'goto 6 0', 'arc 12 0']) {
+    for (const act of ['jmp 12', 'jmpto 6 0', 'arc 12 0']) {
         const w = walk(source(act, 'speed 12'))
         assert.match(w.point('B').unresolved?.reason ?? '', /continuous/, act)
         w.advance(500)
         near(worldOf(w.point('B')), [-6, 0, 0], act)
         assert.deepEqual(w.s.readScalar('ink').value.runs, [])
     }
-    near(worldOf(walk(source('fw 12', '')).point('B')), [6, 0, 0], 'instant landing')
+    near(worldOf(walk(source('jmp 12', '')).point('B')), [6, 0, 0], 'instant landing')
+    for (const pace of ['', 'speed 12']) {
+        const across = walk(source('fw 12', pace))
+        assert.match(across.point('B').unresolved.reason, /tangent/)
+        assert.deepEqual(across.s.readScalar('ink').value.runs, [])
+        const along = walk(source('goto 6 0', pace))
+        if (pace) {
+            const half = Math.asin(0.6) * 10000 / 12
+            along.advance(half)
+            near(frameWorldTransform(along.point('B'), half).position, [0,-2,0], 'arc midpoint')
+            along.advance(1100)
+        }
+        near(worldOf(along.point('B')), [6,0,0], 'short arc')
+        const [run] = along.s.readScalar('ink').value.runs
+        assert.ok(run.length > 2)
+        for (const [x,y,z] of run) assert.ok(Math.abs(Math.hypot(x,y-8,z) - 10) < 1e-9)
+    }
 })
 
 test('a downstream midpoint preserves the rail at every reading and cut', () => {

@@ -231,6 +231,40 @@ test('a travelling limit can release a point without supplying a journey for its
         }
     }
 })
+test('reinstalling a coauthor cannot change which passage reaches the pencil', () => {
+    for (const [seat, term] of [['let A=(M.x,M.y,0)', 'let A.position=(M.x,M.y,0)'],
+        ['let A\nlet A.x=M.x\nlet A.y=M.y\nlet A.z=0', 'let A.x=M.x']]) {
+        for (const guard of ['', 'let A.x<=M.y']) {
+            const source = [seat,'as two do',term,guard,'end'].join('\n')
+            const run = rows => {
+                const w = draw(rows, { move: 'speed 120\narc 120 180' })
+                w.land()
+                return [w.path().runs, w.path('copy').runs]
+            }
+            const control = run(source)
+            const revised = run(source + '\n' + term)
+            assert.deepEqual(revised, control)
+            for (const runs of revised) {
+                if (guard) assert.ok(runs.length && runs.every(r => r.length === 1))
+                else assert.ok(runs[0].length > 2)
+            }
+        }
+    }
+})
+
+test('a sampled position and a driven interval keep dependencies without lending an interior', () => {
+    for (const [rows, move] of [
+        ['let A\nlet A.position=(M.x+0*random,M.y,0)\nlet A.x<=1', 'speed 120\narc 120 180'],
+        ['let A\nlet A.x<=M.x\nlet A.x>=M.x\nlet A.y<=1/(M.x-6)\nlet A.y>=1/(M.x-6)\nlet A.z=0', 'speed 12\nfw 12'],
+    ]) {
+        const w = draw(rows, { move })
+        w.land()
+        for (const name of ['direct','copy']) {
+            const runs = w.path(name).runs
+            assert.ok(runs.length >= 2 && runs.every(r => r.length === 1), rows)
+        }
+    }
+})
 test('an unbound depth is not silently turned into a pin', () => {
     const w = draw('let A\nlet A.x=M.x\nlet A.y=M.x^2')
     assert.equal(w.preview(500), null)

@@ -1,0 +1,21 @@
+hide
+as wheel do
+  as nib do
+    color coral
+    bold 3
+    jmp 35
+    wait 1
+    speed 10
+    fw 80
+  end
+  wait 1
+  turnSpeed 90
+  rt 720
+  wait 1
+  lt 90
+end
+
+wait 0.5
+color steelblue
+bold 2
+let spiral = trace nib

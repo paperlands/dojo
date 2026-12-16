@@ -10,6 +10,9 @@ import { createCompositor } from '../../../assets/js/turtling/compositor.js'
 import { createFocus } from '../../../assets/js/turtling/focus.js'
 import { createMaterialCache } from '../../../assets/js/turtling/render/line/material-cache.js'
 import { buildWorld, fork, IDENT } from '../laws/harness.mjs'
+import { frameWorldTransform } from '../../../assets/js/turtling/scheduler.js'
+import { SE3, AXIS_Z } from '../../../assets/js/turtling/se3.js'
+import { distance, near } from '../laws/walk.mjs'
 
 function fixture(t, options = {}) {
     const scheduler = buildWorld({ trace: true, capacity: 512, strokeMax: 0, breathEvery: 1000,
@@ -34,7 +37,184 @@ const spanOf = (line) => {
 
 const loop = readFileSync(new URL('../../../scripts/play/rungs/pencil-loop.plang', import.meta.url), 'utf8')
 const markLines = scene => lines(scene).filter(c => c.visible && !c._inkStroke && !c._ephemeralTip)
+const segments = ({ geometry }) => {
+    const a = geometry.getAttribute('instanceStart'), b = geometry.getAttribute('instanceEnd')
+    return Array.from({ length: geometry.instanceCount }, (_, i) => [a.getX(i), a.getY(i), b.getX(i), b.getY(i)])
+}
 
+test('one finished lance rides the live head while the oath stays at departure', t => {
+    const { scheduler, compositor } = fixture(t, { admit: undefined })
+    const source = readFileSync(new URL('../../../scripts/play/rungs/the-lancers-triangle.plang', import.meta.url), 'utf8')
+    const host = scheduler.hotSwapChild('host', fork('host', source))
+    compositor.advance(0)
+    const rider = host.children.get('rider')
+    const spear = rider.children.get('spear')
+    assert.equal(spear.done, true)
+    for (const ms of [0,500,2999,3001,4500,7500,9000,10000]) {
+        compositor.seekTo(ms)
+        const pose = frameWorldTransform(rider, ms)
+        const offset = pose.rotation.rotateVec(40,0,0)
+        const tip = pose.position.map((x,i) => x + offset[i])
+        const ink = compositor.visibleInkSegments()
+        const lance = ink.filter(([a,b]) => Math.abs(distance(a,b) - 40) < 1e-8)
+        assert.equal(lance.length, 1)
+        near(lance[0][0], pose.position)
+        near(lance[0][1], tip)
+        near(frameWorldTransform(spear,ms).position, tip)
+        const layer = compositor.probeLayers().find(l => l.id === spear.id)
+        near(layer.group.pos, pose.position)
+        assert.equal(layer.trailRuns, 1)
+        assert.equal(spear.runIncarnation, 1)
+        assert.ok(ink.some(([a,b]) => distance(a,[0,0,100]) < 1e-8 && distance(b,[45,0,100]) < 1e-8))
+    }
+    near(frameWorldTransform(spear).position, [0,-40,100])
+    assert.ok(scheduler.done)
+    assert.deepEqual(scheduler.errors, [])
+})
+test('one gold segment stands still through the linked corner, a hold, and its remaining sweep', t => {
+    const { scheduler, compositor } = fixture(t, { admit: undefined })
+    const source = readFileSync(new URL('../../../scripts/play/rungs/the-lancers-wrist.plang', import.meta.url), 'utf8')
+    const host = scheduler.hotSwapChild('host', fork('host', source))
+    compositor.advance(0)
+    const rider = host.children.get('rider')
+    const wrist = rider.children.get('wrist')
+    const gold = (ms, base, tip) => {
+        compositor.seekTo(ms)
+        const lines = compositor.visibleInkSegments().filter(([a,b]) => Math.abs(distance(a,b)-35) < 1e-8)
+        assert.equal(lines.length, 1)
+        near(lines[0][0], base)
+        near(lines[0][1], tip)
+    }
+    const R = 180/Math.PI
+    gold(1327, [R,0,0], [R,0,-35])
+    const release = scheduler.defer(wrist)
+    assert.ok(scheduler.cutEpochAt(wrist,1327))
+    gold(2327, [R,0,0], [R,0,-35])
+    release({ armed: true })
+    gold(2700, [R,0,0], [R,0,-35])
+    gold(7100, [0,0,R], [0,-35,R])
+    assert.deepEqual(scheduler.errors, [])
+})
+test('the rider sheet receives the first child stroke before the rider begins walking', t => {
+    for (const sheet of ['me','rider']) {
+        const { scheduler, compositor } = fixture(t, { admit: undefined, capacity: 1 })
+        const page = readFileSync(new URL('../../../scripts/play/rungs/the-lancers-triangle.plang', import.meta.url), 'utf8')
+        scheduler.hotSwapChild('host', fork('host', page.replace('oath world','oath '+sheet)))
+        compositor.advance(0)
+        compositor.seekTo(9000)
+        const ink = compositor.visibleInkSegments()
+        assert.equal(ink.filter(([a,b]) => distance(a,[0,0,100]) < 1e-8 && distance(b,[45,0,100]) < 1e-8).length,1)
+        assert.deepEqual(scheduler.errors,[])
+    }
+})
+
+test('the live trace and its landed meshes show two strokes, never the carrier jump', t => {
+    const { scheduler, scene, compositor } = fixture(t, { admit: undefined })
+    const page = readFileSync(new URL('../../../scripts/play/rungs/missing-bridge.plang', import.meta.url), 'utf8')
+    scheduler.hotSwapChild('host', fork('host', page))
+    compositor.advance(0)
+    for (const ms of [3000,4500]) {
+        compositor.seekTo(ms)
+        const strokes = markLines(scene).flatMap(segments)
+        assert.deepEqual(strokes, [[-120,-40,0,-40],[0,40,ms === 3000 ? 30 : 120,40]])
+    }
+})
+
+test('two papers: the nib carries a line while the other paper keeps the spiral', t => {
+    const { scheduler, scene, compositor } = fixture(t, { admit: undefined, traceMax: 512 })
+    const source = readFileSync(new URL('../../../scripts/play/rungs/two-papers.plang', import.meta.url), 'utf8')
+    const host = scheduler.hotSwapChild('host', fork('host', source))
+    compositor.advance(0)
+    for (const ms of [1500,2000,3100,5000,7250,8999]) {
+        compositor.seekTo(ms)
+        const [line] = markLines(scene)
+        const [a,b,x,y] = spanOf(line)
+        near([a,b,0],[35,0,0])
+        const nib = frameWorldTransform(host.children.get('wheel').children.get('nib'),ms)
+        assert.ok(distance([x,y,0],nib.position) < 1e-5)
+        assert.deepEqual(scheduler.readScalar('spiral').value.runs,[])
+    }
+    compositor.seekTo(9000)
+    const [run] = scheduler.readScalar('spiral').value.runs
+    assert.ok(run.length > 90)
+    let winding = 0
+    for (let i = 1; i < run.length; i++) {
+        const [x,y] = run[i-1], [a,b] = run[i]
+        winding += Math.atan2(x*b-y*a,x*a+y*b)
+    }
+    assert.ok(Math.abs(winding + 4*Math.PI) < 1e-8)
+    compositor.seekTo(11000)
+    const [continued] = scheduler.readScalar('spiral').value.runs
+    assert.deepEqual(continued.slice(0,run.length),run)
+    near(continued.at(-1),[0,115,0])
+    assert.ok(continued.length > run.length)
+    assert.deepEqual(spanOf(markLines(scene)[0]),[35,0,0,115])
+    const [ink] = compositor.visibleInkSegments()
+    near(ink[0],[0,35,0])
+    near(ink[1],[0,115,0])
+    assert.deepEqual(scheduler.errors,[])
+})
+test('inline construction has no mark; naming it mounts one path in the rotated chart', t => {
+    const { scheduler, scene, compositor } = fixture(t, { admit: undefined })
+    const origin = SE3.rotateLocal({ rotation:IDENT.rotation, position:[10,30,0] },AXIS_Z,90)
+    const host = scheduler.hotSwapChild('host',fork('host',`let H
+fn level(t) (t,H.y)
+let X = intersect(path(level,0..20),path((10,-50),(10,50)))
+let ink = path(level,0..20)`,origin))
+    compositor.advance(0)
+    assert.deepEqual(scheduler.errors,[])
+    assert.equal(markLines(scene).length,1)
+    near(spanOf(markLines(scene)[0]),[0,10,0,-10])
+    near(frameWorldTransform(host.children.get('X')).position,[10,30,0])
+    assert.deepEqual(scheduler.readScalar('ink').value.runs,[[[0,30,0],[20,30,0]]])
+})
+test('independent scores coexist; a hand revises just one mark', t => {
+    const { scheduler, scene, compositor } = fixture(t, { admit: undefined })
+    const host = scheduler.hotSwapChild('host',fork('host',`let hand
+fn bass(t) (t,20)
+fn alto(t) (t,40)
+fn solo(t) (t,hand.x)
+let beats = 0..60
+let low = path(bass,beats)
+let high = path(alto,beats)
+let score = path(solo,beats)`))
+    compositor.advance(0)
+    const heights = () => markLines(scene).map(l=>spanOf(l)[1]).sort((a,b)=>a-b)
+    assert.deepEqual(heights(),[0,20,40])
+    const pose = { rotation:IDENT.rotation, position:[30,0,0] }
+    assert.equal(scheduler.requestMotion(host.children.get('hand'),pose,scheduler.motionRevision).kind,'accept')
+    compositor.advance(1)
+    assert.deepEqual(heights(),[20,30,40])
+    scheduler.removeChild('host')
+    compositor.advance(2)
+    assert.deepEqual(heights(),[])
+})
+test('a sweep uses the requested receiving chart, and retracts only while its bound has no value', t => {
+    const { scheduler, scene, compositor } = fixture(t, { admit: undefined })
+    const host = scheduler.hotSwapChild('host',fork('host',`let hand
+jmpto 30 0
+let sheet
+jmpto 5 0
+as player sheet do
+  fn bar(t) (t,7)
+  let ink = path(bar,0..(20/(1-hand.x)))
+end`))
+    compositor.advance(0)
+    assert.deepEqual(scheduler.errors,[])
+    const sheet = host.children.get('sheet')
+    assert.equal(sheet.papers.size,1)
+    assert.deepEqual(markLines(scene).map(spanOf),[[-30,7,-10,7]])
+    const play = (x,t) => {
+        const pose = { rotation:IDENT.rotation, position:[x,0,0] }
+        assert.equal(scheduler.requestMotion(host.children.get('hand'),pose,scheduler.motionRevision).kind,'accept')
+        compositor.advance(t)
+    }
+    play(1,1)
+    assert.deepEqual(markLines(scene),[])
+    assert.equal(sheet.papers.size,1)
+    play(0,2)
+    assert.deepEqual(markLines(scene).map(spanOf),[[-30,7,-10,7]])
+})
 test('the pencil reveals just the current prefix without writing any of it on a refresh', t => {
     const { scheduler, scene, compositor } = fixture(t, { admit: undefined, traceMax: 64 })
     const host = scheduler.hotSwapChild('host', fork('host', loop))
@@ -94,12 +274,6 @@ test('a cut exchanges the temporary curve for the same recorded prefix; retiring
     const host = scheduler.hotSwapChild('host', fork('host', loop))
     compositor.advance(0)
     compositor.seekTo(773)
-    const segments = line => {
-        const start = line.geometry.getAttribute('instanceStart')
-        const end = line.geometry.getAttribute('instanceEnd')
-        return Array.from({ length: line.geometry.instanceCount }, (_, i) =>
-            [start.getX(i), start.getY(i), end.getX(i), end.getY(i)])
-    }
     const before = segments(markLines(scene)[0])
     const handle = host.children.get('Q')
     const release = scheduler.defer(handle)
@@ -208,11 +382,7 @@ as M do
   speed 12
   fw 12
 end`))
-        const edges = () => markLines(scene).flatMap(({ geometry }) => {
-            const a = geometry.getAttribute('instanceStart'), b = geometry.getAttribute('instanceEnd')
-            return Array.from({ length: geometry.instanceCount }, (_, i) =>
-                [a.getX(i), a.getY(i), b.getX(i), b.getY(i)])
-        })
+        const edges = () => markLines(scene).flatMap(segments)
         const check = () => {
             const lines = edges()
             assert.ok(lines.length > 1)

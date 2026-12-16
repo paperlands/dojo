@@ -1,5 +1,6 @@
 const gap = Object.freeze({ kind: 'break' })
 const equal = (a, b) => a.every((x, i) => x === b[i])
+export const samePlace = (a, b) => a.every((x, i) => Math.abs(x - b[i]) < 1e-9)
 
 export const unavailable = Object.freeze({ kind: 'unavailable' })
 

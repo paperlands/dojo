@@ -1090,6 +1090,45 @@ export function makeStrokeLayer({ segments, tone = 'hearth', envelope, frameId =
     })
 }
 
+function relationLines(spans, project) {
+    const lines = []
+    for (const { from, to, directed } of spans) {
+        const line = project(from, to)
+        if (!line) continue
+        const [[x, y], [u, v]] = line
+        const length = Math.hypot(u - x, v - y)
+        if (length < MIN_ARTIFACT_PX) continue
+        lines.push(line)
+        if (!directed || length < 12) continue
+        const scale = Math.min(0.2, 6 / length)
+        const dx = (u - x) * scale, dy = (v - y) * scale
+        const a = (x + u) / 2, b = (y + v) / 2
+        lines.push([[a - dx - dy * 0.6, b - dy + dx * 0.6], [a, b], [a - dx + dy * 0.6, b - dy - dx * 0.6]])
+    }
+    return lines
+}
+
+export function makeRelationLayer({ spans, envelope, tone }) {
+    const solve = createSolve()
+    return {
+        kind: 'relation-layer',
+        active: envelope.active,
+        paint(env) {
+            paintCueLayer(env, {
+                envelope, count: spans.length, solve,
+                build: e => relationLines(spans, e.project),
+                draw(lines, { sink, palette, intensity }) {
+                    const rgb = tone === 'peer' ? peerCueRgb(palette) : paletteRgb(palette, 'sun')
+                    sink.strokePolyline(lines, [
+                        { width: 5, paint: solidPaint(rgb, rgbStr(rgb), 0.15 * intensity) },
+                        { width: 1.5, paint: solidPaint(rgb, rgbStr(rgb), intensity) },
+                    ])
+                },
+            })
+        },
+    }
+}
+
 export function makeGlideLayer({ glides, envelope, frameId = null }) {
     return makeStrokeLayer({ segments: glides, tone: 'ash', envelope, frameId })
 }

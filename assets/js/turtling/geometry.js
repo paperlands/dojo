@@ -286,7 +286,7 @@ export function* visits(path) {
 }
 export const isWalkName = (name) => name === 'path'
 
-export const CALLABLE_ARITY = Object.freeze({ path: '*', intersect: 2 })
+export const CALLABLE_ARITY = Object.freeze({ path: '*', intersect: 2, steps: 2, stops: '*' })
 export function geometryCall(name, args) {
     if (name === 'path') {
         if (!Array.isArray(args) || args.length === 0) {

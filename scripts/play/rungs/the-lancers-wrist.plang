@@ -1,0 +1,33 @@
+hide
+let R = 180/pi
+let span = 90
+jmpto 0 0 R
+let rider
+home
+let distance(rider,origin) = R
+
+as rider do
+  as oath world do
+    color coral
+    fw 45
+  end
+
+  as wrist do
+    as spear do
+      color gold
+      fw 35
+    end
+  end
+  let wrist.turn = -my.turn
+
+  color steelblue
+  show 12
+  speed 90
+  turnSpeed 90
+  fw 90
+  rt 90
+  fw span
+  rt 90
+  fw 90
+  rt (180-span)
+end

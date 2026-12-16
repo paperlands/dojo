@@ -95,7 +95,7 @@ test('a crossing remembers the fw line and not which call or loop drew it', () =
     assert.equal(unrolled.length, 4)
 })
 
-test('a pin of a square inside a moving parent is the square, not the world braid', () => {
+test('a pen placed on the carrier sheet pins a square, not the braid of its moving head', () => {
     const pen = `loop 4 do
   fw 10
   rt 90
@@ -119,7 +119,7 @@ end`
     }
     const square = [[0, 0, 0], [10, 0, 0], [10, -10, 0], [0, -10, 0], [0, 0, 0]]
     const moved = watch(`as carrier do
-  as pen do
+  as pen me do
 ${pen}  end
   loop 8 do
     fw 5
@@ -127,7 +127,7 @@ ${pen}  end
   end
 end`)
     const still = watch(`as carrier do
-  as pen do
+  as pen me do
 ${pen}  end
 end`)
     const pinned = walk(moved.at(-1).root).map((p) => p.pt)
@@ -143,11 +143,11 @@ end`)
 })
 
 
-test('pacing does not move a child square out of its own frame', () => {
+test('pacing does not move a square deposited on the carrier sheet', () => {
     const square = [[0, 0, 0], [10, 0, 0], [10, -10, 0], [0, -10, 0], [0, 0, 0]]
     const src = `as carrier do
   speed 5
-  as pen do
+  as pen me do
     speed 10
     loop 4 do
       fw 10

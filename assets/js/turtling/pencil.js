@@ -1,4 +1,4 @@
-import { dot, len, scale, sub } from './laws/vec3.js'
+import { add, dot, len, scale, sub } from './laws/vec3.js'
 import { boundaryBetween } from './mafs/tower.js'
 
 import { TracePassage, unavailable } from './trace_passage.js'
@@ -56,21 +56,23 @@ export function pencilGrid(sample, columns, segments, from = 0, to = 1) {
     for (const column of columns) {
         column.points = []
         column.parameters = []
-        const initial = at(from).get(column.frame.id)
-        column.denied = initial.denied === true
+        column.key ??= column.frame.id
+        const initial = at(from).get(column.key)
+        column.deniedAt = initial.denied ? from : Infinity
         column.from = initial.position
         column.region = initial.region
     }
     const last = pencilInteriors(at, columns, segments, from, to)
     for (const column of columns) {
-        const end = last.get(column.frame.id)
-        if (end.denied) column.denied = true
+        const end = last.get(column.key)
+        if (end.denied) column.deniedAt = Math.min(column.deniedAt, to)
         if (!column.fixedGrid) retainTurns(column, end.position)
+        column.at = u => u === to ? end : at(u).get(column.key)
         column.through = u => {
-            const reading = u === to ? end : at(u).get(column.frame.id)
-            return column.denied || reading.denied ? unavailable : tracePrefix(column, u, reading)
+            const reading = column.at(u)
+            return u >= column.deniedAt || reading.denied ? unavailable : tracePrefix(column, u, reading)
         }
-        grid.set(column.frame, column)
+        grid.set(column.frame ?? column.key, column)
     }
     return grid
 }
@@ -95,15 +97,30 @@ function retainTurns({ from, points, parameters }, end) {
     }
     points.length = parameters.length = kept
 }
+export function timedSamples(read, knots) {
+    const samples = []
+    const column = { key: 0, timed: true, points: samples }
+    const at = sharedSample(t => new Map([[0, read(t)]]))
+    const from = knots[0], to = knots.at(-1)
+    samples.push(at(from).get(0))
+    const last = pencilInteriors(at, [column], knots, from, to)
+    if (column.unresolved) return null
+    samples.push(last.get(0))
+    return samples
+}
+
 function pencilInteriors(sample, columns, segments, from, to) {
-    const steps = segments || DEFAULT_CURVE_SEGMENTS
+    const knots = Array.isArray(segments) ? segments : null
+    const steps = knots ? 0 : segments || DEFAULT_CURVE_SEGMENTS
     const eps = 32 * Number.EPSILON
     const pencils = columns.filter(c => !c.fixedGrid)
-    function deniedBetween(column, lo, left, mid, right, hi) {
-        if (column.denied || (lo >= from && left.denied) || (hi <= to && right.denied)) return true
+    function firstDenial(column, lo, left, mid, right, hi) {
+        if (lo >= from && left.denied) return lo
         const center = (lo + hi) / 2
-        if (center >= from && center <= to && mid.denied) return true
-        if (!column.limits?.size) return false
+        let denied = column.deniedAt
+        if (hi <= to && right.denied) denied = Math.min(denied, hi)
+        if (center >= from && center <= to && mid.denied) denied = Math.min(denied, center)
+        if (!column.limits?.size) return denied
         for (const key of column.limits) {
             const a = left.clearance.get(key), b = mid.clearance.get(key), c = right.clearance.get(key)
             const curvature = (a - b) + (c - b)
@@ -111,31 +128,40 @@ function pencilInteriors(sample, columns, segments, from, to) {
             const offset = (a - c) / (2 * curvature)
             if (!offset || Math.abs(offset) >= 1) continue
             const u = (lo + hi + offset * (hi - lo)) / 2
-            if (from < u && u < to && sample(u).get(column.frame.id).denied) return true
+            if (from < u && u < to && u < denied && sample(u).get(column.key).denied) denied = u
         }
-        return false
+        return denied
     }
     function deposit(u, row, targets) {
         for (const column of targets) {
-            const reading = row.get(column.frame.id)
-            if (reading.denied) column.denied = true
-            column.points.push(reading.position)
-            column.parameters.push(u)
+            const reading = row.get(column.key)
+            if (reading.denied) column.deniedAt = Math.min(column.deniedAt, u)
+            if (column.timed) column.points.push(reading)
+            else {
+                column.points.push(reading.position)
+                column.parameters.push(u)
+            }
         }
     }
     function refine(lo, a, hi, b, active, depth) {
         if (!active.length || hi <= from + eps || lo >= to - eps) return
-        if (!depth && !active.some(c => c.spec)) return
+        if (!depth && !active.some(c => c.spec || c.timed)) return
         const u = (lo + hi) / 2, mid = sample(u)
         const bent = active.filter(column => {
-            const id = column.frame.id
+            const id = column.key
             const left = a.get(id), middle = mid.get(id), right = b.get(id)
-            if (column.spec && deniedBetween(column, lo, left, middle, right, hi)) {
-                column.denied = true
-                return false
+            if (column.spec) {
+                if (column.deniedAt <= lo) return false
+                column.deniedAt = firstDenial(column, lo, left, middle, right, hi)
+                if (column.deniedAt <= lo) return false
             }
             const x = left.position, y = middle.position, z = right.position
             const split = boundaryBetween(left.region, middle.region) ?? boundaryBetween(middle.region, right.region)
+            if (column.timed) {
+                const bent = len(sub(y, scale(add(x, z), 0.5))) > CHORD_GAP
+                if (!depth && bent) column.unresolved = true
+                return depth && bent
+            }
             if (depth) return x && y && z ? split || misses(x, y, z) : !!(x || y || z)
             if (column.spec && x && z && (!y || split || misses(x, y, z, false))) {
                 const region = lo < from ? column.region : left.region
@@ -151,13 +177,17 @@ function pencilInteriors(sample, columns, segments, from, to) {
         refine(u, mid, hi, b, bent, depth - 1)
     }
 
-    let i = Math.floor((from + eps) * steps)
-    let left = sample(i / steps)
-    for (; i / steps < to - eps; i++) {
-        const u = (i + 1) / steps, right = sample(u)
-        refine(i / steps, left, u, right, pencils, MAX_DEPTH)
-        if (u < to - eps) deposit(u, right, columns)
+    let i = knots ? 0 : Math.floor((from + eps) * steps)
+    let lo = knots ? from : i / steps
+    let left = sample(lo)
+    while (lo < to - eps) {
+        const hi = knots ? (knots[i++] ?? to) : ++i / steps
+        if (hi <= lo) continue
+        const right = sample(hi)
+        refine(lo, left, hi, right, pencils, MAX_DEPTH)
+        if (hi < to - eps) deposit(hi, right, columns)
+        lo = hi
         left = right
     }
-    return i / steps === to ? left : sample(to)
+    return lo === to ? left : sample(to)
 }

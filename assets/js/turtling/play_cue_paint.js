@@ -7,6 +7,7 @@ import {
     makeAnchorLayer,
     makeStrokeLayer,
     makeGlideLayer,
+    makeRelationLayer,
     makeHeadLayer,
     makeTurnLayer,
     composeCue,
@@ -35,6 +36,7 @@ function buildActionLayers({
     segments,
     turns,
     glides,
+    spans,
     heads,
     anchors = null,
     envelope,
@@ -45,6 +47,7 @@ function buildActionLayers({
     headScale = null,
 }) {
     const layers = []
+    if (spans?.length) layers.push(makeRelationLayer({ spans, envelope, tone }))
     if (glides?.length) layers.push(makeStrokeLayer({ segments: glides, envelope, frameId, tone: tone === 'peer' ? 'peer' : 'ash' }))
     if (segments?.length) layers.push(makeStrokeLayer({ segments, tone, envelope, frameId }))
     const { freeHeads, arrivals } = filterMovementHeads(heads, turns)
@@ -241,7 +244,7 @@ const EMPTY_LIVE = Object.freeze({
 })
 
 function hasActionTarget(data) {
-    return Boolean(data && (data.pins?.size || data.hasStrokes || data.segments?.length || data.turns?.length || data.glides?.length || data.heads?.length))
+    return Boolean(data && (data.pins?.size || data.spans?.length || data.hasStrokes || data.segments?.length || data.turns?.length || data.glides?.length || data.heads?.length))
 }
 
 function paintLayers(layers, env, skipStrokes) {
@@ -298,6 +301,7 @@ export function makeLiveWalkLampCue({
                 segments: next.segments ?? EMPTY_SEGS,
                 turns: next.turns,
                 glides: next.glides,
+                spans: next.spans,
                 heads: next.heads,
                 envelope,
                 frameId: next.frameId ?? frameId,
@@ -320,6 +324,7 @@ export function makeLiveWalkLampCue({
         get segments() { return sync().segments ?? EMPTY_SEGS },
         get turns() { return sync().turns },
         get glides() { return sync().glides },
+        get spans() { return sync().spans ?? EMPTY_SEGS },
         get heads() { return sync().heads },
         pinState(now) {
             const { pins } = sync(now)

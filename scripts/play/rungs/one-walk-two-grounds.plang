@@ -1,0 +1,27 @@
+hide
+def trip do
+  show 8
+  speed 60
+  turnSpeed 120
+  loop 3 do
+    fw 90
+    rt 90
+  end
+end
+
+let R = 180/pi
+jmpto 0 0 R
+let A
+let B
+let distance(A,origin) = R
+let B.z = R
+
+as A do
+  color gold
+  trip
+end
+
+as B do
+  color steelblue
+  trip
+end

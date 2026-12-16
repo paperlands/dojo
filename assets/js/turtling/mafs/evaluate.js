@@ -5,6 +5,8 @@ import { Parser } from "./parse.js"
 import { parseMemo } from "./parse_memo.js"
 import { bindParameter, isLocal, extend } from "../bindings.js"
 import { isPath } from "../geometry.js"
+import { steps, stops } from "../traversal.js"
+import { constructPath } from "../sweep.js"
 
 const DEFAULT_TOWER = Object.freeze(installColorFloor(installVectorFloor(installScalarFloor(createTower()))).seal())
 
@@ -30,6 +32,8 @@ export class Evaluator {
         this.shadowable = new Set(SHADOWABLE_BUILTINS);
 
         this.reads = null
+        this.paths = new WeakMap()
+        this.traceMax = 100_000
     }
 
     beginReads() {
@@ -108,6 +112,7 @@ export class Evaluator {
         }
 
         if (ast.type === 'vector' || ast.type === 'point') {
+            if (this.domain?.tuple) return this.domain.tuple(ast, element => this.run(element, context))
             return asKind(ast.children.map((element) => this.run(element, context)), ast.type)
         }
 
@@ -130,7 +135,12 @@ export class Evaluator {
                 return this.resolveContext(name, context);
             }
         } else if (ast.type === 'function') {
+            if (ast.value === 'path' && !this.userEntry('path', ast.children.length)) {
+                return constructPath(this, ast, context)
+            }
             const args = ast.children.map(child => this.run(child, context));
+            if (ast.value === 'stops' && !this.userEntry('stops', args.length)) return stops(args, this.traceMax)
+            if (ast.value === 'steps' && !this.userEntry('steps', 2)) return steps(args[0], args[1], this.traceMax)
             return this.applyFunction(ast.value, args, context);
         } else if (ast.type === 'operator') {
             const left = this.run(ast.children[0], context);
@@ -142,6 +152,7 @@ export class Evaluator {
             return this.applyUnaryOperator(ast.value, operand)
         }
     }
+
 
     userEntry(name, arity) {
         const entry = this.userFunctions?.get(`${name}:${arity}`)

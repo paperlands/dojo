@@ -1,17 +1,19 @@
-import { linearContinuation, screwPosition, screwRotation } from './flow.js'
+import { linearContinuation, screwSegments } from './flow.js'
 import { walkRunsAt } from './trace_evidence.js'
 import { frameExtent } from './frame.js'
 import { cloneQuat, SE3 } from './se3.js'
-import { localPoseAt, worldTransform } from './frame_tree.js'
+import { localPoseAt, placementHeads, worldTransform } from './frame_tree.js'
 import { motionScope } from './laws/component.js'
 import { preparePointRead } from './laws/point_state.js'
 import { hasBody } from './laws/constraints.js'
 import { exposed } from './laws/batch.js'
 import { programFollowing } from './laws/program_following.js'
-import { coupledPath } from './laws/coupled_path.js'
+import { coupledPath, screwDriver } from './laws/coupled_path.js'
+import { walkOnGround } from './laws/stride.js'
+import { sameInterval } from './motion_interval.js'
 import { lawViolation } from './laws/verdict.js'
 import { cloneVec3, sameVec3 } from './vec3.js'
-import { captureFlowSegment, flowEpoch, flowHistoryEpoch, isQuat, polylineEpoch, staticPointEpoch } from './epoch.js'
+import { captureFlowSegment, carriedIntervals, carriedSamples, flowEpoch, flowHistoryEpoch, isQuat, polylineEpoch, staticPointEpoch } from './epoch.js'
 
 const clonePose = (pose) => Object.freeze({
     position: cloneVec3(pose.position),
@@ -72,7 +74,7 @@ function collectInFlightMembers(scheduler, frame, compIds) {
         }
         if (flow.target && !byTargetId.has(flow.target.id)) byTargetId.set(flow.target.id, flow)
     }
-    for (let node = frame; node; node = node.parent) admitFlow(node.inFlight)
+    admitFlow(frame.inFlight)
     for (const id of compIds) {
         const member = scheduler.registry.get(id)
         if (member?.inFlight) admitFlow(member.inFlight)
@@ -90,20 +92,49 @@ const distance3 = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
 
 const quatDot = (a, b) => a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z
 
+const screwSteps = remainder => Math.max(8, Math.min(256, remainder.segments ?? 24))
+
+function previewWorld(nowMs, poses) {
+    const bases = new Map()
+    const local = frame => {
+        if (!poses.has(frame)) poses.set(frame, localPoseAt(frame, nowMs))
+        return poses.get(frame)
+    }
+    const transform = frame => {
+        if (!bases.has(frame)) bases.set(frame, worldTransform(frame, nowMs))
+        return bases.get(frame)
+    }
+    return { local, transform, read: (frame, overrides) =>
+        SE3.compose(transform(frame), overrides?.get(frame) ?? local(frame)) }
+}
+
+function walkTrajectory(scheduler, target, from, remainder, nowMs) {
+    const { registry } = scheduler
+    const laws = scheduler.laws.active()
+    const start = new Map([[target, from]])
+    const world = previewWorld(nowMs, start)
+    const valid = poses => lawViolation(laws, poses, registry, world).status === 'valid'
+    if (!valid(start)) return null
+    const goal = remainder.walk
+    const screw = walkOnGround(target, from, goal, laws, registry, world)
+    if (screw?.reason) return null
+    const pose = screw ? screwDriver(from, screw)(1)
+        : Array.isArray(goal) ? { rotation: from.rotation, position: SE3.unapply(world.transform(target), goal) }
+            : SE3.translateLocal(from, goal, 0, 0)
+    if (!screw && distance3(from.position, pose.position) <= 1e-5) return null
+    if (!valid(new Map([[target, pose]]))) return null
+    const path = coupledPath(target, from, { pose, component: [] }, screw, registry, laws, world)
+    if (path.status !== 'valid') return null
+    return { steps: screw ? screwSegments(screw.omegaRad) : 1, at: u => path.sampleAtU(u).get(target.id) }
+}
 function continuationTrajectory(remainder, curPose) {
     if (remainder.kind === 'screw') {
         const durationSec = (remainder.durationMs ?? 0) / 1000
         const omega = remainder.omegaBody
         const velocity = remainder.vBody
         if (!(durationSec > 1e-5) || !Array.isArray(omega) || !Array.isArray(velocity)) return null
-        return {
-            steps: Math.max(8, Math.min(256, remainder.segments ?? 24)),
-            screw: { omegaRad: omega.map(x => x * durationSec), vDisp: velocity.map(x => x * durationSec) },
-            at: (u) => ({
-                position: screwPosition(curPose.position, curPose.rotation, omega, velocity, durationSec * u),
-                rotation: screwRotation(curPose.rotation, omega, durationSec * u),
-            }),
-        }
+        const screw = { omegaRad: omega.map(x => x * durationSec), vDisp: velocity.map(x => x * durationSec) }
+        return { steps: screwSteps(remainder), screw, at: screwDriver(curPose, screw) }
     }
     const { position: nextTo, rotation } = linearContinuation(remainder, curPose)
     if (!(distance3(curPose.position, nextTo) > 1e-5)) return null
@@ -165,21 +196,8 @@ function coupledManifold(scheduler, remainder, driver, trajectory, cohort, nowMs
     const activeLaws = laws.active()
     if (!Array.isArray(activeLaws) || activeLaws.length === 0) return null
     const startPoses = new Map()
-    const bases = new Map()
-    for (const frame of scheduler.registry.values()) {
-        const pose = localPoseAt(frame, nowMs)
-        if (pose) startPoses.set(frame, pose)
-        bases.set(frame, worldTransform(frame, nowMs))
-    }
     const frozenLaws = { active: () => activeLaws }
-    const frozenWorld = {
-        local: frame => startPoses.get(frame),
-        transform: (frame) => bases.get(frame) ?? SE3.identity(),
-        read: (frame, overrides) => SE3.compose(
-            bases.get(frame) ?? SE3.identity(),
-            overrides?.get(frame) ?? startPoses.get(frame) ?? localPoseAt(frame, nowMs),
-        ),
-    }
+    const frozenWorld = previewWorld(nowMs, startPoses)
 
     const followers = cohort.members.filter((member) => member !== driver)
     let wanted
@@ -194,7 +212,7 @@ function coupledManifold(scheduler, remainder, driver, trajectory, cohort, nowMs
             let best = null
             let bestDistance = -1
             for (const member of followers) {
-                const pose = startPoses.get(member)
+                const pose = frozenWorld.local(member)
                 const cut = remainder.cohortCut?.[member.id]?.position
                 if (!pose || !cut) continue
                 const moved = distance3(pose.position, cut)
@@ -221,7 +239,7 @@ function coupledManifold(scheduler, remainder, driver, trajectory, cohort, nowMs
     if (!response) return null
     const end = new Map([[driver, response.pose], ...response.component.map(({ frame, pose }) => [frame, pose])])
     if (!valid(end)) return null
-    const path = coupledPath(driver, startPoses.get(driver), response, trajectory.screw, scheduler.registry, activeLaws, frozenWorld)
+    const path = coupledPath(driver, frozenWorld.local(driver), response, trajectory.screw, scheduler.registry, activeLaws, frozenWorld)
     if (path.status !== 'valid') return null
     const tracks = new Map([[driver, []]])
     for (const frame of wanted) if (end.has(frame)) tracks.set(frame, [])
@@ -231,10 +249,33 @@ function coupledManifold(scheduler, remainder, driver, trajectory, cohort, nowMs
     }
     const out = []
     for (const [frame, poses] of tracks) {
-        const emitted = emitContinuationTrack(frame, poses, bases.get(frame), remainder.color)
+        const emitted = emitContinuationTrack(frame, poses, frozenWorld.transform(frame), remainder.color)
         if (emitted) out.push(emitted)
     }
     return out.length > 0 ? out : null
+}
+
+function carriedContinuation(scheduler, id, remainders, t0) {
+    const focus = scheduler.registry.get(id)
+    if (!focus || focus.inFlight || !scheduler.ghosts) return null
+    const origin = findStandingOrigin(scheduler, id)
+    if (!origin || distance3(origin, scheduler.poseAt(focus, t0).position) <= MOVE_EPS) return null
+    const chain = [focus, ...placementHeads(focus)]
+    const poses = new Map(chain.map(f => [f, localPoseAt(f, t0)]))
+    const spans = []
+    let t1 = Infinity
+    for (const remainder of remainders) {
+        for (const { id, flow } of remainder.projection) {
+            const head = scheduler.registry.get(id)
+            if (head === focus) return null
+            if (!poses.has(head)) continue
+            spans.push({ head, flow, t0, t1: flow.t1 })
+            t1 = Math.min(t1, flow.t1)
+        }
+    }
+    if (!spans.length || !(t1 > t0)) return null
+    const samples = carriedSamples(focus, poses, spans, t0, t1)
+    return samples && emitContinuationTrack(focus, samples, SE3.identity(), remainders[0].color)
 }
 
 export function collectFlowContinuations(scheduler, tMs, { focusId = null } = {}) {
@@ -242,6 +283,7 @@ export function collectFlowContinuations(scheduler, tMs, { focusId = null } = {}
     const nowMs = Number.isFinite(tMs) ? tMs : (Number.isFinite(scheduler.lastTickTime) ? scheduler.lastTickTime : 0)
     const out = []
     const seen = new Set()
+    const projections = new Map()
     for (const owner of scheduler.registry.values()) {
         const remainder = owner?._flowOutcome?.split === true ? owner._flowOutcome.remainder : null
         if (!remainder || remainder.kind === 'curve') continue
@@ -249,12 +291,22 @@ export function collectFlowContinuations(scheduler, tMs, { focusId = null } = {}
         if (!target || seen.has(target.id)) continue
         const curPose = localPoseAt(target, nowMs)
         if (!curPose?.position || !curPose?.rotation) continue
-        const trajectory = continuationTrajectory(remainder, curPose)
-        if (!trajectory) continue
         const posMoved = distance3(curPose.position, remainder.from) > MOVE_EPS
         const rotMoved = isQuat(remainder.cutRotation) &&
             Math.abs(quatDot(curPose.rotation, remainder.cutRotation)) < 1 - QUAT_SAME_EPS
-
+        if (remainder.projection && (focusId == null || remainder.focusId === focusId)) {
+            const id = remainder.focusId
+            if (!projections.has(id)) projections.set(id, [])
+            const valid = !posMoved && !rotMoved && (!remainder.interval || sameInterval(remainder, scheduler))
+            if (!valid) projections.set(id, null)
+            else projections.get(id)?.push(remainder)
+        }
+        if (!remainder.coupled && !posMoved && !rotMoved &&
+            (remainder.walk == null || sameInterval(remainder, scheduler))) continue
+        const trajectory = remainder.walk != null
+            ? walkTrajectory(scheduler, target, curPose, remainder, nowMs)
+            : continuationTrajectory(remainder, curPose)
+        if (!trajectory) continue
         if (remainder.coupled) {
             const cohort = coupledCohort(scheduler, remainder, nowMs)
             if (!cohort) continue
@@ -268,13 +320,17 @@ export function collectFlowContinuations(scheduler, tMs, { focusId = null } = {}
             continue
         }
 
-        if (!posMoved && !rotMoved) continue
         const poses = []
         for (let i = 0; i <= trajectory.steps; i++) poses.push(trajectory.at(i / trajectory.steps))
         const emitted = emitContinuationTrack(target, poses, worldTransform(target, nowMs), remainder.color)
         if (!emitted) continue
         seen.add(target.id)
         out.push(emitted)
+    }
+    for (const [id, remainders] of projections) {
+        if (!remainders || seen.has(id)) continue
+        const track = carriedContinuation(scheduler, id, remainders, nowMs)
+        if (track) out.push(track)
     }
     return Object.freeze(out)
 }
@@ -331,12 +387,21 @@ export function captureHandHoldGhosts(scheduler, frame, tMs, { fallbackSpecs = n
         hold(spec)
         promoteSpecs.push(spec)
     }
+    let horizon = Infinity
+    for (const head of placementHeads(frame)) {
+        if (head.inFlight) horizon = Math.min(horizon, head.inFlight.t1)
+    }
+    if (!frame.inFlight && Number.isFinite(horizon)) {
+        const epoch = flowHistoryEpoch(carriedIntervals(frame, nowMs, horizon))
+        retain({ epoch, origin: hasBody(frame) ? 'hand' : 'point', subjectFrameId: frame.id })
+    }
     const members = collectInFlightMembers(scheduler, frame, compIds)
     for (const member of members) {
         const target = member.target
         const headed = hasBody(target)
         if (members.length > 2 && target !== frame && !headed) continue
-        retain({ epoch: flowEpoch(member, nowMs), origin: headed ? 'hand' : 'point', subjectFrameId: target.id })
+        const end = target === frame ? horizon : member.t1
+        retain({ epoch: flowEpoch(member, nowMs, end), origin: headed ? 'hand' : 'point', subjectFrameId: target.id })
     }
     if (!holdIds.length) for (const spec of fallbackSpecs ?? []) if (spec) retain(spec)
     if (holdIds.length) return capture()
@@ -381,32 +446,44 @@ export function freezeMoonlightForReplay(scheduler, options = {}) {
     }
     return ghosts.ungroupedSize
 }
-export function capturePreviousWalkSpecs(scheduler, { tMs = null, durationSec = 2, targetBirthMs = 0 } = {}) {
+export function capturePreviousWalkSpecs(scheduler, { tMs = null, durationSec = 2, targetBirthMs = null } = {}) {
     if (!scheduler?.registry) return Object.freeze([])
     const nowMs = Number.isFinite(tMs) ? tMs : (Number.isFinite(scheduler.lastTickTime) ? scheduler.lastTickTime : 0)
     const specs = []
     const covered = new Map()
+    let shiftMs = 0
+    if (Number.isFinite(targetBirthMs)) {
+        let birth = Infinity
+        for (const frame of scheduler.registry.values()) {
+            if (Number.isFinite(frame?.logicalBirth)) birth = Math.min(birth, frame.logicalBirth)
+        }
+        shiftMs = targetBirthMs - (Number.isFinite(birth) ? birth : 0)
+    }
     for (const f of scheduler.registry.values()) {
         if (!f) continue
-        const entries = f._flowHistory?.length ? [...f._flowHistory] : []
+        const entries = f._flowHistory?.slice() ?? []
         const live = captureFlowSegment(f, f.inFlight, nowMs)
         if (live) {
             const owner = f.inFlight.owner ?? f
             const coverage = (owner.batch ?? owner.actorState)?.traceBuilder?.coverage()
             entries.push({ ...live, coverage })
         }
+        if (exposed(f) || f.plots?.size) {
+            entries.push(...carriedIntervals(f, 0, nowMs))
+            entries.sort((a, b) => a.t0 - b.t0)
+        }
         if (!entries.length) continue
-        const epoch = flowHistoryEpoch(entries, { shiftMs: targetBirthMs - (f.logicalBirth ?? 0) })
+        const epoch = flowHistoryEpoch(entries, { shiftMs })
         if (!epoch) continue
-        for (const { coverage } of entries) {
-            if (!coverage || coverage.start >= coverage.end) continue
+        for (const { coverage, basisOnly } of entries) {
+            if (basisOnly || !coverage || coverage.start >= coverage.end) continue
             if (!covered.has(coverage.source)) covered.set(coverage.source, [])
             covered.get(coverage.source).push(coverage)
         }
-        const missingPrefix = f._flowHistoryTruncated === true
+        const missingPrefix = f._flowHistoryTruncated === true || entries[0].basisOnly === true
         const afterTrace = (entries[0].coverage?.start ?? 0) > 0
         specs.push(Object.freeze({
-            mode: 'previous-walk', origin: 'hand', epoch,
+            mode: 'previous-walk', origin: exposed(f) && !hasBody(f) ? 'point' : 'hand', epoch,
             anchor: missingPrefix || afterTrace ? null : 'from-birth',
             meta: Object.freeze({ frameId: f.id, missingPrefix, extent: frameExtent(f) }),
         }))

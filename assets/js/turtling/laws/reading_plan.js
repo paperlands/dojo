@@ -1,6 +1,8 @@
 import { indexByIdentities, placementCoordinate, placementPoint, placementTerm, samePlacementFrame } from './authored.js'
-import { installedDriver } from './replacement.js'
+import { installedDriver, placementGroups } from './replacement.js'
 import { AXES } from './relationships.js'
+import { identicalPose, SE3 } from '../se3.js'
+import { carriedBasis, localPoseAt } from '../frame_tree.js'
 
 function placementOf(target, readouts, laws, incident) {
     const terms = () => incident(target.id)
@@ -27,30 +29,41 @@ function placementOf(target, readouts, laws, incident) {
         const now = laws.lawAt(law.address)
         return now && producer(now)?.spec === spec && (spec || now === law)
     })
-    const writer = rows.find(row => row.spec && row.law.feature === 'position')
-    if (writer) {
-        return { pin: writer.law, writers: [writer.spec], projection: readouts.projectionOf(writer.driver),
-            guards: rows.filter(row => row !== writer), current }
+    const leaders = placementGroups(target, { laws, readouts }).map(group => group[0])
+    if (!leaders.length) return null
+    const writers = leaders.map(d => d.spec)
+    const pin = leaders[0].law
+    if (pin.feature === 'position') {
+        return { pin, writers, projection: readouts.projectionOf(leaders[0].node),
+            guards: rows.filter(row => row.law !== pin), current }
     }
 
-    const writers = rows.filter(({ law, spec }) => spec && law.feature === 'coordinate' && law.expression.op === '=')
-    if (!writers.length) return null
-    const pin = writers[0].law
-    const fixedTerms = rows.filter(row => !row.spec && samePlacementFrame(pin, row.law))
-        .map(row => row.law)
-    const axes = AXES.map(axis => writers.find(row => row.law.axis === axis))
+    const fixedTerms = rows.filter(row => !row.spec && samePlacementFrame(pin, row.law)).map(row => row.law)
+    const axes = AXES.map(axis => leaders.find(({ law }) => law.axis === axis && law.expression.op === '='))
     const fixedValues = axes.map((row, i) => row ? null : placementCoordinate(fixedTerms, AXES[i]))
     const unsupported = axes.some((row, i) => row ? !samePlacementFrame(pin, row.law) : fixedValues[i] == null)
-    const live = axes.filter(Boolean)
+    const inputs = axes.filter(Boolean).map(row => row.node)
     const projection = {
-        inputs: live.map(row => row.driver),
-        project: get => axes.map((row, i) => row ? get(row.driver) : fixedValues[i]),
+        inputs, project: get => axes.map((row, i) => row ? get(row.node) : fixedValues[i]),
     }
-    return { pin, writers: live.map(row => row.spec), projection, unsupported,
-        guards: rows.filter(row => !live.includes(row)), current }
+    return { pin, writers, projection, unsupported, guards: rows.filter(row => !inputs.includes(row.driver)), current }
 }
 
-export function readingPlan(members, targets, { readouts, laws }) {
+function carriedPlacement(target, members, instant) {
+    const basis = carriedBasis(target, members)
+    if (!basis) return null
+    const flight = target.inFlight
+    const pose = localPoseAt(target, instant)
+    const offset = SE3.apply(basis.offset, pose.position)
+    const current = () => target.inFlight === flight && identicalPose(localPoseAt(target, instant), pose) && basis.current()
+    const project = get => {
+        const head = get(basis.parent)
+        return head?.rotation ? SE3.apply(head, offset) : null
+    }
+    return { projection: { inputs: [basis.parent], project, current }, current, ride: flight?.group?.members[0] ?? flight }
+}
+
+export function readingPlan(members, targets, { readouts, laws }, instant) {
     const resolved = new Map(), readings = []
     let index, indexedVersion
     const incident = id => {
@@ -60,13 +73,15 @@ export function readingPlan(members, targets, { readouts, laws }) {
         }
         return index.get(id) ?? []
     }
-    for (const frame of members) resolved.set(frame, { target: frame, moving: true })
+    const movingFrames = new Set(members)
+    for (const frame of movingFrames) resolved.set(frame, { target: frame, moving: true })
     function resolve(target) {
         if (resolved.has(target)) return resolved.get(target)
         resolved.set(target, null)
         const scalar = typeof target === 'number'
-        if (!scalar && (target.error || !target.done || target.inFlight)) return null
-        const placement = !scalar && placementOf(target, readouts, laws, incident)
+        if (!scalar && (target.error || (target.inFlight && instant === undefined))) return null
+        const placement = !scalar && ((!target.inFlight && target.done ? placementOf(target, readouts, laws, incident) : null) ??
+            carriedPlacement(target, movingFrames, instant))
         if (placement?.position) {
             resolved.set(target, placement)
             readings.push(placement)
@@ -80,7 +95,7 @@ export function readingPlan(members, targets, { readouts, laws }) {
         const guards = placement?.guards ?? []
         const limits = new Set(), checks = new Set()
         if (projection.current) checks.add(projection.current)
-        let unsupported = missing || !!placement?.unsupported
+        let unsupported = missing || !projection.project || !!placement?.unsupported
         for (const { law, driver } of guards) {
             if (!placementTerm(law)) { unsupported = true; continue }
             if (law.feature === 'coordinate' && law.expression.op !== '=') limits.add(law)
@@ -107,7 +122,9 @@ export function readingPlan(members, targets, { readouts, laws }) {
             for (const check of checks) if (!check()) return false
             return valid
         }
-        const reading = { target, writers: placement?.writers, scalar, projection, moving, guards,
+        const ride = placement?.ride ?? upstream.find(input => input.ride)?.ride
+        if (ride && upstream.some(input => input.ride && input.ride !== ride)) unsupported = true
+        const reading = { target, writers: placement?.writers, scalar, projection, moving, guards, ride,
             unsupported, upstream, checks, limits, current }
         resolved.set(target, reading)
         readings.push(reading)

@@ -1,11 +1,5 @@
-import { kindOf } from "../mafs/tower.js"
-
-export const same = (a, b) => {
-    if (Array.isArray(a) && Array.isArray(b)) {
-        return kindOf(a) === kindOf(b) && a.length === b.length && a.every((v, i) => same(v, b[i]))
-    }
-    return Object.is(a, b)
-}
+import { sameValue as same } from '../mafs/tower.js'
+export { same }
 
 const exposeQuestion = (q) => (q && q.deferredQuestion ? q[0] : q)
 
@@ -78,6 +72,12 @@ export function createReadouts({ permits = () => true } = {}) {
     }
     const evaluation = () => ({ snapshot: undefined, changed: [], path: [], stack: new Set(), cycle: new Set(), collect: false })
 
+    const coherent = state => {
+        const check = active.snapshot?.coherentPose
+        if (check) for (const frame of state.frames.keys()) if (!check(frame)) return false
+        return true
+    }
+
     const ensureScalar = (node) => {
         const state = stateOf(node)
         if (state.attemptedEpoch === epoch) return
@@ -91,7 +91,7 @@ export function createReadouts({ permits = () => true } = {}) {
         try {
             if (node.capture) {
                 const question = node.capture(active.snapshot)
-                if (active.probe || (state.hasRequested && same(state.requested, question))) {
+                if (active.probe || !coherent(state) || (state.hasRequested && same(state.requested, question))) {
                     value = state.answer
                 } else {
 
@@ -107,6 +107,7 @@ export function createReadouts({ permits = () => true } = {}) {
                 }
             } else {
                 value = (active.probe ? (node.compute.capture ?? node.compute) : node.compute)(active.snapshot)
+                if (!coherent(state)) value = state.value
             }
         }
         catch (error) {
@@ -290,14 +291,14 @@ export function createReadouts({ permits = () => true } = {}) {
         }
         return false
     }
-    const framesOf = (ids, overlay = null) => {
-        const pending = [...ids], seen = new Set(), frames = new Set()
+    const frameMasks = (ids, overlay = null, frames = new Map()) => {
+        const pending = [...ids], seen = new Set()
         while (pending.length) {
             const node = nodes.get(pending.pop())
             if (!node || seen.has(node)) continue
             seen.add(node)
             const state = overlay?.get(node) ?? node
-            for (const frame of state.frames.keys()) frames.add(frame)
+            for (const [frame, mask] of state.frames) frames.set(frame, (frames.get(frame) ?? 0) | mask)
             for (const dep of state.deps) pending.push(dep)
         }
         return frames
@@ -316,9 +317,9 @@ export function createReadouts({ permits = () => true } = {}) {
                 if (!error?.blocked) throw error
             }
             const { deps } = probe.probe
-            const frames = new Set(probe.probe.frames.keys())
+            const masks = frameMasks(deps, probe.overlay, probe.probe.frames)
+            const frames = new Set(masks.keys())
             const depends = reaches([...deps, ...frames], entity => entity === frame, { overlay: probe.overlay })
-            for (const input of framesOf(deps, probe.overlay)) frames.add(input)
             return { depends, frames }
         } finally {
             active = outer
@@ -349,7 +350,7 @@ export function createReadouts({ permits = () => true } = {}) {
         },
 
         framesOf(id) {
-            return [...framesOf([id])]
+            return [...frameMasks([id]).keys()]
         },
 
         produces(id, frame) {
@@ -427,12 +428,62 @@ export function createReadouts({ permits = () => true } = {}) {
         },
 
         producedFrames() { return producers.keys() },
+        hasDriven() { return producers.size > 0 },
+        isDriven(frame) { return (producers.get(frame)?.size ?? 0) > 0 },
+        drivenSources(frame, out = new Set()) {
+            const start = producers.get(frame)
+            if (!start?.size) return out
+            const work = [...start]
+            const seen = new Set()
+            const visitFrame = f => {
+                if (!f || typeof f !== 'object' || f.id == null) return
+                out.add(f)
+                for (const id of producers.get(f) ?? empty) {
+                    if (!seen.has(id)) work.push(id)
+                }
+            }
+            while (work.length) {
+                const id = work.pop()
+                if (seen.has(id)) continue
+                seen.add(id)
+                const node = nodes.get(id)
+                if (!node) continue
+                for (const dep of node.deps ?? []) if (!seen.has(dep)) work.push(dep)
+                for (const f of node.frames?.keys() ?? []) visitFrame(f)
+                const proj = node.compute?.projection ?? node.projection
+                for (const inp of proj?.inputs ?? []) {
+                    if (typeof inp === 'number') { if (!seen.has(inp)) work.push(inp) }
+                    else visitFrame(inp)
+                }
+                const obs = node.drives?.spec?.observer
+                if (obs) {
+                    for (let up = obs; up; up = up.parent) {
+                        if (up.profile !== 'derived') continue
+                        for (const arg of up.seed?.ast?.[0]?.children ?? []) {
+                            const p = arg?.producer
+                            if (!p) continue
+                            const pFrames = p.collectFrames ? p.collectFrames() : (p.frames ?? [])
+                            for (const f of pFrames) visitFrame(f)
+                        }
+                        for (const entry of up.consumed?.values() ?? []) visitFrame(entry?.target)
+                    }
+                }
+            }
+            return out
+        },
         get generation() { return structureGen },
         projectionOf(id) {
             const node = nodes.get(id)
-            if (!node?.projection || node.cycled) return null
-            const { inputs, project, current } = node.projection
-            return { inputs: [...inputs], project, current: () => nodes.get(id) === node && !node.cycled && (!current || current()) }
+            const projection = node?.compute?.projection ?? node?.projection
+            if (!projection || node.cycled) return null
+            const { inputs, project, current } = projection
+            return {
+                inputs: [...inputs],
+                project,
+                current: (seen) => nodes.get(id) === node &&
+                    (node.compute?.projection ?? node.projection) === projection &&
+                    !node.cycled && (!current || current(seen)),
+            }
         },
         *producerKeys(frame) {
             for (const id of producers.get(frame) ?? empty) {

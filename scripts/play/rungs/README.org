@@ -46,6 +46,28 @@ id:laws-ordered-replacement)
 | =pencil-loop.plang= | play | one straight trip closes a loop · [[id:response-substitution][why do two steps leave it open?]] |
 | =pencil-shadow.plang= | play | drag M around its circle · [[id:journey-borrowed-reading][when does a shadow travel forty units and end where it started?]] |
 | =one-turn-three-walks.plang= | play | Drag A halfway round the paper. Which point is already home? Tilt, grab again and pull toward the pole. [[id:journey-one-turn-three-walks]] |
+| =driven-sphere.plang= | play | Tilt. Pause at 4 s and 8 s. Did gold go round once or twice? Change =2*t= to =-2*t=, then try =90*sin(t)= for latitude. [[id:journey-one-turn-three-walks]] |
+| =the-lancers-triangle.plang= | play | Tilt. Coral stays; gold rides with the rider. Change =span= from 90 to 120. Swap B and C, or change =as spear do= to =as spear world do=. [[id:journey-live-placement]] |
+| =orchestra.plang= | play | Two hands, one pen. Drag the lower hand through the crossing. Give red a head start with the upper one. Set =red= to 1 and flatten a circle. [[id:trace-two-hands]] |
+| =five-bells.plang= | play | Where did the eight go? Change =n= from 4 to 8, then to 5. How many visits land at the centre? [[id:trace-parameter]] |
+| =same-rails.plang= | play | Drag the hand halfway across the box. Slide it up without moving right. Who leads now? Which height makes the diagonal? [[id:trace-two-hands]] |
+| =crossing-in-time.plang= | play | Look down, then tilt. At the crossing on the silver floor, how far apart were the two visits? [[id:trace-two-hands]] |
+| =two-papers.plang= | play | One straight step. Why is blue a spiral? Try =fw -80=, then =speed 20=. What moves during the last quarter turn? [[id:journey-two-papers]] |
+| =three-papers.plang= | play | A cart, a wheel, a pencil. When only the cart moves, which line grows? Replace =fw 60= with =wait 4=. [[id:journey-carried-reading]] |
+| =ribbon.plang= | play | The blue dancer turns; the coral friend walks its memory. Change =-3*my.turn= to =-2*my.turn=. Which dancer needs the equation? [[id:journey-carried-reading]] |
+| =the-lancers-wrist.plang= | play | Tilt. Watch the first slow corner. Change =span= to 120, change =turnSpeed=, then remove the wrist equation. What changed? [[id:journey-linked-turn]] |
+| =straight-from-turns.plang= | play | Two arms turn. Why does the coral needle slide straight without turning? Remove the second joint equation. [[id:journey-linked-turn]] |
+| =gear-train.plang= | play | Change the middle wheel from 24 teeth to 16. Which speeds change? Which centres? [[id:journey-turn-network]] |
+| =one-hour.plang= | play | One simulated hour in 12 seconds. Which hand remembers 60 turns? [[id:journey-turn-network]] |
+| =open-belt.plang= | play | Double the large radius. Why do the two rims still travel equally far? [[id:journey-turn-network]] |
+| =fixed-ring.plang= | play | Watch the planet spin while its centre orbits. Which way does each point of contact move? [[id:journey-turn-network]] |
+| =adding-dials.plang= | play | Choose two digits. Why does the twenty-place dial turn half as far? [[id:journey-turn-network]] |
+| =differential.plang= | play | Top: inner and outer. Bottom: mean and half difference. Make the two top rates equal. [[id:journey-turn-network]] |
+| =epicycle.plang= | play | Give both arms the same length. Change the ratio from −2 to −3. [[id:journey-turn-network]] |
+| =the-lancers-return.plang= | play | Tilt. Will the gold spear point along the coral oath when the rider returns? Remove =lt turned=, then try =as spear world do=. [[id:journey-lancers-return]] |
+| =one-walk-two-grounds.plang= | play | Tilt. Which walker comes home after three right turns? Change =loop 3= to =loop 4=. Try =turnSpeed 30= and watch the first step. [[id:journey-stride]] |
+| =the-latitude.plang= | play | Take out =let A.z = 30=, then restore it and take out the distance instead. Where do the same twenty π paces lead? [[id:journey-stride]] |
+| =the-thread.plang= | play | Tilt. The arms spend 68 and 32. Replace the thread by two bars. Which motions were their lengths hiding? [[id:journey-thread-variation]] |
 | =two-ends.plang= | play | one end slides sideways, one goes up · [[id:shared-response][where does their midpoint go?]] |
 | =three-trips.plang= | play | three equal journeys, one, two or eight instructions · [[id:shared-response-trips][which pencil comes home?]] |
 | =trace-hand.plang= | play | drag M, press Enter, change 50 to 80 · [[id:journey-hand-perception][what can a pencil know?]] |

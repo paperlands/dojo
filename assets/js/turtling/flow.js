@@ -1,5 +1,5 @@
 import { Versor } from "./mafs/versors.js"
-import { identicalPose, SE3 } from "./se3.js"
+import { cloneQuat, identicalPose, SE3 } from "./se3.js"
 import { finite3 } from "./laws/vec3.js"
 import { DEFAULT_CURVE_SEGMENTS, pencilGrid, pencilPrefix, sharedSample } from "./pencil.js"
 
@@ -69,6 +69,19 @@ export function screwPosition(q0, r0, omega, v, tau) {
     return [q0[0] + wx, q0[1] + wy, q0[2] + wz]
 }
 
+export function screwSegments(omegaRad) {
+    const degrees = Math.hypot(...omegaRad) / (Math.PI / 180)
+    return degrees > 1e-9 ? Math.max(24, Math.min(256, Math.ceil(degrees / 7.5))) : 1
+}
+
+export function sweepGrid(sweeps) {
+    let segments = 1, angle = 0
+    for (const sweep of sweeps) {
+        segments = Math.max(segments, screwSegments(sweep))
+        angle = Math.max(angle, Math.hypot(...sweep))
+    }
+    return { segments, undersampled: angle >= Math.PI * segments }
+}
 export function screwVertices(start, rotation, omega, velocity, duration, segments, end) {
     const points = []
     for (let i = 1; i < segments; i++) {
@@ -183,6 +196,8 @@ function timed(spec, geometry) {
         ...geometry,
         t0: spec.t0, t1: spec.t1,
         u0: spec.u0 ?? 0, u1: spec.u1 ?? 1,
+        interval: spec.interval ?? null,
+        walk: Array.isArray(spec.walk) ? freezeVec3(spec.walk) : spec.walk ?? null,
         sample: geometry.kind === "curve" || spec.pureSampler ? spec.sample : undefined,
         pureSampler: spec.pureSampler === true,
         draw: Boolean(spec.draw ?? true),
@@ -351,11 +366,32 @@ export function createEpochFlow({
 const parameter = (u0, fraction) => u0 + (1 - u0) * fraction
 
 
+export function turnPassage(destination, from, sweep, component) {
+    const turns = [[destination.id, from, sweep]]
+    for (const { frame, ratio } of component)
+        turns.push([frame.id, frame.transform.deref(), [0, 0, sweep[2] * ratio]])
+    const sampleAtU = u => new Map(turns.map(([id, pose, angle]) => [id, {
+        position: pose.position, rotation: screwRotation(pose.rotation, angle, u),
+    }]))
+    return { kind: 'path', space: 'local', sampleAtU, ...sweepGrid(turns.map(turn => turn[2])) }
+}
 export function paceMotion(step, binding, styleOf) {
     const { t0, t1, owner, target } = binding
     const { coupledFlow: path, segments, color } = step
     const driver = { ...step, ...binding, kind: step.kind ?? "linear", q0: step.from, q1: step.to, u0: path?.u0 ?? step.u0 }
     if (!path) return [KINDS[driver.kind].create(driver)]
+    if (path.turns) {
+        const members = [driver]
+        for (const { frame, ratio } of path.turns) {
+            const { position, rotation } = frame.transform.deref()
+            members.push({
+                kind: 'screw', target: frame, q0: position, r0: rotation, vBody: ZERO_VEC,
+                omegaBody: [0, 0, step.omegaBody[2] * ratio], u0: driver.u0, draw: false,
+                ...styleOf(frame, color),
+            })
+        }
+        return createCoupledFlow({ t0, t1, owner, members }).members
+    }
 
     const sampleAtU = sharedSample(path.sampleAtU)
     const u0 = path.u0 ?? 0
@@ -398,11 +434,23 @@ export function createCoupledFlow({ t0, t1, members, owner = null, phaseAt = nul
     return Object.freeze(group)
 }
 
-export function flowPositionAtU(flow, u) {
-    if (u === flow.u0) return flow.q0
-    if (u === flow.u1) return flow.q1
+export function flightPassage(members) {
+    const [driver] = members
+    const sampleAtU = driver.group?.sampleAtU ?? (u => new Map(members.map(m => [m.target.id, flowPoseAtU(m, u)])))
+    if (driver.kind !== 'screw' || driver.draw || driver.pass) return { sampleAtU, segments: driver.segments }
+    const seconds = (driver.t1 - driver.t0) / (1000 * (driver.u1 - driver.u0))
+    const sweeps = members.filter(m => m.kind === 'screw').map(m => m.omegaBody.map(x => x * seconds))
+    return { sampleAtU, ...sweepGrid(sweeps) }
+}
+
+function flowPoseAtU(flow, u) {
+    if (u === flow.u0) return { position: flow.q0, rotation: flow.r0 }
+    if (u === flow.u1) return { position: flow.q1, rotation: flow.r1 }
     const fraction = (u - flow.u0) / (flow.u1 - flow.u0)
-    return positionOnCurve(flow, flow.t0 + fraction * (flow.t1 - flow.t0))
+    const t = flow.t0 + fraction * (flow.t1 - flow.t0)
+    if (flow.sample) return flow.sample(t)
+    const rotation = flow.kind === 'linear' ? flow.rotation : screwRotation(flow.r0, flow.omegaBody, (t - flow.t0) / 1000)
+    return { position: positionOnCurve(flow, t), rotation }
 }
 
 export function flowPositionAt(flow, t) {
@@ -417,8 +465,12 @@ function positionOnCurve(flow, t) {
     return screwPosition(flow.q0, flow.r0, flow.omegaBody, flow.vBody, (t - flow.t0) / 1000)
 }
 
+export function turnsInPlace(flow) {
+    return flow.kind === 'screw' && flow.vBody.every(x => x === 0)
+}
+
 export function turnSweepAt(flow, t) {
-    if (flow.kind !== 'screw' || flow.vBody.some(x => x !== 0) || t <= flow.t0) return null
+    if (!turnsInPlace(flow) || t <= flow.t0) return null
     const seconds = (clampTime(flow, t) - flow.t0) / 1000
     return flow.omegaBody.map(x => x * seconds)
 }
@@ -428,6 +480,14 @@ export function flowRotationAt(flow, t) {
     if (flow.sample) return flow.sample(t).rotation ?? flow.r0
     if (flow.kind === "linear") return flow.rotation
     return screwRotation(flow.r0, flow.omegaBody, (t - flow.t0) / 1000)
+}
+
+export function poseSource({ kind, t0, t1, u0, u1, segments, q0, q1, r0, r1, vBody, omegaBody, sample, pureSampler }) {
+    const rotation = Object.freeze(cloneQuat(r0))
+    return Object.freeze({
+        kind, t0, t1, u0, u1, segments, q0, q1, rotation, r0: rotation, r1: Object.freeze(cloneQuat(r1)),
+        vBody, omegaBody, sample, pureSampler,
+    })
 }
 
 export function flowPoseAt(flow, t) {
@@ -549,12 +609,15 @@ export function splitFlow(flow, tSplit) {
     const knot = freezeVec3(state.position)
     const fraction = (state.t - flow.t0) / (flow.t1 - flow.t0)
     const cut = flow.u0 + (flow.u1 - flow.u0) * fraction
-    const part = amount => flow.advance == null ? null : flow.advance * amount
+    const part = amount => ({
+        advance: flow.advance == null ? null : flow.advance * amount,
+        walk: typeof flow.walk === 'number' ? flow.walk * amount : flow.walk,
+    })
     const create = KINDS[flow.kind].create
     const closed = create({ ...flow, group: null, q1: knot, r1: state.rotation,
-        t1: state.t, u1: cut, advance: part(fraction) })
+        t1: state.t, u1: cut, ...part(fraction) })
     const remainder = create({ ...flow, group: null, q0: knot, r0: state.rotation,
-        t0: state.t, u0: cut, advance: part(1 - fraction) })
+        t0: state.t, u0: cut, ...part(1 - fraction) })
     return { knot, rotation: state.rotation, velocity: state.velocity, state, closed, remainder }
 }
 

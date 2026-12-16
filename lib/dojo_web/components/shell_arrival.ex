@@ -104,7 +104,6 @@ defmodule DojoWeb.ShellArrival do
           <span>{@preview.title}</span>
           <span :if={@preview[:author]} class="shell-arrival-author">{@preview.author}</span>
         </span>
-        <span class="shell-arrival-close" aria-hidden="true">×</span>
       </summary>
     </details>
     """

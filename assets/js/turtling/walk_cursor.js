@@ -1,3 +1,5 @@
+import { expressionSites } from './parse.js'
+
 const BLOCK_TYPES = new Set(['Loop', 'When', 'Define', 'Ambient'])
 const BINDING_TYPES = new Set(['Existence', 'Declaration', 'Law'])
 
@@ -25,6 +27,7 @@ export function indexWalkCursor(ast) {
                 line: span.line,
                 endLine: span.endLine,
                 binding: BINDING_TYPES.has(node.type),
+                sites: node.type === 'Law' && expressionSites(ast, node),
             })
             byLine.set(span.line, entry)
 
@@ -48,13 +51,30 @@ function normalizeSelectionInput(selection) {
     if (Array.isArray(selection)) return selection
     if (selection && lineInt(selection.line)) {
         const endLine = lineInt(selection.endLine) ? selection.endLine : selection.line
-        return [{ line: selection.line, endLine: Math.max(selection.line, endLine) }]
+        return [{ ...selection, endLine: Math.max(selection.line, endLine) }]
     }
     return []
 }
 
 function addRange(set, from, to) {
     for (let ln = from; ln <= to; ln++) set.add(ln)
+}
+
+function selectedTerms(sites, ranges, line) {
+    const selected = new Set()
+    for (const range of ranges) {
+        if (range === line || (range.line < line && line <= range.endLine)) return null
+        if (range.line !== line) continue
+        let { column, endColumn, text } = range
+        if (!(column < endColumn)) return null
+        while (column < endColumn && /\s/.test(text?.[column])) column++
+        while (column < endColumn && /\s/.test(text?.[endColumn - 1])) endColumn--
+        if (column === endColumn) return null
+        const site = sites.find(({ from, to }) => from <= column && endColumn <= to)
+        if (!site) return null
+        selected.add(site.index)
+    }
+    return selected.size ? [...selected].sort((a, b) => a - b) : null
 }
 
 export function resolveSelection(index, selection) {
@@ -92,12 +112,19 @@ export function resolveSelection(index, selection) {
     }
 
     const frozenRuns = Object.freeze(runs.map(({ from, to }) => Object.freeze({ from, to })))
-    const signature = `R:${frozenRuns.map(({ from, to }) => `${from}-${to}`).join(',')}`
+    const terms = new Map()
+    for (const line of coveredLines) {
+        const sites = index.byLine.get(line)?.sites
+        const selected = sites && selectedTerms(sites, raw, line)
+        if (selected) terms.set(line, selected)
+    }
+    const signature = 'R:' + frozenRuns.map(({ from, to }) => `${from}-${to}`).join(',') +
+        [...terms].map(([line, indices]) => `:${line}[${indices}]`).join('')
 
     return Object.freeze({
         coveredLines,
         runs: frozenRuns,
         hasBindings,
-        signature,
+        signature, terms,
     })
 }

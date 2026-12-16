@@ -80,17 +80,30 @@ export function mountKeepPreview(saved, life) {
     sync()
 }
 
+function contentBox(image) {
+    const box = image.getBoundingClientRect()
+    const nw = image.naturalWidth
+    const nh = image.naturalHeight
+    if (!nw || !nh || !box.width || !box.height) return box
+    const scale = Math.min(box.width / nw, box.height / nh)
+    const width = nw * scale
+    const height = nh * scale
+    const left = box.left + (box.width - width) / 2
+    const top = box.top + (box.height - height) / 2
+    return { left, top, width, height, right: left + width, bottom: top + height }
+}
+
 function seatPreview(saved, card, life) {
     const doc = saved.ownerDocument
     const view = doc.defaultView
     const strip = doc.getElementById('disciple_panels')
-    const from = card.getBoundingClientRect()
     const image = card.querySelector('img')
     const match = () => {
         if (!image?.naturalWidth || !strip?.isConnected) return null
         const seat = Array.from(strip.querySelectorAll('[data-entry-keep]'))
             .find(el => el.dataset.entryKeep === saved.dataset.keepId)
-        if (!seat?.querySelector('.work')?.naturalWidth) return null
+        const work = seat?.querySelector('.work')
+        if (!work?.naturalWidth) return null
         const box = strip.getBoundingClientRect()
         const style = view.getComputedStyle(strip)
         const viewport = doc.documentElement
@@ -100,15 +113,24 @@ function seatPreview(saved, card, life) {
             top: Math.max(0, box.top),
             bottom: Math.min(viewport.clientHeight, box.bottom),
         }
-        const transform = keepGlide(from, seat.getBoundingClientRect(), bounds)
-        return transform ? { seat, transform } : null
+        const from = contentBox(image)
+        const transform = keepGlide(from, contentBox(work), bounds)
+        if (!transform) return null
+        const cardBox = card.getBoundingClientRect()
+        return {
+            seat,
+            transform,
+            origin: `${from.left - cardBox.left}px ${from.top - cardBox.top}px`,
+        }
     }
     const landing = match()
     if (!landing) return
 
+    saved.style.setProperty('--keep-arrival-origin', landing.origin)
     saved.style.setProperty('--keep-arrival-glide', landing.transform)
     saved.setAttribute('data-glide', '')
     life.add(() => {
+        saved.style.removeProperty('--keep-arrival-origin')
         saved.style.removeProperty('--keep-arrival-glide')
         saved.removeAttribute('data-glide')
         card.style.removeProperty('transform')

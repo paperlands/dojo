@@ -124,6 +124,21 @@ function bench({ reduced = false } = {}) {
     }
 }
 
+test("a selection can change sides without changing lines", () => {
+    const b = bench({ reduced: true })
+    const text = "let M.position - A.position = B.position - M.position"
+    b.admit("A", "let A=(-100,0)\nlet B=(100,0)\nlet M\n" + text, { line: 4 })
+    const both = b.lamp().spans
+    assert.equal(both.length, 2)
+    const eq = text.indexOf("=")
+    b.selectRanges([{ line: 4, text, column: 4, endColumn: eq }])
+    assert.deepEqual(b.lamp().spans, [both[0]])
+    b.selectRanges([{ line: 4, text, column: eq + 1, endColumn: text.length }])
+    assert.deepEqual(b.lamp().spans, [both[1]])
+    b.moveCursor(4)
+    assert.deepEqual(b.lamp().spans, both)
+})
+
 test("a standing Lamp wakes on a hand change, follows an equal-version rerun, then moves rigidly", () => {
     const b = bench()
     b.admit("A", `def rod d do

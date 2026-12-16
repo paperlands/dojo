@@ -259,7 +259,7 @@ let distance(M,A) = 10
 let Q = (M.x,M.x^2,0)
 let reading = trace Q
 as M do
-  fw 12
+  jmp 12
 end`
     const w = walk(source), bare = walk(source.replace('let reading = trace Q', ''))
     near(worldOf(w.point('M')), [6,0,0], 'legal landing')
@@ -347,6 +347,83 @@ test('the quotient chooses the branch for mod and integer division in either dir
     }
 })
 
+test('a named vector lends the same curve, guard and hole as its inline components', () => {
+    for (const [y, guard, move, counts] of [
+        ['M.y', '', 'arc 120 180', [49]],
+        ['M.y', 'let A.x<=1', 'arc 120 180', [1,1]],
+        ['1/(M.x-6)', '', 'fw 12', null],
+    ]) {
+        const w = walk(`let M
+let v=[M.x,${y},0]
+let A=(0,0,0)+v
+${guard}
+let ink=trace A
+let Q=(A.x,A.y,A.z)
+let reading=trace Q
+as M do
+  speed 120
+  ${move}
+end`)
+        w.advance(1000)
+        for (const name of ['ink','reading']) {
+            const paths = runs(w,name)
+            if (counts) assert.deepEqual(paths.map(r=>r.length), counts)
+            else {
+                assert.equal(paths.length, 2)
+                assert.ok(paths[0].every(([x]) => x < 6) && paths[1].every(([x]) => x > 6))
+            }
+        }
+    }
+})
+
+test('a discarded dimension cannot split a projected line, even through a vector, a coauthor and a cut', () => {
+    for (const extra of ['M.x//4','round(M.x/4)','1/(M.x-6)','0/(M.x-6)','tan(15*M.x)']) {
+        const point = `(M.x,0,0,${extra})`
+        for (const form of [
+            `let A=${point}`, `let v=[M.x,0,0,${extra}]\nlet A=(0,0,0,0)+v`,
+            `let d=${extra}\nlet A=(M.x,0,0,0,d)`,
+            `let A=${point}\nas another do\nlet A.position=(M.x,0,0)\nend`,
+            `let A=(M.x,0,0)\nas another do\nlet A.position=${point}\nend`,
+        ]) {
+            const w = walk(`let M
+${form}
+let ink=trace A
+let Q=(A.x,A.y,A.z)
+let reading=trace Q
+as M do
+  speed 12
+  fw 12
+end`)
+            w.advance(500)
+            w.cut('M',500)({ armed: false })
+            w.advance(501)
+            const placement = w.s.inspectPlacement(w.point('A'))
+            assert.equal(placement.revisions[0].status,'satisfied',form)
+            assert.deepEqual(placement.accepted,[6,0,0])
+            w.advance(1000)
+            for (const name of ['ink','reading'])
+                assert.deepEqual(runs(w,name),[[[0,0,0],[6,0,0],[12,0,0]]],form)
+        }
+    }
+})
+test('a fourth component is still evidence when a comparison brings it back into view', () => {
+    const w = walk(`let M
+let v=[0,0,0,M.x//4]
+let u=[0,0,0,1]
+let hidden=(M.x,0,0,0)+v
+let visible=(M.x,v==u,0)
+let first=trace hidden
+let second=trace visible
+as M do
+  speed 12
+  fw 12
+end`)
+    w.advance(1000)
+    assert.deepEqual(runs(w,'first'),[[[0,0,0],[12,0,0]]])
+    const pieces = runs(w,'second')
+    assert.deepEqual(pieces.map(r=>r[0][1]), [0,1,0,0])
+    for (const piece of pieces) assert.ok(piece.every(p=>p[1]===piece[0][1]))
+})
 test('a removable hole survives a scalar, a coordinate and a second projection without cutting a sibling', () => {
     const w = walk(`let M
 let d = M.x-6.1
@@ -622,6 +699,27 @@ test('replacing a live or literal guard withdraws the preview without leaving a 
     }
 })
 
+test('a later wall cannot erase a lawful prefix, even after looking beyond the wall', () => {
+    const plain = guardedArc(''), capped = guardedArc('let A.y<=20')
+    for (const w of [plain,capped]) {
+        w.advance(200)
+        for (const name of ['A','Q']) {
+            const [trace] = w.point(name).plots
+            if (w === capped) assert.equal(trace.preview(900), null)
+            assert.deepEqual(trace.preview(200), [...plain.point(name).plots][0].preview(200))
+        }
+    }
+    for (const w of [plain,capped]) {
+        w.cut('M',200)({ armed: false })
+        w.advance(201)
+    }
+    for (const name of ['ink','reading']) {
+        assert.ok(runs(plain,name)[0].length > 2)
+        assert.deepEqual(runs(capped,name), runs(plain,name))
+    }
+    capped.advance(1000)
+    assert.deepEqual(runs(capped,'ink'), runs(plain,'ink'))
+})
 test('cuts can resume a permitted suffix without reconnecting the withheld prefix in an image', () => {
     for (const [guard, expected] of [['let A.x=M.x', [49]], ['let A.x<=M.y', [1, 25]]]) {
         const w = guardedArc(guard)

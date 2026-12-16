@@ -722,7 +722,7 @@ export class Turtle {
                     fixedSpans.add(key)
                     drawSpan(drawCtx(), v.project(a), v.project(b), { alpha: 0.3 })
                 }
-                if (state.tag !== 'free') continue
+                if (state.tag !== 'free' && !state.truth.locus) continue
                 const at = state.at
 
                 const dist = Math.hypot(at[0] - cp.x, at[1] - cp.y, at[2] - cp.z)
@@ -740,7 +740,7 @@ export class Turtle {
                     return pts
                 }
 
-                const marks = marksOf(state.locus, { at, size: perPixel * 90, viewDir: facing, eye })
+                const marks = marksOf(state.truth.locus, { at, size: perPixel * 90, viewDir: facing, eye })
                 for (const c of marks.curves) drawCurve(drawCtx(), shade(c))
                 for (const tr of marks.traces) drawTrace(drawCtx(), tr.map((p) => v.project(p)))
                 for (const [a, b] of marks.axes) drawAxis(drawCtx(), v.project(a), v.project(b), { strong: false })
@@ -1390,6 +1390,7 @@ export class Turtle {
                     held,
                     motionRevision: scheduler.motionRevision,
                     continuationRevision: continuationRev,
+                    lawRevision: scheduler.laws.version,
                     focusFrameId: grabbed?.frame?.id ?? handFocusId ?? null,
                     dockedFrameId: grabbed?.docked ? grabbed.frame.id : null,
                     heldFrameId: grabbed?.frame?.id ?? null,

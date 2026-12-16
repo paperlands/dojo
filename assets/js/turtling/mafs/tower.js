@@ -25,6 +25,7 @@ function integerDiv(a, b) {
 const divisor = (cells, a, b) => cells.push('side', Math.sign(b))
 const quotient = (cells, a, b) => cells.push('side', Math.sign(b), 'choice', integerDiv(+a, +b))
 const nearest = (cells, x, step = 1) => cells.push('side', Math.sign(step), 'choice', Math.round(x / step))
+const phase = (cells, x) => cells.push('phase', +x)
 const tangent = (cells, x) => cells.push('side', Math.floor((+x + 90) / 180))
 
 export function boundaryBetween(a, b) {
@@ -34,6 +35,10 @@ export function boundaryBetween(a, b) {
     for (let i = 0; i < a.length; i += 2) {
         if (a[i] !== b[i]) return 'gap'
         if (a[i + 1] === b[i + 1]) continue
+        if (a[i] === 'phase') {
+            if (Math.abs(a[i + 1] - b[i + 1]) > 22.5) cut ??= 'refine'
+            continue
+        }
         if (a[i] !== 'choice') return 'gap'
         cut = 'visits'
     }
@@ -52,6 +57,14 @@ export const KIND = 'kind'
 export const asKind = (components, kind) =>
     Object.defineProperty([...components], KIND, { value: kind, enumerable: false })
 export const kindOf = (value) => Array.isArray(value) ? (value[KIND] ?? 'vector') : baseTypeOf(value)
+
+export function sameValue(a, b) {
+    if (Object.is(a,b)) return true
+    if (a?.kind === 'span' && b?.kind === 'span') return Object.is(a.start,b.start) && Object.is(a.end,b.end)
+    if (a?.kind === 'stops' && b?.kind === 'stops') return sameValue(a.values,b.values)
+    return Array.isArray(a) && Array.isArray(b) && kindOf(a) === kindOf(b) &&
+        a.length === b.length && a.every((v, i) => sameValue(v,b[i]))
+}
 
 export class TowerRefusal extends Error {
     constructor(op, types, detail) {
@@ -155,7 +168,17 @@ export function createTower() {
             const handler = table.get(key)
             if (!handler) throw new TowerRefusal(op, types)
             const result = handler(...args)
-            if (cells) domains.get(key)?.(cells, ...args)
+            if (cells) {
+                const domain = domains.get(key)
+                if (domain?.perComponent) {
+                    const at = (i, sink) => domain.measure?.(sink, ...args.map(a => Array.isArray(a) ? a[i] : a))
+                    if (cells.components) cells.components(result, args, at)
+                    else for (let i = 0; i < result.length; i++) at(i, cells)
+                } else {
+                    cells.consume?.(args)
+                    domain?.(cells, ...args)
+                }
+            }
             return result
         },
         apply(op, a, b) {
@@ -188,8 +211,8 @@ const builtin = (name, arity, fn, shadowable = false, domain) => Object.freeze({
 })
 
 export const SCALAR_BUILTINS = Object.freeze([
-    builtin('sin', 1, (x) => Math.sin(toRadians(x))),
-    builtin('cos', 1, (x) => Math.cos(toRadians(x))),
+    builtin('sin', 1, (x) => Math.sin(toRadians(x)), false, phase),
+    builtin('cos', 1, (x) => Math.cos(toRadians(x)), false, phase),
     builtin('tan', 1, (x) => Math.tan(toRadians(x)), false, tangent),
     builtin('asin', 1, (x) => toDegrees(Math.asin(x))),
     builtin('acos', 1, (x) => toDegrees(Math.acos(x))),
@@ -245,6 +268,10 @@ const acrossUnary = (tower, op, kinds, fn) => {
 }
 
 export function installScalarFloor(tower) {
+    tower.define('..', ['number','number'], (start, end) => {
+        if (!Number.isFinite(start) || !Number.isFinite(end)) throw new DomainRefusal('span', 'two finite bounds', 'an unbounded interval')
+        return Object.freeze({ kind: 'span', start, end })
+    })
     across(tower, '+', SCALAR_KINDS, (a, b) => plus(asNum(a), asNum(b)))
     across(tower, '-', SCALAR_KINDS, (a, b) => minus(asNum(a), asNum(b)))
     across(tower, '*', SCALAR_KINDS, (a, b) => asNum(a) * asNum(b))
@@ -307,6 +334,18 @@ const squareUnits = (x) => {
     return (significand * significand) << (2n * shift)
 }
 
+export const affineOperators = [
+    ['*', 'number', 'vector', 'vector'],
+    ['*', 'vector', 'number', 'vector'],
+    ['/', 'vector', 'number', 'vector'],
+    ['+', 'vector', 'vector', 'vector'],
+    ['+', 'point', 'vector', 'point'],
+    ['+', 'vector', 'point', 'point'],
+    ['-', 'vector', 'vector', 'vector'],
+    ['-', 'point', 'point', 'vector'],
+    ['-', 'point', 'vector', 'point'],
+]
+
 export function installVectorFloor(tower) {
     tower.kind('point', (value) => Array.isArray(value) && value[KIND] === 'point')
     const rankOne = (op, v) => {
@@ -329,27 +368,17 @@ export function installVectorFloor(tower) {
         return kind === 'vector' ? result : asKind(result, kind)
     }
 
-    tower.define('*', ['number', 'vector'], (s, v) => pervade('*', [s, v]))
-    tower.define('*', ['vector', 'number'], (v, s) => pervade('*', [v, s]))
-    tower.define('/', ['vector', 'number'], (v, s) => pervade('/', [v, s]), divisor)
+    const lift = (op, types, kind, measure) =>
+        tower.define(op, types, (...args) => pervade(op, args, kind), { perComponent: true, measure })
 
-    tower.define('+', ['vector', 'vector'], (a, b) => pervade('+', [a, b]))
-    tower.define('+', ['point', 'vector'], (p, v) => pervade('+', [p, v], 'point'))
-    tower.define('+', ['vector', 'point'], (v, p) => pervade('+', [v, p], 'point'))
-
-    tower.define('-', ['vector', 'vector'], (a, b) => pervade('-', [a, b]))
-    tower.define('-', ['point', 'point'], (a, b) => pervade('-', [a, b]))
-    tower.define('-', ['point', 'vector'], (p, v) => pervade('-', [p, v], 'point'))
+    for (const [op, a, b, kind] of affineOperators) {
+        lift(op, [a, b], kind, op === '/' ? divisor : undefined)
+    }
 
     for (const { name, arity, domain } of SCALAR_BUILTINS) {
-        const region = domain && ((cells, ...args) => {
-            const shape = args.find(Array.isArray)
-            for (let i = 0; i < shape.length; i++) domain(cells, ...args.map(a => Array.isArray(a) ? a[i] : a))
-        })
         for (const n of (Array.isArray(arity) ? arity : [arity])) {
             for (const types of tuplesOf([...SCALAR_KINDS, 'vector'], n)) {
-                if (!types.includes('vector')) continue
-                tower.define(name, types, (...args) => pervade(name, args), region)
+                if (types.includes('vector')) lift(name, types, 'vector', domain)
             }
         }
     }

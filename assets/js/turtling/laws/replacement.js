@@ -1,5 +1,5 @@
 import { kindOf, guardsOf, boundsOf } from "./expression.js"
-import { AUTHORED, addressShape, symmetricOf, normalizeExpression, isLiveInput, inputFrames, payloadOf } from "./authored.js"
+import { AUTHORED, addressShape, symmetricOf, normalizeExpression, isLiveInput, inputFrames, payloadOf, placementTerm, samePlacementFrame } from "./authored.js"
 const FEATURES = {
 
     coincidence: { address: (endpoints) => [...endpoints], symmetric: true },
@@ -68,6 +68,28 @@ export function installedDriver(law, readouts) {
     if (spec.owner !== law.owner || spec.observer.id !== law.scope || !law.endpoints.includes(spec.target.id)) return null
     return { law, spec, node: answer.id, raw: answer.value }
 }
+
+const priority = ({ law }) => law.feature === 'position' ? 0 : law.expression.op === '=' ? 1 : 2
+
+export function placementGroups(target, { laws, readouts, registry }) {
+    const drivers = []
+    for (const address of readouts.producerKeys(target)) {
+        const law = laws.lawAt(address)
+        if (!law || !placementTerm(law)) continue
+        const driver = installedDriver(law, readouts)
+        if (!driver || driver.spec.target !== target) continue
+        if (registry && driver.spec.observer !== registry.get(law.scope)) continue
+        drivers.push(driver)
+    }
+    const groups = []
+    for (const driver of drivers.sort((a, b) => priority(a) - priority(b))) {
+        const group = groups.find(([{ law }]) => samePlacementFrame(law, driver.law) &&
+            (law.feature === 'position' || law.axis === driver.law.axis))
+        if (group) group.push(driver)
+        else groups.push([driver])
+    }
+    return groups
+}
 export function createLawStore() {
     const byAddress = new Map()
     let version = 0
@@ -114,6 +136,28 @@ export function createLawStore() {
             for (const [key, law] of records) byAddress.set(key, law)
             if (records.length) changed()
             return records.map(([key]) => key)
+        },
+
+        replaceAll(pairs) {
+            if (!pairs.length) return true
+            const oldKeys = new Set()
+            const nextEntries = []
+            for (const [oldLaw, nextLaw] of pairs) {
+                const oldKey = addressOf(oldLaw)
+                if (byAddress.get(oldKey) !== oldLaw || oldKeys.has(oldKey)) return false
+                oldKeys.add(oldKey)
+                nextEntries.push([addressOf(nextLaw), nextLaw])
+            }
+            const nextKeys = new Set()
+            for (const [nextKey] of nextEntries) {
+                if (nextKeys.has(nextKey)) return false
+                if (byAddress.has(nextKey) && !oldKeys.has(nextKey)) return false
+                nextKeys.add(nextKey)
+            }
+            for (const oldKey of oldKeys) byAddress.delete(oldKey)
+            for (const [nextKey, nextLaw] of nextEntries) byAddress.set(nextKey, { ...nextLaw })
+            changed()
+            return true
         },
 
         edit(owner, law) {

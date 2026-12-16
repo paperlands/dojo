@@ -47,6 +47,8 @@ export class Lexer {
             let type;
             if (/^\d/.test(value)) {
                 type = 'NUMBER';
+            } else if (value === '..' && tokens.at(-1)?.type === 'STRING') {
+                throw new Error(`Unknown token: ${value} at position ${match.index}`)
             } else if (isOperatorLexeme(value)) {
                 type = 'OPERATOR';
             } else if (/^[a-zA-Z]/.test(value)) {

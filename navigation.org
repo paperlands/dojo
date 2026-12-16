@@ -677,7 +677,7 @@ Source guard cross-door tests: =test/js/terminal/terminal_test.mjs= ("fork link"
 ** shell arrival — local desk, then the work catches light
 :PROPERTIES:
 :ID: nav-keep-first-splash
-:KEYWORDS: keep shared URL initial preview SSR PNG first paint cold boot socket-free Disciple Window glide Kindle source received admitted first-live-draw recorder video lazy asset ground layer-bands pixel-fence referrer seated inhale exit-clock
+:KEYWORDS: keep shared URL initial preview SSR PNG first paint cold boot socket-free Disciple Window glide Kindle source received admitted first-live-draw recorder video lazy asset ground layer-bands pixel-fence referrer seated inhale exit-clock constellation storystrip gateway
 :PATH: lib/dojo_web/live/shell_live.html.heex
 :END:
 =app.js= starts the desk before LiveView connects; =assets/js/hooks/shell/local.js=
@@ -695,6 +695,10 @@ The dawn's horizon and the strip share native geometry from =#shell-room=.
 for the selected keep's owned draw, independently. The likeness glides only
 to the exact visible kept seat; the end of travel lights its rim, not the end
 of the fade. Failed desk installation leaves the still natively dismissible.
+The saved likeness is the object alone — a constellation, no disc/pane/cross
+([[file:design/enlivening/NOTES.org::#shell-enlivening-constellation][shell-enlivening-constellation]]);
+=scripts/verify/gateway_story.mjs= renders the frame-by-frame gateway storystrip
+(=design/enlivening/storystrip/storystrip.png=, [[file:design/enlivening/NOTES.org::#shell-enlivening-storystrip][shell-enlivening-storystrip]]).
 Contract: [[id:keep-arrival-threshold]]. Airplane-mode reload: [[id:off-desk-delivery]].
 =priv/static/sw.js=: =assetPlan= selects boot, optional and retired files;
 =publish= writes the anonymous desk only after boot. =navigate= chooses a
@@ -1349,6 +1353,27 @@ cone's geometry (=coneFrame=, =touchCone=) is =laws/cone.js=; the tuning numbers
 [[id:journey-sphere-hand][Circle on paper, depth after tilt]] · =sphereHand.freeze= chooses the grip;
 =sphereTravel= lends the accepted disk step to =handPassage=, not the law store.
 [[id:journey-one-turn-three-walks][One turn, three walks]] · [[id:journey-two-charts][two charts at a pole]] → =scripts/play/rungs/one-turn-three-walks.plang=, =test/js/laws/passage_reading_test.mjs=.
+=scripts/play/rungs/driven-sphere.plang= → paced longitude and latitude, a twice-traced shadow and its unfolded ordinate.
+[[id:journey-lancers-return][The Lancer’s return]] · =scripts/play/rungs/the-lancers-return.plang= → =laws/coupled_path.js::keepsSpan= · =test/js/laws/sphere_walk_test.mjs= (sphere, parallel transport, held distance).
+[[id:journey-lancers-triangle][One triangle, two grounds]] · =scripts/play/rungs/the-lancers-triangle.plang= → =laws/stride.js::departure= · =test/js/laws/sphere_walk_test.mjs=.
+[[id:journey-live-placement][The Lancer keeps his spear]] · nested =as spear do= vs =as oath world do= · =scheduler.js::createChildGenerator/spawn= → =frame_tree.js::placementChain= → =compositor.js::updateGroupPositions= · =test/js/laws/paper_clock_test.mjs=.
+Attachment, kinship, deposition and rebirth: =test/js/runtime/reference_frame_test.mjs= · moving ink: =test/js/render/path_mark_compositor_test.mjs=.
+[[id:journey-linked-turn][One turn, several joints]] · =let wrist.turn = -my.turn= → =laws/linear.js::linearForm= → =scheduler.js::linkedTurn= → =flow.js::paceMotion=.
+=the-lancers-wrist.plang= · =straight-from-turns.plang= · =test/js/laws/linked_turn_test.mjs= (composition, refusal, interruption, winding).
+[[id:journey-turn-network][Independent axles, shared turns]] · =laws/turns.js::linkTurns/turnRatios= (local equations, ordered joins, cancellation) · =test/js/laws/turn_network_test.mjs=.
+Play =scripts/play/rungs/= · =gear-train.plang=, =one-hour.plang=, =open-belt.plang=, =fixed-ring.plang=, =adding-dials.plang=, =differential.plang=, =epicycle.plang=.
+[[id:journey-stride][Forward on the current ground]] · =scripts/play/rungs/one-walk-two-grounds.plang= and =the-latitude.plang= →
+=assets/js/turtling/laws/stride.js::walkOnGround= → =commands.js::screwTravel= → =executor.js::resolveScrewStep=.
+Held inputs, signed length vs destination at a cut, induced rotation vs steering: =test/js/laws/stride_test.mjs=.
+[[id:journey-ground-restriction][Pause a grounded walk]] · =motion_interval.js::captureInterval/sameInterval= → =scheduler.js::canResume= → =executor.js::runPacedMotion=.
+[[id:journey-walk-obligation][Same knot, different ground]] · =flow.js::splitFlow= → =hand_ghost.js::walkTrajectory= · =test/js/laws/ground_continuation_test.mjs=.
+[[id:journey-carried-reading][A waiting tip still draws the circle]] · =scripts/play/rungs/three-papers.plang= · =standing_trace.js::cutCarriage= → =paper_passage.js::instantCarriage/paperPassage= · copied tip: =frame_tree.js::carriedBasis= → =laws/reading_plan.js::readingPlan= → =reading_grid.js::observedGrid= · =test/js/laws/carried_trace_test.mjs=.
+[[id:journey-two-papers][One step, two papers]] · =scripts/play/rungs/two-papers.plang= · =frame_tree.js::coherentPose/movingBases= → =paper_passage.js::paperPassage= → =standing_trace.js::previewOnPaper= and =trace_evidence.js::worldWalk= · =test/js/laws/paper_clock_test.mjs=.
+[[id:journey-placement-passage][Where did the bridge go?]] · =scripts/play/rungs/missing-bridge.plang= · =placement_passage.js::placementIntervals/placementAt/clockKnots= → =paper_passage.js::rememberCarriage/paperPassage= · copied coordinates: =reading_grid.js::flightGrid/joinedReading= · =test/js/laws/passage_agreement_test.mjs=.
+[[id:journey-observation-clock][Does looking at the arm change the pupil's path?]] · =placement_passage.js::rememberPlacement= → =frame_tree.js::historyLocalPoseAt/placementHeads= → =epoch.js::carriedIntervals/carriedSamples= → =pencil.js::timedSamples= · held, altered and replayed: =hand_ghost.js::captureHandHoldGhosts/carriedContinuation/capturePreviousWalkSpecs= · =test/js/laws/observation_clock_test.mjs=.
+[[id:trace-parameter][Build a path or walk it?]] · =scripts/play/rungs/five-bells.plang= · =mafs/evaluate.js= → =sweep.js::constructPath= → =pencil.js::pencilGrid= or =traversal.js::finiteVisits= → =scheduler.js::parameterReadout= · =test/js/laws/sweep_test.mjs=.
+[[id:journey-thread-variation][One thread, two rates]] · =scripts/play/rungs/the-thread.plang= → =laws/authored.js::spanVariation= → =laws/stride.js::normalAcceleration=.
+Held-input derivatives, tangent but incompatible bends, whole-trip check: =test/js/laws/variation_test.mjs=.
 A *circle* — a distance met by a plane — follows its own projected ring instead of the
 camera plane through it, because the law clamps a plane's request back onto the curve and
 in an oblique view that clamp IS the whole error. The hand seeds from the accepted point's
@@ -1590,6 +1615,9 @@ cancellation without a world reader and refutes only on exact submitted coordina
 :KEYWORDS: affine equality difference rank reversible midpoint authored occurrences cancellation
 :PATH: assets/js/turtling/laws/affine.js
 :END:
+[[id:expression-priors][What is a third?]] · =node probe/thirds.mjs= · =scripts/play/rungs/one-third.plang= · =parse.js::linearSyntax= → =laws/linear.js::linearForm= with =mafs/tower.js::affineOperators= → =declarations.js::declareLaw= → =laws/affine.js::affineSums/exactCoefficients= · =test/js/laws/linear_form_test.mjs=.
+[[id:expression-ratio-lifetime][Which occurrence? Which premise?]] · =mafs/parse.js::ReadingParser= → =parse.js::expressionSites= → =walk_cursor.js::selectedTerms= → =laws/authored.js::relationSpans= · =laws/readout.js::captureInputs= → =bindings.js::inputsOf= → =laws/authored.js::affinePlan= · =test/js/laws/ratio_lifetime_test.mjs= · =test/js/shell/relation_cue_test.mjs=.
+[[id:expression-publication-witness][Can a drag leave a mark where the live equation never went?]] · =node test/js/laws/ratio_witness.mjs= → =inspectReach= · compare transform watches, request return, tick and =trace B= before choosing live switch semantics.
 =let m.position - a.position = b.position - m.position= works inside an
 ordinary recipe. Projection uses merged weights and admitted axes; validation
 reads the original occurrences. =scripts/play/rungs/reversible-midpoint.plang=
@@ -1831,7 +1859,7 @@ Two owners or an apparent affine loop? [[id:laws-driven-world-fields][World coor
 Replay =node probe/driven-intent/window.mjs --split-scopes= or =node probe/substitution-fields.mjs=.
 A ceiling flattens a traced arc? [[id:laws-driven-guarded-passage][Check the same sampled position]] ·
 =laws/reading_plan.js::placementOf= → =laws/authored.js::coordinate.measureAt= →
-=standing_trace.js::observedGrid= → =pencil.js::deniedBetween= · =test/js/laws/observed_passage_test.mjs=.
+=reading_grid.js::observedGrid= → =pencil.js::firstDenial= · =test/js/laws/observed_passage_test.mjs=.
 
 ** parallel play — a weighted reading is not another bead
 :PROPERTIES:
@@ -2243,6 +2271,7 @@ the chord along the rail. Run =node --test scripts/play/footprints/fork_test.mjs
 re-reads it with a new pen; =visits= picks moments; =drop= runs a second
 walker). Open =wheel.html= beside it. Run =node --test scripts/play/footprints/*_test.mjs=.
 
+[[id:trace-two-hands][Two hands, one pen]] · =scripts/play/footprints/orchestra.html= → =score.mjs::instrument/visits= · =scripts/play/rungs/{orchestra,same-rails,crossing-in-time}.plang=.
 [[id:laws-machine-garden][Machine garden]]: =scripts/play/footprints/bench.html= → =bench.mjs= (inside,
 whole, kept pen) → =machines.mjs= (=chain=, =compose=, =follower=, =paperInk=).
 =scripts/play/rungs/mixing-bar.plang= checks the mix against a second hand.
@@ -2524,6 +2553,8 @@ gives the exact locus when the form names one. =project= resolves a target onto 
 point (depth-faded by =drawCurve=); the overlay draws them as world geometry. The rim
 the eye sees is one contour (=drawRim=), drawn only off the shell's axis, never a
 second circumference ([[file:specs/decisions/031-the-rim-is-a-contour.decision.md][D031]]).
+The overlay reads =truth.locus= even for a walking head; the hand reads =interaction.locus=.
+Fence: =test/js/laws/sphere_walk_test.mjs= (rider in motion and at rest).
 [[id:laws-decl-point-agent]] · [[id:laws-freedom]]. Touchability comes from the same
 query: =turtle._touchable= reads =interaction.offered=. Fence: =constraints_test.mjs=.
 Closure: [[id:laws-build-p1-p2-closure]]; regressions: =first_two_review_test.mjs=.
@@ -2765,7 +2796,8 @@ at a live seat and walks its owned frames (children and installations). Content
 stamps include the run incarnation; spatial stamps use the change-only scheduler
 revision and the playhead when a placement is moving. Ledger geometry is written
 in the deposit's chart and lifted through the same layer basis as native ink.
-=walk-cursor.js= resolves selections into pure line intent. Both shells use
+[[id:journey-relation-lamp][What stays equal?]] · =scripts/play/rungs/half-again.plang= · =laws/linear.js::linearForm= → =walk_cursor.js::selectedTerms= → =cue_ledger.js::relationCues= → =laws/authored.js::relationSpans= → =cue_primitives.js::makeRelationLayer= · =test/js/shell/relation_cue_test.mjs=.
+=walk_cursor.js= resolves lines and selected terms. Both shells use
 =hooks/shell/core-play-cues.js::createPlayCues=: Lamp stands dormant when empty
 and follows the same source across Replay and hand changes; only local edits arm
 Change Flash and it compares coverage and terminal pose at settle.
@@ -3406,7 +3438,7 @@ re-entry function; wall-sample reductions must preserve distinct reset boundarie
 [[id:scheduler-data-state-shapes][State-shape witness]] — equal progress labels, distinct causal
 obligations; a nested work slice used to lose its caller's deadline.
 [[id:journey-restriction-landed][One motion, different participants]] · =test/js/turtling/journey_laws_test.mjs=.
-=scheduler.js::continuationCheck= guards the old response; =executor.js::runPacedMotion=
+=motion_interval.js::sameInterval= compares the old response; =executor.js::runPacedMotion=
 restricts it. =flow.js::linearContinuation= distinguishes advance from destination.
 [[id:journey-boundaries][Before controls]] · =node probe/cut-instant/journey.mjs= (local).
 [[id:journey-common-evidence][Five boundary controls]] · =laws/coupled_path.js::coupledPath= → =epoch.js::flowEpoch=;
@@ -3421,13 +3453,15 @@ explicit breaks. =trace_builder.js::coverage= → =uncoveredRuns=.
 [[id:journey-live-pencil][Trace appears only at landing?]] · =compositor.js::updateTraceTips= → =standing_trace.js::preview= · =test/js/render/path_mark_compositor_test.mjs=.
 [[id:journey-trace-passage][Strokes, visits or breaks disagree at a cut?]] · =pencil.js::tracePrefix= → =trace_passage.js::TracePassage= → =standing_trace.js::record= · =test/js/laws/trace_passage_test.mjs=.
 [[id:journey-configuration-reading][Read without moving or drawing]] · =laws/readout.js::projectionOf= → =laws/reading_plan.js::readingPlan= → =passage_reading.js::readConfiguration= · =test/js/laws/passage_reading_test.mjs=.
+[[id:journey-placement-groups][A redeclaration changed the stroke, or a later wall erased an earlier cut?]] =laws/replacement.js::placementGroups= · =pencil.js::firstDenial= · =test/js/laws/{coordinate_passage,observed_passage}_test.mjs=.
 [[id:journey-coordinate-picture][Do separate coordinates have one curve?]] · =laws/reading_plan.js::placementOf= → =standing_trace.js::recordTravel= and =finishLandings=.
 [[id:journey-inkless-segment][Jump, lift or reset?]] =scheduler.js::observedStep= / =observedVisits= → =standing_trace.js::observeFlight= · =test/js/laws/trace_test.mjs=. Fixed depth from two limits: =laws/authored.js::placementCoordinate= · =test/js/laws/coordinate_passage_test.mjs=.
 Drag M in =scripts/play/rungs/wave-and-steps.plang= · =laws/authored.js::prescribedPoint= → =laws/constraints.js::stateOf= (offer), =laws/component.js::motionScope= (response).
 =laws/gesture.js::createGesture= → =scheduler.js::observedStep= → =standing_trace.js::projectRoads= (one passage for the point and its readings).
 Compare =test/js/laws/gesture_test.mjs= with =test/js/laws/coordinate_passage_test.mjs=.
-[[id:journey-borrowed-reading][A shadow returns empty, or the same midpoint draws a diamond?]] · =standing_trace.js::passageReadings= → =standing_trace.js::observedGrid= → =pencil.js::pencilGrid= · =test/js/laws/observed_passage_test.mjs=.
+[[id:journey-borrowed-reading][A shadow returns empty, or the same midpoint draws a diamond?]] · =standing_trace.js::passageReadings= → =reading_grid.js::observedGrid= → =pencil.js::pencilGrid= · =test/js/laws/observed_passage_test.mjs=.
 [[id:journey-reading-continuity][A graph changes with speed, joins isolated choices or crosses a pole?]] · =scheduler.js::acceptVerdict= → =standing_trace.js::observeVisits= / =observedGrid= → =StandingTrace.record= · =test/js/render/path_mark_compositor_test.mjs= checks the live edges.
+[[id:journey-component-domain][A hidden fourth component cuts a three-dimensional line?]] =declarations.js::vectorEffect= · =mafs/evaluate.js= → =mafs/tower.js::applyIn= → =passage_reading.js::projectionDomain= · =test/js/laws/observed_passage_test.mjs=.
 [[id:journey-operation-domain][A staircase grows ramps, or a missing intersection connects across its absence?]] · =mafs/tower.js::applyIn= and =boundaryBetween= → =passage_reading.js::readConfiguration= → =pencil.js::pencilInteriors=. A lost place interrupts via =scheduler.js::redrawDerivedLaw=. Try =node probe/substitution-fields.mjs=.
 [[id:substitution-fields][Redundant laws change a midpoint, a lost crossing draws ink, or independent pens become one walk?]] · =node probe/substitution-fields.mjs= · paired readings across admission, trace, geometry and trial.
 [[id:journey-hand-and-eye][Hand moves but its image waits?]] [[id:nav-pointer-ambient][Ambient inputs]] → =ambient_beings.js::update= → =standing_trace.js::observeSample= and =scheduler.js::tick= → =figureQuestion=. =trace eye= observes the authored lens; =trace view= the effective camera. =plugs/view_plug.js= → =view_snapshot.js::projectedSpan=. Try =scripts/play/rungs/{hand-bloom,nearer,seeded-tree}.plang= · =test/js/laws/ambient_observation_test.mjs= · =test/js/turtling/view_plug_test.mjs=. =node probe/hand-and-eye.mjs= compares the ordinary drive to an explicit comparison and tests branch identity.

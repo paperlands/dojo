@@ -1,0 +1,26 @@
+hide
+as lift do
+  hide
+  as nib do
+    color gold
+    show 10
+    jmpto -120 -40
+    wait 1/2
+    speed 60
+    fw 240
+  end
+  wait 2.5
+  jmpto 0 80
+end
+
+color steelblue
+let track = trace nib world
+wait 5
+
+as pupil do
+  color coral
+  jmpto -120 -40
+  show 10
+  speed 60
+  path track
+end

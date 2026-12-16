@@ -84,7 +84,7 @@ test("a bound being's facet is read through the identity, not a nearer namesake"
     const result = run(`let A
 let A.position = (7,0,0)
 def use subject do
- as inner do
+ as inner me do
   let A
   let A.position = (99,0,0)
   let R
@@ -104,7 +104,7 @@ test('a quoted subject still deliberately looks up the nearer namesake', () => {
     const result = run(`let A
 let A.position = (7,0,0)
 def use subject do
- as inner do
+ as inner me do
   let A
   let A.position = (99,0,0)
   let R

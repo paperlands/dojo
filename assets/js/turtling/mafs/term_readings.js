@@ -1,33 +1,7 @@
-import { Parser } from './parse.js'
+export { ReadingParser } from './parse.js'
 import { Evaluator } from './evaluate.js'
 
 const LIMIT = 64
-
-export class ReadingParser extends Parser {
-    positions = new WeakMap()
-
-    constructor(definitions = new WeakMap()) {
-        super()
-        this.definitions = definitions
-    }
-
-    recordDefinition(name, line) {
-        const write = Object.freeze({ name, line, slot: 1 })
-        this.definitions.set(this.getUserFunction(name, 0), write)
-        return Object.freeze([write])
-    }
-
-    locate(node, start) {
-        const first = this.tokens[start], last = this.tokens[this.position - 1]
-        const prior = this.positions.get(node)
-        const span = { from: first.position, to: last.position + last.value.length }
-        if (prior?.tokens === this.tokens) prior.spans.push(span)
-        else {
-            const write = this.definitions.get(node.meta.expansion?.entry)
-            this.positions.set(node, { tokens: this.tokens, spans: [span], write })
-        }
-    }
-}
 
 export class ReadingEvaluator extends Evaluator {
     parameters = new WeakMap()

@@ -845,7 +845,7 @@ export function makeGhostCue({
         const inkSig = hasPreviousWalk && readLiveInk && typeof readLiveInk.signature === 'function'
             ? String(readLiveInk.signature())
             : (hasPreviousWalk && readLiveInk ? null : '0')
-        const base = `${rev}|${motionRev}|${continuationRev}|${dockedFrameId ?? 'n'}|${heldFrameId ?? 'n'}|${clock.focusFrameId ?? 'n'}|${held ? 1 : 0}`
+        const base = `${rev}|${motionRev}|${continuationRev}|${clock.lawRevision ?? 0}|${dockedFrameId ?? 'n'}|${heldFrameId ?? 'n'}|${clock.focusFrameId ?? 'n'}|${held ? 1 : 0}`
         const groupSig = inkSig === null
             ? null
             : `${base}|${Number.isFinite(nowMs) ? String(nowMs) : 'x'}|${inkSig}`

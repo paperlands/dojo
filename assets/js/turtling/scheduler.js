@@ -1,13 +1,14 @@
 import { createFrame, frameAt, frameExtent, isBeing, isLiveBeing, liveIn, ownedFrames } from "./frame.js"
-import { Drawing } from "./bindings.js"
+import { Drawing, restoreProducers } from "./bindings.js"
 import {
     visitPostOrder, allDone, sumCounts, frameAddress, metaRootFrame, topLevelFrame, resolveReserved,
-    findInTree, findFrame, findReferenceFrame, localPoseAt, placementChain,
-    committedPose, hasFlyingAncestor, worldTransform, relativeTransform, inkBasisOf,
+    findInTree, findFrame, findReferenceFrame, localPoseAt, placementChain, placementHeads,
+    coherentPose, committedPose, hasFlyingAncestor, worldTransform, relativeTransform, inkBasisOf,
     inkWorldTransform, frameWorldTransform, ancestorMovedDuring, basisAt,
     atRest,
 } from "./frame_tree.js"
-import { captureFlowSegment } from "./epoch.js"
+import { archiveFlowSegment } from "./epoch.js"
+import { rememberPlacement } from "./placement_passage.js"
 import { isWithinRegion, isSuppliedParticipant, mayAddressParticipant, affineHome, affineScope, localToAffine, affineForwarded, affineWitness, affineHandWitness } from "./participation.js"
 import { createExecution } from "./execution.js"
 import { createAmbientStore } from "./ambient_beings.js"
@@ -18,23 +19,26 @@ import { execute, createActorState, headEventOf, recordAcceptedSegment, recordCu
 import { cuesOf, attachCue } from "./stroke.js"
 import { colorAlpha } from "./color_ink.js"
 import { createCueLedger } from "./cue_ledger.js"
-import { traceEvidence, sourceAdmission, walkRunsAt } from './trace_evidence.js'
+import { traceEvidence, sourceAdmission, walkRunsAt, worldWalk } from './trace_evidence.js'
 import { deriveBatch, exposed, freePoint } from "./laws/batch.js"
 import { createHandState } from "./laws/hand_state.js"
 import { handPassage } from "./laws/hand.js"
 import { copyChoices } from "./laws/hand_choices.js"
 import { resolveTarget, reservedUnreached } from "./laws/resolution.js"
 import { addressOf, bindLaw, createLawStore } from "./laws/replacement.js"
-import { lawViolation, brokenLaw, heldFrame, continueLaws, conflictMessage, affectedMembers, plainPoses, applyLaw, revisionInputs, placementRevisions, responseProducers } from "./laws/verdict.js"
+import { lawViolation, brokenLaw, heldFrame, continueLaws, certifyLiveAffine, conflictMessage, affectedMembers, plainPoses, applyLaw, revisionInputs, placementRevisions, responseProducers } from "./laws/verdict.js"
 import { programFollowing } from "./laws/program_following.js"
 import { coupledPath } from "./laws/coupled_path.js"
+import { walkOnGround } from "./laws/stride.js"
+import { hasTurns, linkTurns, turnRatios } from "./laws/turns.js"
 import { motionScope } from "./laws/component.js"
 import { canMove } from "./laws/candidate.js"
 import { predicateOk } from "./laws/expression.js"
-import { AUTHORED, axisMask, bindWorld, driveOf, mayEstablishOf, makeLengthTerm } from "./laws/authored.js"
+import { AUTHORED, axisMask, bindWorld, boundReferences, driveOf, mayEstablishOf, makeLengthTerm, makeAffineTerm, placementPoint } from "./laws/authored.js"
 import { meetAll, nearest } from "./laws/meet.js"
 import { measure, headingOf, elevationOf } from "./laws/relations.js"
 import { createReadouts, same as sameValue } from "./laws/readout.js"
+import { producerUnprojectable, sameProducer, sameFactorValues } from "./laws/reactive.js"
 import { identicalPose, SE3, SO3 } from "./se3.js"
 import { Versor } from "./mafs/versors.js"
 import { storageSpace } from "./localize.js"
@@ -47,11 +51,12 @@ import { keyedSeed, keyedStream } from "./mafs/keyed_stream.js"
 import { chargeInk, woundInk, enforceResidency, resetInk, createStock } from "./ledger.js"
 import { toSpace } from "./space.js"
 import { geometryCall, isPath, snapshotPath } from "./geometry.js"
-import { StandingTrace, passageReadings, interruptReadings, projectRoads, recordTravel, retireTraces, observeFlight, finishReadings, finishLandings, observeSample } from "./standing_trace.js"
+import { mountPath, StandingTrace, passageReadings, interruptReadings, projectRoads, recordTravel, retireTraces, observeFlight, cutCarriage, finishReadings, finishLandings, observeSample } from "./standing_trace.js"
 import { ABSENT, createValueBindings } from "./value_bindings.js"
 import { createCarrierStore } from "./carrier.js"
 import { createGhostLedger } from "./ghost_ledger.js"
-import { paceMotion, flowPoseAt, flowStateAt, readFlowState, flowPolyline, flowPolylines, splitFlow, splitCoupledFlow, turnSweepAt } from "./flow.js"
+import { paceMotion, flowPoseAt, flowStateAt, readFlowState, flowPolyline, flowPolylines, splitFlow, splitCoupledFlow, screwRotation, turnSweepAt, turnPassage } from "./flow.js"
+import { captureInterval, sameInterval, remainderRecord } from "./motion_interval.js"
 
 const driveBlocked = (pump) => pump.held && !pump.drivePermit
 
@@ -232,6 +237,8 @@ function executionDepends(frame, input, cohort) {
         if (node === input || node.receiver === input) return true
         for (const entry of node.consumed?.values() ?? []) if (entry.target === input) return true
     }
+    const remainder = frame._flowOutcome?.remainder
+    if (remainder && (remainder.focusId === input.id || remainder.cohortCut?.[input.id])) return true
     const group = input.inFlight?.group
     if (group) {
         for (const m of group.members) {
@@ -310,8 +317,9 @@ function deliverDeposit(ctx, value, frameTarget, frameTransform, stock, destinat
 
     if (stock?.full && value.type === 'path') return 'residency'
 
-    const sink = frameTarget ? frameTarget.channel : destination.channel
-    if (sink.full || (ctx.pendingClear && sink !== ctx.channel && ctx.channel.full)) return 'credit'
+    const sheet = frameTarget ?? destination
+    const sink = sheet.channel
+    if (sink.full || (ctx.pendingClear && sheet !== ctx && ctx.channel.full)) return 'credit'
 
     tagRun(ctx, value)
     const projected = frameTarget
@@ -320,16 +328,14 @@ function deliverDeposit(ctx, value, frameTarget, frameTransform, stock, destinat
     if (destination !== ctx && projected.tags) {
         projected.tagSpace = (ctx.batch ?? ctx.actorState)?.sourceAdmission?.provenance
     }
-    if (ctx.pendingClear && sink === ctx.channel) {
-        if (!sink.putPair({ type: 'clear' }, projected)) return 'credit'
+    if (ctx.pendingClear && sheet !== ctx) {
+        if (!ctx.channel.put({ type: 'clear' })) return 'credit'
         ctx.pendingClear = false
-    } else {
-        if (ctx.pendingClear) {
-            if (!ctx.channel.put({ type: 'clear' })) return 'credit'
-            ctx.pendingClear = false
-        }
-        if (!sink.put(projected)) return 'credit'
     }
+    if (sheet.pendingClear) {
+        if (!sink.putPair({ type: 'clear' }, projected)) return 'credit'
+        sheet.pendingClear = false
+    } else if (!sink.put(projected)) return 'credit'
     const cues = value?.type === 'path' ? cuesOf(value) : null
     if (cues) recordSinkCue(ctx, cues, frameTarget, frameTransform, destination)
     return null
@@ -546,7 +552,9 @@ function resolveBinding(frame, name, args, at, expression = false) {
     if (typeof name === 'string' && name.includes('.')) {
 
         const dot = name.indexOf('.')
-        const targetName = name.slice(0, dot)
+        const subject = name.slice(0, dot)
+        if (subject === 'me') throw new Error("Use 'my' before a property, for example 'my.x'")
+        const targetName = subject === 'my' ? 'me' : subject
         const property = name.slice(dot + 1)
         const root = metaRootFrame(frame)
 
@@ -610,7 +618,7 @@ function resolveFacet(frame, target, reference, property, args) {
     }
     if (!isBeing(target)) {
 
-        if (frame.inlineAdvancing || (frame.parent && !frame.parent.done)) {
+        if (reference !== 'parent' && (frame.inlineAdvancing || (frame.parent && !frame.parent.done))) {
             const err = new Error(`Blocked on assistant: ${reference}`)
             err.blocked = true
             throw err
@@ -845,6 +853,7 @@ function resolveProperty(target, property, args, observer, ground = false, froze
     const result = lookupFn(target, property, arity, args)
     if (result !== undefined) return result
 
+    if (property === 'turn') throw new Error("A turn links actions, not headings. Try 'let wrist.turn = -rider.turn'.")
     throw new Error(`Undefined property: ${property} on assistant ${target.name}`)
 }
 
@@ -863,6 +872,8 @@ function recordQuestionRead(observer, target, property, args, ground, value, bir
         owner = up.owner
     }
     if (!owner || !root._registry.has(owner.id)) return
+    const reads = observer.deps?.mathEvaluator?.reads
+    if (reads) (reads.consumed ??= new Set()).add(target)
     if (!owner.consumed) owner.consumed = new Map()
 
     const rotation = birth?.rotation
@@ -913,9 +924,11 @@ const addrOf = (frame) => frame.address ?? frame.id
 
 function woundMissingReference(ctx) {
     if (ctx.error) return
+    const label = typeof ctx.targetFrame === 'string'
+        ? ctx.targetFrame : (ctx.targetFrame?.missing ?? ctx.targetFrame?.name ?? 'frame')
     ctx.error = report({
         kind: 'walk',
-        message: `there is no '${ctx.targetFrame}' to draw in — this one drew in its own frame`,
+        message: `there is no '${label}' to draw in — this one drew in its own frame`,
     })
     ctx.channel.put({ type: 'error', ...ctx.error, ambientId: ctx.id })
 }
@@ -998,23 +1011,44 @@ function captureFor(frame, value) {
     return new Map([...captureEnvironment(frame), ...declaredInputs(value)])
 }
 
-function resolveScopeValue(frame, name) {
+function resolveScopeValue(frame, name, reads = null) {
     const root = metaRootFrame(frame)
     const own = root._bindings ? root._bindings.readOwn(frame, name) : ABSENT
-    return own !== ABSENT ? own : frame.capture?.get(name)
+    if (own !== ABSENT) {
+        if (reads) (reads.scoped ??= new Map()).set(name, own)
+        return own
+    }
+    if (frame.capture?.has(name)) {
+        const value = frame.capture.get(name)
+        if (reads) (reads.captured ??= new Map()).set(name, value)
+        return value
+    }
+    return undefined
 }
 
-function evaluateArgs(frame, readers, declared, seed) {
+function evaluateArgs(frame, readers, declared, seed, args, inputProducers = null) {
     if (!readers?.length) return []
     const { mathParser, mathEvaluator } = frame.deps ?? {}
     if (!mathParser || !mathEvaluator) return readers.map(() => undefined)
 
     mathEvaluator.parser = mathParser
     const scope = Object.fromEntries(declared ?? [])
+    const scopeMap = inputProducers instanceof Map ? inputProducers : inputProducers?.scope
+    if (scopeMap?.size) restoreProducers(scope, scopeMap)
+    const frameMap = inputProducers instanceof Map ? null : inputProducers?.frame
+    const evalDeps = frameMap?.size ? { ...frame.deps, frameProducers: frameMap } : frame.deps
     return readers.map((read, index) => {
         const previous = seed?.[index]
         if (isBeing(previous) || previous instanceof Drawing) return previous
-        const value = read(scope, frame.deps)
+        const arg = args?.[index]
+        let value
+        if (arg && read.readWithProducer) {
+            const res = read.readWithProducer(scope, evalDeps)
+            value = res.value
+            arg.producer = res.producer
+        } else {
+            value = read(scope, evalDeps)
+        }
         return isPath(value) && isPath(previous) && sameValue(value.runs, previous.runs) ? previous : value
     })
 }
@@ -1080,7 +1114,7 @@ function closeDerivedDeps(deps, frame) {
         recordRead(deps.mathEvaluator)
         if (typeof name === 'string' && name.includes('.')) return resolveBinding(frame, name)
 
-        return resolveScopeValue(frame, name)
+        return resolveScopeValue(frame, name, deps.mathEvaluator.reads)
     }
     if (deps.mathEvaluator.constants) {
 
@@ -1107,7 +1141,23 @@ function ownsName(frame, name) {
 }
 
 function installStorage(deps, frame) {
-    const registry = metaRootFrame(frame)._registry
+    const root = metaRootFrame(frame)
+    const registry = root._registry
+    deps.readouts = root._readouts
+    deps.bindingVersion = () => root._bindings?.versionOf(frame) ?? 0
+    deps.readStatic = frame.closed ? null : (name => root._bindings?.staticOf(frame, name) ?? { ok: false })
+    deps.frameScope = {}
+    frame._branchDependent = false
+    frame._branchFrames = null
+    deps.markBranchDependent = (frames = null) => {
+        frame._branchDependent = true
+        if (frames) {
+            const set = (frame._branchFrames ??= new Set())
+            for (const f of frames) if (f && typeof f === 'object' && f.id != null) set.add(f)
+        }
+    }
+    deps.inFigure = frame.profile === 'derived'
+    deps.isLocalFrame = deps.inFigure ? (f => !!f && typeof f === 'object' && isWithinRegion(frame, f)) : null
     deps.space = storageSpace(() => {
         const receiver = motionDestination(frame, registry)
         if (!receiver) throw new Error('the retained receiver has left the world')
@@ -1196,6 +1246,7 @@ function createChildGenerator(value, createDeps, execOpts) {
     }
 
     const batch = createActorState(opts)
+    batch.ambientBody = value.type === 'spawn' && !value.profile && !value.receiver
 
     const relationshipBatch = deriveBatch(value.code.ast)
 
@@ -1274,8 +1325,10 @@ const RUN_SEED = {
     midInstant: false,
     _strokeEnd: null,
     _strokeStyle: null,
+    turnLinks: null,
     _flowHistory: null,
     _flowHistoryTruncated: false,
+    _poseCuts: null,
 }
 
 function resetRunState(frame, stock) {
@@ -1347,7 +1400,10 @@ function sameSeed(seed, spec) {
 function wireWorldCacheInvalidation(child) {
     const root = metaRootFrame(child)
     child.transform.watch('configurationRevision', (before, after) => {
-        if (!identicalPose(before, after)) root._spatialRevision++
+        if (!identicalPose(before, after)) {
+            root._spatialRevision++
+            rememberPlacement(child, playheadOf(root), before)
+        }
         root._configurationRevision = (root._configurationRevision || 0) + 1
     })
 
@@ -1441,6 +1497,11 @@ function wireRun(child, deps, mailbox, executionState, code, relationshipBatch, 
     child.reached = new Set()
     if (child.closed) closeDerivedDeps(deps, child)
     else bindResolve(deps, child)
+    if (pump) deps.walk = (from, goal) => {
+        const receiver = motionDestination(child, pump.registry)
+        if (!receiver) return { reason: 'the retained receiver has left the world' }
+        return walkOnGround(receiver, from, goal, pump.laws.active(), pump.registry, lawWorld)
+    }
     setListensFor(child, code)
 
 }
@@ -1574,54 +1635,14 @@ function syncFlowReceiverBaseline(owner, target) {
 }
 
 function recordFlowTrace(state, target, flow, pts, tEnd) {
-    const wt = worldTransform(target, tEnd)
-    let prev = flow.trace.fromWorld ?? SE3.apply(wt, pts[0])
-    for (let i = 1; i < pts.length; i++) {
-        const next = SE3.apply(wt, pts[i])
-        recordAcceptedSegment(state, prev, next, flow.trace.continuous)
-        prev = next
+    const { runs, continuous, start } = worldWalk(target, flow, tEnd, state, pts)
+    if (start) state.rebased = true
+    for (const [i, points] of runs.entries()) {
+        if (i) state.rebased = true
+        for (let j = 1; j < points.length; j++) recordAcceptedSegment(state, points[j - 1], points[j], continuous)
     }
 }
 
-function remainderRecord(remainder, rotation, flow, cohortCut = null, focusId = null) {
-    if (!remainder) return null
-    const base = {
-        kind: remainder.kind,
-        u0: remainder.u0,
-        from: Object.freeze([...remainder.q0]),
-        to: Object.freeze([...remainder.q1]),
-        advance: remainder.advance,
-        cutRotation: rotation,
-        rotation: remainder.r1 ?? rotation,
-        draw: remainder.draw === true,
-        color: remainder.color ?? flow?.color ?? null,
-        t1: remainder.t1,
-        durationMs: remainder.t1 - remainder.t0,
-        targetId: flow?.target?.id ?? null,
-        coupled: Boolean(flow?.group),
-        focusId: focusId ?? flow?.target?.id ?? null,
-        cohortCut,
-    }
-    if (remainder.kind === 'screw') {
-        base.omegaBody = remainder.omegaBody
-        base.vBody = remainder.vBody
-        base.segments = remainder.segments
-    }
-    return Object.freeze(base)
-}
-const FLOW_HISTORY_MAX = 512
-
-function archiveFlowSegment(target, flow, tEnd, coverage) {
-    const entry = captureFlowSegment(target, flow, tEnd, { archive: true })
-    if (!entry) return false
-    const history = target._flowHistory ?? (target._flowHistory = [])
-    history.push(coverage ? Object.freeze({ ...entry, coverage }) : entry)
-    if (history.length > FLOW_HISTORY_MAX) {
-        history.splice(0, history.length - FLOW_HISTORY_MAX)
-        target._flowHistoryTruncated = true
-    }
-    return true
-}
 function commitFlowKnot(frame, tEnd, split, pump, opts = null) {
     const flow = frame.inFlight
     if (!flow) return null
@@ -1682,7 +1703,7 @@ function commitFlowKnot(frame, tEnd, split, pump, opts = null) {
     }
     const cueRecorded = Boolean(cue || turn)
     if (plots && (connected || displaced || flow.plotPath)) {
-        recordTravel(plots, flow.q0, knot, connected, points)
+        recordTravel(plots, flow.q0, knot, connected, points, null, { flow, tEnd })
     }
     if (flow.draw && points) {
         const pathEvent = {
@@ -1719,7 +1740,7 @@ function commitFlowKnot(frame, tEnd, split, pump, opts = null) {
             durationMs: tEnd - flow.t0,
             points,
             split,
-            remainder: remainderRecord(opts?.remainder, rotation, flow, opts?.cohortCut ?? null, opts?.focusId ?? null),
+            remainder: remainderRecord(opts?.remainder, pose, flow, opts?.cohortCut ?? null, opts?.focusId ?? null),
             traceRecorded,
             cueRecorded,
         }
@@ -1829,7 +1850,12 @@ function cutEpochOnFrame(frame, t, pump, opts = null) {
         const split = splitFlowOnFrame(target, tSplit, pump, { ...(opts ?? {}), focusId: frame.id })
         if (split) cut.push({ frame: target, split })
     }
-    for (let node = frame; node; node = node.parent) cutOne(node)
+    cutOne(frame)
+    if (pump.readouts.producerKeys(frame).next().done) {
+        for (const head of placementHeads(frame)) cutOne(head)
+    } else {
+        for (let node = frame.parent; node; node = node.parent) cutOne(node)
+    }
     const comp = motionScope(pump.laws.active(), [frame.id]).frames
     if (comp.size > 1) {
         for (const id of comp) cutOne(pump.registry.get(id))
@@ -1882,8 +1908,12 @@ function flowEffect(ctx, value, route, pump) {
     ctx._flowResolvedAt = 0
     const t0 = Math.max(ctx.resumeAt || 0, ctx.logicalBirth ?? 0, frontier, resolvedAt)
     const t1 = t0 + value.duration
-    const driver = { t0, t1, frameTarget, frameTransform, owner: ctx, target: destination }
+    const interval = value.interval ?? (value.walk != null
+        ? captureInterval([{ frame: destination, pose: { position: value.to, rotation: value.rotation } }], pump) : null)
+    const driver = { t0, t1, frameTarget, frameTransform, owner: ctx, target: destination, interval }
     const members = paceMotion(value, driver, followerStyle)
+    if (members.some(m => m.target.inFlight)) return endUnresolved(ctx, 'a member of this movement is already moving')
+    cutCarriage(members, t0)
     for (const member of members) activateFlowMember(member)
     observeFlight(pump, members)
     if (ctx.installation) ctx.refreshOnResume = true
@@ -2029,6 +2059,7 @@ function publishAccepted(writer, entries, registry, install = null, project = nu
         dirtyWorldSubtree(frame)
         return frame.transform.swapDeferred(() => ({ rotation: SO3.canonical(entry.motion.rotation), position: entry.motion.position }))
     }
+    const root = metaRootFrame(writer)
     const notify = prepared.map(write)
     const changed = notify.some(Boolean)
 
@@ -2057,7 +2088,6 @@ function publishAccepted(writer, entries, registry, install = null, project = nu
         }
     }
     if (!changed && !install) return null
-    const root = metaRootFrame(writer)
     root._evidence.cut(writer)
 
     root._motionRevision = (root._motionRevision || 0) + 1
@@ -2086,12 +2116,13 @@ function publishAccepted(writer, entries, registry, install = null, project = nu
     return null
 }
 
-function commitTransaction(verdict, attempt, pump, project = null, install = null) {
-    return publish(attempt.writer, verdictEntries(attempt, verdict), pump.registry, install, project, pump.laws.active(), attempt)
+function commitTransaction(verdict, attempt, pump, project = null, install = null, obligations = pump.laws.active()) {
+    return publish(attempt.writer, verdictEntries(attempt, verdict), pump.registry, install, project, obligations, attempt)
 }
 
-const motionBaseChanged = (ctx, request) => request.baseRevision !== undefined &&
-    request.baseRevision !== metaRootFrame(ctx)._configurationRevision
+const motionBaseChanged = ({ writer, request, groundVersion }, pump) =>
+    (request.baseRevision !== undefined && request.baseRevision !== metaRootFrame(writer)._configurationRevision) ||
+    (groundVersion !== undefined && groundVersion !== pump.laws.version)
 
 function questionMoved(frame) {
     const store = metaRootFrame(frame)._readouts
@@ -2131,7 +2162,7 @@ function causalRecompute(root) {
 function committedSnapshot() {
     const read = (frame) => worldReading(frame, null, null)
     return {
-        read,
+        read, coherentPose,
         world: (frame) => read(frame).position,
         measure: (relation, a, b) => measure(relation, a, b, read),
     }
@@ -2278,10 +2309,18 @@ function releaseAttemptsFor(root, ids) {
 
 function publishReach(writer, outcome, pump, project, travel = null) {
     const next = outcome.laws ?? (outcome.law ? [outcome.law] : [])
-    for (const law of next) for (const id of law.endpoints) {
-        const frame = pump.registry.get(id)
-        if (frame?.inFlight) return { kind: 'unsupported',
-            message: `'${frame.name}' is still moving; wait for it to land before adding this relationship` }
+    for (const law of next) {
+        for (const id of law.endpoints) {
+            const frame = pump.registry.get(id)
+            if (frame?.inFlight) return { kind: 'unsupported',
+                message: `'${frame.name}' is still moving; wait for it to land before adding this relationship` }
+        }
+        for (const { id } of boundReferences(law)) {
+            for (let f = pump.registry.get(id); f?.parent; f = f.parent) {
+                if (!f.origin) return { kind: 'unsupported',
+                    message: `'${f.name}' rides a moving head; a carried drawing cannot hold a relationship yet` }
+            }
+        }
     }
     return publish(writer, outcome.poses, pump.registry, installOf(outcome, pump), project, publicationLaws(pump, next), travel)
 }
@@ -2380,30 +2419,13 @@ function readyForPacing(writer, destination, entries, pump) {
     return true
 }
 
-function continuationCheck(writer, destination, entries, pump) {
-    const { registry, laws } = pump
-    const ids = entries.map(({ frame }) => frame.id)
-    const scope = motionScope(laws.active(), ids)
-    const obligations = scope.laws.map(law => laws.lawAt(law.address))
-    for (const law of scope.laws) for (const id of law.sourceIds ?? []) scope.frames.add(id)
-    const moving = new Set(ids)
-    const inputs = Array.from(scope.frames, id => {
-        const frame = registry.get(id)
-        return frame && { frame, run: frame.run, base: worldTransform(frame), pose: moving.has(id) ? null : frame.transform.deref() }
-    })
-    return cut => {
-        if (!cut || motionDestination(writer, registry) !== destination || questionMoved(writer) ||
-            heldFrame(writer) || !readyForPacing(writer, destination, entries, pump)) return false
-        const active = motionScope(laws.active(), ids).laws
-        return active.length === obligations.length &&
-            active.every((law, i) => laws.lawAt(law.address) === obligations[i]) &&
-            inputs.every(input => {
-                if (!input) return false
-                const { frame, run, base, pose } = input
-                return liveIn(registry, frame) && frame.run === run && !frame.inFlight && !heldFrame(frame) &&
-                    frame.transform.deref() === (pose ?? cut[frame.id]) && identicalPose(base, worldTransform(frame))
-            })
-    }
+function canResume(writer, remainder, pump) {
+    if (!sameInterval(remainder, pump) || questionMoved(writer) || heldFrame(writer)) return false
+    const { entries, inputs } = remainder.interval
+    const destination = motionDestination(writer, pump.registry)
+    return destination === entries[0].frame && readyForPacing(writer, destination, entries, pump) &&
+        inputs.every(({ frame }) => !frame.inFlight && !heldFrame(frame) && !frame.error &&
+            !frame.unresolved && !poseOwnedExternally(frame, pump.carriers))
 }
 
 function observedStep({ destination, request }, verdict, pump) {
@@ -2422,24 +2444,71 @@ function observedVisits({ destination, request }, verdict) {
     }
 }
 
+function busyMember(frame, writer, pump) {
+    return frame.inFlight || reservedMember([frame], writer, pump)
+}
+
+function reservedMember(frames, writer, pump) {
+    for (const owner of pump.registry.values()) {
+        if (owner === writer) continue
+        const cut = owner._flowOutcome?.remainder?.cohortCut
+        if (cut) for (const frame of frames) if (cut[frame.id]) return frame
+    }
+    return null
+}
+function linkedTurn(verdict, { destination, request, yaw, writer }, pump) {
+    if (verdict.component.length || !identicalPose(verdict.pose, request.requested))
+        return { kind: 'unresolved', message: 'a different motion cannot stand in for a linked turn' }
+    if (destination.parent?.turnLinks?.has(destination))
+        return { kind: 'unresolved', message: `'${destination.name}' already follows a turn; drive its input instead` }
+    const component = []
+    const ratios = turnRatios(destination)
+    const held = reservedMember([...ratios.keys()], writer, pump)
+    if (held) return { kind: 'unresolved', message: `'${held.name}' must finish its held turn first` }
+    for (const [frame, ratio] of ratios) {
+        if (!liveIn(pump.registry, frame) || !frame.done || frame.inFlight || frame.error || frame.unresolved ||
+            heldFrame(frame) || poseOwnedExternally(frame, pump.carriers))
+            return { kind: 'unresolved', message: `'${frame.name}' must finish before it can turn with '${destination.name}'` }
+        const angle = yaw * ratio
+        if (!Number.isFinite(angle)) return { kind: 'unresolved', message: 'a linked turn must be finite' }
+        const { position, rotation } = frame.transform.deref()
+        component.push({ frame, ratio, pose: { position, rotation: screwRotation(rotation, [0, 0, angle], 1) } })
+    }
+    if (request.paced) {
+        const moving = new Set([destination.id, ...component.map(m => m.frame.id)])
+        for (const law of pump.laws.active()) {
+            if (law.expression?.references?.some(r => r?.relative && moving.has(r.frame) && (r.value[0] || r.value[1])))
+                return { kind: 'unresolved', message: 'cannot certify a rotating offset throughout a linked turn' }
+        }
+    }
+    return { ...verdict, component }
+}
+
 function preparePassage(attempt, verdict, pump) {
     const { writer, destination, request } = attempt
+    if (attempt.groundVersion !== undefined && (verdict.component.length || !identicalPose(verdict.pose, request.requested))) {
+        return { status: 'cannot-measure', reason: 'cannot substitute a different journey on this ground' }
+    }
     const screw = request.screw && identicalPose(verdict.pose, request.requested) ? request.screw : null
-    const paced = request.paced && (screw || request.from.position.some((x, i) => x !== verdict.pose.position[i]))
+    const paced = request.paced && (attempt.yaw || screw || request.from.position.some((x, i) => x !== verdict.pose.position[i]))
     if (!screw && !paced) return { status: 'valid' }
     const road = screw && attempt.points
     const coupled = paced && verdict.component.length > 0
-    if (!coupled && !pump.laws.count()) return { status: 'valid', road }
-    const path = coupledPath(destination, request.from, verdict, screw, pump.registry, pump.laws.active(), lawWorld)
-    if (path.status !== 'valid' || !coupled) return { ...path, road }
+    if (!coupled && !pump.laws.count() && !(road && destination.carriedPlots?.size)) return { status: 'valid', road }
+    const path = attempt.yaw ? { status: 'valid' }
+        : coupledPath(destination, request.from, verdict, screw, pump.registry, pump.laws.active(), lawWorld)
+    if (path.status !== 'valid' || !paced || (!coupled && attempt.groundVersion === undefined)) return { ...path, road }
     const entries = verdictEntries(attempt, verdict)
-    if (!readyForPacing(writer, destination, entries, pump)) {
+    if (coupled && !readyForPacing(writer, destination, entries, pump)) {
         return { status: 'cannot-measure', reason: 'the mechanism is not ready for continuous movement' }
     }
-    return { ...path, coupledFlow: {
+    const turns = attempt.yaw ? verdict.component : null
+    const interval = captureInterval(entries, pump, turns)
+    if (!coupled) return { ...path, interval }
+    const coupledFlow = turns ? { turns } : {
         component: verdict.component, sampleAtU: path.sampleAtU, plotPath: Boolean(verdict.pull || screw),
-        canResume: continuationCheck(writer, destination, entries, pump),
-    } }
+    }
+    return { ...path, interval, coupledFlow }
 }
 
 function acceptVerdict(ctx, verdict, pump, attempt) {
@@ -2449,13 +2518,16 @@ function acceptVerdict(ctx, verdict, pump, attempt) {
     if (destination === null || !liveIn(pump.registry, destination)) {
         return woundMotion(ctx, 'the retained receiver has left the world')
     }
-    if (motionBaseChanged(writer, request) || questionMoved(writer)) verdict = { kind: 'stale' }
+    if (motionBaseChanged(attempt, pump) || questionMoved(writer)) verdict = { kind: 'stale' }
     else {
-        if (usesDefaultMotion(pump) && request.command !== 'hand' &&
+        if (attempt.groundVersion === undefined && usesDefaultMotion(pump) && request.command !== 'hand' &&
             isMotionDestination(destination, pump.registry)) {
             verdict = followOffer(verdict, writer, destination, pump, attempt.jump || request.screw != null)
         }
 
+        if (writer.installation && verdict.kind === 'accept' && busyMember(destination, writer, pump))
+            verdict = { kind: 'unresolved', message: `'${destination.name}' is already moving` }
+        if (attempt.yaw && verdict.kind === 'accept') verdict = linkedTurn(verdict, attempt, pump)
         const barrier = attempt.guarded ? guardedBarrier(verdict, attempt, pump) : null
         verdict = barrier ?? checkMotion({ ...verdict }, attempt, pump.registry, pump.motionValidate)
     }
@@ -2471,7 +2543,7 @@ function acceptVerdict(ctx, verdict, pump, attempt) {
     }
     const coupledFlow = gate?.coupledFlow
     if (driveBlocked(pump) || !pump.execution.permits(ctx)) return parkOnVerdict(ctx, offered, pump, attempt)
-    if (motionBaseChanged(writer, request) || questionMoved(writer)) verdict = { kind: 'stale' }
+    if (motionBaseChanged(attempt, pump) || questionMoved(writer)) verdict = { kind: 'stale' }
     recordAttempt(metaRootFrame(ctx), {
         path: 'program-motion', command: request?.command ?? null, owner: ctx.id,
         from: request?.from?.position ?? null, requested: request?.requested?.position ?? null,
@@ -2484,29 +2556,38 @@ function acceptVerdict(ctx, verdict, pump, attempt) {
     let componentMoved = false
     if (verdict.kind === 'accept' && !coupledFlow) {
         let travel = attempt
-        if (gate.road || (!request.paced && (attempt.segment || attempt.jump))) {
+        if (gate.road || (!request.paced && (attempt.segment || attempt.jump || attempt.turn))) {
             const frames = [destination, ...verdict.component.map(m => m.frame)]
-            const readings = passageReadings(frames, pump)
-            if (gate.road) {
+            const readings = passageReadings(frames, pump, request.paced ? undefined : metaRootFrame(ctx)._frontier)
+            const observed = readings.length || frames.some(frame => frame.carriedPlots?.size)
+            if (attempt.turn && observed) {
+                const passage = identicalPose(verdict.pose, request.requested) && (!verdict.component.length || attempt.yaw)
+                    ? turnPassage(destination, request.from, attempt.turn, verdict.component)
+                    : observedVisits(attempt, verdict)
+                travel = { ...attempt, passage, readings }
+            } else if (gate.road) {
                 const passage = { kind: 'path', space: 'local', sampleAtU: gate.sampleAtU, segments: gate.road.length }
                 travel = { ...attempt, road: gate.road, passage, readings }
-            } else if (readings.length || (!attempt.jump && frames.some(f => f.plots?.size))) {
+            } else if (observed || (!attempt.jump && frames.some(f => f.plots?.size))) {
                 const passage = attempt.segment && identicalPose(verdict.pose, request.requested)
                     ? observedStep(attempt, verdict, pump) : observedVisits(attempt, verdict)
                 travel = { ...attempt, readings, passage }
             }
         }
         if ((writer.installation === true && !request.paced) || verdict.component.length > 0) {
-            const conflict = commitTransaction(verdict, travel, pump)
+            const heads = attempt.yaw ? () => {
+                for (const { frame, pose } of verdict.component) emitHead(frame, pose)
+            } : null
+            const conflict = commitTransaction(verdict, travel, pump, heads)
             if (conflict) return woundMotion(ctx, conflict.message)
             componentMoved = verdict.component.length > 0
-        } else if (travel.readings?.length && !request.paced) {
+        } else if (travel.passage && !request.paced) {
             projectRoads([{ frame: destination }], travel)
         }
     }
     openInstant(ctx)
-    const admitted = coupledFlow
-        ? { ...verdict, coupledFlow }
+    const admitted = gate?.interval
+        ? { ...verdict, coupledFlow, interval: gate.interval }
         : componentMoved
             ? { ...verdict, componentMoved: true }
             : verdict
@@ -2522,6 +2603,12 @@ function motion(ctx, value, _route, pump) {
     if (destination === null) return woundMotion(ctx, 'the retained receiver has left the world')
     const attempt = motionAttempt(ctx, destination, {
         command: value.command, from: value.from, requested: value.requested, baseRevision: value.baseRevision, paced: value.paced === true, screw: value.screw ?? null })
+    attempt.turn = value.turn
+    if (hasTurns(destination) && value.turn && !value.turn[0] && !value.turn[1]) attempt.yaw = value.turn[2]
+    if (value.grounded) {
+        attempt.groundVersion = pump.laws.version
+        attempt.request.baseRevision ??= metaRootFrame(ctx)._configurationRevision
+    }
     attempt.guarded = value.guarded === true
     attempt.jump = value.jump === true
     attempt.segment = value.segment === true
@@ -2644,7 +2731,12 @@ function emitHead(member, pose) {
     putSync(member, target ? projectHead(head, target, relativeTransform(member, target)) : head)
 }
 
-const REDRAWN = { vector: redrawVector, place: queueDerived }
+const REDRAWN = { vector: redrawVector, place: queueDerived, path: redrawConstruction }
+
+function redrawConstruction(spec, value) {
+    if (value) redrawPath(spec, spec.trace.onPaper(value))
+    else hidePath(spec)
+}
 
 function queueDerived(spec, raw, node) {
 
@@ -2680,6 +2772,10 @@ function redrawPath(spec, geometry = spec) {
 
 function retractPath(spec) {
     if (spec.trace?.detach() && spec.cueOwner) releaseCueSink(spec.cueOwner, spec.frame)
+    hidePath(spec)
+}
+
+function hidePath(spec) {
     if (!spec?.frame?.sync) return
     putSync(spec.frame, { type: 'pathmark', key: pathMarkKey(spec), name: spec.name, removed: true },
         pathMarkKey(spec))
@@ -2751,33 +2847,234 @@ function traceReadout(ctx, value, route, pump) {
     }
     const name = value.name ?? `trace:${value.owner?.line}:${target?.id ?? value.target}:${frame.id}`
     const spec = { ...value, name, frame, target, source: ctx.id }
+    const clearTrace = () => {
+        if (pump.readouts.drivesOf(ctx.id, name)?.spec === spec) pump.bindings.remove(ctx, name)
+    }
+    if (value.tagSpace && frame !== ctx) {
+        spec.cueOwner = ctx.batch
+        retainCueSink(ctx.batch, frame)
+    }
+    const mark = { kind: 'path', source: ctx.id, spec }
     const publish = (path, count) => {
         if (path) return redrawPath(spec, path)
         retractPath(spec)
         noticeEffect(ctx, { message: `trace exceeded its bound of ${count} places`, span: value.owner })
     }
-    const clearTrace = () => {
-        if (pump.readouts.drivesOf(ctx.id, name)?.spec === spec) pump.bindings.remove(ctx, name)
-    }
     const pending = pendingLens ? (ctx.lensPlots ??= new Set()) : null
     spec.trace = new StandingTrace(target, frame, ctx.batch.traceMax, publish, clearTrace, pathMarkKey(spec), pending)
-    if (value.tagSpace && frame !== ctx) {
-        spec.cueOwner = ctx.batch
-        retainCueSink(ctx.batch, frame)
-    }
-    pump.bindings.bindTrace(ctx, name, value.name && spec.trace, { kind: 'path', source: ctx.id, spec })
+    spec.trace.through = route.instant ?? Math.max(ctx.resumeAt ?? 0, ctx.logicalBirth ?? 0)
+    pump.bindings.bindTrace(ctx, name, value.name && spec.trace, mark)
     spec.trace.show()
     return { verdict: 'continue', produced: true }
 }
-function parameterReadout(ctx, value, _route, pump) {
-    const spec = value.path && { frame: ctx, source: ctx.id, ...value.path }
-    pump.bindings.bindStatic(ctx, value.name, value.value, spec && { kind: 'path', source: ctx.id, spec })
-    if (spec) redrawPath(spec)
+function parameterReadout(ctx, value, route, pump) {
+    const frame = route.frameTarget ?? ctx
+    const spec = value.path && { frame, source: ctx.id, ...value.path }
+    const mark = spec && { kind: 'path', source: ctx.id, spec }
+    if (spec && value.read) {
+        spec.trace = mountPath(frame, () => {
+            if (pump.readouts.drivesOf(ctx.id, value.name)?.spec === spec) pump.bindings.remove(ctx, value.name)
+        })
+        if (spec.tagSpace && frame !== ctx) {
+            spec.cueOwner = ctx.batch
+            retainCueSink(ctx.batch, frame)
+        }
+        pump.bindings.bindReadout(ctx, value.name, value.read, mark, spec.trace.read)
+        redrawConstruction(spec, value.value)
+    } else {
+        pump.bindings.bindStatic(ctx, value.name, value.value, mark)
+        if (spec) redrawPath(spec, value.value)
+    }
     return { verdict: 'continue', produced: true }
+}
+
+function hasDerivedExternalScope(ctx, participants) {
+    if (!participants?.length) return false
+    for (let node = ctx; node; node = node.parent) {
+        if (node.profile === 'derived' && participants.some(f => !isWithinRegion(node, f))) return true
+    }
+    return false
+}
+
+function drivenReach(seeds, readouts, laws, registry) {
+    if (!readouts?.hasDriven?.()) return { hasDriven: false, frames: new Set(seeds) }
+    const active = laws?.active?.() ?? []
+    const byFrame = new Map()
+    for (const law of active) {
+        for (const id of law.endpoints ?? []) {
+            let list = byFrame.get(id)
+            if (!list) { list = []; byFrame.set(id, list) }
+            list.push(law)
+        }
+        for (const ref of law.expression?.references ?? []) {
+            if (typeof ref !== 'number') continue
+            let list = byFrame.get(ref)
+            if (!list) { list = []; byFrame.set(ref, list) }
+            if (!list.includes(law)) list.push(law)
+        }
+    }
+    const fixedPin = frame => !readouts.isDriven(frame) && !!placementPoint(byFrame.get(frame.id) ?? [], frame.id)
+    const out = new Set()
+    const seen = new Set()
+    const work = []
+    const enqueue = f => {
+        if (!f || typeof f !== 'object' || f.id == null || seen.has(f)) return
+        seen.add(f)
+        out.add(f)
+        work.push(f)
+    }
+    for (const f of seeds) enqueue(f)
+    let hasDriven = false
+    while (work.length) {
+        const frame = work.pop()
+        if (readouts.isDriven(frame)) {
+            hasDriven = true
+            for (const src of readouts.drivenSources(frame)) enqueue(src)
+        }
+        if (fixedPin(frame)) continue
+        for (const law of byFrame.get(frame.id) ?? []) {
+            for (const id of law.endpoints ?? []) {
+                const other = registry.get(id)
+                if (other && !fixedPin(other)) enqueue(other)
+            }
+            for (const ref of law.expression?.references ?? []) {
+                if (typeof ref !== 'number') continue
+                const other = registry.get(ref)
+                if (other && !fixedPin(other)) enqueue(other)
+            }
+            for (const f of law.expression?.live?.baseFactorFrames ?? []) {
+                if (f && !fixedPin(f)) enqueue(f)
+            }
+        }
+    }
+    return { hasDriven, frames: out }
+}
+
+function bindLiveAffine(ctx, rawLive, pump) {
+    if (!rawLive) return null
+    const { registry, readouts, laws } = pump
+    const chain = []
+    for (let node = ctx; node; node = node.parent) {
+        if (node.profile === 'derived') {
+            chain.push([node, node.runIncarnation ?? 0, node.questionView ?? null])
+        }
+    }
+    const factors = Object.freeze([...rawLive.factors])
+    const values = Object.freeze([...rawLive.values])
+    const collectFactorFrames = () => {
+        const out = new Set(), seen = new Set(), slotSeen = new Set()
+        for (const f of factors) {
+            if (f.collectFrames) f.collectFrames(out, seen, slotSeen)
+            else for (const frame of f.frames ?? []) out.add(frame)
+        }
+        return out
+    }
+    const baseFactorFrames = Object.freeze([...collectFactorFrames()])
+    const hasLocalRead = baseFactorFrames.some(f => chain.some(([node]) => isWithinRegion(node, f)))
+    let drivenCacheKey = null
+    let drivenCache = null
+    const readDrivenReach = () => {
+        if (!readouts?.hasDriven?.()) return { hasDriven: false, frames: null }
+        const key = `${laws?.version ?? 0}:${readouts.generation}:${readouts.stats().recomputes}`
+        if (drivenCacheKey === key) return drivenCache
+        drivenCacheKey = key
+        drivenCache = drivenReach(baseFactorFrames, readouts, laws, registry)
+        return drivenCache
+    }
+    const isUnprojectable = () => {
+        if (hasLocalRead || chain.some(([node]) => node._branchDependent)) return true
+        if (readDrivenReach().hasDriven) return true
+        const memo = new Map(), slots = new Map()
+        return factors.some(f => producerUnprojectable(f, memo, slots))
+    }
+    const collectAllFrames = (includeChain = false) => {
+        const out = new Set(), seen = new Set(), slotSeen = new Set()
+        for (const f of factors) {
+            if (f.collectFrames) f.collectFrames(out, seen, slotSeen)
+            else for (const frame of f.frames ?? []) out.add(frame)
+        }
+        if (includeChain) {
+            for (const [node] of chain) {
+                for (const arg of node.seed?.ast?.[0]?.children ?? []) {
+                    const p = arg?.producer
+                    if (!p) continue
+                    if (p.collectFrames) p.collectFrames(out, seen, slotSeen)
+                    else for (const frame of p.frames ?? []) out.add(frame)
+                }
+                for (const entry of node.consumed?.values() ?? []) {
+                    if (entry?.target && typeof entry.target === 'object' && entry.target.id != null) {
+                        out.add(entry.target)
+                    }
+                }
+                for (const f of node._branchFrames ?? []) out.add(f)
+            }
+            if (readouts?.hasDriven?.()) {
+                for (const f of drivenReach(out, readouts, laws, registry).frames) out.add(f)
+            }
+        }
+        return [...out]
+    }
+    const baseFrames = collectAllFrames(isUnprojectable())
+    const baseIds = Object.freeze(baseFrames.map(f => f.id))
+    const allFrames = () => isUnprojectable() ? collectAllFrames(true) : baseFrames
+    const readIds = () => isUnprojectable() ? collectAllFrames(true).map(f => f.id) : baseIds
+    const pendingReadIds = () => {
+        const out = new Set()
+        for (const [node] of chain) {
+            if (node._pendingSupportReads === 'unknown') return 'unknown'
+            for (const id of node._pendingSupportReads ?? []) out.add(id)
+        }
+        return out.size ? [...out] : null
+    }
+    const current = () => {
+        for (const [node, run, view] of chain) {
+            if (!liveIn(registry, node) || (node.runIncarnation ?? 0) !== run || (node.questionView ?? null) !== view) return false
+        }
+        for (const f of allFrames()) if (!liveIn(registry, f)) return false
+        const seen = new Set()
+        for (const factor of factors) if (!factor.current(seen)) return false
+        return true
+    }
+    const evaluate = worldById => {
+        if (isUnprojectable()) return { ok: false, kind: 'unprojectable' }
+        if (!current()) return { ok: false, kind: 'stale' }
+        const out = []
+        const byFrame = target => worldById(target?.id ?? target)
+        for (const factor of factors) {
+            const res = factor.evaluate(byFrame)
+            if (!res.ok) return res
+            out.push(res.value)
+        }
+        return { ok: true, values: out }
+    }
+    return Object.freeze({
+        form: rawLive.form,
+        factors,
+        values,
+        baseFactorFrames,
+        get unprojectable() { return isUnprojectable() },
+        readIds,
+        pendingReadIds,
+        current,
+        evaluate,
+        stableAt: worldById => {
+            const res = evaluate(worldById)
+            return res.ok && sameFactorValues(res.values, values)
+        },
+    })
 }
 
 function law(ctx, value, _route, pump) {
 
+    if (value.feature === 'turn') {
+        if (value.subjects.includes('me')) return woundRelation(ctx, "Use 'my.turn' for your own turn", 'relation', value.owner)
+        const frames = value.subjects.map(name => isBeing(name) ? name
+            : name === 'my' ? ctx : (ctx.children.get(name) ?? (name === ctx.name ? ctx : null)))
+        const issue = ctx.installation ? 'declare turns inside the drawing that owns the joints'
+            : linkTurns(ctx, frames, value.weights)
+        if (issue) return woundRelation(ctx, issue, 'relation', value.owner)
+        return { verdict: 'continue', produced: true }
+    }
     const boundTarget = isBeing(value.target) ? value.target : null
     const targetName = boundTarget ? boundTarget.name : value.target
     const driven = driveOf(value.feature)
@@ -2866,6 +3163,14 @@ function law(ctx, value, _route, pump) {
 
     const sources = new Set(value.sources ?? [])
     for (const frame of inputs?.frames ?? []) sources.add(frame.id ?? frame)
+    const liveAffine = value.sections && (value.live || hasDerivedExternalScope(ctx, participants))
+        ? bindLiveAffine(ctx, value.live ?? { form: null, factors: [], values: [] }, pump) : null
+    for (const id of liveAffine?.readIds() ?? []) sources.add(id)
+    if (value.factors) {
+        for (let node = ctx; node; node = node.parent) {
+            if (node.questionView) node.questionView.hasFactors = true
+        }
+    }
     const outcome = applyLaw({ feature: value.feature, target, participants, observer: ctx,
         value: value.value, expression: value.expression, axis: value.axis ?? null, op: value.op, owner: value.owner,
         references: references ?? undefined,
@@ -2877,6 +3182,9 @@ function law(ctx, value, _route, pump) {
                 return affineScope(f?.parent) === affineScope(ctx) && canMove(f, pump.laws)
             }) : undefined,
         ...(value.spanSum ? { term: makeLengthTerm(references, value.value, value.expression, true) } : {}),
+        ...(value.sections ? {
+            term: makeAffineTerm(references, value.value, value.expression, value.sections, liveAffine),
+        } : {}),
         ...(movable || value.reachPolicy !== undefined ? { operation: {
             policy: value.reachPolicy ?? 'target-only', ...(movable ? { movable } : {}),
         } } : {}) }, pump, lawWorld)
@@ -2929,10 +3237,15 @@ function woundRelation(ctx, message, kind = 'relation', span = null) {
     return { verdict: 'ended', produced: true }
 }
 
-function questionToken(bindings, footprint) {
-    const token = [bindings, footprint]
+function questionToken(bindings, footprint, support = null) {
+    const token = support == null ? [bindings, footprint] : [bindings, footprint, support]
     token.deferredQuestion = true
     return token
+}
+
+function supportEpochOf(ctx) {
+    const root = metaRootFrame(ctx)
+    return `${root._readouts?.generation ?? 0}:${root._bindings?.versionOf(ctx) ?? 0}:${ctx.deps?.mathParser?.epoch ?? 0}`
 }
 
 function captureQuestionView(ctx, value, child) {
@@ -2972,7 +3285,7 @@ function ownsActiveFlow(scope, target) {
 function figureQuestion(ctx, value) {
     readingQuestion = true
     let bindings
-    try { bindings = evaluateArgs(ctx, value.argReaders, declaredInputs(value), value.question) }
+    try { bindings = evaluateArgs(ctx, value.argReaders, declaredInputs(value), value.question, null, value.inputProducers) }
     finally { readingQuestion = false }
     const child = ctx.children.get(value.name)
     if (!child) return questionToken(bindings, [])
@@ -3003,8 +3316,47 @@ function figureQuestion(ctx, value) {
 
     if (child.compareOwed && [...child.consumed.keys()].every((key) => known.has(key))) child.compareOwed = false
 
-    if (bindingsChanged || changed) {
-        const next = questionToken(bindings, changed ? live : baselines)
+    const curEpoch = supportEpochOf(ctx)
+    const args = value.code?.ast?.[0]?.children
+    const seen = new Set()
+    const staleArg = args?.some(arg => arg?.producer && !arg.producer.current(seen)) === true
+    let supportChanged = staleArg
+    let pendingReads = null
+    if ((staleArg || (child.questionView?.hasFactors && curEpoch !== child._supportEpoch)) && args?.length) {
+        const scope = Object.fromEntries(declaredInputs(value) ?? [])
+        const scopeMap = value.inputProducers instanceof Map ? value.inputProducers : value.inputProducers?.scope
+        if (scopeMap?.size) restoreProducers(scope, scopeMap)
+        const frameMap = value.inputProducers instanceof Map ? null : value.inputProducers?.frame
+        const evalDeps = frameMap?.size ? { ...ctx.deps, frameProducers: frameMap } : ctx.deps
+        const nextIds = new Set()
+        let unknown = false
+        readingQuestion = true
+        try {
+            for (let i = 0; i < (value.argReaders?.length ?? 0); i++) {
+                const read = value.argReaders[i], arg = args[i]
+                if (!arg || !read?.readWithProducer || isBeing(value.question?.[i]) || value.question?.[i] instanceof Drawing) continue
+                try {
+                    const res = read.readWithProducer(scope, evalDeps)
+                    if (!supportChanged && !sameProducer(res.producer, arg.producer)) supportChanged = true
+                    if (res.producer?.unprojectable) unknown = true
+                    for (const f of res.producer?.frames ?? []) nextIds.add(f.id)
+                } catch {
+                    supportChanged = true
+                    unknown = true
+                }
+            }
+        } finally {
+            readingQuestion = false
+        }
+        if (supportChanged) pendingReads = unknown ? 'unknown' : nextIds
+        else child._supportEpoch = curEpoch
+    }
+    child._pendingSupportReads = supportChanged ? pendingReads : null
+    const rebuildSupport = supportChanged && curEpoch !== child._supportRebuildEpoch
+
+    if (bindingsChanged || changed || rebuildSupport) {
+        const stamp = rebuildSupport ? curEpoch : (child._supportStamp ?? null)
+        const next = questionToken(bindings, changed ? live : baselines, stamp)
         if (!child._pendingToken || !sameValue(next, child._pendingToken)) {
             child._pendingToken = next
             child._demandCut = metaRootFrame(ctx)._causalCut ?? null
@@ -3027,6 +3379,10 @@ function registerFigureCell(ctx, value, pump, reuse = false) {
     if (!reuse || !child.questionView) {
         child.consumed = new Map()
         child.compareOwed = false
+        child._supportEpoch = supportEpochOf(ctx)
+        child._supportRebuildEpoch = child._supportEpoch
+        child._supportStamp = null
+        child._pendingSupportReads = null
         child.token = questionToken((value.question ?? []).slice(), [])
         captureQuestionView(ctx, value, child)
     }
@@ -3058,7 +3414,7 @@ function supersedeFigure(ctx, value, pump, question) {
 
     if (value.argReaders) {
         try {
-            value.question = evaluateArgs(ctx, value.argReaders, declaredInputs(value), value.question)
+            value.question = evaluateArgs(ctx, value.argReaders, declaredInputs(value), value.question, value.code?.ast?.[0]?.children, value.inputProducers)
         } catch (error) {
 
             if (error.blocked) throw error
@@ -3072,6 +3428,10 @@ function supersedeFigure(ctx, value, pump, question) {
 
     child.consumed = new Map()
     child.compareOwed = false
+    child._supportEpoch = supportEpochOf(ctx)
+    child._supportRebuildEpoch = child._supportEpoch
+    child._supportStamp = question?.[2] ?? null
+    child._pendingSupportReads = null
     captureQuestionView(ctx, value, child)
     child.token = question ?? questionToken((value.question ?? []).slice(), [])
     rewireChild(child, value, pump, cut)
@@ -3208,6 +3568,12 @@ function spawn(ctx, value, route, pump) {
 
     value.sourceAdmission = ctx.batch?.sourceAdmission
     const receiver = isBeing(value.receiver) ? value.receiver : null
+    const existing = ctx.children.get(value.name)
+    value.carried = !!ctx.batch?.ambientBody && !value.frame && !value.profile && !receiver && !existing?.isPlace
+    if (value.frame === 'me' || value.frame === 'parent') {
+        const sheet = resolveReserved(ctx, value.frame)
+        value.frame = sheet ?? { missing: value.frame }
+    }
     if (receiver?.isAmbient === true) return spawnAmbientChild(ctx, value, route, pump, receiver)
     if (receiver) {
         if (!isLiveBeing(receiver, pump.registry)) return woundRelation(ctx, `retired receiver: ${receiver.name}`, 'relation')
@@ -3222,10 +3588,18 @@ function spawn(ctx, value, route, pump) {
     value.closed = closed
 
     if (closed) value.capture = captureFor(ctx, value)
-    const existing = ctx.children.get(value.name)
     const deferredShouts = route.deferredShouts
 
     if (existing) {
+        if ((existing.origin === null) !== (value.carried === true)) {
+            return woundRelation(ctx, `'${value.name}' already has a different attachment; use another name`, 'unsupported', value.owner)
+        }
+        if (busyMember(existing, ctx, pump)) {
+            if (!existing.done) return { verdict: 'continue' }
+            return noticeEffect(ctx, {
+                message: `'${existing.name}' is already moving; this body didn't start`, span: value.owner,
+            })
+        }
         if (value.profile === 'derived' && sameSeed(existing.seed, value)) {
             const check = checkPlacement(existing, value.origin, pump)
             if (check.status !== 'valid') return woundRelation(ctx,
@@ -3233,7 +3607,7 @@ function spawn(ctx, value, route, pump) {
                 check.status === 'violation' ? 'relation' : 'unresolved')
         }
 
-        if (existing.isPlace !== true && !identicalPose(existing.origin, value.origin)) {
+        if (!value.carried && existing.isPlace !== true && !identicalPose(existing.origin, value.origin)) {
             existing.origin = { rotation: SO3.canonical(value.origin.rotation), position: value.origin.position }
             dirtyWorldSubtree(existing)
         }
@@ -3241,7 +3615,8 @@ function spawn(ctx, value, route, pump) {
         const birthCut = ctx.resumeAt > 0 ? ctx.resumeAt : (ctx.logicalBirth ?? route.now)
         if (value.profile === 'derived') {
 
-            const reuse = sameSeed(existing.seed, value)
+            const reuse = sameSeed(existing.seed, value) && (!existing.questionView?.hasFactors ||
+                value.code.ast[0].children.every((arg, i) => sameProducer(arg.producer, existing.seed.ast[0].children[i]?.producer)))
             if (!reuse) rewireChild(existing, value, pump, birthCut)
             registerFigureCell(ctx, value, pump, reuse)
             if (reuse) return { verdict: 'continue' }
@@ -3252,9 +3627,6 @@ function spawn(ctx, value, route, pump) {
         if (existing.done && pump.createDeps) {
 
             if (existing.profile === 'derived' && existing.runIncarnation) return { verdict: 'continue' }
-            if (existing.inFlight) return noticeEffect(ctx, {
-                message: `'${existing.name}' is already moving; this body didn't start`, span: value.owner,
-            })
             rewireChild(existing, value, pump, birthCut)
             if (deferredShouts) deliverDeferredToFrame(deferredShouts, existing)
 
@@ -3282,7 +3654,7 @@ function seatChild(ctx, value, pump, route, deferredShouts) {
     const child = attachMeta(
         createFrame(value.name, generator, {
             parent: ctx,
-            origin: value.origin,
+            origin: value.carried ? null : value.origin,
             ...(value.env?.transform ? { transform: SE3.clone(value.env.transform) } : {}),
             ...pump.channelOpts,
 
@@ -3302,7 +3674,7 @@ function seatChild(ctx, value, pump, route, deferredShouts) {
     if (child.isLens && ctx.lensPlots?.size) {
         child.plots = ctx.lensPlots
         ctx.lensPlots = null
-        for (const trace of child.plots) trace.target = child
+        for (const trace of child.plots) trace.attach(child)
     }
     bumpTree(ctx)
     wireChild(child, deps, mailbox, pump.registry, value.code, batch, relationshipBatch, pump)
@@ -3556,7 +3928,7 @@ function stepOnce(ctx, route, pump) {
             ctx.batch.cueTransform = frameTransform
         }
     }
-    if (ctx.batch) ctx.batch.motionProtocol = ctx.installation === true ||
+    if (ctx.batch) ctx.batch.motionProtocol = ctx.installation === true || hasTurns(ctx) || ctx.carriedPlots?.size > 0 ||
         pump.motionAdmission != null ||
         pump.motionAdmissionAsync != null || pump.laws.count() > 0 ||
         ctx.batch.touch != null
@@ -3564,6 +3936,7 @@ function stepOnce(ctx, route, pump) {
         const flowOutcome = ctx._flowOutcome
         if (flowOutcome) {
             ctx._flowOutcome = null
+            if (flowOutcome.remainder?.interval) flowOutcome.reuse = canResume(ctx, flowOutcome.remainder, pump)
             bumpContinuation(ctx)
         }
         const input = admission ? admission.verdict : flowOutcome
@@ -4021,6 +4394,11 @@ export function createScheduler(generator, opts = {}) {
 
             if (heldFrame(frame)) return { kind: 'refuse', ink: execOpts.refusalStroke === 'continue' ? 'continue' : 'break' }
             if (revision !== root._motionRevision) return { kind: 'stale' }
+            const startLawsVersion = laws.version
+            const startConfigRevision = root._configurationRevision
+            const worldDrifted = () => revision !== root._motionRevision ||
+                laws.version !== startLawsVersion ||
+                root._configurationRevision !== startConfigRevision
 
             const attempt = motionAttempt(frame, frame, {
                 command: 'hand', from: frame.transform.deref(), requested, frame, ref, reset: intent?.reset === true })
@@ -4032,6 +4410,7 @@ export function createScheduler(generator, opts = {}) {
                 if (isThenable(raw)) {
                     return { kind: 'unresolved', message: 'hand admission must settle synchronously' }
                 }
+                if (worldDrifted()) return { kind: 'stale' }
             } else if (pump.motionAdmissionAsync) {
                 return { kind: 'unresolved' }
             } else if (exposed(frame)) {
@@ -4047,7 +4426,22 @@ export function createScheduler(generator, opts = {}) {
 
             const verdict = certifyFinal(offered, attempt, registry, pump.motionValidate)
             if (verdict.kind !== 'accept') return verdict
-            const check = brokenLaw(proposedOverrides(attempt.destination, verdict), registry, laws, lawWorld)
+            if (worldDrifted()) return { kind: 'stale' }
+            const liveCert = certifyLiveAffine(attempt, verdict, registry, laws, lawWorld, !usesDefaultMotion(pump))
+            if (!liveCert.ok) {
+                recordAttempt(root, {
+                    path: 'hand-settled', owner: frame.id,
+                    from: frame.transform.deref().position, requested: requested?.position ?? null, ref: ref ?? 'own',
+                    candidate: verdict.pose?.position ?? null,
+                    gate: { status: liveCert.kind, law: null, residual: null, reason: liveCert.message ?? null },
+                    baseRevision: revision,
+                })
+                return liveCert.kind === 'refuse'
+                    ? { kind: 'refuse', message: liveCert.message, ink: execOpts.refusalStroke === 'continue' ? 'continue' : 'break' }
+                    : { kind: liveCert.kind, message: liveCert.message }
+            }
+            const effectiveLaws = liveCert.effectiveLaws
+            const check = lawViolation(effectiveLaws, proposedOverrides(attempt.destination, verdict), registry, lawWorld)
             recordAttempt(root, {
                 path: 'hand-settled', owner: frame.id,
                 from: frame.transform.deref().position, requested: requested?.position ?? null, ref: ref ?? 'own',
@@ -4063,26 +4457,40 @@ export function createScheduler(generator, opts = {}) {
             for (const { frame: member } of members) {
                 if (member.inFlight) return { kind: 'busy' }
                 if (member.isLens || member.error || (member.parent !== frame.parent &&
-                    !(usesDefaultMotion(pump) && affineHandWitness(frame, member, laws.active()))))
+                    !(usesDefaultMotion(pump) && affineHandWitness(frame, member, effectiveLaws))))
                     return { kind: 'unresolved' }
                 const target = member.targetFrame ? findReferenceFrame(member, member.targetFrame) : null
                 if (member.targetFrame && target !== member.parent && target?.parent !== member.parent)
                     return { kind: 'unresolved' }
                 targets.set(member, target)
             }
-            const handPlan = ref == null ? hands.acceptance(attempt.request, verdict, laws.active(), attempt.locus) : null
+            const handPlan = ref == null ? hands.acceptance(attempt.request, verdict, effectiveLaws, attempt.locus) : null
             const offeredWorld = SE3.isValid(requested) ? expressPose(frame, ref, requested) : null
             const wish = offeredWorld ? [...offeredWorld.position] : null
             const before = members.map(({ frame }) => [...frameWorldTransform(frame).position])
             const drag = intent?.drag === true && !attempt.request.reset && usesDefaultMotion(pump)
-            if (attempt.locus || drag) {
+            const livePassage = liveCert.touched === true
+            if (attempt.locus || drag || livePassage) {
                 attempt.readings = passageReadings(targets.keys(), pump)
                 if (attempt.readings.length || members.some(m => m.frame.plots?.size)) {
                     const end = SE3.apply(worldTransform(frame), verdict.pose.position)
-                    attempt.passage = handPassage(attempt, members, before, end, drag ? intent : null)
-                        ?? (drag ? observedStep(attempt, verdict, pump) : null)
+                    attempt.passage = livePassage
+                        ? observedVisits(attempt, verdict)
+                        : (handPassage(attempt, members, before, end, drag ? intent : null)
+                            ?? (drag ? observedStep(attempt, verdict, pump) : null))
                 }
             }
+            if (worldDrifted()) return { kind: 'stale' }
+            if (liveCert.replacements.length && !liveCert.replacements.every(([oldLaw]) =>
+                oldLaw.expression.live.current() && laws.lawAt(oldLaw.address) === oldLaw)) {
+                return { kind: 'stale', message: 'a live affine ratio is no longer current' }
+            }
+            const install = liveCert.replacements.length || handPlan?.install ? () => {
+                if (liveCert.replacements.length && !laws.replaceAll(liveCert.replacements)) {
+                    throw new Error('live affine law changed during commit')
+                }
+                handPlan?.install?.()
+            } : null
             const conflict = commitTransaction(verdict, attempt, pump, () => {
 
                 for (const { frame: member, pose } of members) {
@@ -4091,7 +4499,7 @@ export function createScheduler(generator, opts = {}) {
                     const target = targets.get(member)
                     putSync(member, target ? projectHead(head, target, relativeTransform(member, target)) : head)
                 }
-            }, handPlan?.install ?? null)
+            }, install, effectiveLaws)
             if (conflict) return {
                 kind: conflict.kind === 'unsupported' ? 'unresolved' : conflict.kind === 'refuse' ? 'refuse' : 'busy',
                 message: conflict.message,

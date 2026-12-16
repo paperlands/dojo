@@ -1,4 +1,5 @@
 export const OPERATOR_ROWS = Object.freeze([
+    { lexeme: '..',  fixity: 'infix', assoc: 'none',  prec: 0 },
     { lexeme: '||',  fixity: 'infix', assoc: 'left',  prec: 1 },
     { lexeme: '&&',  fixity: 'infix', assoc: 'left',  prec: 2 },
     { lexeme: '|',   fixity: 'infix', assoc: 'left',  prec: 3 },

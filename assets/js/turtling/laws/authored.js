@@ -1,4 +1,4 @@
-import { affineResidual, affineProject, affineCoefficients } from "./affine.js"
+import { affineResidual, affineProject, affineCoefficients, balancedWeights } from "./affine.js"
 import { AXES, wrapDegrees, realizeBearing } from "./relationships.js"
 import { forwardOf, DEG, headingOf, compassOf, wrapPositive, upOf } from "./relations.js"
 import { realizeDistance, realizeFreeDistance, validateDistance, realizeTilt, ACCEPT_TOL } from "./realize.js"
@@ -230,6 +230,7 @@ const distance = {
 
     staticVerdict: staticSpanVerdict,
     tautology: spanTautology,
+    variation: spanVariation,
     measure(law, ctx) {
         const term = checkedDistanceTerm(law)
         if (!term) return { status: 'cannot-measure', law, reason: 'the original distance expression is outside its domain' }
@@ -360,8 +361,8 @@ function fixedSpanVerdict(law, pinOf) {
         reason: `the fixed length is ${fixed}; this law asks for ${want}` } : null
 }
 
-function lengthGeometry(law, ctx) {
-    const t = lengthTerm(law), moving = ctx.writerId
+export function spanGeometry(law, ctx) {
+    const t = boundTerm(law), moving = ctx.writerId
     if (!t?.references.includes(moving)) return null
     const refs = t.references
     const arms = []
@@ -377,11 +378,27 @@ function lengthGeometry(law, ctx) {
         }
     }
     if (!arms.every(finite3) || !Number.isFinite(fixed)) return null
-    return { arms, fixed, budget: t.value - fixed }
+    return { arms, fixed, budget: payloadOf(law.feature, t) - fixed }
+}
+
+function spanVariation(law, ctx, at, velocity) {
+    const geometry = spanGeometry(law, ctx)
+    if (!geometry) return null
+    let gradient = [0, 0, 0], second = 0
+    for (const centre of geometry.arms) {
+        const offset = sub(at, centre)
+        const radius = len(offset)
+        if (!(radius > 0)) return null
+        const normal = scale(offset, 1 / radius)
+        const across = sub(velocity, scale(normal, dot(normal, velocity)))
+        gradient = add(gradient, normal)
+        second += dot(across, across) / radius
+    }
+    return { gradient, second }
 }
 
 function lengthSet(law, ctx) {
-    const geometry = lengthGeometry(law, ctx)
+    const geometry = spanGeometry(law, ctx)
     if (!geometry) return null
     const { arms, budget } = geometry
     if (budget < -ACCEPT_TOL) return EMPTY
@@ -442,6 +459,7 @@ const length = {
     fixedVerdict: fixedSpanVerdict,
     staticVerdict: staticSpanVerdict,
     tautology: spanTautology,
+    variation: spanVariation,
     ...payloadSlot('value'),
     participants: (law) => [...new Set((lengthTerm(law)?.references ?? []).filter(identityToken))],
     references(law) {
@@ -478,7 +496,7 @@ const length = {
         }
         const writerId = movers[0]
         const ctx = { ...spec, writerId }
-        const geometry = lengthGeometry(spec.law, ctx)
+        const geometry = spanGeometry(spec.law, ctx)
 
         if (geometry?.arms.length === 2 &&
             spec.operation.held.every((r) => isLiveInput(r) ? finite3(spec.pinWorld?.(r)) : !r.relative)) {
@@ -510,8 +528,14 @@ function affineTerm(law) {
     const t = law?.expression
     return t?.type === 'affine' && Array.isArray(t.references) && Array.isArray(t.value) &&
         t.references.length > 0 && t.references.length <= 64 && t.value.length === t.references.length &&
-        [...t.references].every(identityToken) && [...t.value].every((x) => x === 1 || x === -1) &&
-        t.value.reduce((a, b) => a + b, 0) === 0 ? t : null
+        [...t.references].every(identityToken) && balancedWeights(t.value) ? t : null
+}
+
+export function makeAffineTerm(references, value, source, sections, live = null) {
+    const term = makeValueTerm('affine', { references, value, source })
+    if (sections) term.sections = sections
+    if (live) term.live = live
+    return term
 }
 
 export function affinePlan(laws, seeds, movable) {
@@ -538,7 +562,9 @@ export function affinePlan(laws, seeds, movable) {
         if (law.feature === 'coordinate' && coordinateOp(law) === '=') axes.get(id)?.delete(AXIS_IDX[law.axis])
         if (law.feature === 'position') axes.delete(id)
     }
-    for (const [id, free] of axes) if (!free.size) axes.delete(id)
+    for (const [id, free] of axes) {
+        if (!free.size) axes.delete(id)
+    }
     const project = (ctx, responds) => affineProject(rows, ctx.worldOf,
         id => responds && !responds(id) ? [] : [...(axes.get(id) ?? [])], witnesses)
     return { axes, project }
@@ -572,7 +598,7 @@ const affine = {
     address: (endpoints, law) => [law.owner?.line ?? null, ...(affineTerm(law)?.references ?? endpoints),
         ...(affineTerm(law)?.value ?? [])],
     endpoints: (spec) => spec.participants?.map((f) => f.id) ?? targetOnly(spec),
-    normalizeTerm: ({ endpoints, predicate, source }) => makeValueTerm('affine', { references: endpoints, value: predicate, source }),
+    normalizeTerm: ({ endpoints, predicate, source }) => makeAffineTerm(endpoints, predicate, source),
     term: affineTerm,
     ...payloadSlot('value'),
     inputs: (term) => affineTerm({ expression: term }) ? [...affineCoefficients(term).keys()] : [],
@@ -618,23 +644,62 @@ const affine = {
         const plan = affinePlan(spec.retained, spec.law.endpoints, id =>
             spec.operation.movable.includes(id) || spec.privateMovers?.includes(id))
         if (!plan) return { ok: false, kind: 'unresolved', reason: 'no bounded affine placement' }
+        const liveLaws = spec.retained.filter(law => law.feature === 'affine' && law.expression?.live)
+        if (spec.law.expression?.live && !liveLaws.includes(spec.law)) liveLaws.push(spec.law)
         const inputs = new Set()
+        for (const law of liveLaws) {
+            for (const id of law.expression.live.readIds()) inputs.add(id)
+        }
         for (const law of spec.retained) {
             if (['position', 'coordinate', 'affine'].includes(law.feature)) continue
             for (const id of law.endpoints) if (plan.axes.has(id)) inputs.add(id)
         }
         const responds = id => plan.axes.has(id) && !inputs.has(id)
         const source = { worldOf: id => responds(id) ? spec.worldOf(id) : picture.worldOf(id) }
-        const worlds = plan.project(source, responds) ?? (inputs.size ? plan.project(picture) : null)
+        let worlds = plan.project(source, responds)
+        if (!worlds && inputs.size) {
+            const fallback = plan.project(picture)
+            if (fallback) {
+                const worldAt = id => fallback.get(id) ?? picture.worldOf(id)
+                const stable = liveLaws.every(law => {
+                    const live = law.expression.live
+                    const touched = live.readIds().some(id => {
+                        const next = fallback.get(id)
+                        if (!next) return false
+                        const prev = picture.worldOf(id)
+                        return !prev || next.some((v, i) => v !== prev[i])
+                    })
+                    return !touched || live.stableAt(worldAt)
+                })
+                if (stable) worlds = fallback
+            }
+        }
         return worlds ? { ok: true, worlds, plan }
             : { ok: false, kind: 'unresolved', reason: 'no bounded affine placement' }
     },
     validate(spec) {
         const picture = pictured(spec)
         const t = affineTerm(picture.law)
-        const residual = t ? affineResidual(t, (id) => picture.worlds?.get(id) ?? picture.worldOf(id)) : NaN
-        return residual <= ACCEPT_TOL ? { ok: true, residual }
-            : { ok: false, kind: 'unresolved', reason: 'the candidate does not satisfy the affine equality' }
+        const worldAt = id => picture.worlds?.get(id) ?? picture.worldOf(id)
+        const residual = t ? affineResidual(t, worldAt) : NaN
+        if (!(residual <= ACCEPT_TOL)) {
+            return { ok: false, kind: 'unresolved', reason: 'the candidate does not satisfy the affine equality' }
+        }
+        const liveLaws = (spec.retained ?? []).filter(law => law.feature === 'affine' && law.expression?.live)
+        if (t?.live && !liveLaws.includes(picture.law)) liveLaws.push(picture.law)
+        for (const law of liveLaws) {
+            const live = law.expression.live
+            const touched = live.readIds().some(id => {
+                const next = picture.worlds?.get(id)
+                if (!next) return false
+                const prev = picture.worldOf(id)
+                return !prev || next.some((v, i) => v !== prev[i])
+            })
+            if (touched && !live.stableAt(worldAt)) {
+                return { ok: false, kind: 'unresolved', reason: 'the placement would change a live affine factor' }
+            }
+        }
+        return { ok: true, residual }
     },
 }
 
@@ -775,6 +840,11 @@ const coordinate = defaults({
         const t = boundTerm(law), set = coordinate.set(law)
         return set ? { feature: "coordinate", axis: t.axis, value: t.value, op: coordinateOp(law), set } : null
     },
+    variation(law) {
+        const set = coordinate.set(law)
+        if (!set) return null
+        return coordinateOp(law) === '=' ? { gradient: set.normal, second: 0 } : { guard: true }
+    },
     points: (law) => [law.endpoints[0]],
 })
 
@@ -885,6 +955,20 @@ const bearing = defaults({
 })
 
 export const AUTHORED = { distance, position, coordinate, tilt, bearing, length, affine }
+
+export function relationSpans(law, ctx, vectors = []) {
+    const directed = law.kind === 'vector'
+    if (!directed && law.kind !== 'length') return []
+    const term = boundTerm(law)
+    if (!term || AUTHORED[law.feature].measure(law, ctx).status !== 'valid') return []
+    const refs = term.references
+    if (!directed) return [...pairs(refs)].map(([a, b]) => ({ from: inputPosition(a, ctx), to: inputPosition(b, ctx), directed }))
+    return vectors.flatMap(({ index, factor }) => {
+        const from = ctx.worldOf(refs[index + 1]), tip = ctx.worldOf(refs[index])
+        const to = factor === 1 ? tip : add(from, scale(sub(tip, from), factor))
+        return finite3(to) ? [{ from, to, directed }] : []
+    })
+}
 
 export const placementTerm = law => law.feature === 'position' || law.feature === 'coordinate'
 

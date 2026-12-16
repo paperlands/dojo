@@ -1,7 +1,14 @@
-import { affineCoefficients } from './affine.js'
+import { affineSums, exactCoefficients } from './affine.js'
 import { boundTerm } from './authored.js'
 import { finite3 } from './vec3.js'
-import { dyadicParts } from '../mafs/dyadic.js'
+import { dyadicUnits } from '../mafs/dyadic.js'
+
+function coefficientText(units) {
+    const one = dyadicUnits(1)
+    if (units % one === 0n) return String(units / one)
+    const divisor = units & -units
+    return `${units / divisor}/${one / divisor}`
+}
 
 const termOf = law => law?.feature === 'affine' ? boundTerm(law) : null
 
@@ -18,14 +25,14 @@ export function checkAffineCombination(goal, premises, { scale = 1, weights } = 
     }
     const remainder = new Map()
     const add = (t, weight) => {
-        for (const [id, c] of affineCoefficients(t)) {
-            remainder.set(id, (remainder.get(id) ?? 0n) + BigInt(c) * BigInt(weight))
+        for (const [id, c] of exactCoefficients(t)) {
+            remainder.set(id, (remainder.get(id) ?? 0n) + c * BigInt(weight))
         }
     }
     add(conclusion, -scale)
     terms.forEach((term, i) => add(term, weights[i]))
     const uncancelled = [...remainder].flatMap(([id, coefficient]) => coefficient === 0n ? []
-        : [{ id, coefficient: String(coefficient) }])
+        : [{ id, coefficient: coefficientText(coefficient) }])
     return uncancelled.length ? { status: 'not-derived', uncancelled } : { status: 'derived' }
 }
 
@@ -40,19 +47,9 @@ export function checkAffineCounterexample(goal, premises, read) {
         if (positions.has(id)) continue
         const at = read(id)
         if (!finite3(at)) return { status: 'unknown' }
-        positions.set(id, at.map(value => {
-            const { significand, shift } = dyadicParts(value)
-            return significand << shift
-        }))
+        positions.set(id, [...at])
     }
-    const holds = term => {
-        const sums = [0n, 0n, 0n]
-        for (const [id, coefficient] of affineCoefficients(term)) {
-            const at = positions.get(id)
-            for (let axis = 0; axis < 3; axis++) sums[axis] += at[axis] * BigInt(coefficient)
-        }
-        return sums.every(n => n === 0n)
-    }
+    const holds = term => affineSums(term, id => positions.get(id)).every(n => n === 0n)
     const premise = terms.findIndex(term => !holds(term))
     if (premise !== -1) return { status: 'premise-failed', premise }
     return { status: holds(conclusion) ? 'goal-holds' : 'refuted' }

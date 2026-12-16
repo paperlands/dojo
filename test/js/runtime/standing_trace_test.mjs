@@ -50,6 +50,45 @@ as B do
   fw 100
 end`
 
+test('pause keeps the equation visible without spending the trace', () => {
+    const page = readFileSync(new URL('../../../scripts/play/rungs/half-again.plang', import.meta.url), 'utf8')
+    const w = stage(page)
+    const equation = w.cue(7)
+    w.seek(1750)
+    assert.equal(w.dial.read().pause(), true)
+    const held = equation.read().spans
+    assert.equal(held.length, 2)
+    w.compositor.advance(3000)
+    assert.deepEqual(equation.read().spans, held)
+    assert.deepEqual(w.path('half'), [])
+    assert.equal(w.dial.read().resume(), true)
+    w.seek(3500)
+    assert.notDeepEqual(equation.read().spans, held)
+    w.compositor.dispose()
+})
+
+test('the missing bridge is absent from the cue and the pupil crosses it without ink', () => {
+    const page = readFileSync(new URL('../../../scripts/play/rungs/missing-bridge.plang', import.meta.url), 'utf8')
+    const w = stage(page)
+    const cue = w.cue(page.split('\n').findIndex(line => line.includes('let track')) + 1)
+    w.seek(3000)
+    assert.equal(w.dial.read().pause(), true)
+    assert.deepEqual(w.path('track'), [])
+    assert.equal(cue.read().hasStrokes, false)
+    assert.equal(w.dial.read().resume(), true)
+    w.seek(4500)
+    const strokes = [[[-120,-40,0],[0,-40,0]], [[0,40,0],[120,40,0]]]
+    assert.deepEqual(w.path('track'), strokes)
+    assert.deepEqual(cue.read().segments.map(({ from, to }) => [from, to]), strokes)
+    w.seek(7250)
+    const pupil = w.host.children.get('pupil')
+    const [x,y] = w.scheduler.poseAt(pupil, 7250).position
+    assert.equal(x, 0)
+    assert.ok(-40 < y && y < 40)
+    for (const [a,b] of w.compositor.visibleInkSegments()) assert.equal(a[1], b[1])
+    w.compositor.dispose()
+})
+
 test('sill pause and repeated observation do not commit the live head; completed travel survives cadence', () => {
     const slow = stage(ring)
     const fast = stage(ring)

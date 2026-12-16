@@ -1,4 +1,4 @@
-import { SE3 } from "./se3.js"
+import { identicalPose, SE3 } from "./se3.js"
 import { flowPoseAt } from "./flow.js"
 import { prefixLength } from "./timeline.js"
 import { Versor } from "./mafs/versors.js"
@@ -72,6 +72,11 @@ export function topLevelFrame(frame) {
 export function resolveReserved(frame, name) {
     if (name === 'world') return topLevelFrame(frame)
     if (name === 'origin') return metaRootFrame(frame)
+    if (name === 'me') return frame.installation === true ? frame.receiver : frame
+    if (name === 'parent') {
+        const self = frame.installation === true ? frame.receiver : frame
+        return self?.parent && self.parent !== metaRootFrame(self) ? self.parent : null
+    }
     const ambient = metaRootFrame(frame)._ambients?.observe(name)
     if (ambient) return ambient.present ? ambient : null
     return null
@@ -88,6 +93,7 @@ export function findInTree(node, name, self) {
 export function findFrame(frame, name, reach = 'near') {
     const reserved = resolveReserved(frame, name)
     if (reserved) return reserved
+    if (name === 'me' || name === 'parent') return null
     for (const child of frame.children.values()) {
         if (child.name === name) return child
     }
@@ -103,12 +109,20 @@ export function findFrame(frame, name, reach = 'near') {
     return reach === 'world' ? findInTree(metaRootFrame(frame), name, frame) : null
 }
 
-export function findReferenceFrame(ctx, name) {
+export function findReferenceFrame(ctx, ref) {
+    if (!ref) return null
+    if (typeof ref === 'object') {
+        if (ref.missing) return null
+        const root = metaRootFrame(ctx)
+        if (metaRootFrame(ref) !== root) return null
+        const registry = root._registry
+        return !registry || registry.get(ref.id) === ref ? ref : null
+    }
     const gen = metaRootFrame(ctx)._treeGen || 0
     const memo = ctx._ref
-    if (memo !== undefined && memo.gen === gen && memo.name === name) return memo.frame
-    const frame = findFrame(ctx, name, 'world')
-    ctx._ref = { gen, name, frame }
+    if (memo !== undefined && memo.gen === gen && memo.name === ref) return memo.frame
+    const frame = findFrame(ctx, ref, 'world')
+    ctx._ref = { gen, name: ref, frame }
     return frame
 }
 
@@ -127,9 +141,44 @@ export function placementChain(frame, readLocalPose) {
     return chain.length ? chain.reverse().reduce(SE3.compose) : SE3.identity()
 }
 
+export function coherentPose(frame) {
+    let start = frame.inFlight?.t0 ?? Infinity
+    let last = frame.lastEventAt ?? -Infinity
+    for (let edge = frame; edge.parent; edge = edge.parent) {
+        if (edge.origin) continue
+        const head = edge.parent
+        if (start < head.lastEventAt || head.inFlight?.t0 < last) return false
+        start = Math.min(start, head.inFlight?.t0 ?? Infinity)
+        last = Math.max(last, head.lastEventAt ?? -Infinity)
+    }
+    return true
+}
 export function committedPose(frame) {
     const world = SE3.compose(placementChain(frame, committedLocal), committedLocal(frame))
     return Object.freeze(world.position.map(n => n === 0 ? 0 : n))
+}
+
+export function carriedBasis(frame, moving) {
+    const path = []
+    for (let edge = frame; edge.parent; edge = edge.parent) {
+        const { parent, origin, run } = edge
+        const follows = !origin && moving.has(parent)
+        const head = origin || follows ? null : committedLocal(parent)
+        path.push({ edge, origin, run, head })
+        if (!follows) continue
+        const offset = path.slice(0, -1).reverse().reduce((base, step) =>
+            SE3.compose(base, step.origin ?? step.head), SE3.identity())
+        const current = () => path.every(step =>
+            step.edge.run === step.run && step.edge.origin === step.origin &&
+            (!step.head || (!step.edge.parent.inFlight && identicalPose(committedLocal(step.edge.parent), step.head))))
+        return { parent, offset, current }
+    }
+    return null
+}
+export function* placementHeads(frame) {
+    for (let edge = frame; edge.parent; edge = edge.parent) {
+        if (!edge.origin) yield edge.parent
+    }
 }
 
 export function hasFlyingAncestor(ctx) {
@@ -204,45 +253,40 @@ function sampleEntryLocal(entry, tMs) {
     return null
 }
 
-function historyLocalPoseAt(frame, tMs) {
+function restingPose(frame, t) {
+    const cuts = frame._poseCuts?.cuts
+    const next = cuts && cuts[prefixLength(cuts, cut => cut.tMs <= t)]
+    return next ?? localPoseAt(frame, t)
+}
+
+export function historyLocalPoseAt(frame, tMs) {
     const live = frame.inFlight
     if (live && tMs >= live.t0 && tMs <= live.t1) return flowPoseAt(live, tMs)
     const history = frame._flowHistory
-    if (!history || history.length === 0) return localPoseAt(frame, tMs)
-    let before = null
-    for (let i = history.length - 1; i >= 0; i--) {
-        const entry = history[i]
-        if (tMs >= entry.t0 && tMs <= entry.t1) {
-            const pose = sampleEntryLocal(entry, tMs)
-            if (pose) return pose
-            break
-        }
-        if (entry.t1 < tMs) {
-            before = entry
-            break
+    if (!history?.length) return restingPose(frame, tMs)
+    const i = prefixLength(history, entry => entry.t0 <= tMs) - 1
+    const entry = history[Math.max(0, i)]
+    if (frame._poseCuts && (i < 0 || tMs >= entry.t1)) return restingPose(frame, tMs)
+    const at = Math.min(entry.t1, Math.max(entry.t0, tMs))
+    return sampleEntryLocal(entry, at) ?? restingPose(frame, tMs)
+}
+
+export function* movingBases(target, t0, t1) {
+    for (const head of placementHeads(target)) {
+        const live = head.inFlight
+        if (live && live.t1 > t0 && live.t0 < t1) yield { head, flow: live, t0: live.t0, t1: live.t1 }
+        const history = head._flowHistory
+        for (let i = (history?.length ?? 0) - 1; i >= 0; i--) {
+            const entry = history[i]
+            if (entry.t1 <= t0) break
+            if (entry.t0 < t1) yield { head, flow: entry.localFlow ?? entry.flow,
+                samples: entry.localSamples, t0: entry.t0, t1: entry.t1 }
         }
     }
-    if (before) return sampleEntryLocal(before, before.t1) ?? localPoseAt(frame, tMs)
-    const first = history[0]
-    if (tMs < first.t0) return sampleEntryLocal(first, first.t0) ?? localPoseAt(frame, tMs)
-    return localPoseAt(frame, tMs)
 }
 
 export function ancestorMovedDuring(target, t0, t1) {
-    for (let frame = target; frame.parent; frame = frame.parent) {
-        if (frame.origin) continue
-        const node = frame.parent
-        const live = node.inFlight
-        if (live && live.t1 > t0 && live.t0 < t1) return true
-        const history = node._flowHistory
-        if (!history) continue
-        for (let i = history.length - 1; i >= 0; i--) {
-            const entry = history[i]
-            if (entry.t1 > t0 && entry.t0 < t1) return true
-            if (entry.t0 <= t0) break
-        }
-    }
-    return false
+    return !movingBases(target, t0, t1).next().done
 }
 
 export function basisAt(target, tMs) {
