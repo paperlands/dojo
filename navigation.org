@@ -1938,6 +1938,9 @@ supplies a connected interval to projection, marks and =hand.js::circleRig=.
 trace records visits only. =scripts/play/rungs/two-shores.plang=: take
 =w= from 0 through 60 to 100. See =test/js/laws/circle_cuts_test.mjs=.
 =scripts/play/rungs/two-answers.plang=: vary the common radius through 60.
+=scripts/verify/shore_browser.mjs= checks the three rungs in Chromium.
+Run against a local shell via =DOJO_URL=; =SHORE_APP_JS= selects the built
+bundle. =laws/gesture.js::screenChoice= keeps pointer ties out of the solver.
 =scripts/play/rungs/moving-shores.plang=: drag W from 0 through 80,
 120 and 140, then back. =laws/replacement.js::awaitingPlacement= compares
 live placement readings to installed predicates for both =point_state.js=

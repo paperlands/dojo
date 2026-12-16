@@ -209,6 +209,45 @@ function assertOnShore(at, w = 60) {
 }
 
 try {
+    {
+        const { page, errors, cdp, context } = await open()
+        await apply(page, rung('moving-shores.plang'))
+        await page.evaluate(() => window.__probe.look({ position: [0, 0, 500], target: [0, 0, 0] }))
+        await sleep(250)
+        await hide(page)
+        const initial = await snap(page)
+        must(initial.parts === 2 && initial.offered, 'moving shores did not start with two arcs')
+        const start = await project(page, [0,-140,0])
+        await mouse(cdp, 'mousePressed', start.x, start.y)
+        measurements.moving = []
+        let cursor = start
+        for (const x of [50, 95, 135, 50]) {
+            cursor = await project(page, [x,-140,0])
+            await mouse(cdp, 'mouseMoved', cursor.x, cursor.y)
+            await page.waitForFunction(x => {
+                const w = window.__probe.read().ambients.find(a => a.name === 'W')
+                return Math.abs(w?.state?.at[0] - x) < 1
+            }, x, { timeout: 4000 })
+            await sleep(150)
+            const { at, status, locus, parts, offered, held, controls, camera } = await snap(page)
+            measurements.moving.push({ x, at, status, locus, parts, offered })
+            must(held === 'W' && !controls && sameCamera(camera,initial.camera), 'lost window grip or camera moved')
+            if (x === 135) {
+                must(status === 'previous' && !offered && !locus, 'the previous answer is still offered')
+                must(near(at, measurements.moving.at(-2).at), 'absence moved the accepted point')
+            } else {
+                must(status === 'accepted' && offered && locus === 'circle', 'no current answer inside the window')
+                must(x === 50 ? parts === 2 : !parts, 'wrong number of arcs')
+                must(Math.abs(at[0]-x) < 21 && Math.abs(Math.hypot(...at)-100) < 1e-5, 'point outside the window or circle')
+            }
+        }
+        await mouse(cdp, 'mouseReleased', cursor.x, cursor.y)
+        await sleep(200)
+        const end = await snap(page)
+        must(!end.held && end.controls, 'window release did not restore camera controls')
+        must(!errors.length, JSON.stringify(errors))
+        await context.close()
+    }
     // ---------- Two Shores ----------
     {
         const { page, errors, cdp, context } = await open()
