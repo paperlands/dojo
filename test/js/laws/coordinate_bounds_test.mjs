@@ -238,7 +238,17 @@ test('a live stop clips the hand, not its retained input; refusal keeps the last
         assert.equal(upper().owner, original.owner)
         assert.equal(upper().predicate, x === -20 ? 5 : x + 10)
         assert.deepEqual(worldOf(A), [expected, 0, 0])
-        assert.equal(pointStateOf(A, s).locus.kind, x === -10 ? 'point' : 'segment')
+        const state = pointStateOf(A, s)
+        if (x === -20) {
+            assert.equal(state.status, 'previous')
+            assert.equal(state.interaction.offered, false)
+            assert.equal(state.locus, null)
+            assert.deepEqual(state.truth.coordinates.filter(c => c.axis === 'x').map(c => c.value), [0, 5])
+            assert.equal(s.requestMotion(A, at(1), s.motionRevision).kind, 'refuse')
+        } else {
+            assert.equal(state.status, 'accepted')
+            assert.equal(state.locus.kind, x === -10 ? 'point' : 'segment')
+        }
         assert.deepEqual(s.handChoices(host), choices)
     }
     const next = s.hotSwapChild('host', fork('host', 'let A\nlet A.x>=0\nlet A.y=0\nlet A.z=0'))

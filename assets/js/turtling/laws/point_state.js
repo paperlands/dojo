@@ -2,6 +2,7 @@ import { frameWorldTransform, worldTransform } from "../scheduler.js"
 import { bindWorld, constraintsView, indexByIdentities, pointSubjects } from "./authored.js"
 import { stateOf, heldIdentity, hasBody } from "./constraints.js"
 import { exposed } from "./batch.js"
+import { awaitingPlacement } from "./replacement.js"
 import { affineWitness } from '../participation.js'
 
 export function preparePointRead(scheduler, t = undefined) {
@@ -43,7 +44,7 @@ function readPointState(frame, scheduler, laws, heldOf, t) {
         isPlace: frame.isPlace === true,
         error: frame.error ?? null,
 
-        unresolved: frame.unresolved ?? frame.held ?? null,
+        unresolved: frame.unresolved ?? frame.held ?? awaitingPlacement(frame, scheduler),
 
         unavailable: view.unavailable,
         constraints: view.constraints,

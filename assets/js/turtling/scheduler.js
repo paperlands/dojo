@@ -25,7 +25,7 @@ import { createHandState } from "./laws/hand_state.js"
 import { handPassage } from "./laws/hand.js"
 import { copyChoices } from "./laws/hand_choices.js"
 import { resolveTarget, reservedUnreached } from "./laws/resolution.js"
-import { addressOf, bindLaw, createLawStore, incidentLaws } from "./laws/replacement.js"
+import { addressOf, awaitingPlacement, bindLaw, createLawStore, incidentLaws } from "./laws/replacement.js"
 import { lawViolation, brokenLaw, heldFrame, continueLaws, certifyLiveAffine, conflictMessage, affectedMembers, plainPoses, applyLaw, revisionInputs, placementRevisions, responseProducers } from "./laws/verdict.js"
 import { programFollowing } from "./laws/program_following.js"
 import { coupledPath } from "./laws/coupled_path.js"
@@ -4592,7 +4592,7 @@ export function createScheduler(generator, opts = {}) {
 
             if (!isMotionDestination(frame, registry) || affineWitness(frame, laws.active())) return { kind: 'unresolved' }
 
-            if (heldFrame(frame)) return { kind: 'refuse', ink: execOpts.refusalStroke === 'continue' ? 'continue' : 'break' }
+            if (heldFrame(frame) || awaitingPlacement(frame, pump)) return { kind: 'refuse', ink: execOpts.refusalStroke === 'continue' ? 'continue' : 'break' }
             if (revision !== root._motionRevision) return { kind: 'stale' }
             const startLawsVersion = laws.version
             const startConfigRevision = root._configurationRevision
@@ -4658,6 +4658,7 @@ export function createScheduler(generator, opts = {}) {
             const members = [{ frame, pose: verdict.pose }, ...verdict.component]
             const targets = new Map()
             for (const { frame: member } of members) {
+                if (member !== frame && awaitingPlacement(member, pump)) return { kind: 'refuse', ink: 'break' }
                 if (member.inFlight) return { kind: 'busy' }
                 if (member.isLens || member.error || (member.parent !== frame.parent &&
                     !(usesDefaultMotion(pump) && affineHandWitness(frame, member, effectiveLaws))))

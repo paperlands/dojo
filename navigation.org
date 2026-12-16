@@ -1938,6 +1938,11 @@ supplies a connected interval to projection, marks and =hand.js::circleRig=.
 trace records visits only. =scripts/play/rungs/two-shores.plang=: take
 =w= from 0 through 60 to 100. See =test/js/laws/circle_cuts_test.mjs=.
 =scripts/play/rungs/two-answers.plang=: vary the common radius through 60.
+=scripts/play/rungs/moving-shores.plang=: drag W from 0 through 80,
+120 and 140, then back. =laws/replacement.js::awaitingPlacement= compares
+live placement readings to installed predicates for both =point_state.js=
+and =scheduler.js::requestMotion=. A previous pose cannot be a handle.
+See =test/js/laws/moving_shores_test.mjs=.
 =laws/verdict.js::placeAtMeet= seats the sole free point among fixed anchors.
 =meet.js::meetSphereSphere= factors the triangle area before computing the
 section. =finiteChoices= orders finite roots; =nearest= keeps an admissible

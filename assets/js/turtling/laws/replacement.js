@@ -1,4 +1,5 @@
 import { kindOf, guardsOf, boundsOf } from "./expression.js"
+import { toSpace } from "../space.js"
 import { AUTHORED, addressShape, symmetricOf, normalizeExpression, isLiveInput, inputFrames, payloadOf, placementTerm, samePlacementFrame, indexByIdentities } from "./authored.js"
 const FEATURES = {
 
@@ -71,16 +72,27 @@ export function installedDriver(law, readouts) {
 
 const priority = ({ law }) => law.feature === 'position' ? 0 : law.expression.op === '=' ? 1 : 2
 
-export function placementGroups(target, { laws, readouts, registry }) {
-    const drivers = []
+function* placementDrivers(target, { laws, readouts, registry }) {
     for (const address of readouts.producerKeys(target)) {
         const law = laws.lawAt(address)
         if (!law || !placementTerm(law)) continue
         const driver = installedDriver(law, readouts)
         if (!driver || driver.spec.target !== target) continue
         if (registry && driver.spec.observer !== registry.get(law.scope)) continue
-        drivers.push(driver)
+        yield driver
     }
+}
+
+export function awaitingPlacement(target, world) {
+    if (!world.readouts?.producerKeys) return false
+    for (const { law, raw } of placementDrivers(target, world)) {
+        if (law.feature === 'position' ? !AUTHORED.position.agrees(law.predicate, toSpace(raw)) : raw !== law.predicate) return true
+    }
+    return false
+}
+
+export function placementGroups(target, world) {
+    const drivers = [...placementDrivers(target, world)]
     const groups = []
     for (const driver of drivers.sort((a, b) => priority(a) - priority(b))) {
         const group = groups.find(([{ law }]) => samePlacementFrame(law, driver.law) &&

@@ -31,6 +31,7 @@ id:laws-ordered-replacement)
 | =turn-locus.plang= | play | drag 60 to 72 and 144. Same endpoint, which shape? Delete the angle, leave the cursor after =rt= and sweep the canvas. Tab accepts; Escape withdraws. [[id:turn-response]] |
 | =one-more-turn.plang= | play | Pause at 2 s. Which way is each head facing? Predict the two strokes before resuming. [[id:rotational-action-reading]] |
 | =two-ceilings.plang= | play | Both diagonals fit at both ends. Which fits halfway? Stop at =fw 120=, then change =rise - bend= to =rise + bend=. |
+| =moving-shores.plang= | hand | Drag P between the two arcs. Slide W along the rail until the arcs join, shrink to a point and disappear. What comes back when you reverse? |
 | =receiver-spines.plang= | play | one recipe over two supplied 3-joint chains; stride/turn twiddle; fw trails; fit before shot |
 | =conic-orbit.plang=   | play | one cone cut by a plane: pitch selects circle, ellipse, parabola or hyperbola |
 | =sliding-ellipse.plang= | play | drag either slider; change =t= to =1/2= for a circle |
