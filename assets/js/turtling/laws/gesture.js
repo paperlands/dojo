@@ -7,6 +7,8 @@ import { SE3 } from '../se3.js'
 import { HIT_RADIUS, DRAG_SLOP, DOUBLE_TAP_MS, ORIGIN_MAGNET_IN, ORIGIN_MAGNET_OUT } from "./feel.js"
 import { handFor } from "./hand.js"
 
+const CHOICE_TIE_PX = 1
+
 export function pointerSamples(event) {
     const coalesced = typeof event?.getCoalescedEvents === "function" ? event.getCoalescedEvents() : null
     return coalesced && coalesced.length ? coalesced : [event]
@@ -19,6 +21,24 @@ export function moveGesture(handle, event) {
         if (answer?.cancelled) cancelled = true
     }
     return cancelled
+}
+
+function screenChoice(locus, current, target, project) {
+    if (locus?.kind !== 'points' || !(locus.at?.length > 1)) return null
+    const want = project(target)
+    const held = project(current)
+    if (!want || !held || ![want.x, want.y, held.x, held.y].every(Number.isFinite)) return null
+    let best = null
+    let bestD = Infinity
+    for (const p of locus.at) {
+        const s = project(p)
+        if (!s || !Number.isFinite(s.x) || !Number.isFinite(s.y)) continue
+        const d = Math.hypot(s.x - want.x, s.y - want.y)
+        if (d < bestD) { bestD = d; best = p }
+    }
+    if (!best) return null
+    const heldD = Math.hypot(held.x - want.x, held.y - want.y)
+    return heldD <= bestD + CHOICE_TIE_PX ? [...current] : [...best]
 }
 
 export function createGesture(deps) {
@@ -216,6 +236,8 @@ export function createGesture(deps) {
                     const hit = touchPlane(ray, grab.plane)
                     if (!hit) return { moved: false }
                     request = [hit[0] + grab.offset[0], hit[1] + grab.offset[1], hit[2] + grab.offset[2]]
+                    const choice = screenChoice(locusOf?.(grab.frame), anchorOf(grab.frame).position, request, project)
+                    if (choice) request = choice
                 }
             }
             const requested = requestedPose(accepted, birthLocal(request, birth))
