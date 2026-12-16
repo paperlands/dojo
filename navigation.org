@@ -1942,6 +1942,7 @@ trace records visits only. =scripts/play/rungs/two-shores.plang=: take
 120 and 140, then back. =laws/replacement.js::awaitingPlacement= compares
 live placement readings to installed predicates for both =point_state.js=
 and =scheduler.js::requestMotion=. A previous pose cannot be a handle.
+=node --expose-gc test/js/profile/shore_bench.mjs= checks rebuilds, teardown and shift latency.
 See =test/js/laws/moving_shores_test.mjs=.
 =laws/verdict.js::placeAtMeet= seats the sole free point among fixed anchors.
 =meet.js::meetSphereSphere= factors the triangle area before computing the
