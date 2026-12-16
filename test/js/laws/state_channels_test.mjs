@@ -116,8 +116,8 @@ wait 30
 
     w.settle(8, 4)
     assert.equal(bloom.runIncarnation, 2, "a value is re-established: a new run")
-    assert.ok(bloom.capture?.get("depth") === 6,
-        "and its question carries the new input, so reuse is licensed by equality again")
+    assert.deepEqual(bloom.seed.question, [6], "the new question carries the revised argument")
+    assert.equal(bloom.capture.get("depth"), 1, "the free binding stays as constructed")
     assert.deepEqual(w.ink(bloom), [10, 6], "the answer is a fresh function of the new question")
 })
 

@@ -1,7 +1,7 @@
 import { facingPlane, touchPlane } from "./handle.js"
 import { coneFrame, isOpenCone } from "./cone.js"
 import { add, dot, len, scale, sub, unit, finite3 } from "./vec3.js"
-import { circleDomain, line, meet, sphere } from "./meet.js"
+import { circleDomain, line, meet, memberOfArc, sphere } from "./meet.js"
 import { meetPlaneSphere } from "./relationships.js"
 import { affineImage } from "./affine.js"
 import { CONE_RATE, CONE_EASE, DETENT_BAND, DETENT_HOLD } from "./feel.js"
@@ -135,6 +135,8 @@ export function circleRig(locus, anchor, project) {
     }
 }
 
+const screenRoundoff = distance => 32 * Number.EPSILON * Math.max(1, distance)
+
 function circleTurn(rig, pointer, anchor, project) {
     const seed = rig.phaseOf(finite3(anchor) ? anchor : rig.point(rig.phase))
 
@@ -183,7 +185,7 @@ function circleTurn(rig, pointer, anchor, project) {
     }
     const phi = (lo + hi) / 2
     const prior = live(seed)
-    if (prior - live(phi) <= 32 * Number.EPSILON * Math.max(1, prior)) return held()
+    if (prior - live(phi) <= screenRoundoff(prior)) return held()
     const distance = Math.abs(wrapPi(phi - seed))
     if (distance <= (hi - lo) / 2 || (!rig.bounded && Math.PI - distance <= (hi - lo) / 2)) return held()
     rig.phase = phi
@@ -191,6 +193,10 @@ function circleTurn(rig, pointer, anchor, project) {
 }
 
 function circleTravel(locus, from, to) {
+    if (locus.parts) {
+        const part = locus.parts.find(part => memberOfArc(part, from) && memberOfArc(part, to))
+        return part?.kind === 'circle' ? circleTravel(part, from, to) : null
+    }
     const arc = circleDomain(locus)
     if (!arc) return null
     const start = arc.phaseOf(from)
@@ -271,11 +277,33 @@ export function handPassage({ locus, affine }, members, before, to, intent) {
 export const circleHand = {
     rejects: false,
     freeze({ anchor, project, locus }) {
+        if (locus.parts) {
+            const parts = locus.parts.map(part => {
+                if (part.kind === 'point') return { part }
+                const seed = memberOfArc(part, anchor) ? anchor : circleDomain(part).point(0)
+                return { part, rig: circleRig(part, seed, project) }
+            })
+            return parts.every(({ part, rig }) => part.kind === 'point' || rig?.observable) ? { parts } : null
+        }
         const rig = circleRig(locus, anchor, project)
         return rig ? { rig } : null
     },
     place(state, { pointer, anchor, project }) {
-        return circleTurn(state.rig, pointer, anchor, project)
+        if (state.rig) return circleTurn(state.rig, pointer, anchor, project)
+        let best = anchor, distance = Infinity
+        for (const { part, rig } of state.parts) {
+            const held = memberOfArc(part, anchor)
+            const at = rig ? circleTurn(rig, pointer, held ? anchor : null, project) : part.at
+            const screen = project(at)
+            if (!screen) continue
+            const gap = Math.hypot(screen.x - pointer.x, screen.y - pointer.y)
+            const tolerance = screenRoundoff(gap)
+            if (gap < distance - tolerance || (held && gap <= distance + tolerance)) {
+                best = at
+                distance = gap
+            }
+        }
+        return [...best]
     },
 }
 

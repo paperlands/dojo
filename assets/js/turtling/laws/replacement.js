@@ -1,5 +1,5 @@
 import { kindOf, guardsOf, boundsOf } from "./expression.js"
-import { AUTHORED, addressShape, symmetricOf, normalizeExpression, isLiveInput, inputFrames, payloadOf, placementTerm, samePlacementFrame } from "./authored.js"
+import { AUTHORED, addressShape, symmetricOf, normalizeExpression, isLiveInput, inputFrames, payloadOf, placementTerm, samePlacementFrame, indexByIdentities } from "./authored.js"
 const FEATURES = {
 
     coincidence: { address: (endpoints) => [...endpoints], symmetric: true },
@@ -90,6 +90,21 @@ export function placementGroups(target, { laws, readouts, registry }) {
     }
     return groups
 }
+const incidence = new WeakMap()
+
+export function incidentLaws(laws, id) {
+    let index = incidence.get(laws)
+    if (!index || index.version !== laws.version) {
+        const byId = indexByIdentities(laws.active(), law => [
+            ...law.endpoints,
+            ...(law.expression?.references ?? []).filter(ref => typeof ref === 'number'),
+        ])
+        index = { version: laws.version, byId }
+        incidence.set(laws, index)
+    }
+    return index.byId.get(id) ?? []
+}
+
 export function createLawStore() {
     const byAddress = new Map()
     let version = 0

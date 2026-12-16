@@ -1,0 +1,18 @@
+let w = 60
+let O = (0,0)
+
+color silver
+jmpto (-w) -120
+goto (-w) 120
+jmpto w -120
+goto w 120
+
+jmpto 0 100
+let P
+let P.z = 0
+let distance(P,O) = 100
+let P.x >= -w
+let P.x <= w
+
+color teal
+let ink = trace P world

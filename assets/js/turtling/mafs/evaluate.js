@@ -3,7 +3,7 @@ import { createTower, installScalarFloor, installVectorFloor, installColorFloor,
 import { isNamedInk } from "../color_ink.js"
 import { Parser } from "./parse.js"
 import { parseMemo } from "./parse_memo.js"
-import { bindParameter, isLocal, extend } from "../bindings.js"
+import { bindParameter, isLocal, extend, useOf } from "../bindings.js"
 import { isPath } from "../geometry.js"
 import { steps, stops } from "../traversal.js"
 import { constructPath } from "../sweep.js"
@@ -37,8 +37,14 @@ export class Evaluator {
     }
 
     beginReads() {
-        this.reads = { live: false, frames: new Set(), inputs: [], samples: [], locals: new Set() }
+        this.reads = { live: false, frames: new Set(), inputs: [], samples: [], locals: new Set(), occurrences: new Map() }
         return this.reads
+    }
+
+    noteOccurrence(detail) {
+        const reads = this.reads, node = this._node
+        if (!reads || !node || !reads.occurrences) return
+        reads.occurrences.set(node, detail)
     }
 
     namespace_check(val) {
@@ -92,6 +98,10 @@ export class Evaluator {
     }
 
     run(ast, context) {
+        if (!ast) return 0;
+        const previousNode = this._node
+        this._node = ast
+        try {
         if (!ast) return 0;
         if (this.reads?.inputs && ast.meta?.expansion) {
             const { name, entry } = ast.meta.expansion
@@ -151,8 +161,8 @@ export class Evaluator {
             const operand = this.run(ast.children[0], context);
             return this.applyUnaryOperator(ast.value, operand)
         }
+        } finally { this._node = previousNode }
     }
-
 
     userEntry(name, arity) {
         const entry = this.userFunctions?.get(`${name}:${arity}`)
@@ -206,12 +216,26 @@ export class Evaluator {
     readExternal(name, args) {
         const value = this.resolveExternal(name, args)
         this.reads?.inputs?.push(['external', name, args ?? null, value])
+        if (this.reads) {
+            const binding = this.reads.uses?.get(name)
+            const facet = this.reads.facets?.get(name)
+            const captured = this.reads.captured?.has(name) ? this.reads.captured.get(name) : undefined
+            if (binding) this.noteOccurrence({ kind: 'reference', name, value, binding })
+            else if (facet) this.noteOccurrence({ kind: 'facet', name, value, facet })
+            else if (captured !== undefined) this.noteOccurrence({ kind: 'value', name, value })
+            else this.noteOccurrence({ kind: 'external', name, value })
+        }
         return value
     }
 
     readSubjectFacet(being, property, args) {
         const value = this.resolveSubjectFacet(being, property, args)
-        this.reads?.inputs?.push(['external', `@${being.id}.${property}`, args ?? null, value])
+        const key = `@${being.id}.${property}`
+        this.reads?.inputs?.push(['external', key, args ?? null, value])
+        if (this.reads) {
+            const facet = this.reads.facets?.get(key)
+            this.noteOccurrence({ kind: 'facet', name: key, value, facet, being, property })
+        }
         return value
     }
 
@@ -219,9 +243,13 @@ export class Evaluator {
         const local = this.reads?.locals?.has(name)
 
         if (!local && this.resolveExternal && this.declaredHere(context, name)) return this.readExternal(name)
+        const binding = this.reads && !local ? useOf(context, name) : null
         const value = !local && this.reads?.bind
             ? this.reads.bind('scope', name, () => context[name]) : context[name]
         if (!local) this.reads?.inputs?.push(['scope', name, value])
+        if (this.reads) this.noteOccurrence(binding
+            ? { kind: 'reference', name, value, binding }
+            : { kind: local ? 'local' : 'reference', name, value })
         return value
     }
 
@@ -233,8 +261,13 @@ export class Evaluator {
         const value = deferred
             ? (this.reads?.sample ? this.reads.sample(name) : provide())
             : (this.reads?.bind ? this.reads.bind('constant', name, provide) : provide())
-        if (deferred) this.reads?.samples?.push([name, value])
-        else this.reads?.inputs?.push(['constant', name, value])
+        if (deferred) {
+            this.reads?.samples?.push([name, value])
+            this.noteOccurrence({ kind: 'sample', name, value })
+        } else {
+            this.reads?.inputs?.push(['constant', name, value])
+            this.noteOccurrence({ kind: 'constant', name, value })
+        }
         return value
     }
 

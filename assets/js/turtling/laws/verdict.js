@@ -219,6 +219,7 @@ function rebindLiveAffine(oldLaw, values) {
     })
 }
 
+
 function pendingSupportOf(law, registry) {
     const live = law.expression?.live
     if (live?.pendingReadIds) return live.pendingReadIds()
@@ -270,7 +271,8 @@ function liveMotionScope(allLaws, writerId, registry = null) {
             const readIds = law.expression?.live ? law.expression.live.readIds() : []
             const pending = pendingSupportOf(law, registry)
             const pendingTouched = pending === 'unknown' || (Array.isArray(pending) && pending.some(canCarry))
-            const touched = seenLaws.has(law) || readIds.some(canCarry) || pendingTouched || law.endpoints.some(canCarry)
+            const supportTouched = (law.expression?.live?.supportIds?.() ?? []).some(canCarry)
+            const touched = seenLaws.has(law) || readIds.some(canCarry) || pendingTouched || supportTouched || law.endpoints.some(canCarry)
             if (!touched) continue
             expandedLive.add(law)
             seenLaws.add(law)
@@ -325,15 +327,19 @@ export function certifyLiveAffine(attempt, verdict, registry, laws, world, allow
     const byOld = new Map()
     let liveReadMoved = false
     for (const law of liveLaws) {
-        const live = law.expression.live
+        const live = law.expression?.live ?? null
         const proposed = proposals?.get(law.address) ?? null
         const pending = pendingSupportOf(law, registry)
         const pendingMoved = pending === 'unknown' || (Array.isArray(pending) && pending.some(id => movedIds.has(id)))
         const readMoved = (live ? live.readIds().some(id => movedIds.has(id)) : false) || pendingMoved
         const touched = proposed != null || readMoved
-        if (!touched) continue
+        if (!touched) {
+            if (live?.blocks?.([...movedIds])) return { ok: false, ...failureOfLive('unprojectable') }
+            continue
+        }
         if (readMoved) liveReadMoved = true
-        if (!live || pendingMoved || !live.current()) return { ok: false, ...failureOfLive('stale') }
+        if (!live) continue
+        if (pendingMoved || !live.current()) return { ok: false, ...failureOfLive('stale') }
         if (live.unprojectable) return { ok: false, ...failureOfLive('unprojectable') }
         const stored = laws.lawAt(law.address)
         if (!stored || stored.expression !== law.expression || stored.owner !== law.owner || stored.scope !== law.scope) {
@@ -437,17 +443,24 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
                 const rebound = new Map()
                 const reboundByAddr = new Map()
                 for (const law of compLive) {
-                    const live = law.expression.live
+                    const live = law.expression?.live ?? null
                     const canMoveId = id => id === writer.id || (component.frames.has(id) && !component.pins.has(id))
-                    const readTouched = live.readIds().some(canMoveId)
                     const pending = pendingSupportOf(law, registry)
                     const pendingTouched = pending === 'unknown' || (Array.isArray(pending) && pending.some(canMoveId))
-                    if (!readTouched && !pendingTouched) {
+                    if (!live) {
+                        if (pendingTouched) { trialFailure = failureOfLive('stale'); return null }
                         rebound.set(law, law)
                         continue
                     }
+                    const readTouched = live.readIds().some(canMoveId)
+                    const movedForLive = [writer.id, ...component.frames]
+                    if (!readTouched && !pendingTouched) {
+                        if (live.blocks?.(movedForLive)) { trialFailure = failureOfLive('unprojectable'); return null }
+                        rebound.set(law, law)
+                        continue
+                    }
+                    if (live.unprojectable || live.blocks?.(movedForLive)) { trialFailure = failureOfLive('unprojectable'); return null }
                     if (pendingTouched || !live.current()) { trialFailure = failureOfLive('stale'); return null }
-                    if (live.unprojectable) { trialFailure = failureOfLive('unprojectable'); return null }
                     const res = live.evaluate(evalWorld)
                     if (!res.ok) { trialFailure = failureOfLive(res.kind); return null }
                     const nextLaw = sameFactorValues(res.values, live.values) ? law : rebindLiveAffine(law, res.values)
@@ -459,7 +472,9 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
                 const trialAllLaws = allLaws.map(law => rebound.get(law) ?? law)
                 const seeds = new Set([writer.id])
                 for (const [oldLaw, nextLaw] of rebound) {
-                    if (!sameFactorValues(nextLaw.expression.live.values, oldLaw.expression.live.values)) {
+                    const oldLive = oldLaw.expression?.live, nextLive = nextLaw.expression?.live
+                    if (!oldLive || !nextLive) continue
+                    if (!sameFactorValues(nextLive.values, oldLive.values)) {
                         for (const id of nextLaw.endpoints) seeds.add(id)
                     }
                 }
@@ -482,14 +497,15 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
                     }
                     let downstreamChanged = false
                     for (const law of allLive) {
-                        const live = law.expression.live
+                        const live = law.expression?.live
+                        if (!live) continue
                         const nextLaw = reboundByAddr.get(law.address)
                         if (!nextLaw && !live.readIds().some(id => movedIds.has(id))) continue
                         if (!live.current()) { trialFailure = failureOfLive('stale'); return { status: 'fail' } }
                         if (live.unprojectable) { trialFailure = failureOfLive('unprojectable'); return { status: 'fail' } }
                         const res2 = live.evaluate(candWorldAt)
                         if (!res2.ok) { trialFailure = failureOfLive(res2.kind); return { status: 'fail' } }
-                        const expected = nextLaw ? nextLaw.expression.live.values : live.values
+                        const expected = nextLaw?.expression?.live?.values ?? live.values
                         if (!sameFactorValues(res2.values, expected)) {
                             const selfCoupled = !nextLaw || live.readIds().some(id =>
                                 id !== writer.id && movedIds.has(id) &&
@@ -692,6 +708,21 @@ function componentMeetCandidate(spec, candidate, comp, pump, scope, world, retai
     }
     if (!meeters.every((law) => law.endpoints[0] === p)) return unsupported(spec, 'a relation names another point')
     if (!point) return unsupported(spec, 'the point is not seated')
+    return placeAtMeet(spec, candidate, comp, pump, scope, world, point)
+}
+
+function anchoredMeet(spec, candidate, free, pump, scope, world) {
+    if (free.length !== 1) return INAPPLICABLE
+    const [id] = free
+    const local = motionScope(scope, free)
+    if (local.pins.has(id) || local.frames.size !== local.pins.size + 1 ||
+        !local.laws.some(law => law.feature === 'distance') ||
+        !local.laws.every(law => placementTerm(law) || law.feature === 'distance')) return INAPPLICABLE
+    return placeAtMeet(spec, candidate, local, pump, scope, world, pump.registry.get(id))
+}
+
+function placeAtMeet(spec, candidate, comp, pump, scope, world, point) {
+    const p = point.id
     const ctx = lawCtx(pump.registry, null, world, { writerId: p })
 
     const query = pointQuery(p, comp.laws, ctx)
@@ -708,7 +739,7 @@ function componentMeetCandidate(spec, candidate, comp, pump, scope, world, retai
             const other = law.endpoints.find((id) => id !== p)
             const frame = other != null ? pump.registry.get(other) : null
 
-            if (frame && !pinnedLaw(pump.laws, frame.id)) movers.set(frame.id, frame)
+            if (frame && !placementPoint(scope, frame.id)) movers.set(frame.id, frame)
         }
         if (movers.size > 0) {
             const held = [...movers.values()]
@@ -819,6 +850,10 @@ function componentCandidate(spec, candidate, pump, scope, world, anchorHint = nu
     if (comp.laws.length < 2) return INAPPLICABLE
 
     const drivenPin = spec.drivers && drivenTree(candidate, comp)
+    if (!drivenPin && (candidate.feature === 'coordinate' || candidate.feature === 'distance')) {
+        const meet = anchoredMeet(spec, candidate, candidate.endpoints, pump, scope, world)
+        if (meet !== INAPPLICABLE) return meet
+    }
     if (!drivenPin && comp.laws.some(law => AUTHORED[law.feature]?.meet)) {
         return componentMeetCandidate(spec, candidate, comp, pump, scope, world)
     }
@@ -1140,6 +1175,11 @@ function realizeReach(spec, candidates, pump, world) {
 
             const leaf = isolatedLeaf(spec, candidate, pump, scope, world, references, surviving, operation)
             if (leaf !== INAPPLICABLE) return leaf
+            if (candidate.feature === 'distance') {
+                const free = operation.movable.filter(id => !anchors.includes(id) && !placementPoint(comp.laws, id))
+                const meet = anchoredMeet(spec, candidate, free, pump, scope, world)
+                if (meet !== INAPPLICABLE) return meet
+            }
             if (anchors.length === 1) {
                 const joint = componentCandidate(spec, candidate, pump, scope, world, anchors[0])
                 if (joint !== INAPPLICABLE) return joint
@@ -1168,7 +1208,9 @@ function realizeReach(spec, candidates, pump, world) {
         ownerOf: ownerLabel,
         tie: world.transform(spec.observer).rotation.rotateVec(policy === 'balanced' && references[0] > references[1] ? -1 : 1, 0, 0),
     })
-    const envelope = reachEnvelope(spec, candidate, scope, ctx, operation, pump.registry,
+    const free = candidate.feature === 'affine' ? operation.movable.filter(id => !placementPoint(scope, id)) : []
+    const proposalScope = free.length ? motionScope(scope, free).laws : scope
+    const envelope = reachEnvelope(spec, candidate, proposalScope, ctx, operation, pump.registry,
         lawCtx(pump.registry, null, world))
     const placed = row.propose(envelope, candidates)
     if (!placed.ok) {

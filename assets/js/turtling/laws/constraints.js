@@ -1,4 +1,4 @@
-import { meetAll, copyLocus, dofOf, nearest, conicSamples, centralSection, basisOf, ringOf, circleSamples, sphere as sphereSet, point as pointSet } from "./meet.js"
+import { meetAll, copyLocus, dofOf, nearest, finiteChoices, conicSamples, centralSection, basisOf, ringOf, circleSamples, sphere as sphereSet, point as pointSet } from "./meet.js"
 import { unionBounds } from "./fit.js"
 import { sub, dot, len, unit, finite3, directionBetween } from "./vec3.js"
 import { openAngle, coneLateral } from "./cone.js"
@@ -21,12 +21,12 @@ export function stateOf({ at = null, headed = false, exposed = true, isPlace = t
 
     const role = headed ? 'headed' : 'point'
 
-    const refusal = unavailable.length > 0
+    let refusal = unavailable.length > 0
         ? { kind: unavailable.every((u) => u.reason === 'unreadable') ? 'unreadable' : 'unsupported',
             unavailable: unavailable.map((u) => ({ feature: u.feature, reason: u.reason })) }
         : null
 
-    const status = (!known || error) ? 'unresolved'
+    let status = (!known || error) ? 'unresolved'
         : (unresolved || refusal || !exposed || !isPlace) ? 'previous'
             : 'accepted'
 
@@ -80,11 +80,24 @@ export function stateOf({ at = null, headed = false, exposed = true, isPlace = t
     if (status === 'accepted' && !pinned && sets.length > 0) {
         const met = meetAll(sets)
         truth.locus = copyLocus(met)
-        if (role === 'point') {
+        if (truth.locus?.kind === 'points') {
+            const roots = finiteChoices(truth.locus.at)
+            truth.locus = roots.length ? { ...truth.locus, at: roots } : null
+        }
+        if (!truth.locus) {
+            const problem = met.kind === 'points' ? 'unresolved' : met.kind
+            truth.problem = problem
+            refusal = { kind: problem }
+            status = problem === 'empty' ? 'unresolved' : 'previous'
+            dof = problem === 'empty' ? 0 : null
+            locus = null
+        } else if (role === 'point') {
             locus = truth.locus
-            dof = dofOf(met)
+            dof = dofOf(locus)
+            if (locus.kind === 'points' && locus.at.length > 1) truth.choices = locus.at.map(p => [...p])
         }
     }
+    const choices = truth.choices ?? []
     const held = finite3(at) ? [...distances.map((d) => [d.other, at]),
         ...spans.map(([other]) => [other, at]),
         ...constraints.flatMap((c) => c.spokes ?? []).map((target) => [target, at]),
@@ -95,8 +108,9 @@ export function stateOf({ at = null, headed = false, exposed = true, isPlace = t
     const offered = status === 'accepted' && role === 'point' && !pinned
     const interaction = {
         offered,
-        movable: !offered ? 'none' : (dof ? 'point' : 'none'),
+        movable: !offered ? 'none' : dof ? 'point' : choices.length ? 'choice' : 'none',
         partners: coupled ? distances.filter((d) => d.radius === 0 && !d.held).map((d) => [...d.other]) : [],
+        choices: choices.map(p => [...p]),
         normals, dof, locus,
     }
 
@@ -158,10 +172,10 @@ export function slider({ at, other, value, min = 0, max = Infinity }) {
     return { value: radius, bounds: { min, max }, locus: state.locus, tag: state.tag }
 }
 
-export function project(state, target) {
+export function project(state, target, { keep = state?.at } = {}) {
     const locus = state?.locus
     if (!locus) return [...target]
-    const hit = nearest(locus, target)
+    const hit = nearest(locus, target, keep == null ? {} : { keep })
     return hit.ok ? hit.at : [...target]
 }
 
@@ -184,7 +198,7 @@ export function silhouette(locus, viewDir, segments = 48, eye = null) {
 }
 
 export function axesOf(state) {
-    if (!state || state.tag !== 'free' || state.normals.length === 0) return null
+    if (!state || state.tag !== 'free' || !(state.dof > 0) || state.normals.length === 0) return null
     const b = basisOf(state.normals[0])
     return b ? { normal: b.n, tangent: [b.u, b.v] } : null
 }
@@ -296,9 +310,11 @@ export function marksOf(locus, { at = null, size = 3.5, viewDir = null, eye = nu
             return { ...empty, traces: conicSamples(locus),
                 spokes: finite3(at) && locus.foci ? [[locus.foci[0], at], [at, locus.foci[1]]] : [] }
         case 'circle': {
-            const c = circleCurve(locus, segments ?? 72)
+            const parts = locus.parts ?? [locus]
+            const curves = parts.map(part => circleCurve(part, segments ?? 72)).filter(Boolean)
+            const ghosts = parts.filter(part => part.kind === 'point').map(part => part.at)
             const spokes = at && finite3(locus.center) ? [[[...locus.center], [...at]]] : []
-            return c && c.length > 1 ? { ...empty, curves: [c], spokes } : { ...empty, spokes }
+            return { ...empty, curves, ghosts, spokes }
         }
         case 'angle': {
 

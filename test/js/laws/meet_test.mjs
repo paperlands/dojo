@@ -26,7 +26,9 @@ test("each further meet respects the signed arc, in either order", () => {
     assert.equal(meet(point([-5, 0, 0]), arc).kind, "empty")
     assert.deepEqual(meet(arc, arc), arc)
     const second = halfplane([0, 0, 0], [0, 0, 1], [0, 1, 0])
-    assert.equal(meet(arc, second).kind, "unresolved")
+    const wedge = meet(arc, second)
+    assert.equal(wedge.kind, "circle")
+    for (const [x,y] of circleSamples(wedge)) assert.ok(x >= 3-1e-10 && y >= -1e-10)
     const tighter = halfplane([4, 0, 0], [0, 0, 1], [1, 0, 0])
     assert.deepEqual(meet(arc, tighter), meet(ball, tighter))
 })
@@ -468,5 +470,10 @@ test("a coordinate limit cuts the circle in its own tilted plane", () => {
         }
         for (const p of [points[0], points.at(-1)]) assert.ok(Math.abs(p[0] - 3) < 1e-10)
     }
-    assert.equal(meetAll([ring, axisBound(0, ">=", 1), axisBound(0, "<=", 3)]).kind, "unresolved")
+    const strip = meetAll([ring, axisBound(0, ">=", 1), axisBound(0, "<=", 3)])
+    assert.equal(strip.parts.length, 2)
+    for (const part of strip.parts) for (const p of circleSamples(part)) {
+        assert.ok(p[0] >= 1-1e-10 && p[0] <= 3+1e-10)
+        assert.ok(Math.abs(p[0] + p[1] - 2) < 1e-10)
+    }
 })

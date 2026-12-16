@@ -8,11 +8,11 @@ import { parseMemo } from "./mafs/parse_memo.js"
 import { demand, measure, conditionOf, FINITE } from "./numerics.js"
 import { notice } from "./report.js"
 import { isBeing } from "./frame.js"
-import { Drawing, LOCAL, bindParameter, bindProducer, producersIn, extend, project, isLocal } from "./bindings.js"
+import { Drawing, LOCAL, bindParameter, bindUse, extend, project, isLocal } from "./bindings.js"
 import { evalOrBlock, readOrBlock, readsDeferred, readExpr } from "./expressions.js"
 import { acquireArgument, acquireArgumentSync, bindTarget, bindDisplay, readPointArgs, consumerOf, holeDomain, isTargetCall } from "./arguments.js"
-import { declareExistence, declareValue, declareLaw, declareTrace, spawnEvent, makeObserver } from "./declarations.js"
-import { bindFactorProducer, componentFactorProducer } from "./laws/reactive.js"
+import { declareExistence, declareValue, declareLaw, declareTrace, spawnEvent } from "./declarations.js"
+import { makeUse, componentUse, useFrames } from "./laws/use.js"
 
 import { firstMeeting, incidence, isPath, visits } from "./geometry.js"
 import { finiteVisits } from "./traversal.js"
@@ -255,7 +255,7 @@ const PURE_POINT_READ = /^[A-Za-z_][A-Za-z_0-9]*\.(?:x|y|z)$/
 // A meeting this close to a step's own start is no travel: the guard closes the extent in place.
 const STEP_START = 1e-9
 
-function mayAffectBindings(nodes, scope, state, seen = new Set()) {
+export function mayAffectBindings(nodes, scope, state, seen = new Set()) {
     if (!Array.isArray(nodes)) return false
     for (const node of nodes) {
         if (!node) continue
@@ -278,21 +278,37 @@ function mayAffectBindings(nodes, scope, state, seen = new Set()) {
     return false
 }
 
-function liveControlFrames(expr, reading, scope, state, node) {
-    if (!reading?.reads) return null
-    const producer = bindFactorProducer(expr, reading, makeObserver(expr, scope, state.deps, node),
-        { scope: producersIn(scope), frame: producersIn(state.deps.frameScope) }, state.deps.readouts, false)
-    if (producer) return producer.collectFrames()
-    if (reading.reads.samples?.length > 0) return new Set()
-    return null
+function decisionGuard(deps, use, value, { as = 'condition', expr = null, span = null } = {}) {
+    const initial = demand(value, { as, expr, span })
+    const same = next => as === 'count'
+        ? next.value === initial.value
+        : (next.value !== 0) === (initial.value !== 0)
+    const guard = {
+        frames: useFrames(use),
+        stableAt(poseOf) {
+            if (!use.current() || use.unprojectable || initial.verdict !== 'take') return false
+            const result = use.evaluate(poseOf)
+            if (!result.ok) return false
+            const next = demand(result.value, { as, expr, span })
+            return next.verdict === 'take' && same(next)
+        },
+    }
+    return deps.bindDecision?.(guard) ?? guard
+}
+
+function guardLoop(expr, reading, scope, state, node, decision = null) {
+    const use = makeUse(expr, reading, scope, state.deps, { term: node })
+    if (!(use.live || use.unprojectable)) return
+    if (decision) state.deps.guardConstruction?.(decisionGuard(state.deps, use, reading.value, decision))
+    else state.deps.guardConstruction?.({ frames: useFrames(use) })
 }
 
 function* conditionHolds(expr, scope, state, span, node = null, onLive = null) {
     let value
     if (onLive && state.deps.inFigure) {
         const reading = yield* readOrBlock(expr, scope, state.deps, node)
-        const live = liveControlFrames(expr, reading, scope, state, node)
-        if (live) onLive(live)
+        const use = makeUse(expr, reading, scope, state.deps, { term: node })
+        if (use.live || use.unprojectable) onLive(decisionGuard(state.deps, use, reading.value))
         value = reading.value
     } else {
         value = yield* evalOrBlock(expr, scope, state.deps)
@@ -394,7 +410,7 @@ function* walkBody(body, rootScope, state, stroke) {
                     }
                     if (!top.rehearsal && top.node.meta?.until != null) {
                         adoptRebase(state)
-                        const onLive = top.liveAffects ? frames => state.deps.markBranchDependent?.(frames) : null
+                        const onLive = top.liveAffects ? state.deps.guardConstruction : null
                         if (yield* conditionHolds(top.node.meta.until, top.scope, state, top.node.span ?? null, top.node, onLive)) {
                             stack.pop()
                             restoreLoop(top, state)
@@ -403,7 +419,7 @@ function* walkBody(body, rootScope, state, stroke) {
                     }
                     if (!top.rehearsal && top.node.meta?.while != null) {
                         adoptRebase(state)
-                        const onLive = top.liveAffects ? frames => state.deps.markBranchDependent?.(frames) : null
+                        const onLive = top.liveAffects ? state.deps.guardConstruction : null
                         if (!(yield* conditionHolds(top.node.meta.while, top.scope, state, top.node.span ?? null, top.node, onLive))) {
                             stack.pop()
                             restoreLoop(top, state)
@@ -421,7 +437,7 @@ function* walkBody(body, rootScope, state, stroke) {
                     }
                     top.bodyFrame.i = 0
                     top.bodyFrame.matched = false
-                    top.bodyFrame.liveBranchFrames = null
+                    top.bodyFrame.guards = null
                     stack.push(top.bodyFrame)
                 } catch (error) {
                     stack.pop()
@@ -506,8 +522,7 @@ function* walkBody(body, rootScope, state, stroke) {
                     let ink
                     if (liveAffects) {
                         const reading = yield* readOrBlock(node.value, scope, state.deps, node)
-                        const live = liveControlFrames(node.value, reading, scope, state, node)
-                        if (live) state.deps.markBranchDependent?.(live)
+                        guardLoop(node.value, reading, scope, state, node)
                         ink = reading.value
                     } else {
                         ink = yield* evalOrBlock(node.value, scope, state.deps)
@@ -517,8 +532,7 @@ function* walkBody(body, rootScope, state, stroke) {
                     let rawCount
                     if (liveAffects) {
                         const reading = yield* readOrBlock(node.value, scope, state.deps, node)
-                        const live = liveControlFrames(node.value, reading, scope, state, node)
-                        if (live) state.deps.markBranchDependent?.(live)
+                        guardLoop(node.value, reading, scope, state, node, { as: 'count', expr: node.value, span: node.span ?? null })
                         rawCount = reading.value
                     } else {
                         rawCount = yield* evalOrBlock(node.value, scope, state.deps)
@@ -553,8 +567,7 @@ function* walkBody(body, rootScope, state, stroke) {
                     if (state.touch) throw new Error('touch: a guarded extent cannot nest inside another')
                     const reading = yield* readOrBlock(node.meta.touch, scope, state.deps, node)
                     if (liveAffects) {
-                        const live = liveControlFrames(node.meta.touch, reading, scope, state, node)
-                        if (live) state.deps.markBranchDependent?.(live)
+                        guardLoop(node.meta.touch, reading, scope, state, node)
                     }
                     const screen = reading.value
                     if (!isPath(screen)) {
@@ -679,26 +692,28 @@ function* walkBody(body, rootScope, state, stroke) {
 
                 const reader = witnessEntry && state.deps.mathEvaluator.beginArgument ? state.deps.mathEvaluator : null
                 const raw = []
-                const producers = userFn && state.deps.inFigure ? [] : null
-                const scopeProducers = producers ? { scope: producersIn(scope), frame: producersIn(state.deps.frameScope) } : null
+                const argUses = userFn && state.deps.inFigure ? [] : null
                 for (let i = 0; i < node.children.length; i++) {
                     const child = node.children[i]
                     const domain = target ? "measure" : holeDomain(holes, i)
                     if (reader) reader.beginArgument(state.sourceAdmission?.argumentSite(node, i)?.range, witnessEntry, i)
                     while (true) {
                         try {
-                            if (producers && child.type !== 'Value' && state.deps.mathEvaluator.beginReads) {
+                            if (child.type === 'Value') {
+                                raw.push(acquireArgumentSync(child, scope, state, domain, target))
+                                if (argUses) argUses[i] = child.use ?? null
+                            } else if (argUses && state.deps.mathEvaluator.beginReads) {
                                 const read = () => {
                                     const result = readExpr(child.value, scope, state.deps, domain)
                                     if (!result.error) {
-                                        producers[i] = bindFactorProducer(child.value, result,
-                                            makeObserver(child.value, scope, state.deps, child, domain),
-                                            scopeProducers, state.deps.readouts, true, state.deps.isLocalFrame)
+                                        argUses[i] = makeUse(child.value, result, scope, state.deps, { domain, term: child })
                                     }
                                     return result
                                 }
                                 raw.push(acquireArgumentSync(child, scope, state, domain, target, read))
-                            } else raw.push(acquireArgumentSync(child, scope, state, domain, target))
+                            } else {
+                                raw.push(acquireArgumentSync(child, scope, state, domain, target))
+                            }
                             if (reader) reader.endArgument(raw[i])
                             break
                         } catch (error) {
@@ -746,13 +761,12 @@ function* walkBody(body, rootScope, state, stroke) {
                     userFn.parameters.forEach((param, i) => {
                         const val = i < args.length ? args[i] : 0
                         bindParameter(childScope, param, val)
-                        const producer = node.children[i]?.producer ?? producers?.[i] ?? null
-                        if (producer || state.deps.inFigure) {
-                            const slot = bindProducer(childScope, param, producer, [], state.deps.inFigure)
+                        const use = argUses?.[i] ?? node.children[i]?.use ?? null
+                        if (use) {
+                            bindUse(childScope, param, use, val)
                             if (Array.isArray(val)) {
                                 for (const [index, axis] of ['x', 'y', 'z'].entries()) {
-                                    const comp = producer ? componentFactorProducer(producer, index, `${param}.${axis}`) : null
-                                    bindProducer(childScope, `${param}.${axis}`, comp, slot ? [slot] : [], state.deps.inFigure)
+                                    bindUse(childScope, `${param}.${axis}`, componentUse(use, index, `${param}.${axis}`), val[index])
                                 }
                             }
                         }
@@ -792,9 +806,6 @@ function* walkBody(body, rootScope, state, stroke) {
 
             case 'When': {
                 if (node.meta?.event) {
-                    if (state.deps.inFigure && mayAffectBindings(node.children, scope, state)) {
-                        state.deps.markBranchDependent?.()
-                    }
                     const mailbox = state.mailbox
                     if (mailbox) {
                         const pattern = node.value.slice(1, -1)
@@ -824,20 +835,15 @@ function* walkBody(body, rootScope, state, stroke) {
                 } else {
                     if (!top.matched) {
                         const holds = yield* conditionHolds(node.value, scope, state, node.span ?? null, node,
-                            state.deps.inFigure ? frames => {
-                                const set = (top.liveBranchFrames ??= new Set())
-                                for (const f of frames) set.add(f)
-                            } : null)
-                        if (state.deps.inFigure && top.liveBranchFrames && mayAffectBindings(node.children, scope, state)) {
-                            state.deps.markBranchDependent?.(top.liveBranchFrames)
-                        }
+                            state.deps.inFigure ? guard => (top.guards ??= []).push(guard) : null)
                         if (holds) {
                             top.matched = true
                             stack.push({ kind: 'block', body: node.children, i: 0, scope, matched: false })
                             if (state.witnessObserver) stack.at(-1).context = top.context
                         }
-                    } else if (state.deps.inFigure && top.liveBranchFrames && mayAffectBindings(node.children, scope, state)) {
-                        state.deps.markBranchDependent?.(top.liveBranchFrames)
+                    }
+                    if (top.guards && mayAffectBindings(node.children, scope, state)) {
+                        for (const guard of top.guards) state.deps.guardConstruction?.(guard)
                     }
                 }
                 break

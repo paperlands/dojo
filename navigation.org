@@ -1630,6 +1630,28 @@ Private affine recipes: =scripts/play/rungs/quarter-mark.plang=,
 The [[file:probe/private-recipe-projection/README.org::private-recipe-projection-results][private-recipe experiment]]
 is the pre-runtime comparison.
 
+On the bound-use experiment, =laws/linear.js::linearForm= walks the admitted
+form once per interpretation. =laws/exact.js::exactLinearForm= changes scalar
+arithmetic, not the occurrence order. Compare rows in one subject namespace
+with =laws/use_lamp.js::exactLawWeightsEqual=; a stored number is binary64,
+not its lost spelling. See =test/js/laws/affine_interpretation_test.mjs=.
+=laws/use_lamp.js::lampOccurrences= inspects one supplied configuration.
+Choose a child path with =lampSelect= (=[]= is the root); repeated labels
+are ambiguous. =mafs/print.js= uses the parser's operator rows.
+See =test/js/laws/occurrence_hammer_test.mjs=.
+=executor.js::decisionGuard= retains a branch decision even with no row;
+=scheduler.js::checkConstruction= checks the hand and its followers together.
+=bindPrivateDecision= reads isolated private positions from their installed
+terms and affine witnesses from the proposed configuration. A zero
+coefficient may remove a witness even when its pose has not changed.
+=laws/verdict.js::realizeReach= limits an affine proposal to the free
+component via =motionScope=; final validation still checks the full scope.
+=constructionGuardIndex= indexes the inputs and rechecks
+borrowed driven sources. =laws/replacement.js::incidentLaws= supplies the
+same incidence to private decisions, driven reach and trace placement.
+See =test/js/laws/construction_guard_test.mjs=, =private_decision_test.mjs=, =private_relation_test.mjs=,
+=construction_guard_index_test.mjs= and =active_redeclaration_test.mjs=.
+
 ** geometry table — a crossing and a contact use the same geometry
 :PROPERTIES:
 :ID: nav-geometry-table
@@ -1909,8 +1931,20 @@ separates exact interval order, numerical pose checks and retained hand input.
 soundness and half-plane/ray clipping have standing regressions in
 =test/js/laws/meet_line_line_test.mjs= and =meet_halfplane_test.mjs=. Missing reductions,
 tolerance matching and n-ary refusal remain separate limits; no universal semilattice claim.
-[[id:laws-signed-arc-domain][Signed circle cuts]]: =meet.js::meetArc= retains the half-plane; =circleDomain=
-supplies the interval to projection, marks and =hand.js::circleRig=.
+[[id:laws-signed-arc-domain][Signed circle cuts]]: =meet.js::commonArcs= intersects angular intervals.
+=arcUnion= retains disjoint arcs and contacts on one circle. =circleDomain=
+supplies a connected interval to projection, marks and =hand.js::circleRig=.
+=circleTravel= needs one interval containing both endpoints; otherwise the
+trace records visits only. =scripts/play/rungs/two-shores.plang=: take
+=w= from 0 through 60 to 100. See =test/js/laws/circle_cuts_test.mjs=.
+=scripts/play/rungs/two-answers.plang=: vary the common radius through 60.
+=laws/verdict.js::placeAtMeet= seats the sole free point among fixed anchors.
+=meet.js::meetSphereSphere= factors the triangle area before computing the
+section. =finiteChoices= orders finite roots; =nearest= keeps an admissible
+tie or chooses the lexicographically greatest tied root. =constraints.js::stateOf=
+distinguishes discrete choices from continuous freedom and uncertainty.
+See =test/js/laws/two_answers_test.mjs=, =locus_frontier_test.mjs= and
+=choice_frontier_test.mjs=.
 Placement versus live head: =test/js/laws/composition_test.mjs=.
 
 ** free-point relations — participants are not actors

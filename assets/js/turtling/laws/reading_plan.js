@@ -1,11 +1,11 @@
-import { indexByIdentities, placementCoordinate, placementPoint, placementTerm, samePlacementFrame } from './authored.js'
-import { installedDriver, placementGroups } from './replacement.js'
+import { placementCoordinate, placementPoint, placementTerm, samePlacementFrame } from './authored.js'
+import { incidentLaws, installedDriver, placementGroups } from './replacement.js'
 import { AXES } from './relationships.js'
 import { identicalPose, SE3 } from '../se3.js'
 import { carriedBasis, localPoseAt } from '../frame_tree.js'
 
-function placementOf(target, readouts, laws, incident) {
-    const terms = () => incident(target.id)
+function placementOf(target, readouts, laws) {
+    const terms = () => incidentLaws(laws, target.id).filter(law => law.endpoints.includes(target.id))
     const producer = law => {
         const driver = installedDriver(law, readouts)
         return driver?.spec.target === target ? driver : null
@@ -65,14 +65,6 @@ function carriedPlacement(target, members, instant) {
 
 export function readingPlan(members, targets, { readouts, laws }, instant) {
     const resolved = new Map(), readings = []
-    let index, indexedVersion
-    const incident = id => {
-        if (!index || indexedVersion !== laws.version) {
-            index = indexByIdentities(laws.active(), law => law.endpoints)
-            indexedVersion = laws.version
-        }
-        return index.get(id) ?? []
-    }
     const movingFrames = new Set(members)
     for (const frame of movingFrames) resolved.set(frame, { target: frame, moving: true })
     function resolve(target) {
@@ -80,7 +72,7 @@ export function readingPlan(members, targets, { readouts, laws }, instant) {
         resolved.set(target, null)
         const scalar = typeof target === 'number'
         if (!scalar && (target.error || (target.inFlight && instant === undefined))) return null
-        const placement = !scalar && ((!target.inFlight && target.done ? placementOf(target, readouts, laws, incident) : null) ??
+        const placement = !scalar && ((!target.inFlight && target.done ? placementOf(target, readouts, laws) : null) ??
             carriedPlacement(target, movingFrames, instant))
         if (placement?.position) {
             resolved.set(target, placement)

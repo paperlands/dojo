@@ -3,7 +3,7 @@ import { COMMANDS } from './commands.js'
 import { readArguments } from './parse.js'
 import { SE3 } from './se3.js'
 import { isBeing } from './frame.js'
-import { Drawing, markLocal, project, bindProducer, producerSlotOf, producersIn, slotRebound, snapshotProducers } from './bindings.js'
+import { Drawing, markLocal, project, bindUse, useOf } from './bindings.js'
 import { toSpace } from './space.js'
 import { spellingOf } from './numerics.js'
 import { notice } from './report.js'
@@ -11,30 +11,11 @@ import { kindOf, sameValue } from './mafs/tower.js'
 import { parseMemo } from './mafs/parse_memo.js'
 import { driveOf } from './laws/authored.js'
 import { linearForm } from './laws/linear.js'
-import { reactiveReading, unsampled, bindFactorProducer, constantFactorProducer, unprojectableFactorProducer } from './laws/reactive.js'
+import { reactiveReading, unsampled } from './laws/reactive.js'
+import { makeUse, constantUse, unavailableUse, guardedUse, useFrames } from './laws/use.js'
 import { acquireArgument } from './arguments.js'
 import { bindingReader, evalOrBlock, evaluateExpr, readExpr, readOrBlock, retryBlocked } from './expressions.js'
 import { isGeometry, isPath, isWalkName } from './geometry.js'
-
-const producersOf = (scope, deps) => ({
-    scope: producersIn(scope),
-    frame: deps.frameProducers ?? producersIn(deps.frameScope),
-})
-
-const snapshotAllProducers = (scope, deps) => ({
-    scope: snapshotProducers(scope),
-    frame: snapshotProducers(deps.frameScope),
-})
-
-function bindFrameSlot(deps, scope, name, producer, depSlots, rawFrames) {
-    const slot = bindProducer(deps.frameScope, name, producer, depSlots, true, rawFrames)
-    const paramSlot = producerSlotOf(scope, name)
-    if (paramSlot) {
-        paramSlot.rebound = true
-        if (slot) (paramSlot.replacements ??= []).push(slot)
-    }
-    return slot
-}
 
 export function makeObserver(expr, scope, deps, node = null, readDomain = 'measure') {
     const observe = (sample, bind, facet, evalDomain, functions) => {
@@ -68,45 +49,47 @@ export function makeObserver(expr, scope, deps, node = null, readDomain = 'measu
 
 const bindingEpoch = deps => `${deps.mathParser.epoch}:${deps.bindingVersion?.() ?? 0}`
 
-function followBinding(expr, deps, initial, term = null, domain = 'measure', onReading = null, initialProducer = null) {
+function followBinding(expr, deps, initial, term = null, domain = 'measure', onReading = null) {
     let epoch = initial?.error ? null : bindingEpoch(deps)
-    let held = initial?.reads?.samples.length ? { value: initial.value, producer: initialProducer ?? null } : null
+    let held = initial?.reads?.samples.length ? { value: initial.value } : null
+    const accept = (reading, currentDeps) => {
+        if (reading.reads.waiting) return
+        if (reading.reads.samples.length) held = { value: reading.value }
+        else {
+            epoch = bindingEpoch(currentDeps)
+            onReading?.(reading)
+        }
+    }
     const read = (scope, currentDeps, sample = null) => {
         if (held) return held.value
         if (epoch === bindingEpoch(currentDeps)) return evaluateExpr(expr, scope, currentDeps, domain, term)
         const next = readExpr(expr, scope, currentDeps, domain, sample, null, term)
         if (next.error) throw next.error
-        if (!sample && !next.reads.waiting) {
-            if (next.reads.samples.length) {
-                const producer = currentDeps.inFigure
-                    ? bindFactorProducer(expr, next, makeObserver(expr, scope, currentDeps, term, domain), producersOf(scope, currentDeps), currentDeps.readouts, true, currentDeps.isLocalFrame)
-                    : null
-                held = { value: next.value, producer }
-            } else {
-                epoch = bindingEpoch(currentDeps)
-                onReading?.(next)
-            }
-        }
+        if (!sample) accept(next, currentDeps)
         return next.value
     }
-    read.readWithProducer = (scope, currentDeps) => {
-        if (held) return { value: held.value, producer: held.producer }
-        if (!currentDeps.mathEvaluator?.beginReads) return { value: read(scope, currentDeps), producer: null }
+    read.readingWithUse = (scope, currentDeps) => {
+        if (held) return { value: held.value,
+            use: currentDeps.inFigure ? unavailableUse(expr, 'sampled') : constantUse(held.value, expr) }
+        if (!currentDeps.mathEvaluator?.beginReads) return { value: read(scope, currentDeps), use: null }
         const next = readExpr(expr, scope, currentDeps, domain, null, null, term)
         if (next.error) throw next.error
-        const producer = next.reads.samples.length
-            ? (currentDeps.inFigure
-                ? bindFactorProducer(expr, next, makeObserver(expr, scope, currentDeps, term, domain), producersOf(scope, currentDeps), currentDeps.readouts, true, currentDeps.isLocalFrame)
-                : null)
-            : bindFactorProducer(expr, next, makeObserver(expr, scope, currentDeps, term, domain), producersOf(scope, currentDeps), currentDeps.readouts, false, currentDeps.isLocalFrame)
-        if (!next.reads.waiting) {
-            if (next.reads.samples.length) held = { value: next.value, producer }
-            else {
-                epoch = bindingEpoch(currentDeps)
-                onReading?.(next)
-            }
-        }
-        return { value: next.value, producer }
+        accept(next, currentDeps)
+        const use = next.reads.waiting ? unavailableUse(expr, 'waiting')
+            : makeUse(expr, next, scope, currentDeps, { domain, term })
+        return { value: next.value, use }
+    }
+    let refreshing = false
+    read.refreshUse = (scope, currentDeps) => {
+        if (held || epoch === bindingEpoch(currentDeps)) return true
+        if (refreshing) return false
+        refreshing = true
+        try {
+            const next = readExpr(expr, scope, currentDeps, domain, unsampled, null, term)
+            if (next.error || next.reads.waiting || next.reads.samples.length) return false
+            accept(next, currentDeps)
+            return true
+        } finally { refreshing = false }
     }
     return read
 }
@@ -114,10 +97,19 @@ function followBinding(expr, deps, initial, term = null, domain = 'measure', onR
 function readingSource(node, scope, deps, initial, revisable) {
     const expr = node.meta.expr
     if (!revisable) return { initial }
-    const resolve = followBinding(expr, deps, initial, node, 'measure', next => read.onReading?.(next))
+    const observe = makeObserver(expr, scope, deps, node)
+    let currentUse = makeUse(expr, initial, scope, deps, { term: node })
+    const resolve = followBinding(expr, deps, initial, node, 'measure', next => {
+        const refreshed = makeUse(expr, next, scope, deps, { term: node })
+        if (currentUse.current() && currentUse.sameSupport(refreshed)) return
+        currentUse = refreshed
+        read.projection = reactiveReading(next, observe).projection
+    })
     const read = () => resolve(scope, deps)
     read.capture = () => resolve(scope, deps, unsampled)
-    return { initial, read, observe: makeObserver(expr, scope, deps, node) }
+    read.currentUse = () => resolve.refreshUse(scope, deps) ? currentUse : unavailableUse(expr, 'unresolved')
+    read.projection = reactiveReading(initial, observe).projection
+    return { initial, read, observe, use: currentUse }
 }
 
 function* declarationSource(node, scope, deps) {
@@ -125,13 +117,16 @@ function* declarationSource(node, scope, deps) {
     const initial = yield* retryBlocked(bindingReader(node.meta.expr, scope, deps, 'measure', node))
     if (initial.reads.samples.length) {
         if (initial.error) throw initial.error
-        return { initial: { value: initial.value }, sampled: initial }
+        return { initial: { value: initial.value }, sampled: initial,
+            use: makeUse(node.meta.expr, initial, scope, deps, { term: node }) }
     }
     if (['TowerRefusal', 'DomainRefusal'].includes(initial.error?.name)) throw initial.error
 
     const constructed = initial.reads.constructedPath && (initial.reads.live ||
         initial.reads.inputs.some(([origin]) => origin === 'external' || origin === 'function'))
-    return readingSource(node, scope, deps, initial, !isGeometry(initial.value) || constructed)
+    const source = readingSource(node, scope, deps, initial, !isGeometry(initial.value) || constructed)
+    if (!source.use) source.use = makeUse(node.meta.expr, initial, scope, deps, { term: node })
+    return source
 }
 
 function lawEffect(feature, target, source, { axis = null, owner = null, ...details }) {
@@ -150,8 +145,8 @@ function lawEffect(feature, target, source, { axis = null, owner = null, ...deta
     }
 }
 
-function pointEffect(name, source, owner) {
-    return lawEffect('position', name, source, { owner })
+function pointEffect(name, source, owner, state) {
+    return lawEffect('position', name, source, state.deps.inFigure ? { owner, positionUse: source.use } : { owner })
 }
 
 const cueTag = state => state.stmtTag ? { tag: state.stmtTag, tagSpace: state.sourceAdmission.provenance } : null
@@ -163,7 +158,7 @@ function vectorEffect(name, source, owner, state) {
             message: `a displacement needs at least one finite component, not ${spellingOf(value)}`, span: owner })
     }
     const pose = state.transform, style = state.style
-    return { type: 'scalar', name, owner, initial: displacement,
+    return { type: 'scalar', name, owner, initial: displacement, use: source.use ?? null,
         vector: { name, from: [...pose.position], rotation: pose.rotation, color: style.color,
             thickness: style.thickness, textSize: style.label ?? 5, ...cueTag(state) },
         read: source.read ?? (() => value) }
@@ -172,12 +167,12 @@ function vectorEffect(name, source, owner, state) {
 function valueEffect(name, source, owner, state) {
     const value = source.initial.value
     if (isPath(value)) {
-        return { type: 'parameter', name, owner, value, read: source.read,
+        return { type: 'parameter', name, owner, value, read: source.read, use: source.use ?? null,
             path: { name, color: state.style.color, thickness: state.style.thickness, ...cueTag(state) } }
     }
     return source.read
-        ? { type: 'scalar', name, owner, read: source.read }
-        : { type: 'parameter', name, owner, value: source.initial.value }
+        ? { type: 'scalar', name, owner, read: source.read, use: source.use ?? null }
+        : { type: 'parameter', name, owner, value: source.initial.value, use: source.use ?? null }
 }
 
 const VALUE_EFFECTS = new Map([['point', pointEffect], ['vector', vectorEffect]])
@@ -199,59 +194,19 @@ export function* declareValue(node, scope, state) {
     const call = figureCallOf(node.meta.expr, state.functions, scope)
     if (call?.trace) {
         yield* declareTrace(name, call.args, node, scope, state)
-        if (state.deps.inFigure) bindFrameSlot(state.deps, scope, name, null, [], [])
         markLocal(scope, name)
         return
     }
     if (call) {
         yield* declareFigure(name, call, owner, scope, state)
-        if (state.deps.inFigure) bindFrameSlot(state.deps, scope, name, null, [], [])
         return
     }
     const source = yield* declarationSource(node, scope, state.deps)
     const kind = source.initial.error ? null : kindOf(source.initial.value)
-    const allProducers = snapshotAllProducers(scope, state.deps)
-    const sameProjection = (a, b) => {
-        if (a === b) return true
-        if (!a || !b || !!a.project !== !!b.project || a.inputs.size !== b.inputs.size) return false
-        if (!sameValue(a.scoped ?? [], b.scoped ?? []) || !sameValue(a.context ?? [], b.context ?? [])) return false
-        if (a.current && !a.current()) return false
-        for (const input of a.inputs) if (!b.inputs.has(input)) return false
-        return true
-    }
-    if (source.read && (kind === 'number' || kind === 'vector')) {
-        source.read.projection = reactiveReading(source.initial, source.observe, allProducers).projection
-        source.read.onReading = next => {
-            const refreshed = reactiveReading(next, source.observe, allProducers).projection
-            if (!sameProjection(source.read.projection, refreshed)) source.read.projection = refreshed
-        }
-    }
+    const use = source.use ?? null
     const effect = (VALUE_EFFECTS.get(kind) ?? valueEffect)(name, source, owner, state)
-    let producer = null
-    if (state.deps.inFigure && (kind === 'number' || kind === 'vector')) {
-        if (source.observe) {
-            producer = bindFactorProducer(node.meta.expr, source.initial, source.observe, allProducers, state.deps.readouts, true, state.deps.isLocalFrame)
-        } else if (source.sampled) {
-            const observe = makeObserver(node.meta.expr, scope, state.deps, node)
-            producer = bindFactorProducer(node.meta.expr, source.sampled, observe, allProducers, state.deps.readouts, true, state.deps.isLocalFrame)
-        }
-    }
-    if (state.deps.inFigure) {
-        const depSlots = []
-        const rawInputs = source.initial.reads?.inputs ?? source.sampled?.reads?.inputs ?? []
-        const seen = new Set()
-        for (const [origin, ref] of rawInputs) {
-            if (origin !== 'scope' && origin !== 'external') continue
-            const map = origin === 'scope' ? allProducers.scope : allProducers.frame
-            const key = `${origin}:${ref}`
-            if (map?.has(ref) && !seen.has(key)) {
-                seen.add(key)
-                depSlots.push(map.get(ref))
-            }
-        }
-        const rawFrames = [...(source.initial.reads?.frames ?? source.sampled?.reads?.frames ?? [])]
-        bindFrameSlot(state.deps, scope, name, producer, depSlots, rawFrames)
-    }
+    if (effect.read?.currentUse) effect.useProvider = effect.read.currentUse
+    if (use) bindUse(scope, name, use, source.initial.value ?? source.sampled?.value)
     yield effect
     if (effect.type === 'scalar' || effect.type === 'parameter') markLocal(scope, name)
 }
@@ -282,6 +237,29 @@ function* lawSubjects(meta, scope, deps) {
     return { target: subjects.find(subject => typeof subject === 'string' || isBeing(subject)) ?? subjects[0], subjects, movers }
 }
 
+function staleBindingUse(oldUse, freshUse) {
+    if (!freshUse) return unavailableUse(oldUse?.expr ?? '', 'stale binding')
+    const frames = new Set([...(freshUse.frames ?? []), ...useFrames(oldUse, new Set())])
+    return Object.freeze({
+        ...freshUse,
+        expr: oldUse?.expr ?? freshUse.expr,
+        get live() { return oldUse?.live === true || freshUse.live === true },
+        get unprojectable() { return true },
+        get reason() { return 'stale binding' },
+        initialReading: oldUse?.initialReading ?? freshUse.initialReading,
+        frames: [...frames],
+        current: () => false,
+        evaluate: () => ({ ok: false, kind: 'unprojectable' }),
+        readAt: () => ({ ok: false, kind: 'unprojectable' }),
+        readNodeAt: () => ({ ok: false, kind: 'unprojectable' }),
+        exactAt: () => ({ ok: false, kind: 'unprojectable' }),
+        readIds: () => [...new Set([...(oldUse?.readIds?.() ?? []), ...(freshUse.readIds?.() ?? [])])],
+        stableAt: () => false,
+        tokens: [...(oldUse?.tokens ?? []), ...(freshUse.tokens ?? [])],
+        sameSupport: other => freshUse.sameSupport?.(other) === true,
+    })
+}
+
 export function* declareLaw(node, scope, state) {
     const meta = node.meta, feature = node.value, position = feature === 'position'
     const { target, subjects, movers } = yield* lawSubjects(meta, scope, state.deps)
@@ -290,52 +268,56 @@ export function* declareLaw(node, scope, state) {
         let live = null
         if (meta.factors) {
             const values = []
-            const sampled = []
+            const uses = []
             const readings = []
             for (const name of meta.factors) {
-                const reading = feature === 'affine' && state.deps.inFigure
-                    ? (yield* readOrBlock(name, scope, state.deps))
-                    : { value: yield* evalOrBlock(name, scope, state.deps), reads: null }
-                const n = reading.value
+                let reading
+                let value
+                let use = null
+                const local = useOf(scope, name)
+                if (feature === 'affine' && state.deps.inFigure) {
+                    const liveLocal = local?.use && (typeof local.use.current !== 'function' || local.use.current())
+                    if (liveLocal) {
+                        const frameReading = yield* readOrBlock(name, scope, state.deps, node)
+                        const fresh = makeUse(name, frameReading, scope, state.deps, { term: node })
+                        const only = fresh?.descriptors?.size === 1 ? [...fresh.descriptors.values()][0] : null
+                        const same = only?.kind === 'use' && (only.use === local.use || only.use?.sameSupport?.(local.use) === true)
+                        if (same) {
+                            value = local.value !== undefined ? local.value : local.use.initialReading?.value
+                            use = guardedUse(local.use, local.token)
+                            reading = { value, reads: null }
+                        } else {
+                            reading = frameReading
+                            value = frameReading.value
+                            use = fresh
+                        }
+                    } else {
+                        reading = yield* readOrBlock(name, scope, state.deps, node)
+                        value = reading.value
+                        const fresh = makeUse(name, reading, scope, state.deps, { term: node })
+                        use = local?.use ? staleBindingUse(local.use, fresh) : fresh
+                    }
+                } else {
+                    reading = { value: yield* evalOrBlock(name, scope, state.deps), reads: null }
+                    value = reading.value
+                }
+                const n = value
                 if (!Number.isFinite(n)) throw new Error(`'${name}' must be a finite ${feature} factor`)
                 values.push(n)
-                sampled.push((reading.reads?.samples?.length ?? 0) > 0)
                 readings.push(reading)
+                uses.push(use)
             }
             let i = 0
             bound = linearForm(meta.form, () => values[i++])
             if (feature === 'affine' && state.deps.inFigure) {
-                const allProducers = producersOf(scope, state.deps)
-                const slotMemo = new Map()
-                const factors = meta.factors.map((name, idx) => {
-                    const reads = readings[idx]?.reads
-                    let slot = null
-                    if (reads?.inputs?.some(([origin, ref]) => origin === 'scope' && ref === name)) {
-                        slot = allProducers.scope?.get(name) ?? null
-                    } else if (reads?.inputs?.some(([origin, ref]) => origin === 'external' && ref === name)) {
-                        if (reads.captured?.has(name)) {
-                            return bindFactorProducer(name, readings[idx],
-                                makeObserver(name, scope, state.deps, node), allProducers, state.deps.readouts, true, state.deps.isLocalFrame)
-                        }
-                        slot = allProducers.frame?.get(name) ?? null
-                    }
-                    if (slot?.producer) return slot.producer
-                    if (slot && slotRebound(slot, slotMemo)) return unprojectableFactorProducer(name, [], [slot])
-                    const hasLocal = state.deps.isLocalFrame && [...(reads?.frames ?? [])].some(state.deps.isLocalFrame)
-                    if (reads?.consumed?.size || reads?.captured?.size || hasLocal) {
-                        return bindFactorProducer(name, readings[idx],
-                            makeObserver(name, scope, state.deps, node), allProducers, state.deps.readouts, true, state.deps.isLocalFrame)
-                    }
-                    return null
-                })
-                if (factors.some(Boolean)) {
-                    live = {
-                        form: meta.form,
-                        factors: factors.map((p, idx) => p ?? (sampled[idx]
-                            ? unprojectableFactorProducer(meta.factors[idx])
-                            : constantFactorProducer(values[idx]))),
-                        values,
-                    }
+                const factors = uses.map((use, idx) => use ?? constantUse(values[idx], meta.factors[idx]))
+                for (const factor of factors) {
+                    if (!factor.captured) continue
+                    const frames = useFrames(factor, new Set(subjects.filter(isBeing)))
+                    state.deps.guardConstruction?.({ frames, current: factor.current })
+                }
+                if (factors.some(f => f.live || f.unprojectable || (typeof f.current === 'function' && !f.current()))) {
+                    live = { form: meta.form, factors, values: Object.freeze([...values]) }
                 }
             }
         }
@@ -348,8 +330,10 @@ export function* declareLaw(node, scope, state) {
     const revisable = !!driveOf(feature)
     const initial = revisable ? (yield* readOrBlock(meta.expr, scope, state.deps, node))
         : { value: yield* evalOrBlock(meta.expr, scope, state.deps), reads: null }
-    const source = readingSource(node, scope, state.deps, initial, revisable)
+    const source = { initial, observe: revisable ? makeObserver(meta.expr, scope, state.deps, node) : null }
+    if (position && state.deps.inFigure) source.use = makeUse(meta.expr, initial, scope, state.deps, { term: node })
     yield lawEffect(feature, target, source, {
+        ...(position && state.deps.inFigure ? { positionUse: source.use } : {}),
         owner: node.span ?? null,
         ...(!position ? {
             ...(meta.subjects ? { subjects } : {}),
@@ -366,43 +350,33 @@ function* declareFigure(name, figure, owner, scope, state) {
     const bound = scope[figure.recipe]
     const fn = bound instanceof Drawing ? bound : state.functions?.[figure.recipe]
     const arity = fn?.parameters?.length ?? 0
-    const inputs = [], argReaders = [], producers = []
+    const inputs = [], argReaders = [], uses = []
     const domain = fn ? 'input' : 'measure'
-    const allProducers = snapshotAllProducers(scope, state.deps)
     for (const arg of figure.args) {
         const read = bindingReader(arg, scope, state.deps, domain)
         let reading
         const capture = state.deps.mathEvaluator.beginReads ? () => {
-            const index = inputs.length
             reading = read()
-            if (!reading.error) {
-                if (!reading.reads?.samples?.length) {
-                    producers[index] = bindFactorProducer(arg, reading,
-                        makeObserver(arg, scope, state.deps, figure.args, domain),
-                        allProducers, state.deps.readouts, false, state.deps.isLocalFrame)
-                } else if (state.deps.inFigure) {
-                    producers[index] = bindFactorProducer(arg, reading,
-                        makeObserver(arg, scope, state.deps, figure.args, domain),
-                        allProducers, state.deps.readouts, true, state.deps.isLocalFrame)
-                }
-            }
             return reading
         } : null
         const index = inputs.length
         inputs.push(yield* acquireArgument(arg, scope, state, domain, false, capture))
-        argReaders.push(followBinding(arg, state.deps, reading, figure.args, domain, null, producers[index] ?? null))
+        uses[index] = reading && !reading.error
+            ? makeUse(arg, reading, scope, state.deps, { domain, term: figure.args })
+            : null
+        argReaders.push(followBinding(arg, state.deps, reading, figure.args, domain))
     }
     while (inputs.length < arity) inputs.push(0)
     const call = new ASTNode('Call', figure.recipe, inputs.map((input, i) => {
         const arg = new ASTNode('Value', input)
-        if (producers[i]) arg.producer = producers[i]
+        if (uses[i]) arg.use = uses[i]
         return arg
     }))
     call.span = owner
     yield birthEvent(name, state, owner, 'derived')
     yield spawnEvent(state, scope, name, [call], state.functions, {
         profile: 'derived', question: inputs, recipe: figure.recipe,
-        argReaders, inputProducers: allProducers, owner, parentTag: state.stmtTag,
+        argReaders, argUses: uses, owner, parentTag: state.stmtTag,
     })
 }
 

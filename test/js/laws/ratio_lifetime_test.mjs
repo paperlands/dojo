@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { at, buildWorld, drive, fork, worldOf } from './harness.mjs'
 import { near } from './walk.mjs'
-import { sameProducer } from '../../../assets/js/turtling/laws/reactive.js'
+import { constantUse, makeUse } from '../../../assets/js/turtling/laws/use.js'
+import { rational } from '../../../assets/js/turtling/laws/exact.js'
 
 const ratio = 'let m.position-a.position = k*(b.position-a.position)'
 const divide = `def divide a m b k do
@@ -938,20 +939,32 @@ let fig = rig A M B (B.x/90)`))
     }
 })
 
-test('sameProducer memoizes compared pairs on diamond producer DAGs', () => {
-    let calls = 0
-    const makeLeaf = () => ({
-        expr: 'leaf', unprojectable: false, frames: [], directTargets: [], scopeProducers: [],
-        current(seen) { if (seen.has(this)) return true; seen.add(this); calls++; return true },
+test('support and currency follow shared uses once, without conflating different pairs', () => {
+    let comparisons = 0, checks = 0
+    const leaf = () => ({
+        ...constantUse(1),
+        current() { checks++; return true },
+        sameSupport(other) { comparisons++; return other.initialReading.value === 1 },
     })
-    let a = makeLeaf(), b = makeLeaf()
-    for (let i = 0; i < 16; i++) {
-        const pa = a, pb = b
-        a = { expr: `n${i}`, unprojectable: false, frames: [], directTargets: [], scopeProducers: [pa, pa], current(seen) { if (seen.has(this)) return true; seen.add(this); return pa.current(seen) } }
-        b = { expr: `n${i}`, unprojectable: false, frames: [], directTargets: [], scopeProducers: [pb, pb], current(seen) { if (seen.has(this)) return true; seen.add(this); return pb.current(seen) } }
+    const join = (left, right) => {
+        const children = ['a', 'b'].map(value => ({ type: 'operand', value, children: [] }))
+        const tree = { type: 'operator', value: '+', children }
+        const occurrences = new Map(children.map((node, i) => [node, {
+            name: node.value, kind: 'reference', binding: { use: i ? right : left },
+        }]))
+        return makeUse('a+b', { reads: { tree, occurrences }, value: 2 }, {}, {})
     }
-    assert.equal(sameProducer(a, b), true)
-    assert.ok(calls <= 4)
+    const diamond = () => {
+        let a = leaf(), b = leaf()
+        for (let i = 0; i < 14; i++) [a, b] = [join(a, b), join(a, b)]
+        return a
+    }
+    const a = diamond(), b = diamond()
+    assert.equal(a.current(), true)
+    assert.equal(a.sameSupport(b), true)
+    assert.ok(comparisons > 0 && comparisons <= 4, String(comparisons))
+    assert.ok(checks > 0 && checks <= 4, String(checks))
+    assert.equal(join(a, a).sameSupport(join(b, constantUse(2))), false)
 })
 
 test('nested sampled arguments inside a live figure preserve parent dependencies while top-level sampled stays held', () => {
@@ -1116,30 +1129,7 @@ let fig = rig A M B (B.x/90)`))
     near(worldOf(h.children.get('B')), [30, 0, 0])
 })
 
-test('paired diamond DAGs traverse unprojectable and collectFrames linearly', () => {
-    let unprojVisits = 0, currVisits = 0
-    const makeLeaf = () => ({
-        expr: 'leaf', frames: [], baseFrames: [], directTargets: [], scopeProducers: [],
-        get unprojectable() { unprojVisits++; return false },
-        current(seen) { if (seen.has(this)) return true; seen.add(this); currVisits++; return true },
-    })
-    const makePair = (d) => {
-        let j = makeLeaf(), k = makeLeaf()
-        for (let i = 0; i < d; i++) {
-            const pj = j, pk = k
-            const mk = (tag) => ({
-                expr: `${tag}${i}`, frames: [], baseFrames: [], directTargets: [], scopeProducers: [pj, pk],
-                get unprojectable() { unprojVisits++; return false },
-                current(seen) { if (seen.has(this)) return true; seen.add(this); currVisits++; return pj.current(seen) && pk.current(seen) },
-            })
-            j = mk('j'); k = mk('k')
-        }
-        return k
-    }
-    assert.equal(sameProducer(makePair(14), makePair(14)), true)
-    assert.ok(unprojVisits <= 64)
-    assert.ok(currVisits <= 64)
-
+test('a paired diamond reads a shared facet once per interpretation and per configuration', () => {
     const d = 14
     const lines = ['let j0=q', 'let k0=q']
     for (let i = 1; i <= d; i++) {
@@ -1160,24 +1150,39 @@ let fig = rig A M B (B.x/90)`))
     drive(s)
     const law = s.laws.active().find(l => l.feature === 'affine')
     assert.equal(law.expression.live.unprojectable, false)
+    const [factor] = law.expression.live.factors
+    assert.deepEqual(factor.readIds(), [h.children.get('B').id])
+    for (const x of [30, 60, 30]) {
+        let reads = 0
+        const poseOf = frame => {
+            assert.equal(frame, h.children.get('B'))
+            reads++
+            return at(x, 0)
+        }
+        assert.equal(factor.evaluate(poseOf).value, x / 90)
+        assert.equal(reads, 1)
+        assert.deepEqual(factor.exactAt(poseOf).value, rational(BigInt(x), 90n))
+        assert.equal(reads, 2)
+    }
     assert.equal(s.requestMotion(h.children.get('B'), at(60, 0), s.motionRevision, 'world').kind, 'accept')
     near(worldOf(h.children.get('M')), [40, 0, 0])
 })
 
-test('closed-figure frame.capture reads decline before travel without tick drift or oscillation', () => {
+test('a closed figure holds captured values, but a replaced binding retires the installation', () => {
     const base = `let A=(0,0)
 jmp 30
 let B
 let C
 jmpto 10 0
 let M`
-    for (const [body, arg, extra] of [
-        ['let k=q*r\n  let m.position-a.position=k*(b.position-a.position)', '(B.x/90)', 'let r=B.x/30'],
-        ['let k=r/3\n  let m.position-a.position=k*(b.position-a.position)', '(B.x/90)', 'let r=B.x/30'],
-        ['let m.position-a.position=r*(b.position-a.position)', '(B.x/90)', 'let r=B.x/90'],
-        ['let k=(q-30)/(q-r)+1/3\n  let m.position-a.position=k*(b.position-a.position)', 'B.x', 'let r=0'],
+    for (const [body, arg, extra, expected, tail = ''] of [
+        ['let k=q*r\n  let m.position-a.position=k*(b.position-a.position)', '(B.x/90)', 'let r=B.x/30', 40],
+        ['let k=r/3\n  let m.position-a.position=k*(b.position-a.position)', '(B.x/90)', 'let r=B.x/30', 20],
+        ['let m.position-a.position=r*(b.position-a.position)', '(B.x/90)', 'let r=B.x/90', 20],
+        ['let k=(q-30)/(q-r)+1/3\n  let m.position-a.position=k*(b.position-a.position)', 'B.x', 'let r=0', null, '\nlet r=60'],
+        ['let k=q*r\n  let m.position-a.position=k*(b.position-a.position)', '(B.x/90)', 'let r=1', null, '\nlet r=1'],
+        ['let k=r/3\n  let m.position-a.position=k*(b.position-a.position)', '(B.x/90)', 'let r=1', null, '\nlet r=2'],
     ]) {
-        const tail = extra === 'let r=0' ? '\nlet r=60' : ''
         const s = buildWorld({ trace: true, clock: () => 0 })
         const h = s.hotSwapChild('host', fork('host', `${base}
 def rig a m b q do
@@ -1188,14 +1193,17 @@ let fig = rig A M B ${arg}${tail}`))
         drive(s)
         for (let i = 1; i <= 4; i++) s.tick(i)
         const watches = []
-        h.children.get('M').transform.watch(() => watches.push(worldOf(h.children.get('M'))[0]))
+        h.children.get('M').transform.watch('capture', () => watches.push(worldOf(h.children.get('M'))[0]))
         const res = s.requestMotion(h.children.get('B'), at(60, 0), s.motionRevision, 'world')
-        assert.equal(res.kind, 'unresolved')
-        for (let i = 5; i <= 8; i++) s.tick(i)
-        assert.equal(watches.length, 0)
-        assert.equal(h.children.get('fig').error, null)
-        near(worldOf(h.children.get('B')), [30, 0, 0])
-        near(worldOf(h.children.get('M')), [10, 0, 0])
+        assert.equal(res.kind, expected == null ? 'stale' : 'accept', body + tail)
+        const answer = () => {
+            assert.equal(h.children.get('fig').error, null)
+            near(worldOf(h.children.get('B')), [expected == null ? 30 : 60, 0, 0])
+            near(worldOf(h.children.get('M')), [expected ?? 10, 0, 0])
+            assert.equal(watches.length, expected == null ? 0 : 1)
+        }
+        answer()
+        for (let i = 5; i <= 8; i++) { s.tick(i); answer() }
     }
 
     const sStatic = buildWorld({ trace: true, clock: () => 0 })
@@ -1221,10 +1229,12 @@ def rig a m b q do
 end
 let fig = rig A M B (C.x/90)`))
     drive(sDisjoint)
-    assert.equal(sDisjoint.requestMotion(hDisjoint.children.get('C'), at(60, 0), sDisjoint.motionRevision, 'world').kind, 'unresolved')
+    assert.equal(sDisjoint.requestMotion(hDisjoint.children.get('C'), at(60, 0), sDisjoint.motionRevision, 'world').kind, 'accept')
+    sDisjoint.tick(1)
+    near(worldOf(hDisjoint.children.get('M')), [10, 0, 0])
     assert.equal(sDisjoint.requestMotion(hDisjoint.children.get('B'), at(60, 0), sDisjoint.motionRevision, 'world').kind, 'accept')
     near(worldOf(hDisjoint.children.get('M')), [20, 0, 0])
-    sDisjoint.tick(1)
+    sDisjoint.tick(2)
     near(worldOf(hDisjoint.children.get('M')), [20, 0, 0])
 })
 

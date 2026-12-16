@@ -460,10 +460,7 @@ export function createReadouts({ permits = () => true } = {}) {
                     for (let up = obs; up; up = up.parent) {
                         if (up.profile !== 'derived') continue
                         for (const arg of up.seed?.ast?.[0]?.children ?? []) {
-                            const p = arg?.producer
-                            if (!p) continue
-                            const pFrames = p.collectFrames ? p.collectFrames() : (p.frames ?? [])
-                            for (const f of pFrames) visitFrame(f)
+                            for (const f of arg?.use?.frames ?? []) visitFrame(f)
                         }
                         for (const entry of up.consumed?.values() ?? []) visitFrame(entry?.target)
                     }
@@ -521,6 +518,7 @@ export function createReadouts({ permits = () => true } = {}) {
 
         releaseAll() {
             const sources = [...bySource.keys()]
+            if (producers.size) structureGen++
             nodes.clear()
             producers.clear()
             bySource.clear()

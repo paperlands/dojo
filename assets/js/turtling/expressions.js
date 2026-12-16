@@ -94,11 +94,21 @@ export function evaluateExpr(expr, scope, deps, domain = 'measure', term = null)
 }
 
 function evaluateExprBody(expr, scope, { mathParser, mathEvaluator }, domain, term) {
-    if (isNumericLiteral(expr)) return parseFloat(expr)
-    if (scope[expr] !== undefined) return mathEvaluator.readContext
-        ? mathEvaluator.readContext(expr, scope) : scope[expr]
+    if (isNumericLiteral(expr)) {
+        const tree = { type: 'literal', value: parseFloat(expr), children: [], meta: {} }
+        if (mathEvaluator.reads) mathEvaluator.reads.tree = tree
+        return tree.value
+    }
+    if (scope[expr] !== undefined) {
+        if (!mathEvaluator.reads) return mathEvaluator.readContext ? mathEvaluator.readContext(expr, scope) : scope[expr]
+        const tree = { type: 'operand', value: expr, children: [], meta: {}, span: null }
+        mathEvaluator.reads.tree = tree
+        return mathEvaluator.run(tree, scope)
+    }
     const tree = domain === 'word' && /^[A-Za-z_]\w*-[\w-]*$/.test(expr)
-        ? { type: 'operand', value: expr, children: [] } : parseMemo(mathParser, expr, term)
+        ? { type: 'operand', value: expr, children: [], meta: {}, span: null }
+        : parseMemo(mathParser, expr, term)
+    if (mathEvaluator.reads && tree) mathEvaluator.reads.tree = tree
 
     if (tree.type === 'string' || tree.type === 'literal') return mathEvaluator.run(tree, scope)
     if (tree.type === 'function' || tree.children.length > 0 || mathEvaluator.namespace_check(tree.value)) {
@@ -107,8 +117,13 @@ function evaluateExprBody(expr, scope, { mathParser, mathEvaluator }, domain, te
     if (typeof tree.value === 'string' && IDENT_HEAD_RE.test(tree.value)) {
         if (scope && Object.hasOwn(scope, tree.value)) return mathEvaluator.run(tree, scope)
         if (mathEvaluator.resolveExternal) {
-            const resolved = mathEvaluator.readExternal
-                ? mathEvaluator.readExternal(tree.value) : mathEvaluator.resolveExternal(tree.value)
+            const previous = mathEvaluator._node
+            mathEvaluator._node = tree
+            let resolved
+            try {
+                resolved = mathEvaluator.readExternal
+                    ? mathEvaluator.readExternal(tree.value) : mathEvaluator.resolveExternal(tree.value)
+            } finally { mathEvaluator._node = previous }
             if (resolved !== undefined) return resolved
         }
         if (domain === 'word' || isNamedInk(tree.value)) return tree.value
@@ -117,4 +132,14 @@ function evaluateExprBody(expr, scope, { mathParser, mathEvaluator }, domain, te
         throw new Error(`Undefined variable: ${tree.value}`)
     }
     return tree.value
+}
+
+export function evaluateTree(tree, scope, deps, domain = 'measure') {
+    if (!tree) return undefined
+    if (tree.type === 'literal') return tree.value
+    const evaluator = deps.mathEvaluator, parent = evaluator.reads
+    evaluator.reads = null
+    try {
+        return evaluator.run(tree, scope)
+    } finally { evaluator.reads = parent }
 }
