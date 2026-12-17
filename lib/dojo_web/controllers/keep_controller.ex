@@ -1,10 +1,29 @@
 defmodule DojoWeb.KeepController do
   use DojoWeb, :controller
 
-  # The room's read door for the fork word (id:la-fork-pull) — sibling of the
-  # walk's GET /keeps/:id/image (id:kb-13). The reader verifies the name; this
-  # answer carries no authority.
+  alias DojoWeb.{KeepAddress, KeepCard}
+
+  @immutable "public, max-age=31536000, immutable"
+  @unversioned_png "public, max-age=300"
+  @fallback_png "no-cache"
+
   def pull(conn, %{"ref" => ref} = params) do
+    if open?(conn, params), do: open(conn, ref, params), else: row(conn, ref, params)
+  end
+
+  defp open?(conn, params) do
+    is_nil(params["read"]) and negotiated_html?(conn)
+  end
+
+  defp negotiated_html?(conn) do
+    case conn.private[:phoenix_format] do
+      nil -> Enum.any?(get_req_header(conn, "accept"), &(&1 =~ "html"))
+      "html" -> true
+      _ -> false
+    end
+  end
+
+  defp row(conn, ref, params) do
     {mode, reply} =
       case params["read"] do
         nil -> {"legacy", Dojo.Keep.pull(ref)}
@@ -21,7 +40,20 @@ defmodule DojoWeb.KeepController do
         conn
         |> put_resp_header("x-dojo-keep-read", mode)
         |> put_resp_header("cache-control", "no-cache")
+        |> put_resp_header("vary", "accept")
         |> answer(reply)
+    end
+  end
+
+  defp open(conn, ref, params) do
+    if KeepAddress.valid_id?(ref) do
+      conn
+      |> put_resp_header("x-dojo-keep-read", "open")
+      |> put_resp_header("vary", "accept")
+      |> put_resp_header("cache-control", "no-cache")
+      |> redirect(to: KeepAddress.shell_path(ref, params["clan"]))
+    else
+      send_resp(conn, 404, "")
     end
   end
 
@@ -93,8 +125,6 @@ defmodule DojoWeb.KeepController do
   defp put_of(opts, of) when of in ~w(target root), do: Keyword.put(opts, :of, of)
   defp put_of(opts, _), do: opts
 
-  # The codec is the domain's (id:ka-cursor). Two clocks, so two decoders —
-  # the door picks; garbage is no cursor.
   defp put_decoded(opts, key, raw, decode) do
     case decode.(raw) do
       nil -> opts
@@ -105,21 +135,51 @@ defmodule DojoWeb.KeepController do
   @doc """
   The picture, on the walk (id:kb-13, id:ka-seat).
 
-  Immutable forever: the id IS the hash of the message this picture belongs to,
-  so these bytes can never change under this URL (id:kc-p-naming reaching HTTP).
+  First insert wins. The keep id names the message, not a digest of the picture.
   """
   def image(conn, %{"id" => id}) do
     case Dojo.Keep.image_of(id) do
       {:ok, bytes} ->
-        conn
-        |> put_resp_content_type("image/png")
-        |> put_resp_header("cache-control", "public, max-age=31536000, immutable")
-        |> send_resp(200, bytes)
+        send_picture(conn, bytes, @immutable)
 
       :none ->
-        # Absent is a NAMED state, never an error (id:kc-e-missing-image): the
-        # keep may be whole and its picture simply not here yet.
         send_resp(conn, 404, "")
     end
+  end
+
+  @doc """
+  Rendered PNG when available; otherwise the original bytes with their own type.
+  """
+  def card(conn, %{"id" => id} = params) do
+    case Dojo.Keep.card_image(id) do
+      {:ok, card, png_bytes} ->
+        {bytes, cache} = render_card(card, png_bytes, params["v"])
+        send_picture(conn, bytes, cache)
+
+      :none ->
+        send_resp(conn, 404, "")
+    end
+  end
+
+  defp render_card(%{picture: %{width: _, height: _}} = card, png_bytes, requested_v) do
+    with true <- KeepCard.available?(),
+         {:ok, card_png} when is_binary(card_png) <- KeepCard.fetch(card, png_bytes) do
+      cache = if requested_v == KeepCard.version(), do: @immutable, else: @unversioned_png
+      {card_png, cache}
+    else
+      _ -> {png_bytes, @fallback_png}
+    end
+  end
+
+  defp render_card(_card, png_bytes, _requested_v), do: {png_bytes, @fallback_png}
+
+  defp send_picture(conn, bytes, cache_control) do
+    type = Dojo.Keep.image_type(bytes)
+
+    conn
+    |> put_resp_content_type(type || "application/octet-stream", nil)
+    |> put_resp_header("x-content-type-options", "nosniff")
+    |> put_resp_header("cache-control", if(type, do: cache_control, else: "no-store"))
+    |> send_resp(200, bytes)
   end
 end

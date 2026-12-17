@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A wheel for the crossing · PaperLang</title>
+<link rel="icon" href="data:,">
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#fbf8f0; color:#233534; font:16px/1.5 system-ui,sans-serif }
+main { width:min(94%,960px); margin:24px auto }
+h1 { font:normal clamp(30px,5vw,48px) Georgia,serif; margin:.35em 0 .15em }
+p { margin:.4em 0 1em }
+header,nav,label,.row { display:flex; gap:8px; align-items:center; flex-wrap:wrap }
+header { justify-content:space-between; border-bottom:1px solid #ccc7b9; padding-bottom:10px }
+small { font-size:11px; letter-spacing:.15em; font-weight:bold }
+a { color:#156859 }
+header,button,label,details { font-size:14px }
+button { border:1px solid #ccc7b9; border-radius:8px; padding:6px 10px; color:inherit; background:none; cursor:pointer; font-family:inherit }
+button:hover { border-color:#156859 }
+button[aria-pressed=true],#play { color:white; background:#156859; border-color:#156859 }
+fieldset { border:0; padding:0; margin:0; min-width:0 }
+.cols { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:32px }
+section { border-top:1px solid #ccc7b9; padding:12px 0 }
+b,output { font-variant-numeric:tabular-nums }
+svg { display:block; width:100%; font:600 19px system-ui; margin:6px 0 }
+#crank { cursor:grab; touch-action:none }
+#crank:active { cursor:grabbing }
+#plot { cursor:crosshair }
+#visits { min-height:40px; font-size:14px }
+svg text { text-anchor:middle; paint-order:stroke; stroke:#fbf8f0; stroke-width:5; stroke-linejoin:round }
+path,line { fill:none; stroke-linecap:round; stroke-linejoin:round }
+input { cursor:ew-resize; min-width:32px; flex:1; accent-color:#156859 }
+#rise { cursor:text; color:#006e66; background:#fffdf7; font:14px monospace; padding:7px; border:1px solid #ccc7b9; border-radius:6px }
+#problem { color:#a53518; font-size:14px }
+label { flex:1; flex-wrap:nowrap }
+.row { margin:8px 0 }
+#readout { color:#974921 }
+#contact { color:#62438b }
+#readout,#contact { min-height:24px; display:block }
+#question { font:normal 21px/1.35 Georgia,serif; margin:.25em 0 1em }
+details { border-top:1px solid #ccc7b9; padding:10px 0 }
+summary { cursor:pointer }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px }
+@media(max-width:700px) { .cols { grid-template-columns:1fr; gap:4px } svg { max-height:310px } main { margin:12px auto } button { padding:6px 8px } }
+</style>
+<main>
+<header><small>PAPERLANG · FOOTPRINTS</small><a href="./">← Two ways round</a><a href="./bench.html">Machine garden →</a></header>
+<h1>A wheel for the crossing</h1>
+<p>Turn the green handle. Let R slide and the first thread change length. Can K get to 6 while QR stays at 15?</p>
+<div class="cols">
+<section>
+<b>1 · Turn the wheel</b>
+<svg id="crank" viewBox="-24 -23 48 48" role="img" aria-label="A wheel drives two shadows and the thread K Q R">
+<g transform="translate(0 19) scale(1 -1) translate(-3 0)">
+<path d="M-18 24H24 M3 6V42 M-7 0H13" stroke="#c9c3b6" stroke-width=".16"/>
+<circle cx="3" cy="24" r="15" fill="none" stroke="#c9c3b6" stroke-width=".23"/>
+<g id="machine"></g></g>
+<g id="names" style="font-size:1.95px"></g>
+</svg>
+<output id="readout"></output>
+<fieldset id="replay" disabled>
+<div class="row"><button id="play">Turn</button><label><input aria-label="Angle" type="range" id="angle" min="0" max="72" value="0"><output id="degrees"></output></label></div>
+<nav><button data-step="0">Start</button><button data-step="18">Shortest</button><button data-step="36">Other side</button><button data-step="54">Under</button></nav>
+<nav id="visits" class="row" aria-label="Visits to the pen mark">Tap the drawing to find a moment on the wheel.</nav>
+</fieldset>
+</section>
+<section>
+<b>2 · Give the pen two readings</b>
+<svg id="plot" viewBox="-24 -24 48 48" role="img" aria-label="The pen draws and a second walker stops on the ink">
+<g transform="scale(1 -1)">
+<path d="M-22 0H22 M0 -20V20" stroke="#d5cfc1" stroke-width=".16"/>
+<path id="whole" stroke="#bad6ca" stroke-width=".33"/>
+<path id="ink" stroke="#006e66" stroke-width=".45"/>
+<g id="walker"></g><circle id="tip" r=".8" fill="#a5531f" stroke="#fbf8f0" stroke-width=".18"/>
+</g></svg>
+<output id="contact" role="status">Turning the wheel…</output>
+<fieldset id="pens" disabled>
+<nav class="row"><button data-pen="0">Lift</button><button data-pen="50">Mix</button><button data-pen="100">Area</button><button data-pen="length">Length</button></nav>
+<label>Lift <input type="range" id="blend" aria-label="Percent area" min="0" max="100" value="100"> Area <output id="mix">100%</output></label>
+<form id="editor" class="row"><label>Height <input id="rise" value="2*area/15" maxlength="96" autocomplete="off" spellcheck="false"></label><button>Draw</button></form>
+<div style="font-size:14px">Try <code>lift + span/4</code>. Use <code>lift</code>, <code>span</code>, <code>area</code> or <code>reach</code>.</div>
+<div id="problem" role="alert"></div>
+</fieldset>
+</section>
+</div>
+<p id="question"></p>
+<section>
+<b>3 · Let the drawing stop a walker</b>
+<fieldset id="walk" disabled>
+<div class="row"><label>Start at x <input id="x" type="range" min="-18" max="18" value="9"><output id="column">9</output></label>
+<button id="down" aria-pressed="true">From above</button><button id="up" aria-pressed="false">From below</button></div>
+</fieldset>
+The pale line joins 73 samples of one turn. The walker meets those straight strokes, not an imagined smooth curve.
+</section>
+<details><summary>How does the wheel do it?</summary>
+<p>Q takes the handle’s sideways movement. R takes its height. They form two corners of a rectangle. Its diagonals CP and QR are equal, so a radius of 15 keeps the second thread at 15.</p>
+<p>K goes the opposite way, one fifth as far as Q. Half a turn carries K from 0 to 6 and Q from 18 to −12. R returns home. Only the endpoints obey both original restrictions.</p>
+<p>The pen moves sideways by <code>span</code> = Q.x − K.x. Its height can read <code>lift</code> = R.y − Q.y, the signed rectangle <code>area</code>, or <code>reach</code>, the length of KQ. Combine readings with + − * / ^ and parentheses. Keep each sampled height between −20 and 20.</p>
+</details>
+<details><summary>PaperLang · the wheel and its pens</summary><pre id="program"></pre></details>
+<details><summary>PaperLang · the saved ink and its walker</summary><pre id="script"></pre></details>
+</main>
+<script type="module">
+import { wheel, drawing, steps } from './wheel.mjs'
+const $ = id => document.getElementById(id)
+const fmt = n => Number(n.toFixed(2))
+const point = ([x,y]) => x + ',' + y
+const path = points => 'M' + points.map(point).join('L')
+const dot = (p,c,r=.58) => `<circle cx="${p[0]}" cy="${p[1]}" r="${r}" fill="${c}"/>`
+const ochre = '#a5531f', green = '#006e66', purple = '#7954a1'
+let page, above = true, playFrame
+const samples = []
+const response = await fetch('../rungs/footprints-wheel.plang')
+if (!response.ok) throw Error('Wheel source unavailable')
+const source = await response.text()
+
+function show(step) {
+    const { p,q,r,k,gauge } = samples[step]
+    $('machine').innerHTML = `
+        <path d="${path([p,q,[3,24],r,p])}Z" stroke="#76a798" style="fill:#dbe9df" stroke-width=".2"/>
+        <path d="${path([[3,24],p])}" stroke="${green}" stroke-width=".25" stroke-dasharray=".55 .5"/>
+        <path d="${path([k,q,r])}" stroke="${ochre}" stroke-width=".44"/>
+        ${[k,q,r].map(pt => dot(pt,ochre)).join('')}
+        <circle cx="${p[0]}" cy="${p[1]}" r="1.05" stroke="${green}" fill="none" stroke-width=".32"/>`
+    $('names').innerHTML = [[q,'Q',0,2.7],[r,'R',2.6,-1.5],[k,'K',0,2.8]].map(([[x,y],name,dx,dy]) =>
+        `<text style="stroke-width:.5" x="${x-3+dx}" y="${19-y+dy}" fill="${ochre}">${name}</text>`).join('')
+    $('readout').textContent = 'K = ' + fmt(k[0]) + '  ·  KQ = ' + fmt(gauge[1]) + '  ·  QR = ' + fmt(Math.hypot(q[0]-r[0],q[1]-r[1]))
+    $('degrees').textContent = step * 360 / steps + '°'
+    $('angle').value = step
+    const points = page ? page.points.slice(0,step+1) : samples.map(s => s.tip)
+    $('ink').setAttribute('d', path(points))
+    $('tip').setAttribute('cx', points[step][0])
+    $('tip').setAttribute('cy', points[step][1])
+}
+
+function drop() {
+    const x = +$('x').value
+    let walk
+    try {
+        walk = page.drop(x,above)
+    } catch (error) {
+        $('walker').replaceChildren()
+        $('script').textContent = ''
+        $('contact').textContent = error.message
+        return
+    }
+    const { start, stop, source } = walk
+    $('column').textContent = x
+    $('down').setAttribute('aria-pressed', above)
+    $('up').setAttribute('aria-pressed', !above)
+    $('script').textContent = source
+    $('walker').innerHTML = `<path d="${path([start,stop])}" stroke="${purple}" stroke-width=".32"/>` +
+        dot(start,purple,.48) + dot(stop,purple,.8)
+    $('contact').textContent = 'First touch: (' + x + ', ' + fmt(stop[1]) + ')'
+}
+
+function pause() {
+    cancelAnimationFrame(playFrame)
+    playFrame = null
+    $('play').textContent = 'Turn'
+}
+function build(mode) {
+    const measure = mode === 'length'
+    if (mode && !measure) $('blend').value = mode
+    const t = +$('blend').value
+    const mix = t === 0 ? 'lift' : t === 100 ? '2*area/15' : (100-t)/100 + '*lift + ' + t/100 + '*2*area/15'
+    if (mode) $('rise').value = measure ? '5*(reach - 27)' : mix
+    const rise = $('rise').value.trim()
+    let next
+    try {
+        next = drawing(source, samples, rise)
+    } catch (error) {
+        $('problem').textContent = error.message + ' The last drawing is unchanged.'
+        return
+    }
+    $('problem').textContent = ''
+    page = next
+    $('visits').textContent = 'Tap the drawing to find a moment on the wheel.'
+    $('mix').textContent = measure || !mode ? '—' : t + '%'
+    for (const b of document.querySelectorAll('[data-pen]')) b.setAttribute('aria-pressed', b.dataset.pen === mode)
+    $('question').textContent = measure ? 'The pen retraces its line. Which part of the wheel’s motion has it forgotten?' :
+        'Where does a second loop appear as you mix in more area? Try 33%, then 40%.'
+    $('program').textContent = page.program
+    $('whole').setAttribute('d', path(page.points))
+    show(+$('angle').value)
+    drop()
+}
+$('play').onclick = () => {
+    if (playFrame != null) return pause()
+    $('play').textContent = 'Pause'
+    let last = -Infinity
+    function tick(t) {
+        if (t-last > 55) {
+            show((+$('angle').value + 1) % (steps+1))
+            last = t
+        }
+        playFrame = requestAnimationFrame(tick)
+    }
+    playFrame = requestAnimationFrame(tick)
+}
+for (const b of document.querySelectorAll('[data-step]')) b.onclick = () => { pause(); show(+b.dataset.step) }
+for (const b of document.querySelectorAll('[data-pen]')) b.onclick = () => build(b.dataset.pen)
+$('angle').oninput = () => { pause(); show(+$('angle').value) }
+$('blend').oninput = () => build($('blend').value)
+$('editor').onsubmit = e => { e.preventDefault(); build(null) }
+$('x').oninput = drop
+$('down').onclick = () => { above = true; drop() }
+$('up').onclick = () => { above = false; drop() }
+$('plot').onclick = e => {
+    if (!page) return
+    pause()
+    const p = new DOMPoint(e.clientX,e.clientY).matrixTransform($('plot').getScreenCTM().inverse())
+    const visits = page.visits(p.x,-p.y)
+    const nav = $('visits')
+    nav.replaceChildren()
+    if (visits.length === 1) show(visits[0])
+    nav.append(!visits.length ? 'Tap closer to the ink.' : visits.length === 1 ? 'Nearest sample:' : 'Which visit?')
+    for (const step of visits) {
+        const b = document.createElement('button')
+        b.textContent = step * 360 / steps + '°'
+        b.onclick = () => { pause(); show(step) }
+        nav.append(b)
+    }
+}
+const crank = $('crank')
+function steer(e) {
+    const p = new DOMPoint(e.clientX,e.clientY).matrixTransform(crank.getScreenCTM().inverse())
+    if (Math.hypot(p.x,p.y+5) < 1) return
+    show(Math.round((1 + Math.atan2(-5-p.y,p.x)/(2*Math.PI)) % 1 * steps))
+}
+crank.onpointerdown = e => {
+    if ($('replay').disabled) return
+    pause()
+    crank.setPointerCapture(e.pointerId)
+    steer(e)
+}
+crank.onpointermove = e => { if (!$('replay').disabled && crank.hasPointerCapture(e.pointerId)) steer(e) }
+const turn = wheel(source)
+function sample() {
+    try {
+        const { value, done } = turn.next()
+        if (!done) {
+            samples.push(value)
+            show(value.step)
+            $('contact').textContent = 'Reading ' + samples.length + ' of ' + (steps + 1)
+            requestAnimationFrame(sample)
+            return
+        }
+        $('angle').value = steps/2
+        build('100')
+        $('walk').disabled = $('replay').disabled = $('pens').disabled = false
+    } catch (error) {
+        $('problem').textContent = error.message
+        $('contact').textContent = 'The turn did not finish.'
+    }
+}
+sample()
+</script>
+</html>

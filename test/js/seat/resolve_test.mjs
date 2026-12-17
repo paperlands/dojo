@@ -56,6 +56,7 @@ describe("the scope law — her world shadows the library", () => {
         index: {
             "frag-spiral": { name: "spirals", title: "Spirals" },
             "frag-roundness": { name: "roundness", title: "Roundness" },
+            "gettingstarted": { name: "getting_started", title: "Getting Started" },
             "prim-as": { name: "primitives/control/as", title: "as — Summon a Friend" },
         },
     }
@@ -79,6 +80,13 @@ describe("the scope law — her world shadows the library", () => {
     test("an id-face word resolves through the index to today's name", () => {
         const r = resolve("frag-spiral", world)
         assert.deepEqual(r, { kind: "fragment", name: "spirals", id: "frag-spiral", title: "Spirals" })
+    })
+
+    test("a non-prefixed index id (gettingstarted) still resolves when name lookup misses", () => {
+        assert.deepEqual(resolve("gettingstarted", world),
+            { kind: "fragment", name: "getting_started", id: "gettingstarted", title: "Getting Started" })
+        assert.deepEqual(resolve("~/gettingstarted", world),
+            { kind: "fragment", name: "getting_started", id: "gettingstarted", title: "Getting Started" })
     })
 
     test("forgiving match: [[The Wonder]]-style caps and spacing still land", () => {

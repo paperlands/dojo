@@ -1,6 +1,6 @@
 {
   "name": "@paperland/paperlang",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Play PaperLang programs on your own canvas, without the Dojo page.",
   "type": "module",
   "exports": "./host.mjs",

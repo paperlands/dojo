@@ -1,0 +1,31 @@
+def midpoint a m b do
+  let m.position - a.position = b.position - m.position
+end
+
+def star do
+  loop 5 do
+    fw 100
+    rt 144
+  end
+end
+
+let A = (0,0)
+jmpto 20 0
+let M
+jmpto 40 0
+let B
+midpoint A M B
+
+beColour darkorange
+let original = trace B
+beColour teal
+let small = trace M
+
+def drive p drawing do
+  as p do
+    drawing
+  end
+end
+
+beColour darkorange
+drive B star

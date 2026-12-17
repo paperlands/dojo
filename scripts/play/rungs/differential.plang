@@ -1,0 +1,64 @@
+hide
+def circle r do
+  jmp r
+  lt 90
+  arc (2*pi*r) 360
+  rt 90
+  jmp -r
+end
+
+def drive body angle rate do
+  as body do
+    turnSpeed rate
+    lt angle
+  end
+end
+
+as motor do
+end
+
+jmpto -88 55
+as inner do
+  as hand do
+    color steelblue
+    circle 44
+    bold 2
+    fw 40
+  end
+end
+
+jmpto 88 55
+as outer do
+  as hand do
+    color coral
+    circle 44
+    bold 2
+    fw 40
+  end
+end
+
+jmpto -88 -55
+as carrier do
+  as hand do
+    color gold
+    circle 44
+    bold 2
+    fw 40
+  end
+end
+
+jmpto 88 -55
+as spin do
+  as hand do
+    color purple
+    circle 44
+    bold 2
+    fw 40
+  end
+end
+
+let inner.turn = motor.turn/2
+let outer.turn = 3*motor.turn/2
+let carrier.turn = (inner.turn+outer.turn)/2
+let spin.turn = (outer.turn-inner.turn)/2
+drive motor 720 72

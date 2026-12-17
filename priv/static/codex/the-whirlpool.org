@@ -1,0 +1,141 @@
+* THE DANCERS' WHIRLPOOL
+:PROPERTIES:
+:ID: frag-the-whirlpool
+:TYPE: pattern
+:INVARIANCE: progress
+:THEME: Form Process
+:STATE: interwoven
+:TOWARD: [[id:codex-vision-shared-room]]
+:LINEAGE: [[id:codex-corpus-darcy]] [[id:codex-corpus-beast-fable]] [[id:codex-vision-shared-room]]
+:END:
+#+title: The Dancers' Whirlpool
+#+FILETAGS: :codex:fragment:form:process:pursuit:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+Every night the troupe of dancing mice performs the Whirlpool, and every night it is
+perfect, and the theatre-master cannot find the choreographer to pay him.
+
+"Who taught you the dance?" he asks the first mouse.
+
+"What dance? I keep my eyes on my neighbour and follow her. That is my whole training."
+
+"And you?" he asks the second mouse.
+
+"The same," she says, without looking at him. She is watching the third.
+
+"You are the last," he says to the fourth mouse. "Whom do you follow?"
+
+"The first. Somebody has to, or we wont go round."
+
+Four dancers, one rule in their mind. He asked them all; there is no whirlpool
+in any of them. Yet it appears.
+
+** The stage is yours
+
+Two blanks in the programme have never been printed: where does the piece end, and how
+long does it run? No mouse knows. A dancing mouse watches her partner, never the floor.
+So: four faithful followers, each chasing the next. Where do they end up? How far must
+each one run? Decide before you raise the curtain.
+
+#+BEGIN_SRC paperlang
+loop 4 do
+  fw 1000
+  rt 90
+  as 'mice[count]' do
+    show 3
+    beColour random
+    fn follow mod(count + 1, 4)
+    loop 100 do
+      fw 10
+      wait 1/24
+      faceto "mice[follow]".x "mice[follow]".y
+    end
+  end
+end
+#+END_SRC
+
+The walk lays out the stage, a square of a thousand steps, and posts a dancer at each
+corner. The loop's count names them, =mice[0]= first, and one small rule,
+=mod(count + 1, 4)=, tells each whom to watch: the next, and after the last, the first. The
+ring, said once. Raise the curtain.
+
+** What only the audience knows
+
+Four dancers set off at once, each toward her partner, and because her partner is already
+turning after a partner of her own, no step lands quite where it aimed, and every course
+bends, the trails bowing inward together, the whole floor wheeling as the ring draws
+tight, until the piece gathers to a single point. Nobody is caught early.
+Nobody is caught late. Four mice arrive at one spot in the same instant, in a spin, and
+take their bow.
+
+So the ending has an address: the exact middle of the stage, the one place no dancer ever
+aimed for. And the run has a price. Measure any dancer's night and it comes to just about
+one side of the stage, as if she had only walked one edge, and the whirlpool came free.
+On a perfect stage, where the steps are chopped too small to see, it is one side exactly.
+
+The fox and the hare share a box in the stalls, and they cannot watch quietly.
+
+"The piece is mine," says the fox. "Look, turn, step. Four of me in a ring."
+
+"Then why does it end?" says the hare. "Three hundred years you have chased me and caught
+nothing. These four catch each other every night."
+
+The fox watches the ring tighten. "Because there is no you in it. Every mouse is aimed
+at, and not one of them runs away."
+
+"Not one of them even looks back," says the hare. "They don't know they are hunted."
+
+The piece is older than any theatre. Édouard Lucas staged it first in 1877, three dogs on
+a triangle; Henri Brocard answered three years later: each dog dances a spiral, and all
+three meet. Mathematicians still call it the /mice problem/. Not one of them found the
+choreographer either.
+
+** Auditions
+
+Every size of troupe dances a different Whirlpool. Three mice on a triangle is the fierce
+piece: the ring bites inward and the meeting comes quickly. Five is statelier, six gentler
+still; a great ring of many barely curls, each mouse nearly walking a circle behind the
+next. Book only two and there is no dance at all: they run straight at each other and
+meet in the middle of a plain line. The smallest troupe that can whirl is three.
+
+Yet one thing is fixed every night, curtain to bow: the turn each dancer holds toward her
+partner. A quarter-turn when four dance, a third when three. Count the troupe and you
+know the angle; the figure is the number of friends.
+
+** Between performances
+
+- The Chase swears the square melted. Give the loop thirty turns and the curtain falls
+  mid-dance. Lay a straight line from each dancer to the next: what are they standing on?
+  Give it sixty and look again. One of you is wrong, you or
+  [[id:frag-the-chase][the Chase]].
+- Make the steps tinier and give the loop more turns to spend. The meeting still comes, the run still
+  costs one side, but count how many times the troupe wheels round before the bow. Then
+  tinier still. Is there any number of turns the dance cannot pass?
+  ([[id:frag-spiral][Spiralling to the End]] holds that quarrel.)
+- One night a mouse followed the mouse straight across the floor instead of her
+  neighbour, and the rest copied her. The whirl died on the spot: four straight lines to
+  the middle. Try it. Where did the turning go? And when each follows the one before her
+  instead, which way does the world turn?
+
+** The line in the ledger
+
+In the theatre-master's book one line has never been paid. /To the choreographer of the
+Whirlpool, for services rendered nightly/, and then a blank where the name should be. He
+has stopped questioning the mice; each knows one thing, and he has heard it four times.
+But somebody turned four followings into one whirlpool. Until he learns who, the line
+stays open.
+
+If you ever find out, tell him.
+
+** The stage-hand's drawer
+- If every mouse dances with herself and the piece is four knots, look to the brackets:
+  whatever trails outside =[ ]= leaks into the next slot. Keep the whole rule inside.
+- =beColour random= sometimes deals a coat as dark as the stage. If a dancer seems
+  missing, run the night again.
+
+** Related
+One chaser bending one curve is [[id:frag-the-chase]]; the ring said once is the magic
+word's gift, [[id:frag-magic-word]]; the angle a dancer keeps is the spiral's secret,
+[[id:frag-spiral]]; the figure-as-number is [[id:frag-the-clover]]. The dancers stand on
+the summons and the glance, [[id:prim-as]] · [[id:prim-faceto]] · [[id:prim-world]].

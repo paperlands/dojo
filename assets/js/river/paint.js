@@ -1,30 +1,11 @@
-// Paint the columns — morph in place, never flash-replace (id:kr-helios).
-//
-// A new keep ARRIVES into the rail; the rail does not wipe. So this is a
-// reconcile keyed by the fold's own keys (id:kr-mirror): trunk columns are
-// keyed by their keep's id and are reused untouched, divergent columns are
-// keyed by distance past the meet and trade contents in place. That is why a
-// swap moves the futures and leaves the trunk standing — the keys say so, and
-// no animation has to be told which seats are common.
-//
-// Column shape is the surface. East kinds (present, draft) are the key
-// itself — no parallel boolean flags. KIND in atoms is the only catalogue
-// of seat shapes; fill only picks a key and runs it.
-
 import { name } from "../keep/entry.js"
 import { column, KIND, ripple, wear } from "./atoms.js"
 import { DRAFT, isOpen } from "./mode.js"
 
-/**
- * @param {HTMLElement} rail - the scrolling wheel
- * @param {{key: string, sky: string|null, water: string|null, trunk: boolean, meet: boolean, face?: string|null}[]} columns
- * @param {{kept: (id: string) => boolean, faceOf: (id: string) => string|null}} law
- * @returns {{seats: Map<string, HTMLElement>, arrived: string[]}} sky seats by keep id
- */
-export function paint(rail, columns, { kept, faceOf }) {
+export function paint(rail, columns, { kept, faceOf, fork = null, head = null, peerHead = null }) {
     const held = new Map()
-    // A stray is anything that is not a column — the empty river's word is the
-    // only one, and it must not survive the first keep.
+    const marks = annotate(columns, { fork, head, peerHead })
+
     const strays = []
     for (const el of rail.children) {
         if (el.dataset?.key) held.set(el.dataset.key, el)
@@ -40,6 +21,7 @@ export function paint(rail, columns, { kept, faceOf }) {
         const fresh = !el
         if (fresh) el = column(col.key)
         held.delete(col.key)
+        annotateColumn(el, marks.get(col.key))
 
         const skySeat = fill(el, "sky", col.sky, {
             key: col.key,
@@ -47,6 +29,7 @@ export function paint(rail, columns, { kept, faceOf }) {
             kept,
             faceOf,
         })
+        annotateFork(skySeat, marks.get(col.key))
         fill(el, "water", col.water, {
             key: col.key,
             water: true,
@@ -61,8 +44,7 @@ export function paint(rail, columns, { kept, faceOf }) {
             seats.set(id, skySeat)
             if (fresh) arrived.push(id)
         }
-        // appendChild on a standing child is a move, not a rebuild — the DOM
-        // node, its animations and its place all survive the reorder.
+
         rail.appendChild(el)
     }
 
@@ -70,16 +52,13 @@ export function paint(rail, columns, { kept, faceOf }) {
     return { seats, arrived }
 }
 
-/** Bytes claim a keep seat; open east keys name their shape; else a slot. */
 function kindOf(place, bytes, key) {
     if (bytes) return "seat"
-    // Column key IS the kind — present and draft stay two places (id:kr-meridian).
+
     if (place === "sky" && isOpen(key)) return key
     return "slot"
 }
 
-// One surface of one column. Absence is a slot of the same size, so the
-// message stays whole where a line reached less far than its sibling.
 function fill(col, place, bytes, {
     key,
     water = false,
@@ -103,7 +82,7 @@ function fill(col, place, bytes, {
     if (!bytes) {
         delete el.dataset.id
         if (wanted === DRAFT) wear(el, { kept: false, face })
-        // Only keep seats answer the seats map; east opens are places, not ids.
+
         return null
     }
 
@@ -114,7 +93,6 @@ function fill(col, place, bytes, {
     return el
 }
 
-// Sky above the waterline, water below — order is the geometry (id:kr-geo).
 function insert(col, place, el) {
     if (place === "sky") col.prepend(el)
     else {
@@ -122,6 +100,64 @@ function insert(col, place, el) {
         if (rip) col.insertBefore(el, rip)
         else col.appendChild(el)
     }
+}
+
+export function annotate(columns, { fork = null, head = null, peerHead = null } = {}) {
+    const marks = new Map()
+
+    const at = (key) => {
+        let mark = marks.get(key)
+        if (!mark) marks.set(key, mark = {})
+        return mark
+    }
+
+    for (const col of columns) {
+        const sky = col.sky ? name(col.sky) : null
+        const water = col.water ? name(col.water) : null
+
+        if (fork && sky === fork.id) {
+            Object.assign(at(col.key), { fork: "true", forkLabel: fork.label ?? "" })
+        }
+        if (head && sky === head.id) {
+            Object.assign(at(col.key), { head: "core", label: head.label ?? "" })
+        }
+        if (peerHead && water === peerHead.id) {
+            Object.assign(at(col.key), { peerHead: "peer", peerLabel: peerHead.label ?? "" })
+        }
+    }
+
+    return marks
+}
+
+const NO_MARKS = Object.freeze({})
+
+function annotateColumn(el, marks = NO_MARKS) {
+    delete el.dataset.head
+    delete el.dataset.label
+    delete el.dataset.peerHead
+    delete el.dataset.peerLabel
+
+    if (marks.head) {
+        el.dataset.head = marks.head
+        el.dataset.label = marks.label
+    }
+    if (marks.peerHead) {
+        el.dataset.peerHead = marks.peerHead
+        el.dataset.peerLabel = marks.peerLabel
+    }
+}
+
+function annotateFork(seatEl, marks = NO_MARKS) {
+    if (!seatEl) return
+
+    if (marks.fork) {
+        seatEl.dataset.fork = marks.fork
+        seatEl.dataset.forkLabel = marks.forkLabel
+        return
+    }
+
+    delete seatEl.dataset.fork
+    delete seatEl.dataset.forkLabel
 }
 
 function mark(col, isMeet) {

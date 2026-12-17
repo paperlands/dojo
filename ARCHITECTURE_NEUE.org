@@ -1,0 +1,731 @@
+#+title: Architecture — Dojo (Neue)
+#+AUTHOR: [ks0m1c]
+#+DATE: <2026-04-23 Wed>
+#+FILETAGS: :architecture:onboarding:
+#+STARTUP: overview indent hidestars
+#+COLUMNS: %40ITEM(Comment) %ID
+#+PROPERTY: header-args :results output :exports both :eval never-export
+#+OPTIONS: toc:2 num:nil ^:{} tags:not-in-toc
+#+ROAM_ALIASES:
+#+ROAM_REFS:
+
+* WHY — What Dojo Is
+:PROPERTIES:
+:ID: why
+:TYPE: strategy
+:LENS: educator
+:END:
+
+#+BEGIN_QUOTE
+夫道未始有封，言未始有常，為是而有畛也。 — 莊子
+The Dao has no boundaries; words have no constant meaning. The divisions are
+made by us.
+#+END_QUOTE
+
+Dojo is LOGO for the networked era.
+
+Seymour Papert's insight: children learn mathematics not by being told about
+it, but by teaching it to a computer. The feedback loop — command given →
+turtle moves → shape appears — is the medium through which mathematical
+intuition forms. The computer is not a teacher; it is a material, like clay.
+You learn by teaching it.
+
+Dojo takes this insight and multiplies it: many learners, many turtles, one
+shared space. When you can see another person's turtle drawing — see the
+commands that produced it — understanding diffuses through the room by example,
+not instruction. The social layer IS the learning layer.
+
+- /Disciple/ — a learner with a =Table= (workspace) and =Turtles= (in PaperLang)
+- /Class/ — the room, populated by presence
+
+The boundary between the user and the class is the Shell (=/shell=). Everything in
+Dojo exists to make that boundary rich, alive, and distributed.
+
+The painpoints Dojo answers, and the values each one names:
+
+| Painpoint                                | Values               |
+|------------------------------------------+----------------------|
+| Why are we afraid to play with the code? | Courage. Confidence  |
+| Why are we afraid to ask questions?      | Curious. Inquisitive |
+| What are we building this for?           | Wonder. Belonging    |
+| Building understanding is difficult.     | Principled. Joy      |
+
+See [[id:world-intro][THE WORLD → What Can Be Said]] for what students actually do here.
+See [[id:why-think][HOW WE THINK]] for how to think.
+
+* HOW WE THINK — The Form of Reasoning
+:PROPERTIES:
+:ID: why-think
+:TYPE: strategy
+:LENS: educator+pragmatist
+:END:
+
+Before reading code, understand how this codebase reasons. The protocol below
+is not ceremony — it is the discipline that makes a distributed system legible.
+
+** Cynefin First — Domain Before Action
+:PROPERTIES:
+:ID: cynefin
+:END:
+
+Every task has a domain. Misclassifying costs more than classifying carefully.
+
+| Domain      | Signal                                  | Response                               |
+|-------------+-----------------------------------------+----------------------------------------|
+| Simple      | Rename, typo, config change             | Act directly                           |
+| Complicated | Known symptom, add feature to module    | Navigate → read → implement            |
+| Complex     | Unknown root cause, new subsystem       | Probe first — establish causation      |
+| Chaotic     | Production incident, data corruption    | Stabilize → reflect → rethink          |
+
+The broadcast storm in [[file:specs/decisions/005-antifragile-broadcast-storm.decision.md][Decision 005]] was initially framed as Complicated (tune
+backpressure). It was Complex (three contract violations). The correct move was
+to probe — trace source code — before proposing solutions. Framing the domain
+correctly saved hours of misguided parameter tuning.
+
+** Simple Made Easy — Hickey's Diagnostic
+:PROPERTIES:
+:ID: sme-primer
+:END:
+
+Rich Hickey's distinction is worth internalizing before touching any module:
+
+- *Simple* (sim-plex, "one fold"): absence of interleaving. Objective property.
+- *Easy* (at hand, familiar): proximity to your current position. Subjective.
+- *Complect*: to interleave, braid, entwine. The action that creates complexity.
+
+The diagnostic question for every design decision: /Is this complection named
+and intentional, or unnamed and accidental?/ Named complection is architecture;
+unnamed complection is debt. Both exist in this codebase. Both are documented.
+
+Key corollary: "We should prefer to build /out of/ components, not /into/
+them." Data is leverage. Wrapping data in objects discards that leverage.
+
+The full inventory is in [[id:sme-inventory][GROWING EDGES → Simple Made Easy Inventory]].
+The paradigm case is in [[id:simplest-thing][THE SIMPLEST THING]].
+
+** The Five Lenses
+:PROPERTIES:
+:ID: five-lenses
+:END:
+
+No single perspective reveals a whole system. Each lens in =specs/lenses/=
+prevents a specific class of blind spot:
+
+- *Architect* (Alexander, Vastu): Is there a center? Where is the Brahmasthan
+  — the empty center that everything orbits? Does structure follow wholeness?
+- *Systems* (Meadows): Stocks, flows, delays, feedback loops. What accumulates?
+  What flows? Where are the leverage points?
+- *Educator* (Papert): Does this structure empower its inhabitants? Can a
+  newcomer discover it from first principles without a guide?
+- *Pragmatist*: What ships? What is reversible? Write code that reveals the
+  most about the problem first — steer the ship in fog.
+- *Adversarial*: Pre-mortem. What guarantees failure? Stress-test at the
+  extremes. What is the initial state and what fails at the nth step?
+  
+** Let It Crash — The Supervisor as Error Handler
+:PROPERTIES:
+:ID: let-it-crash
+:END:
+
+The supervisor /starts/ processes. Workers crash and are restarted. The
+error-recovery code lives in a /different process/ from the code that can fail.
+
+This is not carelessness. A system designed to crash cleanly and restart from
+known state is more reliable than one where every function defensively handles
+every possible failure mode. The workers are intentionally ignorant of recovery.
+
+=if you can't do what you want to do, die.=
+
+** No Process Without a Runtime Reason
+:PROPERTIES:
+:ID: iron-law
+:END:
+
+Before creating a GenServer, Agent, or any process, answer YES to at least one:
+
+1. Do I need mutable state persisting across calls?
+2. Do I need concurrent execution?
+3. Do I need fault isolation?
+
+All three NO? Use plain functions. See [[id:simplest-thing][THE SIMPLEST THING]] and [[id:cell-world-ex][Dojo.World]].
+
+* THE SIMPLEST THING — Starting at the Center
+:PROPERTIES:
+:ID: simplest-thing
+:TYPE: strategy
+:LENS: architect+systems
+:END:
+
+Before the cells, the diagrams, and the distributed machinery — one module.
+
+=Dojo.Automaton.Cell= is 15 lines and zero processes. It is the paradigm case
+for everything this codebase aspires to, when possible.
+
+#+transclude: [[file:lib/dojo/automaton/cell.ex]]  :src elixir
+
+Five clauses. Two inputs. No state. No process. No side effects. No clock. No
+emissions. A value goes in; a value comes out.
+
+These five clauses implement Conway's Game of Life completely:
+- Live cell, < 2 neighbors → dies (underpopulation)
+- Live cell, 2–3 neighbors → survives
+- Live cell, ≥ 4 neighbors → dies (overpopulation)
+- Dead cell, < 3 neighbors → stays dead
+- Dead cell, = 3 neighbors → becomes alive (reproduction)
+
+Three laws. Five pattern-matched function heads. This is what Hickey means by
+"simple" — one fold, no interleaving. The two input dimensions (cell state ×
+neighbor count) are handled entirely by guard clauses in function heads; there
+is no conditional logic in any body.
+
+=Dojo.Conway=, which implements 2D Game of Life, currently duplicates this
+logic in =fate/4=. The path to simplicity is using =Automaton.Cell.next_state/2=
+from there. See [[id:cell-conway-ex][Dojo.Conway]] and [[id:growing-wholes][Growing Wholes]].
+
+** rule_pattern/1 — 256 Universes in One Function
+:PROPERTIES:
+:ID: rule-pattern
+:END:
+
+One step outward: =Dojo.World= wraps the 1D cellular automaton. The entry
+point is =rule_pattern/1= — it converts any integer 0–255 into the complete
+pattern map for a Wolfram elementary CA rule.
+
+#+transclude: [[file:lib/dojo/world.ex]]  :lines 1-36 :src elixir
+
+The entire history of elementary cellular automata is accessible through one
+function. Rule 30 generates apparent randomness. Rule 110 is Turing-complete.
+Rule 90 produces the Sierpiński triangle. All are an integer from 0 to 255.
+
+#+BEGIN_EXAMPLE
+iex> Dojo.World.run("1", 30, 6)
+# => ["0000000010000000",
+#     "0000000111000000",
+#     "0000001100100000",
+#     "0000011011110000",
+#     "0000110010001000",
+#     "0001101111011100"]
+#+END_EXAMPLE
+
+Lens read — /Architect/: the binary string is both initial condition and rule
+domain. Everything in =Dojo.World= orbits this empty center. =rule_pattern/1=
+is the key — the smallest object that fully specifies a CA universe.
+
+Lens read — /Simple Made Easy/: =next_state/2= and =rule_pattern/1= are the
+proof-of-concept. The rest of this document describes how these centers are
+embedded in a distributed system that is necessarily more complicated — but
+designed with these values as north star. See [[id:sme-inventory][the full inventory]].
+
+* THE LIVING CELLS — Module Anatomy
+:PROPERTIES:
+:ID: cells
+:TYPE: process-anatomy
+:LENS: architect+systems
+:END:
+
+#+BEGIN_QUOTE
+Everything is a process. They only interact by exchanging messages. The key
+in making great and growable systems is much more to design how its modules
+communicate rather than what their internal properties and behaviors should be.
+#+END_QUOTE
+
+A BEAM process is not an object, not a thread, not a service. It is a /cell/:
+an enclosed unit of state with a semi-permeable membrane, a nucleus that
+transforms incoming signals into outgoing ones, and a lifecycle governed by
+its supervisor. When cells coordinate by signals alone — no shared memory, no
+locks — you get tissue. Tissues make organs. Organs make a system.
+
+The conception traces back to Alan Kay's original Smalltalk: biological cells
+as the model for computation. I thought of objects being like biological cells
+and/or individual computers on a network, /only able to communicate with
+messages/ — messaging came at the very beginning. The cell metaphor gets rid
+of data as a first-class concern; everything becomes signal and transformation.
+
+** Anatomy of a Dojo Cell
+:PROPERTIES:
+:ID: cell-anatomy
+:END:
+
+#+BEGIN_SRC mermaid :file diagrams/cells-anatomy.png
+graph TB
+  subgraph Cell["A Process (cell)"]
+    direction TB
+    Membrane["MEMBRANE — public API\nstart_link / call / cast / pid-sends"]
+    Nucleus["NUCLEUS — internal state\nthe struct/map inside handle_*"]
+    Ribosome["TRANSFORMERS — handle_call/cast/info\nsignal → new state + emissions"]
+    Timer["CLOCK — Process.send_after / timers\nself-scheduled rhythm"]
+    Monitor["RECEPTORS — Process.monitor refs\nsensing peer life"]
+
+    Membrane -->|signals in| Ribosome
+    Ribosome <-->|reads / writes| Nucleus
+    Ribosome -->|signals out| Outbox
+    Timer -->|ticks| Ribosome
+    Monitor -->|:DOWN| Ribosome
+  end
+
+  Outbox["EMISSIONS\n• send/2 to other pids\n• PubSub.broadcast\n• Registry / Tracker updates"]
+  Supervisor["SUPERVISOR\nexternal organ"]
+  Supervisor -. start / kill / restart .-> Cell
+
+  classDef mem fill:#16a085,color:#fff,stroke:#fff
+  classDef nuc fill:#8e44ad,color:#fff,stroke:#fff
+  classDef rib fill:#e67e22,color:#fff,stroke:#fff
+  classDef out fill:#2c3e50,color:#fff,stroke:#fff
+  classDef sup fill:#c0392b,color:#fff,stroke:#fff
+  class Membrane mem
+  class Nucleus nuc
+  class Ribosome,Timer,Monitor rib
+  class Outbox out
+  class Supervisor sup
+#+END_SRC
+
+#+RESULTS:
+[[file:diagrams/cells-anatomy.png]]
+
+Design rule: /what a cell exposes is not what it is/. The membrane is the
+design surface; the nucleus is private. You can replace the nucleus entirely
+as long as the signals remain the same shape. The contract IS the designed
+object — Alexander's positive space between modules, made literal.
+
+** =Dojo.Table= — Singleton Tuplespace Cell
+:PROPERTIES:
+:ID: cell-table
+:MODULE: Dojo.Table
+:END:
+
+#+transclude: [[file:lib/dojo/table.ex]]  :lines 1-30 :src elixir
+
+One cell per Disciple per book. A memory of what that learner has drawn, said,
+or computed — with a 10-minute forgetfulness if no tab is watching.
+
+#+BEGIN_EXAMPLE
+  ┌───────────────────────────── Dojo.Table ────────────────────────────┐
+  │                                                                     │
+  │  MEMBRANE                                                           │
+  │  ─────────                                                          │
+  │   publish(pid, msg, event)       → cast  {:publish, msg, event}     │
+  │   add_watcher(pid, lv_pid)       → call  {:add_watcher, lv_pid}     │
+  │   change_meta(pid, {k, v})       → call  {:change_meta, delta}      │
+  │   last({topic, node}, event)     → call  {:last, event} [local/RPC] │
+  │                                                                     │
+  │  NUCLEUS                                                            │
+  │  ───────                                                            │
+  │   %{ watchers :: MapSet<lv_pid>,                                    │
+  │      topic, reg_key, disciple,                                      │
+  │      last :: %{event ⇒ store},   ← in-process latest               │
+  │      broadcast_timer, pending_broadcast }                           │
+  │                                                                     │
+  │  TRANSFORMERS                                                       │
+  │  ────────────                                                       │
+  │   {:publish, _, :hatch}          → cache.put + debounce broadcast   │
+  │   {:add_watcher, pid}            → monitor + MapSet.put             │
+  │   :flush_broadcast               → local+remote PubSub              │
+  │   {:DOWN, _, :process, pid, _}   → remove watcher; empty → stop     │
+  │   {:network_change, new_addr}    → Gate.change (addr, new_addr)     │
+  │                                                                     │
+  │  CLOCK                                                              │
+  │  ─────                                                              │
+  │   send_after(:flush_broadcast, 100ms)  ← debounce                  │
+  │   TTL timer (10 min, external via Cache)                            │
+  │                                                                     │
+  │  DEATH                                                              │
+  │  ─────                                                              │
+  │   restart: :temporary                                               │
+  │   stop :normal when watchers = ∅                                    │
+  │   terminate/2 deletes own cache entry                               │
+  └─────────────────────────────────────────────────────────────────────┘
+#+END_EXAMPLE
+
+Lens read — /Architect/: the Brahmasthan of this cell is =last=. Everything
+else (watchers, timers, reg_key) orbits that emptiness: a map from event atoms
+to whatever the Turtle produced. The cell imposes /no schema/ on its contents.
+When a new event type appears, no code changes here. See [[id:world-signal-life][World Signal Life]]
+for the full path by which a =:hatch= event reaches this map.
+
+Lens read — /Systems/: two balancing loops. (1) Watcher-count loop: watchers
+go to zero → cell dies → memory returns to the pool. (2) Debounce loop: N
+publishes in 100ms window → 1 broadcast. Both prevent runaway accumulation.
+
+[SME: complected — by design. State, watcher lifecycle, and debounce timer are
+three concerns woven into one GenServer. This is named complection: the Table's
+complexity is its raison d'être as the per-user memory cell.]
+
+** =Dojo.Gate= — Presence Diffusion Cell
+:PROPERTIES:
+:ID: cell-gate
+:MODULE: Dojo.Gate
+:END:
+
+#+transclude: [[file:lib/dojo/gate.ex]]  :lines 1-30 :src elixir
+
+=Phoenix.Tracker= with pool_size=2 shards. Each shard is a cell. They gossip
+presence deltas among themselves and across nodes via PubSub.
+
+#+BEGIN_EXAMPLE
+  ┌────────────────────────── Dojo.Gate (shard) ────────────────────────┐
+  │                                                                     │
+  │  MEMBRANE                                                           │
+  │   track(pid, topic, disciple)   → add to CRDT                      │
+  │   change(pid, topic, u, {k,v})  → update metadata                  │
+  │   list(topic)                   → query by topic                   │
+  │   get_by_key(topic, key)        → lookup                           │
+  │                                                                     │
+  │  NUCLEUS                                                            │
+  │   %{ pubsub_server, node_name } + Tracker's internal CRDT          │
+  │                                                                     │
+  │  CALLBACK :: handle_diff(diff, state)                               │
+  │   For each {topic, {joins, leaves}} ∈ diff:                        │
+  │     emit {:join, topic, meta}  via direct_broadcast!               │
+  │     emit {:leave, topic, meta} via direct_broadcast!               │
+  │                                                                     │
+  │  EMERGENT CONTRACT                                                  │
+  │   Presence metadata IS the cross-node metadata transport.          │
+  │   New observable? Add a meta field. No new wire protocol.          │
+  └─────────────────────────────────────────────────────────────────────┘
+#+END_EXAMPLE
+
+Lens read — /Educator/: the mental model is accurate all the way down.
+"Presence = who is here + what they are doing." Every addition (a cursor,
+a volume, a status) is just a key in =meta=. The learner does not have to
+relearn anything to add observability.
+
+Lens read — /Adversarial/: failure mode — =broadcast_period= too low under
+churn amplifies diffs into storms. Mitigation: pool_size splits work; the
+Plumtree handler contract fix in [[file:specs/decisions/005-antifragile-broadcast-storm.decision.md][Decision 005]] eliminated the prior
+amplification loop at the origin.
+
+[SME: simple in design — one CRDT, one diff callback. Easy to misuse
+(broadcast_period too low). The mental model (presence = metadata transport)
+is simple and accurate; the emergent contract named in Decision 002/003 made
+it so.]
+
+** =Dojo.Cluster.MDNS= — Sensory Cell
+:PROPERTIES:
+:ID: cell-mdns
+:MODULE: Dojo.Cluster.MDNS
+:END:
+
+#+transclude: [[file:lib/dojo/cluster/mdns.ex]]  :lines 1-30 :src elixir
+
+Owns the UDP socket, the peer cache, and the poll heartbeat. This cell
+/senses/ the network and /speaks/ on it.
+
+#+BEGIN_EXAMPLE
+  ┌───────────────────────── Dojo.Cluster.MDNS ─────────────────────────┐
+  │                                                                     │
+  │  MEMBRANE                                                           │
+  │   cached_peers()   evict_peer(name)   goodbye([ips])               │
+  │   reannounce([ips])   diag()                                        │
+  │                                                                     │
+  │  NUCLEUS                                                            │
+  │   %{ socket, adapter, own_name, own_port,                          │
+  │      cache :: %{name ⇒ peer_record},                               │
+  │      announce_interval  (exponential backoff, cap 15s),            │
+  │      poll_cycles, monitored_nodes, socket_retries }                │
+  │                                                                     │
+  │  TRANSFORMERS                                                       │
+  │   {:udp, socket, ip, port, data}  → parse DNS packet, update cache │
+  │   :poll                           → sweep → announce? → query      │
+  │   {:evict_peer, name}             → cache.del + adapter departed   │
+  │   {:rejoin_multicast, old, new}   → drop old membership, join new  │
+  │   {:nodedown, node}               → reactive failover (accelerator)│
+  │                                                                     │
+  │  CLOCK                                                              │
+  │   poll_interval = 5s                                               │
+  │   announce_interval grows 1s → 2s → 4s → 8s → 15s cap             │
+  │   POOF: evict if unseen for 4 × poll_interval                      │
+  └─────────────────────────────────────────────────────────────────────┘
+#+END_EXAMPLE
+
+Lens read — /Systems/: this cell is the canonical /sense-respond loop/.
+Stocks: =cache= (peer presence). Flows: announcements outbound, responses
+inbound. Delay: POOF tolerance (20s). Balancing: exponential backoff on
+announce to prevent multicast flooding.
+
+[SME: simple — the sense-respond loop is one-fold. The stock (cache), flows
+(packets), and delay (POOF) are each a single value. No complection between
+sensing and responding; they are separate transformer clauses.]
+
+** =Dojo.Cluster.NetworkMonitor= — Proprioceptive Cell
+:PROPERTIES:
+:ID: cell-netmon
+:MODULE: Dojo.Cluster.NetworkMonitor
+:END:
+
+#+transclude: [[file:lib/dojo/cluster/monitor.ex]]  :lines 1-30 :src elixir
+
+Watches its own body (the machine's interfaces). The only cell that knows
+whether "we are on the same network we were 3 seconds ago."
+
+#+BEGIN_EXAMPLE
+  ┌──────────────────── Dojo.Cluster.NetworkMonitor ────────────────────┐
+  │                                                                     │
+  │  NUCLEUS                                                            │
+  │   %{ ips, port, pending_ips, stable_count }                        │
+  │                                                                     │
+  │  DEBOUNCE STATE MACHINE                                             │
+  │      same as last          → count ← 0                             │
+  │      new, first seen       → pending ← new, count ← 1              │
+  │      new, matches pending  → count ← count + 1                     │
+  │                               count = 2 → FIRE handle_ip_change    │
+  │                                                                     │
+  │  THE 7-STEP HOT-SWAP (fired once, atomically-ish)                  │
+  │    1. MDNS.goodbye(old_ips)                                        │
+  │    2. partisan_config:set(listen_addrs, new)                       │
+  │    3. HyParView refresh_node_spec                                  │
+  │    4. partisan_sup restart acceptor pool                           │
+  │    5. disconnect_stale_peers (via leave, not disconnect)           │
+  │    6. rejoin multicast on new ifaces                               │
+  │    7. reannounce + cache-addr + broadcast :network_change          │
+  └─────────────────────────────────────────────────────────────────────┘
+#+END_EXAMPLE
+
+Lens read — /Adversarial/ pre-mortem: what if step 4 (rebind) fails?
+→ revert listen_addrs to old, log warning, retry next poll. The cell never
+leaves Partisan advertising addresses with no listener bound. /Escape route
+exists/. See [[id:hotswap][the full hot-swap sequence diagram]] in THE CLUSTER.
+
+[SME: the 7-step hot-swap is complicated (by Cynefin), not complex — causation
+is established, steps are ordered, revert path exists. Each step is simple in
+isolation; their sequence is the architecture.]
+
+** Cell Communicatiocn — A Signal's Life
+:PROPERTIES:
+:ID: cell-signal-life
+:END:
+
+One published hatch event, traced from the user pressing Enter in ShellLive
+to every remote screen updating.
+
+#+BEGIN_SRC mermaid :file diagrams/cells-signal-life.png
+sequenceDiagram
+  autonumber
+  participant User as User (browser)
+  participant LV as ShellLive (LV pid)
+  participant Turtle as Turtle logic (in-process)
+  participant Table as Table (per-disciple cell)
+  participant Cache as Cache (Nebulex shard)
+  participant PubSub as PubSub (Partisan adapter)
+  participant Plumtree as Plumtree (gossip)
+  participant Remote as Remote Node (peer cell)
+
+  User->>LV: type command + Enter
+  LV->>Turtle: interpret → commands list
+  Turtle->>LV: new turtle state (store)
+  LV->>Table: cast {:publish, store, :hatch}
+  Table->>Cache: async Task.Supervisor Cache.put(reg_key, :hatch, store)
+  Table->>Table: send_after(:flush_broadcast, 100ms)
+  Note over Table: debounce window — further publishes update pending
+  Table->>Table: :flush_broadcast tick
+  Table->>PubSub: local_broadcast (full payload) {Dojo.PubSub, :hatch, {reg_key, {Turtle, meta}}}
+  PubSub-->>LV: instant render (same node)
+  Table->>PubSub: PubSub.publish (version signal) %{reg_key, time, state}
+  PubSub->>Plumtree: broadcast via Partisan
+  Plumtree->>Remote: eager push (or lazy + graft)
+  Remote->>Remote: merge/2 → true (fresh)
+  Remote->>Remote: local deliver to subscribers
+  Note over Remote: ShellLive on remote node uses version to request full payload via RPC
+  Remote->>Table: :partisan_rpc.call local_fetch(topic, :last, :hatch)
+  Table-->>Remote: full store
+  Remote-->>User: rendered update
+
+  Note over User,Remote: Three layers compose: local broadcast (immediate) / gossip version (cheap fan-out) / pull-on-demand (authoritative payload)
+#+END_SRC
+
+#+RESULTS:
+[[file:diagrams/cells-signal-life.png]]
+
+Three layers of functionality emerge from this composition:
+
+1. /Instant local echo/: local subscribers render before the network hears
+   about it. Latency = microseconds.
+2. /Version broadcast/: remote nodes learn a new version exists without
+   carrying the payload. Latency = gossip hops. Bandwidth = O(peers).
+3. /Pull-on-demand/: remote renderers fetch full state when needed.
+   Latency = one RPC. Bandwidth = O(actual viewers).
+
+None of these layers exists in code as a named abstraction. They are
+/emergent/ from the composition of cells.
+
+The World-layer equivalent of this trace — from keystroke to Table.publish —
+is in [[id:world-signal-life][World Signal Life]]. The two traces compose at =Dojo.Turtle.reflect/2=.
+
+** Layer Composition — From Signals to a Living System
+:PROPERTIES:
+:ID: layer-composition
+:END:
+
+#+BEGIN_SRC mermaid :file diagrams/cells-layers.png
+graph BT
+  L0["LAYER 0 — send/2 and receive\nBEAM primitives"]
+  L1["LAYER 1 — GenServer / Registry / Supervisor\nOTP idioms: named cells with restart policy"]
+  L2["LAYER 2 — Phoenix.PubSub / Phoenix.Tracker\ntopic-addressed fan-out, presence CRDT"]
+  L3["LAYER 3 — Partisan / plumtree / HyParView\ntransport-agnostic gossip across nodes"]
+  L4["LAYER 4 — mDNS discovery + adapter\nmembership without central registry"]
+  L5["LAYER 5 — NetworkMonitor hot-swap\nidentity survives physical-layer changes"]
+  L6["LAYER 6 — Table singleton + watcher lifecycle\nper-user state with auto-cleanup"]
+  L7["LAYER 7 — ShellLive + Turtle + Gate presence\nthe surface the learner touches"]
+
+  L0 --> L1 --> L2 --> L3 --> L4 --> L5
+  L2 --> L6
+  L5 --> L6
+  L6 --> L7
+
+  classDef beam fill:#2c3e50,color:#ecf0f1
+  classDef otp fill:#8e44ad,color:#ecf0f1
+  classDef phx fill:#e67e22,color:#ecf0f1
+  classDef cluster fill:#16a085,color:#ecf0f1
+  classDef app fill:#27ae60,color:#ecf0f1
+  class L0 beam
+  class L1 otp
+  class L2,L7 phx
+  class L3,L4,L5 cluster
+  class L6 app
+#+END_SRC
+
+#+RESULTS:
+[[file:diagrams/cells-layers.png]]
+
+Each layer adds exactly one capability over the one below, and only depends
+on the /interface/ of what lies beneath — not its identity. You could replace
+L3 (Partisan) with classic Erlang distribution and everything above L3 still
+works. You could replace L4 (mDNS) with DNS SRV and everything above L4 still
+works. This is what the Architect lens calls /levels of scale/ and what the
+Pragmatist calls /reversibility/.
+
+Lens read — /Simple Made Easy/: each layer boundary is a concern separation.
+L3 vs L4 is the most instructive: transport policy (how messages flow) is
+separated from membership policy (who is in the cluster). These were
+complected in older cluster libraries; Dojo separates them explicitly.
+
+The JS layer below L7 — the client-side peer with its own cells and pub/sub
+— is treated as a first-class architectural layer in [[id:js-layer][THE WORLD → The JS Layer]].
+
+* THE WORLD — The JS Layer
+:PROPERTIES:
+:ID: js-layer
+:TYPE: process-anatomy
+:LENS: architect+systems
+:END:
+
+The browser side is not a view. It is a peer: it holds truth the server never
+sees (the journal, the unkept buffer), it runs its own clock, and it has its
+own kernel — =assets/js/kernel/=: =arena= (one lifetime), =cell= (registry of
+one), =attach= (claim an occupant that may arrive late or be replaced),
+=observable= (watch/notify), =link= (the address bar as a fact store),
+=motion= (the two animation idioms). Each is one idiom named once.
+
+Above the kernel sit SURFACES. A surface is where a child touches the world.
+
+** The Surface Shape
+:PROPERTIES:
+:ID: surface-shape
+:TYPE: pattern
+:LENS: architect
+:END:
+
+Dojo has derived this shape twice, in two rooms, with no wire between them:
+the nerve (the world's weather, spoken as one glyph) and the river (the keep
+surface). River imports nothing from nerve — one comment cites it as
+precedent, and that is the whole connection. When a shape arrives twice by
+itself, it is not a convention. It is the form of the problem.
+
+FIVE LAWS, and each one is a separation:
+
+1. TRUTH IS A PURE FOLD. Facts in, display shape out, no DOM, no store, no
+   clock. A surface that cannot fold without a browser cannot be reasoned
+   about, only run.
+2. DISPLAY IS A SECOND WALK. Where the sun stands in its ladder, which column
+   sits under the meridian — these are not truths, they are where the display
+   has got to. The walk PULLS truth at ask time; a sample held by a timer is
+   stale by construction.
+3. SPEAK ON EDGES. Say nothing when nothing moved. The producer owns its edge,
+   so no consumer has to diff. =temporal.gate= names this law already.
+4. RECONCILE BY KEY, NEVER FLASH-REPLACE. A thing that arrives keeps the node
+   it lands in, because animations, focus, and place all live on the node. The
+   key IS the identity claim.
+5. ONE ARENA. Every listener, timer, observer and blob URL a surface takes,
+   it takes for the surface's lifetime, and gives back at once.
+
+| Law                | nerve                              | river                                |
+|--------------------+------------------------------------+--------------------------------------|
+| pure fold          | =heliosView(progress)=             | =fold(versions, held)=               |
+| display walk       | =createHeliosWalk().tick=          | =mountWheel= (the drum)              |
+| edges only         | =stamp === spoken → null=          | =centered === settled=               |
+| keyed reconcile    | =sameSeat= keeps the node          | =held.get(col.key)= keeps the node   |
+| vocabulary a table | =CAST=, =LADDER=, =CHANNELS=       | =KIND=, =MOODS=, =MODE_CLASSES=      |
+| layer, not rank    | base (health) ?? event (weather)   | sealing wins over the standing seat  |
+
+The last row is the sharp one, and it is not a contradiction. In the nerve the
+STANDING state beats the passing event — a wound must never be clobbered
+(D022). In the river the PASSING event beats the standing seat — a ceremony
+the child just performed must be seen. Same law ("that is a layer, not a
+rank"), opposite precedence, because one layer is the world's fault and the
+other is the child's act. Neither is a special case of the other.
+
+*** What the two surfaces genuinely share, in code
+:PROPERTIES:
+:ID: surface-shared
+:END:
+
+Little, and it is all about time and the DOM — never about content:
+
+- =kernel/motion.js= — =pulse= (restart a one-shot animation; the reflow read
+  IS the function) and =whenDone= (an animation may never run, so anything
+  waiting on one needs a fallback). Both were written twice before they had a
+  name — the empirical proof that an unnamed law gets rediscovered.
+- =kernel/arena.js=, =kernel/cell.js=, =kernel/attach.js= — lifetime and
+  seating. Already shared, and the working precedent for all of this.
+- =utils/temporal.js= — =gate= is law 3 with a name on it.
+
+*** What must NOT be unified
+:PROPERTIES:
+:ID: surface-not-shared
+:END:
+
+The shape is shared; the physics of the content is not. Three differences,
+each irreducible:
+
+1. THE NERVE IS ONE-WAY FOR WEATHER AND STATUS; THE RIVER WRITES BACK. World →
+   glyph, always, and nothing flows upstream. In the river, standing somewhere
+   changes the buffer, and typing changes where you stand. That upstream flow is
+   the whole reason a PROJECTION mode exists on the editor: the nerve never needs
+   a mode because nothing it shows can be edited. An INSTRUMENT (the sill; the
+   next debugger) is presentation plus intents: its commands are the shell's,
+   re-asked by the runtime, and it still owns no fact and no authorization.
+   (id:nav-core-sill)
+2. THE RIVER HOLDS UNCOMMITTED STATE. Every signal is a fact that already
+   happened; there is no potential signal. The river's whole east — present,
+   draft — is unlanded potential, and =river/memory.js= exists only for that.
+   The nerve cannot want such a file.
+3. THE NERVE'S TRUTH IS A POINT; THE RIVER'S IS A DAG. Helios folds a live
+   number. The river folds a content-addressed log through =prev= — lines,
+   meets, mirrors. Different mathematics, not a different rendering.
+
+A fourth surface will meet these five laws and want none of these three
+differences. Read the laws; write your own content.
+
+*** nerve — where the shape was found
+:PROPERTIES:
+:ID: surface-nerve
+:MODULE: assets/js/nerve/helios.js
+:PATH: assets/js/nerve/helios.js
+:END:
+
+One glyph for the world's weather, walked over a fixed ladder. Truth is
+=building | settled= and nothing more — a fault is not weather, it is health,
+and health is PULLED by the seat, never pushed. The walk speaks only when the
+glyph or the breath moved. Hotpath: [[id:nav-nerve-helios]]; the seat's two
+layers: [[id:nav-nerve-seat]].
+
+*** river — where the shape generalized
+:PROPERTIES:
+:ID: surface-river
+:MODULE: assets/js/hooks/shell/river.js
+:PATH: assets/js/hooks/shell/river.js
+:END:
+
+The same five laws over a list instead of a slot, and over a causal log
+instead of a number. =refold= is the whole surface in five named beats —
+reseat, readPage, reindex, show, rest — and every one of them is one of the
+laws wearing the river's clothes. Hotpath: [[id:nav-river-surface]].

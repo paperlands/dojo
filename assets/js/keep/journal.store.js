@@ -1,21 +1,3 @@
-// The journal engine — durability behind the worker (id:kb-5, id:kc-c-journal).
-//
-// Four stores, four laws:
-//   log    — messages, append-only, forever; id = name(message)
-//   blobs  — images, keyed by the *message's* id; capped; shared only may go
-//   source — program text, keyed by name(text); NEVER evicted (id:kb-source)
-//   self   — genesis bytes + nonextractable signing key (id:keep-auth-write-guard)
-//
-// put takes bytes, not (id, bytes) — the name is not a choice (id:kc-law 3).
-// local is 1|0, a number — a boolean index holds zero rows (measured).
-// list/local use openCursor(range, "prev") — getAll is ascending (measured).
-//
-// Physical schema versions and authored envelope versions are independent.
-// Additive indexes need not rewrite messages; views are never re-kept.
-// Compatibility contract: id:keep-idb-compatibility.
-
-// Eviction is a fold over reasons at put, never a stored verdict.
-
 import { stamp as ambientStamp } from "../utils/stamp.js"
 import { name, read, unshaped } from "./entry.js"
 import { genesisBytes } from "./genesis.js"
@@ -24,7 +6,6 @@ import { signingHand, keepProof, checkKeepProof, publicCredential } from "./auth
 
 const DB_NAME = "dojo-keep"
 
-/** Image eviction target; sole or unverified copies may exceed it. */
 const DEFAULT_BLOB_CAP = 32 * 1024 * 1024
 function typed(code, message) {
     const error = new Error(message)
@@ -53,15 +34,6 @@ const SELF_KEY = "genesis"
 const SIGNING_KEY = "signing-key"
 const PRIOR_KEY = "genesis-prior:"
 
-/**
- * @param {object} [opts]
- * @param {IDBFactory} [opts.idb] - injectable; tests pass a memory factory
- * @param {string} [opts.dbName]
- * @param {(arr: Uint8Array) => Uint8Array} [opts.random]
- * @param {() => {t: number, n: number}} [opts.stamp]
- * @param {number} [opts.blobCap]
- * @param {typeof IDBKeyRange} [opts.KeyRange] - injectable for node tests
- */
 export function createEngine(opts = {}) {
     const idb = opts.idb ?? globalThis.indexedDB
     if (!idb) throw new Error("journal: no indexedDB (and none injected)")
@@ -76,9 +48,8 @@ export function createEngine(opts = {}) {
     const stampFn = opts.stamp ?? ambientStamp
     const blobCap = opts.blobCap ?? DEFAULT_BLOB_CAP
 
-    /** @type {Promise<IDBDatabase> | null} */
     let dbp = null
-    /** @type {IDBDatabase | null} */
+
     let db = null
     let closed = false
     function open() {
@@ -96,24 +67,10 @@ export function createEngine(opts = {}) {
         return dbp
     }
 
-    /**
-     * ONE LAW INSIDE fn: await nothing but an IDB request.
-     *
-     * A transaction stays alive only while its requests keep arriving; awaiting
-     * an IDB event resolves in the microtask right after it, so the tx is still
-     * active. Await a fetch, a toBlob, a worker round-trip — anything that yields
-     * to the task queue — and the tx commits underneath you, so the NEXT request
-     * throws TransactionInactiveError. Intermittently, under load, far from here.
-     * That is the one way this file breaks; decode and hash BEFORE entering.
-     *
-     * No test-double hooks. Lifetime is the engine's (and the memory fake's
-     * auto-commit) — production code never names _ready / _commit / _resolveLock.
-     */
     async function withStore(storeNames, mode, fn) {
         const d = await open()
         const tx = d.transaction(storeNames, mode)
-        // Handlers first — a real IDB may complete in the microtask after the
-        // last request; missing oncomplete would hang the verb forever.
+
         const committed = whenCommitted(tx)
         try {
             const result = await fn(tx)
@@ -123,19 +80,14 @@ export function createEngine(opts = {}) {
             try {
                 tx.abort?.()
             } catch {
-                /* already failed */
+
             }
-            // Observe the abort rejection so it is not an unhandledrejection
-            // noise that buries the real err (id:kb-vet4 32).
+
             void committed.catch(() => {})
             throw err
         }
     }
 
-
-    // Retain bytes + proof atomically; only explicit authored intent may sign.
-    // Source and image share the transaction; receipts remain a later share.
-    // Incoming bytes are never inferred to be ours (id:keep-auth-durable-proof).
     async function put(bytes, extras = {}) {
         if (typeof bytes !== "string") {
             throw new TypeError("journal.put: bytes must be the entry string")
@@ -143,9 +95,6 @@ export function createEngine(opts = {}) {
         const id = name(bytes)
         const value = read(bytes)
 
-        // The skeleton covers every column the index holds — one table
-        // (skeleton.json) both sides interpret (id:kb-5-skeleton). Without
-        // it a keep is durable and invisible here, or shared-and-refused there.
         const missing = unshaped(value)
         if (missing) {
             throw new TypeError(
@@ -158,14 +107,14 @@ export function createEngine(opts = {}) {
         const { image, source } = extras
         const imageDigest = await digestOfImage(image)
         const evidence = await putProof(bytes, root, extras)
-        // An authored proof must pass the SAME admission before it is stored.
+
         if (extras.authored === true && evidence != null) {
             await checkKeepProof(bytes, evidence, crypto)
         }
 
         const stores = ["log", "blobs", "source", ...(extras.authored === true ? ["self"] : [])]
         await withStore(stores, "readwrite", async (tx) => {
-            // Authored bytes commit only under the hand that is active AT WRITE TIME.
+
             if (extras.authored === true) {
                 const self = tx.objectStore("self")
                 const birth = await idbReq(self.get(SELF_KEY))
@@ -186,30 +135,25 @@ export function createEngine(opts = {}) {
             if (image != null) {
                 const has = await idbReq(blobs.get(id))
                 if (!has) {
-                    // Bind only the blob actually inserted. (id:keep-foundation-retention)
+
                     blobs.put(image, id)
                     row.image_digest = imageDigest
                     log.put(row)
                 }
             }
-            // Store source unconditionally when handed — even "". source_id =
-            // name("") must point at a row, not a tombstone (id:kb-source-absence).
+
             if (source !== undefined) {
                 const sid = name(source)
                 sources.put(source, sid)
             }
         })
 
-        // Eviction is a fold at put, never a stored verdict (id:kc-evict).
-        // Only a NEW blob can push the store over: a message-only put cannot,
-        // and most puts are message-only (clan history, re-puts, forks).
         if (image != null) await evictIfNeeded()
         return id
     }
 
     async function get(id) {
-        // The journal's name lives in `self`, not the log. Hold the root,
-        // hold the genesis (id:kb-3-owner, id:kb-5-genesis-place).
+
         return withStore(["log", "self"], "readonly", async (tx) => {
             const row = await idbReq(tx.objectStore("log").get(id))
             if (row) return row.message
@@ -221,10 +165,6 @@ export function createEngine(opts = {}) {
         })
     }
 
-    /**
-     * Author's history, newest first. Reverse cursor — getAll is ascending
-     * (measured, id:kc-c-journal).
-     */
     async function list(root, n = Infinity) {
         return withStore(["log"], "readonly", async (tx) => {
             const idx = tx.objectStore("log").index("by_root_ts")
@@ -236,11 +176,6 @@ export function createEngine(opts = {}) {
         })
     }
 
-    /**
-     * Default = newest n kept-local (the shared fold, id:kb-8-page).
-     * proved = retain only rows with proof BEFORE n, so wire page and "more" share one query.
-     * Sparse prefixes are inspected without an n bound (finite total, not a latency promise).
-     */
     async function local(root, n = Infinity, { proved = false } = {}) {
         return withStore(["log"], "readonly", async (tx) => {
             const idx = tx.objectStore("log").index("by_root_local")
@@ -248,14 +183,12 @@ export function createEngine(opts = {}) {
                 [root, 1, -Infinity, -Infinity],
                 [root, 1, Infinity, Infinity],
             )
-            // Positive evidence before the n bound: a proof-less row is inspected, not shipped.
+
             const keep = proved ? (row) => row.proof != null : null
             return cursorCollect(idx.openCursor(range, "prev"), n, keep)
         })
     }
 
-    /** An answer ends the retry (local → 0); only a verified
-     *  retained:{image:digest} permits eviction. (id:keep-foundation-retention) */
     async function share(id, shared) {
         if (!shared || typeof shared.at !== "number") {
             throw new TypeError("journal.share: shared needs {at, node}")
@@ -264,8 +197,7 @@ export function createEngine(opts = {}) {
             const log = tx.objectStore("log")
             const row = await idbReq(log.get(id))
             if (!row) return false
-            // Granted once. A second share of the same id is a no-op that keeps
-            // the first fact (the row's fact, not the attempt's — id:kb-vet3 26).
+
             if (row.shared) return true
             const retained = shared.retained === false
                 ? false
@@ -289,14 +221,12 @@ export function createEngine(opts = {}) {
         })
     }
 
-    /** Follow the message's source pointer (id:kb-source). */
     async function source(sourceId) {
         return withStore(["source"], "readonly", async (tx) => {
             return idbReq(tx.objectStore("source").get(sourceId))
         })
     }
 
-    // Crypto completes before the byte/proof transaction (id:keep-auth-durable-proof).
     async function putProof(bytes, root, { proof: candidate, authored = false }) {
         if (authored !== true && authored !== false) throw new TypeError("keep: authored must be boolean")
         if (candidate != null) {
@@ -324,7 +254,6 @@ export function createEngine(opts = {}) {
         return keepProof(bytes, held.birth, held.key, crypto)
     }
 
-    // This reads public evidence; key loss cannot erase it or authorize new bytes.
     async function proof(bytes) {
         if (typeof bytes !== "string") throw new TypeError("journal.proof: bytes must be text")
         const row = await withStore(["log"], "readonly", (tx) =>
@@ -333,7 +262,6 @@ export function createEngine(opts = {}) {
         return row.proof
     }
 
-    // Computed readiness; never mints and never signs (id:keep-auth-write-guard).
     async function hand() {
         return withStore(["self"], "readonly", async (tx) => {
             const self = tx.objectStore("self")
@@ -348,8 +276,6 @@ export function createEngine(opts = {}) {
         })
     }
 
-    // Local hand lineage only: public self genesis + verified prior keys.
-    // Never mints, rotates, reads the private key, or consults crypto.
     async function roots() {
         return withStore(["self"], "readonly", async (tx) => {
             const self = tx.objectStore("self")
@@ -379,7 +305,6 @@ export function createEngine(opts = {}) {
         })
     }
 
-    // Explicit recovery only: none/keyless -> a fresh hand; healthy pair is a no-op.
     async function newHand({ expectedRoot } = {}) {
         const read = () => withStore(["self"], "readonly", async (tx) => {
             const self = tx.objectStore("self")
@@ -410,14 +335,11 @@ export function createEngine(opts = {}) {
         return withStore(["self"], "readwrite", (tx) => seat(tx, next))
     }
 
-    // One atomic seat for genesis + key, including a two-tab first-mint race.
-    // Genesis travels as public evidence, never as a moment in the log.
     async function genesis() {
         const held = await withStore(["self"], "readonly", (tx) =>
             idbReq(tx.objectStore("self").get(SELF_KEY)))
         if (held != null) return held
 
-        // Crypto yields tasks: mint outside IDB, then atomically seat key + genesis.
         const hand = await signingHand(crypto)
         return withStore(["self"], "readwrite", async (tx) => {
             const self = tx.objectStore("self")
@@ -431,16 +353,12 @@ export function createEngine(opts = {}) {
         })
     }
 
-    /**
-     * Shared blobs, oldest-first, under the cap. Unshared never yields.
-     * Messages and source are never touched.
-     */
     async function evictIfNeeded() {
         await withStore(["log", "blobs"], "readwrite", async (tx) => {
             const log = tx.objectStore("log")
             const blobs = tx.objectStore("blobs")
             const keys = await idbReq(blobs.getAllKeys())
-            /** @type {{id: string, size: number, t: number, n: number}[]} */
+
             const shared = []
             let total = 0
             for (const id of keys) {
@@ -449,8 +367,7 @@ export function createEngine(opts = {}) {
                 const size = blobSize(blob)
                 total += size
                 const row = await idbReq(log.get(id))
-                // The receipt must cover this stored blob, not an earlier occupant.
-                // Legacy or unverifiable blobs stay pinned. (id:keep-foundation-retention)
+
                 if (row?.local === 0 && typeof row.image_digest === "string" &&
                     row.image_digest === row.shared?.retained?.image) {
                     const t = row.ts?.t ?? 0
@@ -459,7 +376,7 @@ export function createEngine(opts = {}) {
                 }
             }
             if (total <= blobCap) return
-            // Oldest-first among shared.
+
             shared.sort((a, b) => a.t - b.t || a.n - b.n)
             for (const s of shared) {
                 if (total <= blobCap) break
@@ -501,7 +418,6 @@ export function createEngine(opts = {}) {
     }
 }
 
-// Explicit maintenance, never a side effect of ordinary opening (id:keep-idb-compatibility).
 export async function reprojectJournal({ idb = globalThis.indexedDB, dbName = DB_NAME, version } = {}) {
     if (!Number.isSafeInteger(version) || version < 1) {
         throw new TypeError("journal.reproject: a positive physical version is required")
@@ -517,8 +433,6 @@ export async function reprojectJournal({ idb = globalThis.indexedDB, dbName = DB
     d.close()
     return d.version
 }
-
-// ── schema ──────────────────────────────────────────────────────────
 
 const SCHEMA = {
     log: {
@@ -540,7 +454,6 @@ function createSchema(db) {
     }
 }
 
-// Structure is observable; stable row meanings are a contract (id:keep-idb-compatibility).
 function requireSchema(db, upgradeTx) {
     const refuse = (part) => {
         throw typed("schema-incompatible", `journal: unsupported schema (${part}); stored data was not changed`)
@@ -567,8 +480,6 @@ function requireSchema(db, upgradeTx) {
     return tx
 }
 
-// Only derived columns change; all other row fields survive (id:kb-projection-fence).
-// Each cursor request keeps the atomic upgrade alive without materializing the log.
 function reproject(tx) {
     if (!tx.objectStoreNames.contains("log")) return
     const log = tx.objectStore("log")
@@ -586,13 +497,11 @@ function reproject(tx) {
             c.continue()
             return
         }
-        // Update failures must abort the whole upgrade, not certify a partial fold.
+
         c.update(row)
         c.continue()
     }
 }
-
-// ── IDB helpers ─────────────────────────────────────────────────────
 
 function whenCommitted(tx) {
     return new Promise((resolve, reject) => {
@@ -602,7 +511,6 @@ function whenCommitted(tx) {
     })
 }
 
-// Own the native request until it settles, including after a blocked rejection.
 function openAt(idb, dbName, { version, onUpgrade, onOpen, isClosed = () => false } = {}) {
     return new Promise((resolve, reject) => {
         const req = version === undefined ? idb.open(dbName) : idb.open(dbName, version)
@@ -624,7 +532,7 @@ function openAt(idb, dbName, { version, onUpgrade, onOpen, isClosed = () => fals
                 onUpgrade?.(req.transaction)
             } catch (error) {
                 failure = error
-                try { req.transaction.abort() } catch { /* a late success still closes below */ }
+                try { req.transaction.abort() } catch {  }
                 reject(error)
             }
         }
@@ -665,8 +573,6 @@ function cursorCollect(cursorReq, n, keep = null) {
     })
 }
 
-// Hash before opening a transaction. Only immutable Blob bytes earn a binding.
-// Other image shapes remain readable but pinned. (id:keep-foundation-retention)
 async function digestOfImage(image) {
     if (typeof Blob === "undefined" || !(image instanceof Blob)) return null
     try {

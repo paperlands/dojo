@@ -1,4 +1,3 @@
-// Play a PaperLang program on a canvas (D030)
 import { Turtle } from "./turtling/turtle.js"
 import { completionOf, createRunWatch, halt, refuse } from "./turtling/run.js"
 import { projectPoint, unprojectRay } from "./turtling/view_snapshot.js"
@@ -7,9 +6,6 @@ import { isPath } from "./turtling/geometry.js"
 
 export { projectPoint, unprojectRay }
 
-// Copy a caller's key path once: a retained reading must not be retargetable.
-// Frame paths never interpret '/', aliases or serialized execution addresses.
-// (id:host-frame-paths)
 function framePath(path) {
     if (!Array.isArray(path)) throw new TypeError('a frame target needs a path of string keys')
     const copy = Array.from(path)
@@ -27,8 +23,6 @@ function readingTarget(target, property) {
     return framePath(target)
 }
 
-// A walk crosses as its places. A break is a new run; the path object stays inside.
-// (id:path-a-walk-of-places)
 function finitePlace(place) {
     return Array.isArray(place) && place.length === 3 && place.every(Number.isFinite)
 }
@@ -79,9 +73,7 @@ function sameAnswer(a, b) {
 }
 
 export function createWorld(canvas, { caps, law, interactive = false, input = null } = {}) {
-    // `law` is the lab seam (id:laws-build-p0); interaction is explicitly opt-in.
-    // `input` is refused here, before a Turtle or a WebGL context exists: a bad
-    // page policy must cost nothing. (id:host-input-wheel)
+
     const policy = normalizeInput(input)
     const turtle = new Turtle(canvas, { caps, law, interactive, input: policy })
     let disposed = false
@@ -105,12 +97,11 @@ export function createWorld(canvas, { caps, law, interactive = false, input = nu
         turtle.compositor?.setHeld(false)
     }
 
-
     return {
         async play(program) {
             if (disposed) throw halt("disposed")
             const gen = ++generation
-            // Let the current drive unwind before a reading can replace its play.
+
             if (delivering) {
                 await undefined
                 if (disposed) throw halt("disposed")
@@ -185,7 +176,7 @@ export function createWorld(canvas, { caps, law, interactive = false, input = nu
                     if (sameAnswer(prior, answer)) return
                     prior = answer
                     delivering++
-                    try { fn(answer) } catch { /* notification is not acceptance */ }
+                    try { fn(answer) } catch {  }
                     finally { delivering-- }
                 }
                 const off = turtle.onAcceptedChange(deliver)
@@ -198,32 +189,24 @@ export function createWorld(canvas, { caps, law, interactive = false, input = nu
                 return cleanup
             },
         },
-        // Events carry every walked occurrence since the previous logical joint.
-        // Reading subscriptions deduplicate values; beats do not. (id:host-beat)
+
         onBeat(fn) {
             turtle.onBeat = typeof fn === "function" ? fn : null
         },
 
-        // The last rendered frame's view: frozen data, content-local px. A
-        // stored view does not move when the camera later does.
-        // (id:host-embedding-slice-1-view)
         view: {
             snapshot() { return disposed ? null : turtle.lastView() },
             project(world) { return disposed ? null : projectPoint(turtle.lastView(), world) },
             unproject(x, y) { return disposed ? null : unprojectRay(turtle.lastView(), x, y) },
-            // Request-only framing through the native centre: true when targets
-            // were found and applied. No pose is returned, nothing is restored.
+
             fit() { return disposed ? false : turtle.fit() != null },
         },
 
-        // One observer per rendered frame; `off` is immediate and a play
-        // replacement keeps the subscription.
         onFrame(fn) {
             if (disposed) return () => {}
             return turtle.onViewFrame(fn)
         },
 
-        // The one explicit wake verb: render at least one more frame.
         requestFrame() {
             if (disposed) return
             turtle.requestRender()

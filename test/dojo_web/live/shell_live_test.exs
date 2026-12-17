@@ -15,11 +15,11 @@ defmodule DojoWeb.ShellLiveTest do
   # Table and the presence key are the same string (id:ki-presence).
   @topic "class:shell:PaperLand"
 
-  @wren "11111111-2222-3333-4444-555555555555"
-  @fox "22222222-2222-3333-4444-555555555555"
+  @wren String.duplicate("1", 64)
+  @fox String.duplicate("2", 64)
 
-  defp start_table(uid, name) do
-    key = "#{@topic}:#{uid}"
+  defp start_table(root, name) do
+    key = "#{@topic}:#{root}"
 
     spec =
       Supervisor.child_spec(
@@ -27,7 +27,7 @@ defmodule DojoWeb.ShellLiveTest do
          %{
            track_pid: self(),
            topic: @topic,
-           disciple: %Dojo.Disciple{name: name, author_id: uid, action: "active"},
+           disciple: %Dojo.Disciple{name: name, root: root, action: "active"},
            reg_key: key
          }},
         id: key,
@@ -43,8 +43,11 @@ defmodule DojoWeb.ShellLiveTest do
       __changed__: %{},
       outershell: %OuterShell{},
       disciples: %{},
+      lanterns: [],
       visible_disciples: MapSet.new(),
       class: nil,
+      pending_keep: nil,
+      root: nil,
       follow_gen: 0,
       clan: "PaperLand",
       session: %Session{}
@@ -53,8 +56,8 @@ defmodule DojoWeb.ShellLiveTest do
     %Socket{assigns: Map.merge(base, assigns)}
   end
 
-  defp disciple(uid, name, key) do
-    %{name: name, node: :partisan.node(), phx_ref: "ref-#{uid}", author_id: uid, reg_key: key}
+  defp disciple(root, name, key) do
+    %{name: name, node: :partisan.node(), phx_ref: "ref-#{root}", root: root, reg_key: key}
   end
 
   defp pushes(socket), do: Utils.get_push_events(socket)
@@ -192,7 +195,7 @@ defmodule DojoWeb.ShellLiveTest do
 
     test "a legacy embedded address keeps the one composition rule" do
       {key, table} = start_table(@wren, "wren")
-      legacy = %{name: "wren", node: {key, :partisan.node()}, phx_ref: "ref", author_id: @wren}
+      legacy = %{name: "wren", node: {key, :partisan.node()}, phx_ref: "ref", root: @wren}
 
       assert Dojo.Disciple.table_address(legacy) == {key, :partisan.node()}
 
@@ -564,28 +567,33 @@ defmodule DojoWeb.ShellLiveTest do
   end
 
   test "switching peers cancels the prior owned read task" do
-    {k1, _t1} = start_table(@wren, "wren")
+    {k1, t1} = start_table(@wren, "wren")
     {k2, _t2} = start_table(@fox, "fox")
+    :sys.suspend(t1)
 
-    socket =
-      %{
-        sock(%{
-          disciples: %{
-            k1 => disciple(@wren, "wren", k1),
-            k2 => disciple(@fox, "fox", k2)
-          }
-        })
-        | transport_pid: self()
-      }
+    try do
+      socket =
+        %{
+          sock(%{
+            disciples: %{
+              k1 => disciple(@wren, "wren", k1),
+              k2 => disciple(@fox, "fox", k2)
+            }
+          })
+          | transport_pid: self()
+        }
 
-    assert {:noreply, socket} = ShellLive.handle_event("seeTurtle", %{"addr" => k1}, socket)
-    {_ref, pid, _kind} = get_in(socket.private, [:live_async, :follow_code])
-    assert Process.alive?(pid)
+      assert {:noreply, socket} = ShellLive.handle_event("seeTurtle", %{"addr" => k1}, socket)
+      {_ref, pid, _kind} = get_in(socket.private, [:live_async, :follow_code])
+      assert Process.alive?(pid)
 
-    assert {:noreply, socket} = ShellLive.handle_event("seeTurtle", %{"addr" => k2}, socket)
-    Process.sleep(10)
-    refute Process.alive?(pid)
-    assert socket.assigns.follow_read.addr == k2
+      assert {:noreply, socket} = ShellLive.handle_event("seeTurtle", %{"addr" => k2}, socket)
+      Process.sleep(10)
+      refute Process.alive?(pid)
+      assert socket.assigns.follow_read.addr == k2
+    after
+      :sys.resume(t1)
+    end
   end
 
   test "a coalesced hatch cannot extend the failure budget" do
@@ -1036,7 +1044,8 @@ defmodule DojoWeb.ShellLiveTest do
       socket =
         sock(%{
           class: nil,
-          session: %Session{name: "wren", id: @wren},
+          root: @wren,
+          session: %Session{name: "wren"},
           disciples: %{key => disciple(@wren, "wren", key)}
         })
 
@@ -1053,7 +1062,8 @@ defmodule DojoWeb.ShellLiveTest do
       socket =
         sock(%{
           class: table,
-          session: %Session{name: "wren", id: @wren},
+          root: @wren,
+          session: %Session{name: "wren"},
           disciples: %{key => disciple(@wren, "wren", key)}
         })
 
@@ -1061,6 +1071,217 @@ defmodule DojoWeb.ShellLiveTest do
       assert {:noreply, _socket} = ShellLive.handle_event("hatchTurtle", payload, socket)
 
       assert %Turtle{source: "fw 50"} = stored(table)
+    end
+  end
+
+  describe "peer rename and async weather path hydration" do
+    test "a watched peer's rename updates outershell.name while keeping native root" do
+      key = "#{@topic}:#{@wren}"
+      existing = disciple(@wren, "wren", key)
+
+      shell = %OuterShell{
+        addr: key,
+        name: "wren",
+        root: @wren,
+        active: true,
+        view: :draft,
+        draft_live: false,
+        origin: turtle("fw 10")
+      }
+
+      socket = sock(%{disciples: %{key => existing}, outershell: shell})
+      rejoined = %{disciple(@wren, "wren-ii", key) | phx_ref: "ref-renamed"}
+
+      assert {:noreply, socket} = ShellLive.handle_info({:join, @topic, rejoined}, socket)
+
+      assert socket.assigns.outershell.name == "wren-ii"
+      assert socket.assigns.outershell.root == @wren
+      assert socket.assigns.outershell.view == :draft
+      assert socket.assigns.outershell.draft_live == false
+    end
+
+    test "remote hatch_version without cached path schedules async hydration and merges cleanly" do
+      key = "#{@topic}:#{@wren}"
+
+      socket =
+        %{
+          sock(%{
+            disciples: %{key => disciple(@wren, "wren", key)},
+            visible_disciples: MapSet.new([key])
+          })
+          | transport_pid: self()
+        }
+
+      assert {:noreply, socket} =
+               ShellLive.handle_info(
+                 {Dojo.PubSub, :hatch_version, %{reg_key: key, time: 200, state: :error}},
+                 socket
+               )
+
+      assert socket.assigns.disciples[key].meta == %{time: 200, state: :error, path: nil}
+      assert get_in(socket.private, [:live_async, :pull_weather]) != nil
+
+      # Async hydration lands with an older timestamp's path: path is hydrated at time 200 without regressing state.
+      assert {:noreply, socket} =
+               ShellLive.handle_async(
+                 :pull_weather,
+                 {:ok,
+                  {%{key => {"ref-#{@wren}", 200}},
+                   %{key => %{time: 150, state: :success, path: "/frames/w.png?t=150"}}}},
+                 socket
+               )
+
+      assert socket.assigns.disciples[key].meta == %{
+               time: 200,
+               state: :error,
+               path: "/frames/w.png?t=200"
+             }
+    end
+  end
+
+  describe "seatHand — device root occupancy handshake (keep-cut II)" do
+    test "fails closed on non-minted root" do
+      socket = %{sock(%{session: %Session{name: "wren"}}) | transport_pid: self()}
+
+      assert {:noreply, socket} =
+               ShellLive.handle_event("seatHand", %{"root" => "not-hex64"}, socket)
+
+      assert socket.assigns.root == nil
+      assert get_in(socket.private, [:live_async, :join_disciples]) == nil
+    end
+
+    test "valid seatHand assigns root, drops self lamp, and schedules join_disciples" do
+      self_lamp = %{root: @wren, id: "k1", at: 100}
+      peer_lamp = %{root: @fox, id: "k2", at: 90}
+      clan = "SeatHand_#{System.unique_integer([:positive])}"
+
+      socket = %{
+        sock(%{clan: clan, session: %Session{name: "wren"}, lanterns: [self_lamp, peer_lamp]})
+        | transport_pid: self()
+      }
+
+      assert {:noreply, socket} = ShellLive.handle_event("seatHand", %{"root" => @wren}, socket)
+
+      assert socket.assigns.root == @wren
+      assert socket.assigns.lanterns == [peer_lamp]
+      assert get_in(socket.private, [:live_async, :join_disciples]) != nil
+    end
+
+    test "same root with live class is idempotent; switching root unseats the previous Table" do
+      {_key, old_table} = start_table(@wren, "wren")
+      ref = Process.monitor(old_table)
+      clan = "SeatHand_#{System.unique_integer([:positive])}"
+
+      socket = %{
+        sock(%{
+          clan: clan,
+          session: %Session{name: "wren"},
+          root: @wren,
+          class: old_table,
+          pending_keep: "stale-work"
+        })
+        | transport_pid: self()
+      }
+
+      # Idempotent on reconnect with same root
+      assert {:noreply, socket} = ShellLive.handle_event("seatHand", %{"root" => @wren}, socket)
+      assert socket.assigns.class == old_table
+      assert Process.alive?(old_table)
+      assert get_in(socket.private, [:live_async, :join_disciples]) == nil
+
+      # Switching to a new hand (newHand recovery) unseats old Table and re-joins under new root
+      assert {:noreply, socket} = ShellLive.handle_event("seatHand", %{"root" => @fox}, socket)
+      assert_receive {:DOWN, ^ref, :process, ^old_table, :normal}
+      assert socket.assigns.root == @fox
+      assert socket.assigns.class == nil
+      assert socket.assigns.pending_keep == nil
+      assert get_in(socket.private, [:live_async, :join_disciples]) != nil
+    end
+  end
+
+  describe "quiet-reconnect ordering convergence" do
+    test "seeDisciples before :list_disciples hydrates visible peers once snapshot lands" do
+      {key, _table} = start_table(@wren, "wren")
+      socket = %{sock(%{disciples: %{}, visible_disciples: MapSet.new()}) | transport_pid: self()}
+
+      assert {:noreply, socket} =
+               ShellLive.handle_event("seeDisciples", %{"visible_disciples" => [key]}, socket)
+
+      assert MapSet.member?(socket.assigns.visible_disciples, key)
+      assert get_in(socket.private, [:live_async, :pull_weather]) == nil
+
+      assert {:noreply, socket} =
+               ShellLive.handle_async(
+                 :list_disciples,
+                 {:ok, %{key => disciple(@wren, "wren", key)}},
+                 socket
+               )
+
+      assert get_in(socket.private, [:live_async, :pull_weather]) != nil
+    end
+
+    test "a :join for an already-visible peer without meta schedules hydration immediately" do
+      {key, _table} = start_table(@wren, "wren")
+
+      socket = %{
+        sock(%{disciples: %{}, visible_disciples: MapSet.new([key])})
+        | transport_pid: self()
+      }
+
+      assert {:noreply, socket} =
+               ShellLive.handle_info({:join, @topic, disciple(@wren, "wren", key)}, socket)
+
+      assert get_in(socket.private, [:live_async, :pull_weather]) != nil
+    end
+
+    test "pre-snapshot :leave prevents a racing :list_disciples snapshot from resurrecting a departed peer" do
+      {wren_key, _t1} = start_table(@wren, "wren")
+      {fox_key, _t2} = start_table(@fox, "fox")
+      wren = disciple(@wren, "wren", wren_key)
+      fox = disciple(@fox, "fox", fox_key)
+
+      socket = sock(%{disciples: %{}, pre_snapshot_leaves: MapSet.new()})
+
+      assert {:noreply, socket} = ShellLive.handle_info({:leave, @topic, fox}, socket)
+
+      assert {:noreply, socket} =
+               ShellLive.handle_async(
+                 :list_disciples,
+                 {:ok, %{wren_key => wren, fox_key => fox}},
+                 socket
+               )
+
+      assert Map.has_key?(socket.assigns.disciples, wren_key)
+      refute Map.has_key?(socket.assigns.disciples, fox_key)
+      assert socket.assigns.pre_snapshot_leaves == nil
+    end
+
+    test "anonymous user restoreShell and closeTurtle converge without seatHand or class" do
+      {key, _table} = start_table(@wren, "wren")
+
+      socket = %{
+        sock(%{session: %Session{name: nil}, root: nil, class: nil})
+        | transport_pid: self()
+      }
+
+      payload = %{"addr" => key, "view" => "watch", "draft_live" => true, "follow_peer" => true}
+      assert {:reply, reply, socket} = ShellLive.handle_event("restoreShell", payload, socket)
+      assert reply.addr == key
+
+      assert {:noreply, socket} =
+               ShellLive.handle_async(
+                 :list_disciples,
+                 {:ok, %{key => disciple(@wren, "wren", key)}},
+                 socket
+               )
+
+      assert socket.assigns.outershell.name == "wren"
+      assert socket.assigns.outershell.active == true
+      assert get_in(socket.private, [:live_async, :follow_code]) != nil
+
+      assert {:reply, closed, socket} = ShellLive.handle_event("closeTurtle", %{}, socket)
+      assert closed.addr == nil
+      assert socket.assigns.outershell.addr == nil
     end
   end
 end

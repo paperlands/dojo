@@ -6,6 +6,7 @@
 :THEME: Shapes Change Process
 :STATE: interwoven
 :TOWARD: [[id:codex-vision-movement]]
+:LINEAGE: [[id:codex-corpus-exupery]] [[id:codex-corpus-beast-fable]] [[id:codex-corpus-sicp]] [[id:codex-vision-movement]]
 :END:
 #+title: Unending Spirals — Spiralling to the End
 #+FILETAGS: :codex:fragment:shapes:change:process:
@@ -122,5 +123,4 @@ When the second song ended, the Snake looked up.
 
 The snakes first experience is [[id:frag-roundness]]. The name that lets the Snake call itself is
 [[id:frag-magic-word]] and [[id:prim-def]]. The Owl's gift is [[id:prim-when]]. The climb that
-returns instead of growing is [[id:frag-waves]]. · [[id:codex-corpus-exupery]] ·
-[[id:codex-corpus-beast-fable]] · [[id:codex-corpus-sicp]] · [[id:codex-vision-movement]]
+returns instead of growing is [[id:frag-waves]].

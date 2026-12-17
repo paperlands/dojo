@@ -1,13 +1,3 @@
-// do/end pair highlighting — marks matching do and end keywords when the cursor
-// rests on either. Uses pure depth counting (same algorithm as a stack-based
-// bracket matcher) so nested blocks are handled correctly.
-//
-// Depth comes from blockDelta (turtling/parse.js) — the one table — so
-// `label 'do it' 10` no longer opens a phantom block, and if/while (not in
-// the language) are never counted.
-//
-// Zero static imports of CM6 — receives cm6 at call time (same pattern as theme.js).
-
 import { blockDelta, DO, END } from "../turtling/parse.js"
 
 export const createDoEndMatchingExtension = (cm6) => {
@@ -17,14 +7,12 @@ export const createDoEndMatchingExtension = (cm6) => {
     const nonmatchMark = Decoration.mark({ class: 'cm-nonmatchingBracket' });
     const blockLine    = Decoration.line({ class: 'cm-matched-block' });
 
-    // Return the keyword word under or adjacent to `pos`, or null.
     const keywordAt = (state, pos) => {
         const line   = state.doc.lineAt(pos);
         const text   = line.text;
         const ch     = pos - line.from;
         const isWord = (c) => /[a-zA-Z_]/.test(c ?? '');
 
-        // cursor may be just past the word end — step back one if needed
         let at = (!isWord(text[ch]) && isWord(text[ch - 1])) ? ch - 1 : ch;
 
         if (!isWord(text[at])) return null;
@@ -37,7 +25,6 @@ export const createDoEndMatchingExtension = (cm6) => {
         return { word, from: line.from + start, to: line.from + end, lineNum: line.number };
     };
 
-    // Find last occurrence of \bdo\b in lineText; return character offset or -1.
     const lastDoOffset = (lineText) => {
         const re = /\bdo\b/g;
         let pos = -1, m;
@@ -51,12 +38,9 @@ export const createDoEndMatchingExtension = (cm6) => {
         const { word, from, to, lineNum } = at;
         const lines = state.doc.lines;
 
-        // Helper: build decorations for a matched do/end pair, including
-        // block-line markers on every line between them for indent guide glow.
         const buildMatch = (doFrom, doTo, endFrom, endTo, doLineNum, endLineNum) => {
             const b = new RangeSetBuilder();
-            // Decorations must be added in document order.
-            // Line decorations go at line.from; marks span the keyword.
+
             for (let ln = doLineNum; ln <= endLineNum; ln++) {
                 const l = state.doc.line(ln);
                 b.add(l.from, l.from, blockLine);
@@ -78,13 +62,13 @@ export const createDoEndMatchingExtension = (cm6) => {
                     return buildMatch(from, to, next.from + endIndent, next.from + endIndent + END.length, lineNum, ln);
                 }
             }
-        } else { // end
+        } else {
             let depth = 1;
             for (let ln = lineNum - 1; ln >= 1; ln--) {
                 const prev = state.doc.line(ln);
                 const d = blockDelta(prev.text);
                 if (d === 0) continue;
-                // Walking upward: an end deepens the nest; a do closes one level.
+
                 depth -= d;
                 if (depth === 0) {
                     const doPos = lastDoOffset(prev.text);
@@ -94,7 +78,6 @@ export const createDoEndMatchingExtension = (cm6) => {
             }
         }
 
-        // No match found — orphan do/end
         const b = new RangeSetBuilder();
         b.add(from, to, nonmatchMark);
         return b.finish();

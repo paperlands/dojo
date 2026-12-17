@@ -1,0 +1,72 @@
+:PROPERTIES:
+:ID: play-varignon-challenge
+:MODULE: scripts/play/challenges/varignon.mjs
+:END:
+#+title: One of these parallelograms is lying
+
+Can you move just one corner to tell the real construction from the one that
+only looked right? Make a guess before asking the checker.
+
+#+begin_src sh
+node scripts/play/challenges/varignon.mjs --figure true --move B 8 -95
+node scripts/play/challenges/varignon.mjs --figure frozen --move B 8 -95 --undo
+node scripts/play/challenges/varignon.mjs --figure translated --move B 8 -95
+#+end_src
+
+A frozen midpoint passes both checks at rest, then gives itself away when B
+moves. The translated impostor keeps closing even after that move. It fools
+the checker that asks only about closure, not the one that asks about the sides.
+
+* Change the rule rather than the answer
+:PROPERTIES:
+:ID: play-varignon-omit
+:END:
+
+Take away the premise about M. Can you now produce a picture in which all the
+remaining premises hold but closure fails?
+
+#+begin_src sh
+node scripts/play/challenges/varignon.mjs --figure frozen --omit M --move B 8 -95
+#+end_src
+
+The drag gives a numerical clue. To try an exact witness against the riddler's
+fixed corners, run this with and without =--omit M=:
+
+#+begin_src sh
+node scripts/play/challenges/varignon.mjs --fixed-square --file scripts/play/challenges/square-witness.plang --omit M
+#+end_src
+
+In this round the riddler supplies A=(0,0), B=(4,0), C=(4,4), D=(0,4). The
+submission can read them (for instance =A.x=) but supplies only M, N, O and Q
+for judgment. Its own namesake corners do not replace the givens.
+
+Repeat =--move= or =--undo= to explore a sequence. Undo replays the deterministic
+built-ins: it restores the figure, not its old runtime identities. For a new
+construction use =--file your-figure.plang= (name the corners =A B C D= and the
+midpoint candidates =M N O Q=). Add =--json= for the cut, ids, residuals, and
+combination. For a picture to drag in the shell, open
+[[file:../rungs/midpoint-parallelogram.plang][the midpoint rung]]. The checker itself is a headless play tool.
+
+* Three different answers
+:PROPERTIES:
+:ID: play-varignon-checkers
+:MODULE: scripts/play/challenges/check.mjs assets/js/turtling/laws/affine_proof.js
+:END:
+
+- *Closure* and *midpoints* measure a settled snapshot without publishing or
+  repairing anything. A missing, retired, or unfinished input earns =unknown=.
+- An *exact counterexample* meets every selected equation exactly and misses the
+  conclusion. The checker treats the captured binary64 coordinates as exact
+  dyadic numbers. Passing each premise numerically and missing closure is only
+  a =tolerance mismatch=, not a refutation.
+- The *implication* is exact and conditional, even when the submitted picture
+  fails. With =E_M = 2M-A-B= (and likewise for N, O, Q), the certificate is
+  =E_M - E_N + E_O - E_Q = 2(M + O - N - Q)=. The checker cancels integer
+  coefficients by bound identity, not by sampled position. =not-derived=
+  rejects this combination, not every possible proof. Closure here is the
+  affine equality, not a claim that the figure has nonzero area.
+
+No program is certified correct by these samples; a different recipe can
+make the same valid picture. The wider use is [[file:check.mjs][read-only measurement]]
+plus [[file:../../../assets/js/turtling/laws/affine_proof.js][exact affine certificate checking]],
+not a second placement engine.

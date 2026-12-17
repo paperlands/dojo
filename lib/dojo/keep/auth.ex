@@ -7,8 +7,6 @@ defmodule Dojo.Keep.Auth do
   """
 
   @domain "dojo:keep-auth:v1\0"
-  # Assertions are a different protocol: a signature over one must never be
-  # replayable as a signature over the other (domain separation, D074).
   @assertion_domain "dojo:keep-assertion:v1\0"
   @max_genesis 64 * 1024
 

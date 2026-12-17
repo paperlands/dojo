@@ -86,6 +86,26 @@ for (const [kind, stroke] of [
     }
 }
 
+test('an orbit depositing into another frame fills its complete contour without redrawing earlier sides', () => {
+    const r = fixture(` loop 4 do
+  fw 10
+  rt 90
+  as dot do
+   rt 1
+  end
+ end
+ fill`, false)
+    try {
+        r.compositor.advance(0)
+        assert.equal(r.fills(), 1)
+        const geometry = r.shape().getMeshes()[0].geometry
+        geometry.computeBoundingBox()
+        const size = geometry.boundingBox.getSize(new Vector3())
+        assert.ok(Math.abs(size.x - 10) < 1e-5 && Math.abs(size.y - 10) < 1e-5)
+        assert.equal(r.source.ink.resident, 4)
+    } finally { r.close() }
+})
+
 test('erase clears filled geometry and the shape owner’s retained mesh references', () => {
     const r = fixture(' fw 30', false, 'fw 10\nrt 90\nfw 10\nfill\nwait 0.1\nerase\nwait 0.1')
     try {

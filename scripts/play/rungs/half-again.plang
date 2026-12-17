@@ -1,0 +1,18 @@
+hide
+let A = (0,0)
+let B
+let M
+let Q
+
+let M.position - A.position = B.position - M.position
+let Q.position - A.position = M.position - Q.position
+
+color steelblue
+let half = trace M world
+color coral
+let quarter = trace Q world
+
+as B do
+  speed 80
+  arc 560 360
+end

@@ -159,6 +159,7 @@ msgstr "안녕"
 msgid "to %{clan}'s shell"
 msgstr "%{clan}의 세계로 어서와"
 
+
 #: lib/dojo_web/components/outer_shell.ex:166
 #, elixir-autogen, elixir-format
 msgid "@%{addr}'s code"

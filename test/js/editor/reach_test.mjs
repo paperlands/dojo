@@ -108,6 +108,21 @@ describe("the reach — scrolling kindles a cell AND lights it", () => {
         reach.cleanup()
     })
 
+    test("a measured reach cannot publish after losing foreground", async () => {
+        const view = mkView(PAGE, { topLine: 5, bottomLine: 9 })
+        const reached = []
+        let foreground = true
+        const measure = view.requestMeasure
+        view.requestMeasure = request => { measure(request); foreground = false }
+        const reach = mountReach(view, { gate: () => foreground, publish: line => reached.push(line) })
+        view.scrollDOM.dispatchEvent(new Event("scroll"))
+        await settle()
+        assert.equal(foreground, false)
+        assert.deepEqual(reached, [])
+        assert.deepEqual(view.dispatched, [])
+        reach.cleanup()
+    })
+
     test("a planted caret never blocks the next scroll reach", async () => {
         const view = mkView(PAGE, { bottomLine: 3 })   // cell 1 under the eyeline
         const reached = []

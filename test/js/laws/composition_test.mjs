@@ -70,6 +70,21 @@ test("S3: the frame supplies measurement context, never movement permission", ()
     }
 })
 
+test("a signed cut starts at the declaring placement, not the live head", () => {
+    const constraints = ["as A do\n  let P.bearing = 0\nend", "let distance(P,O) = 5"]
+    for (const order of [constraints, [...constraints].reverse()]) {
+        const run = frame => seat(["let O.position = [0,0,0]", frame, "let P", ...order].join("\n"))
+        const live = run("let A.position = [100,0,0]")
+        assert.deepEqual(pos(live.A), [100, 0, 0])
+        assert.deepEqual(pos(live.host.children.get("P")), [5, 0, 0])
+        assert.deepEqual(features(live.scheduler), ["bearing", "distance", "position", "position"])
+
+        const placed = run("goto 100 0 0\nlet A\ngoto 0 0 0")
+        assert.deepEqual(pos(placed.A), [100, 0, 0])
+        assert.equal((placed.host.error ?? placed.A.error)?.kind, "contradiction")
+        assert.deepEqual(features(placed.scheduler), [order === constraints ? "bearing" : "distance", "position"])
+    }
+})
 test("S3: an actual placement change rechecks the relationship; the live head is not substituted", () => {
     const scheduler = buildWorld()
     const identity = SE3.identity()

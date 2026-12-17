@@ -1,40 +1,30 @@
-// Status seat — one slot, two layers (base wins). Prior: state vs event bus.
-// base = health (pulled); event = weather (pushed, fades). (D022)
-// health injected (own or peer). Never call at construct — surface refresh()s.
-
 import { makeSlot, statusText } from './slot.js'
 import { pulse, whenDone } from '../kernel/motion.js'
 
-// Base channel: no lifetime fade — a state ends when the document changes.
 const BASE = Object.freeze({ fadeMs: 0, css: 'nerve-error' })
 
 function heliosApex(signal) {
     return (signal?.msg ?? '').startsWith('ˏ')
 }
 
-// Same kind keeps the DOM node; only paint moves. Helios walks never flash-replace.
 function sameSeat(a, b) {
     if (a.kind !== b.kind) return false
-    if (a.kind === 'helios') return true  // (id:carving-todo-nerve)
+    if (a.kind === 'helios') return true
     return statusText(a) === statusText(b)
 }
 
-/**
- * @param {object} zone status zone element
- * @param {{ health?: () => ({msg,payload,ref,tally}|null), nav?: (signal) => void }} opts
- */
 export function createStatusSeat(zone, { health = () => null, nav = () => {} } = {}) {
-    let event = null      // newest pushed signal until fade
+    let event = null
     let fadeTimer = null
-    let slot = null       // makeSlot result | null
-    let fresh = false     // true on push — separates push from health re-ask
-    const leaving = new Set()  // done thunks; el rides as done.el
+    let slot = null
+    let fresh = false
+    const leaving = new Set()
 
     function armFade() {
         clearTimeout(fadeTimer)
         fadeTimer = null
         if (!event) return
-        if (event.signal.kind === 'helios' && event.signal.living) return  // still building
+        if (event.signal.kind === 'helios' && event.signal.living) return
         fadeTimer = setTimeout(() => { event = null; fadeTimer = null; render() },
                                event.ch.fadeMs)
     }
@@ -46,7 +36,6 @@ export function createStatusSeat(zone, { health = () => null, nav = () => {} } =
         }
     }
 
-    // Asked each render, never remembered — base empties when health() says so.
     function want() {
         const h = health()
         if (h) return { signal: baseSignal(h), ch: BASE }
@@ -71,14 +60,13 @@ export function createStatusSeat(zone, { health = () => null, nav = () => {} } =
         seat(next)
     }
 
-    // Ghosts stay behind; zone's first child is truth.
     function seat(next) {
         const fade = next.ch.fadeMs > 0
         const s = makeSlot(next.signal, next.ch, {
             showSource: false,
             fade: next.signal.kind === 'health' ? true : fade,
         })
-        // Health has no lifetime fade but still arrives gently (no nerve-no-fade).
+
         if (next.signal.kind === 'health') {
             s.el.style.removeProperty('--hud-fade')
             s.el.classList.add('error-arrive')
@@ -102,11 +90,10 @@ export function createStatusSeat(zone, { health = () => null, nav = () => {} } =
         el.classList.toggle('helios-living', signal.living === true && !held)
         el.classList.toggle('helios-apex', heliosApex(signal))
         if (held) el.classList.remove('helios-lit')
-        // The beat is the radiate on the message, and only that.
+
         else if (changed) pulse(el, 'helios-lit', { names: ['helios-radiate', 'helios-radiate-apex'], within: '.nerve-msg' })
     }
 
-    // Emptying (nothing follows) = long helios-exit; being taken = quick dissolve in part.
     function retire() {
         if (!slot) return
         if (slot.signal.kind !== 'helios') return clear()
@@ -122,12 +109,11 @@ export function createStatusSeat(zone, { health = () => null, nav = () => {} } =
         const el = slot.el
         slot = null
         el.classList.remove('helios-living', 'helios-arrive', 'error-arrive')
-        // nerve-part lifts out of flow; nerve-dissolve is the going.
+
         el.classList.add('nerve-part', 'nerve-dissolve')
         leave(el, 'nerve-dissolve', 400)
     }
 
-    // Remove on animation end; the fallback is kernel/motion's law, not ours.
     function leave(el, animation, fallbackMs) {
         const done = () => {
             leaving.delete(done)
@@ -146,10 +132,10 @@ export function createStatusSeat(zone, { health = () => null, nav = () => {} } =
 
     return {
         push(signal, ch) { event = { signal, ch }; fresh = true; armFade(); render() },
-        refresh: render,  // health may have moved
+        refresh: render,
         destroy() {
             clearTimeout(fadeTimer); fadeTimer = null; event = null
-            // finish, not just run: the ghost's own timer/listener go with it.
+
             for (const d of leaving) d.now()
             clear()
         },

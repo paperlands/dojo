@@ -64,7 +64,5 @@ writeFileSync(
 const kb = (bundle.length / 1024).toFixed(1)
 console.log(`Built ${OUT} — ${kb}KB (@codemirror/view ${version})`)
 console.log(`Wrote ${MANIFEST}`)
-console.log(
-  `Consumer token: assets/js/hooks/shell/core.js must import '/vendor/cm6.js?v=${token}'`,
-)
+console.log("Check the deployed editor path with: mix verify.desk")
 console.log(`Check with: ./scripts/verify/vendor_verify.sh`)

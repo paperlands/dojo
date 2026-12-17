@@ -23,12 +23,59 @@ id:laws-ordered-replacement)
 | =joystick.plang=      | play | drag the pad: =pad.x= steers, =pad.y= throttles; the walker draws |
 | =driven-coordinate.plang= | play | drag X: A.x follows X.y; A.y stays free, A.z holds zero |
 | =reactive-randomness.plang= | play | drag B.x: A.x gets a fresh random offset; B.y and idle keep it |
+| =seeded-tree.plang= | play | drag X sideways below the tree: each branch keeps its length as finer branches appear. Return X to the center to fold them away. |
+| =hand-bloom.plang= | play | move the pointer in the workbench; the flower follows, keeps its last place on departure, and the silver trail lifts across absence |
+| =nearer.plang= | play | zoom in on the triangle: =view.span(A.position,B.position)= measures the projected base in CSS pixels and selects recursion depth |
+| =wave-and-steps.plang= | play | drag M from the shared starting spot at (−180,0) to (180,0). Change 24 to 12. Which pencil gains treads? |
 | =protractor.plang=    | play | drag an arm tip: radial sets its length, around sets the angle |
+| =turn-locus.plang= | play | drag 60 to 72 and 144. Same endpoint, which shape? Delete the angle, leave the cursor after =rt= and sweep the canvas. Tab accepts; Escape withdraws. [[id:turn-response]] |
+| =one-more-turn.plang= | play | Pause at 2 s. Which way is each head facing? Predict the two strokes before resuming. [[id:rotational-action-reading]] |
+| =two-ceilings.plang= | play | Both diagonals fit at both ends. Which fits halfway? Stop at =fw 120=, then change =rise - bend= to =rise + bend=. |
+| =moving-shores.plang= | hand | Drag P between the two arcs. Slide W along the rail until the arcs join, shrink to a point and disappear. What comes back when you reverse? |
 | =receiver-spines.plang= | play | one recipe over two supplied 3-joint chains; stride/turn twiddle; fw trails; fit before shot |
 | =conic-orbit.plang=   | play | one cone cut by a plane: pitch selects circle, ellipse, parabola or hyperbola |
 | =sliding-ellipse.plang= | play | drag either slider; change =t= to =1/2= for a circle |
 | =string-ellipse.plang=  | play | two pins and a loop; drag P and look for the same ellipse |
 | =shared-length.plang=  | play | stretch either bar and watch the other shorten; try spending the whole budget |
+| =footprints-knot.plang= | play | move P: the crossing carries a bead on a 30-unit thread; try adding =let Q.x = 18= |
+| =footprints-wheel.plang= | play | turn P: two shadows keep QR at 15; try =let rise = lift= instead of the signed area · [[id:laws-footprints-wheel][the wheel and the walker]] |
+| =mixing-bar.plang= | play | turn P and slide hand: the pen can leave the bar · [[id:laws-machine-garden][remix it in the machine garden]] |
+| =mirror.plang= | play | =mirror star= passes a drawing, not its ink; try =lt 30= before the call · [[id:laws-drawing-argument][turn the mirror with a hand]] |
+| =midpoint-mirror.plang= | play | one midpoint machine visits the star · [[id:laws-midpoint-response][move the guide without moving the original]] |
+| =trace.plang= | play | =drive B star=, then =drive M star= · [[id:laws-standing-trace][two pencils on one bar]] |
+| =trace-relay.plang= | play | draw a ring through two bars, then feed =quarter.path= to a third · [[id:laws-trace-cut-experiments][which pencil is no longer attached?]] |
+| =pencil-loop.plang= | play | one straight trip closes a loop · [[id:response-substitution][why do two steps leave it open?]] |
+| =pencil-shadow.plang= | play | drag M around its circle · [[id:journey-borrowed-reading][when does a shadow travel forty units and end where it started?]] |
+| =one-turn-three-walks.plang= | play | Drag A halfway round the paper. Which point is already home? Tilt, grab again and pull toward the pole. [[id:journey-one-turn-three-walks]] |
+| =driven-sphere.plang= | play | Tilt. Pause at 4 s and 8 s. Did gold go round once or twice? Change =2*t= to =-2*t=, then try =90*sin(t)= for latitude. [[id:journey-one-turn-three-walks]] |
+| =the-lancers-triangle.plang= | play | Tilt. Coral stays; gold rides with the rider. Change =span= from 90 to 120. Swap B and C, or change =as spear do= to =as spear world do=. [[id:journey-live-placement]] |
+| =orchestra.plang= | play | Two hands, one pen. Drag the lower hand through the crossing. Give red a head start with the upper one. Set =red= to 1 and flatten a circle. [[id:trace-two-hands]] |
+| =five-bells.plang= | play | Where did the eight go? Change =n= from 4 to 8, then to 5. How many visits land at the centre? [[id:trace-parameter]] |
+| =same-rails.plang= | play | Drag the hand halfway across the box. Slide it up without moving right. Who leads now? Which height makes the diagonal? [[id:trace-two-hands]] |
+| =crossing-in-time.plang= | play | Look down, then tilt. At the crossing on the silver floor, how far apart were the two visits? [[id:trace-two-hands]] |
+| =two-papers.plang= | play | One straight step. Why is blue a spiral? Try =fw -80=, then =speed 20=. What moves during the last quarter turn? [[id:journey-two-papers]] |
+| =three-papers.plang= | play | A cart, a wheel, a pencil. When only the cart moves, which line grows? Replace =fw 60= with =wait 4=. [[id:journey-carried-reading]] |
+| =ribbon.plang= | play | The blue dancer turns; the coral friend walks its memory. Change =-3*my.turn= to =-2*my.turn=. Which dancer needs the equation? [[id:journey-carried-reading]] |
+| =the-lancers-wrist.plang= | play | Tilt. Watch the first slow corner. Change =span= to 120, change =turnSpeed=, then remove the wrist equation. What changed? [[id:journey-linked-turn]] |
+| =straight-from-turns.plang= | play | Two arms turn. Why does the coral needle slide straight without turning? Remove the second joint equation. [[id:journey-linked-turn]] |
+| =gear-train.plang= | play | Change the middle wheel from 24 teeth to 16. Which speeds change? Which centres? [[id:journey-turn-network]] |
+| =one-hour.plang= | play | One simulated hour in 12 seconds. Which hand remembers 60 turns? [[id:journey-turn-network]] |
+| =open-belt.plang= | play | Double the large radius. Why do the two rims still travel equally far? [[id:journey-turn-network]] |
+| =fixed-ring.plang= | play | Watch the planet spin while its centre orbits. Which way does each point of contact move? [[id:journey-turn-network]] |
+| =adding-dials.plang= | play | Choose two digits. Why does the twenty-place dial turn half as far? [[id:journey-turn-network]] |
+| =differential.plang= | play | Top: inner and outer. Bottom: mean and half difference. Make the two top rates equal. [[id:journey-turn-network]] |
+| =epicycle.plang= | play | Give both arms the same length. Change the ratio from −2 to −3. [[id:journey-turn-network]] |
+| =the-lancers-return.plang= | play | Tilt. Will the gold spear point along the coral oath when the rider returns? Remove =lt turned=, then try =as spear world do=. [[id:journey-lancers-return]] |
+| =one-walk-two-grounds.plang= | play | Tilt. Which walker comes home after three right turns? Change =loop 3= to =loop 4=. Try =turnSpeed 30= and watch the first step. [[id:journey-stride]] |
+| =the-latitude.plang= | play | Take out =let A.z = 30=, then restore it and take out the distance instead. Where do the same twenty π paces lead? [[id:journey-stride]] |
+| =the-thread.plang= | play | Tilt. The arms spend 68 and 32. Replace the thread by two bars. Which motions were their lengths hiding? [[id:journey-thread-variation]] |
+| =two-ends.plang= | play | one end slides sideways, one goes up · [[id:shared-response][where does their midpoint go?]] |
+| =three-trips.plang= | play | three equal journeys, one, two or eight instructions · [[id:shared-response-trips][which pencil comes home?]] |
+| =trace-hand.plang= | play | drag M, press Enter, change 50 to 80 · [[id:journey-hand-perception][what can a pencil know?]] |
+| =looking-glass.plang= | play | move A or B, then move dial.x from 0 through 1 to 2: drawing, shadow, mirror · [[id:laws-looking-glass][reflect the image again]] |
+| =bounded-mix.plang= | play | slide hand from stop to stop: the gold tip stays between A and B; drag either end · [[id:laws-coordinate-bounds]] |
+| =play-in-series.plang= | play | drag only the bottom hand and reverse: two slots of clearance 6 and 10 match one of 16; the silver link stays vertical at rest · [[id:laws-sliding-window]] |
+| =play-in-parallel.plang= | play | sweep the bottom hand to draw a loop above the beads; the right handle changes their blend · [[id:laws-parallel-play][can the pointer tell you what happens next?]] |
 | =midpoint-parallelogram.plang= | play | cross the corners; then freeze M and try the same drag |
 | =reversible-midpoint.plang= | play | grab the midpoint, then either end; the same author-defined equation holds |
 | =two-turns.plang= | play | two half-turns make a step; reverse the second step's pegs to come home |
@@ -44,3 +91,68 @@ actual canvas. Keep both, and keep them small.
 
 =receiver-spines.plang= needs a late frame for its accumulated trails: after =run=,
 =eval 'window.__probe.fit()'= then =shot <png> --bare=.
+
+* Chance by hand
+:PROPERTIES:
+:ID:       chance-by-hand
+:CUSTOM_ID: chance-by-hand
+:MODULE:   scripts/play/chance/field.mjs
+:LENS:     author learner
+:END:
+
+From the repository root, run =python3 -m http.server 8080 --bind 127.0.0.1=
+and open [[http://127.0.0.1:8080/scripts/play/chance/][Chance by hand]]. Or take any of the four drawings straight into
+PaperLang. The page uses the real scheduler to move =hand=. =Show first= hides
+the later marks. =Tilt= turns the view. Neither asks for new numbers.
+Edit the drawing, then Run (Ctrl/⌘ + Enter). Restore returns to the example.
+
+** How many positions do a thousand stars need?
+
+#+begin_src plang
+fn exponential -log(1-random)
+fn normal sqrt(2*exponential)*cos(360*random)
+
+loop 1000 do
+  jmpto 55*normal 55*normal 55*normal
+  fw 1
+end
+#+end_src
+
+In [[file:globular.plang][the cluster]], change =fn normal= to ~let normal =~, leaving the formula
+alone. A thousand strokes land on one spot. Restore. Now change the formula
+to =3*(random-0.5)= and tilt. Why does a box appear?
+
+For a different sky, restore and rename the figure on the last line:
+=let dusk = cluster flat curl=. A named figure has its own stream. Return
+to =sky= to find the first stars again.
+
+To make the bell, pick a radius whose square is twice the exponential draw,
+then a uniform direction around the circle. The horizontal shadow is normal.
+PaperLang angles are degrees. Three independent shadows fill the cloud.
+Squeezing and winding it changes the geometry, not the lottery. This is
+a drawing, not a model of gravity.
+
+** When do small numbers win?
+
+In [[file:four-rains.plang][Four rains]], show one drop, then ten, then all of them. One call to =rain=
+shares its numbers across the four bands. Products shrink. Averages crowd
+the middle. A draw close to one sends the gold drop far to the right.
+Try changing =a*b*c= to =a*b=. Which drops moved? Which stayed put?
+
+** What did rounding throw away?
+
+In [[file:grains.plang][Grains]], =3.7//1= gives 3. The remaining 0.7 is the distance from the
+left edge of that cell. Slide halfway to keep half that distance. At the
+far end 1,000 grains have at most 240 places. Replace =dust[n]= with
+=cell[n]=. Now the slider takes away the address instead.
+
+** Where is the triangle written?
+
+In [[file:three-corners.plang][Three corners]], every dot starts from the last one. The chosen corner
+is random. The fraction of the journey is yours. Try a third, half, two
+thirds. The same succession of choices leaves three different drawings.
+
+Replace =3*random= by =4*random= and =90+120*corner= by
+=45+90*corner=. Predict what becomes of the empty middle.
+
+Run =node --test test/js/laws/chance_by_hand_test.mjs= to check the marks.

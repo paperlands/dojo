@@ -7,21 +7,22 @@
 # `composted` is the drain: spent probes live under probe/composted/, and nothing
 # there may be cited by :PATH: (re-anchor, not re-emit — D012).
 #
-# Instruments carry the pragma in their own comment syntax:
+# Instruments carry the pragma in their own comment syntax. That table is the
+# gate's scope, written as an allowlist: a new record type (.json, .md, .pyc, a
+# speedscope dump) must not arrive as "an instrument with no status".
 #   .mjs  // probe-status: active        .org  #+PROBE-STATUS: active
 #   .exs  # probe-status: active         .html <!-- probe-status: active -->
 #   .doj  # probe-status: active
 #
-# Not instruments: *.jsonl and *.log (records — a raw log or a record stream
-# inherits its writer's status; it has no comment syntax to carry one) and
-# README.org (describes, does not declare).
+# Not instruments: everything else in probe/ — records, corpora and README.org
+# (describes, does not declare). A record inherits its writer's status.
 #
 # Modes:
 #   (default)    print findings to stdout, always exit 0 — advisory.
 #   --strict     exit 2 if any finding; a gate.
 cd "$(dirname "$0")/../.." || exit 1
 
-VALID='draft|active|concluded|superseded|composted'
+VALID='draft|active|concluded|landed|superseded|composted'
 findings=0
 note() { printf '%s\n' "$*"; findings=$((findings + 1)); }
 
@@ -43,7 +44,12 @@ while IFS= read -r f; do
         *)
             [ "$status" = composted ] && note "OFF SEAT    $f — 'composted' must live under probe/composted/" ;;
     esac
-done < <(find probe -type f ! -name '*.jsonl' ! -name '*.log' ! -name 'README.org' | sort)
+done < <(find probe -type f -print | while IFS= read -r f; do
+    case "$f" in
+        */README.org) ;;
+        *.mjs|*.org|*.exs|*.html|*.doj) printf '%s\n' "$f" ;;
+    esac
+done | sort)
 
 # 2. No cited probe path has rotted or points into the compost.
 cited=$(grep -rhoE 'probe/[A-Za-z0-9_./-]+\.(mjs|exs|doj|html|org|jsonl)' \

@@ -1,0 +1,19 @@
+hide
+let F = (0,0,-30)
+let G = (0,0,30)
+jmpto 0 32 30
+let A
+home
+
+let length(F,A,G) = 100
+let A.z = 30
+
+color gold
+let thread = path F A G
+
+as A do
+  color steelblue
+  show 8
+  speed 32
+  fw (64*pi)
+end

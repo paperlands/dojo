@@ -80,11 +80,6 @@ defmodule DojoWeb.Session do
     {:cont, socket}
   end
 
-  # ── Locale-aware gettext ──────────────────────────────────────────────
-  # Referencing @locale in templates creates a change-tracking dependency,
-  # so LiveView re-evaluates these expressions when the locale assign changes.
-  # The actual translation reads from the process dictionary (set by put_locale).
-
   def t(_locale, msgid) do
     Gettext.gettext(DojoWeb.Gettext, msgid)
   end
@@ -93,7 +88,16 @@ defmodule DojoWeb.Session do
     Gettext.gettext(DojoWeb.Gettext, msgid, bindings)
   end
 
-  # ── Settings API ──────────────────────────────────────────────────────
+  @doc "Trim a display name; return `nil` when empty or non-binary."
+  @spec normalize_name(term()) :: String.t() | nil
+  def normalize_name(name) when is_binary(name) do
+    case String.trim(name) do
+      "" -> nil
+      trimmed -> trimmed
+    end
+  end
+
+  def normalize_name(_), do: nil
 
   def apply_setting(socket, :locale, locale) when locale in @supported_locales do
     Gettext.put_locale(DojoWeb.Gettext, locale)
@@ -105,22 +109,25 @@ defmodule DojoWeb.Session do
     |> push_event("mutateSession", %{settings: %{locale: locale}})
   end
 
-  def apply_setting(socket, :name, name) when is_binary(name) do
-    session = socket.assigns.session
-    updated = %{session | name: name}
+  def apply_setting(socket, :name, name) do
+    case normalize_name(name) do
+      nil ->
+        socket
 
-    socket
-    |> assign(session: updated)
-    |> push_event("mutateSession", %{name: name})
+      clean ->
+        session = socket.assigns.session
+        updated = %{session | name: clean}
+
+        socket
+        |> assign(session: updated)
+        |> push_event("mutateSession", %{name: clean})
+    end
   end
 
   def apply_setting(socket, _, _) do
     socket
   end
 
-  # ── Session Hydration ─────────────────────────────────────────────────
-
-  # careful of client and server state race. id is the person key (id:ki-mint).
   defp mutate_session(%{"active" => true} = sess, _) do
     atomised_sess =
       for {key, val} <- sess, reduce: %{} do
@@ -130,10 +137,11 @@ defmodule DojoWeb.Session do
     struct(%__MODULE__{}, atomised_sess) |> ensure_author_id()
   end
 
-  # false first load — no person key yet; BootLive mints at login.
   defp mutate_session(_, _), do: {%__MODULE__{}, :kept}
 
-  defp hydrate_session(acc, key, val) when key in ["name", "id", "active", "last_opened"] do
+  defp hydrate_session(acc, "name", val), do: Map.put(acc, :name, normalize_name(val))
+
+  defp hydrate_session(acc, key, val) when key in ["id", "active", "last_opened"] do
     put_in(acc, [String.to_existing_atom(key)], val)
   end
 

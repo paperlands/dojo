@@ -1,0 +1,41 @@
+def midpoint a m b do
+  let m.position - a.position = b.position - m.position
+end
+
+def drive point drawing do
+  as point do
+    drawing
+  end
+end
+
+def ring do
+  arc 240 360
+  jmp 0
+  fw 96
+end
+
+let A = (0,0)
+let B
+let M
+let Q
+midpoint A M B
+midpoint A Q M
+
+beColour teal
+let half = trace M
+beColour darkorange
+let quarter = trace Q
+beColour slategray
+drive B ring
+
+let hinge = (56,0)
+let reader
+jmpto 112 0
+let image
+midpoint reader hinge image
+
+beColour indigo
+let folded = trace image
+as reader do
+  path quarter.path
+end

@@ -14,6 +14,7 @@ const shape = (ast) => ast.children.length
 
 // Expectations live outside the registry: projecting rows cannot prove their meaning.
 const examples = [
+    ['..', '1..5', { kind:'span', start:1, end:5 }],
     ['||', '0 || 3', 3], ['&&', '2 && 3', 3],
     ['|', '2 | 3', 3], ['&', '2 & 3', 2],
     ['===', '2 === 3', 0], ['!==', '2 !== 3', 1],
@@ -54,10 +55,16 @@ describe('one fixed operator surface', () => {
             const ast = parser.parse(source)
             assert.equal(ast.type, 'operator', source)
             assert.equal(ast.value, op, source)
-            assert.equal(evaluator.run(ast, {}), expected, source)
+            assert.deepEqual(evaluator.run(ast, {}), expected, source)
         }
     })
 
+    test('a span binds arithmetic on both sides, not a decimal or a dotted facet', () => {
+        assert.deepEqual(ev('-1.5..2.5'),{kind:'span',start:-1.5,end:2.5})
+        assert.deepEqual(ev('A.x + 5 .. B.x * 2',{'A.x':1,'B.x':-1}),{kind:'span',start:6,end:-2})
+        assert.deepEqual(ev('1e-3..0'),{kind:'span',start:0.001,end:0})
+        for (const bad of ['1..2..3','1...2','1..','..1']) assert.throws(()=>parser.parse(bad))
+    })
     test('every prefix row has its own meaning', () => {
         assert.deepEqual(OPERATOR_ROWS.filter((r) => r.fixity === 'prefix')
             .map((r) => r.lexeme).sort(), ['!', '+', '-'])

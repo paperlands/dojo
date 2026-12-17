@@ -1,0 +1,26 @@
+fn grain(k) mod(37*k^2,11)
+
+def tree len depth key do
+  when depth > 0 do
+    lt 45
+    loop 3 do
+      twig len depth (4*key+count+1)
+      rt 45
+    end
+    lt 90
+  end
+end
+
+def twig len depth key do
+  fw len+grain(key)
+  tree len/2 depth-1 key
+  jmp -(len+grain(key))
+end
+
+jmpto 0 -155
+let X
+let seed = 1+round(100*random)
+let depth = 1+round(4*abs(X.x)/(abs(X.x)+24))
+jmpto 0 -120
+lt 90
+let flake = tree 100 depth seed

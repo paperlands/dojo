@@ -65,6 +65,33 @@ describe("pacer — feedback, not device assumptions", () => {
         p.skip()                           // tab wake / idle-out gap
         assert.equal(p.budgetMs, 4)
     })
+
+    test("steady 60 Hz cadence with vsync jitter grows the budget instead of starving", () => {
+        const p = createPacer()
+        let t = 0
+        for (let i = 0; i < 40; i++) {
+            const j = (i % 3 === 0 ? 0.3 : i % 3 === 1 ? -0.3 : 0.1)
+            const next = t + (1000 / 60) + j
+            p.observe(next - t)
+            t = next
+        }
+        assert.equal(p.budgetMs, 8, "60 Hz on-time frames are calm, not overruns")
+        p.observe(1000 / 30)               // a missed 60 Hz vsync (~33.3 ms)
+        assert.equal(p.budgetMs, 4, "missed 60 Hz vsync still cuts fast")
+    })
+
+    test("exact 60 Hz with zero jitter never cuts despite IEEE-754 +3.553e-15 overshoot", () => {
+        const p = createPacer()
+        let t = 0
+        for (let i = 0; i < 200; i++) {
+            const prev = p.budgetMs
+            const next = t + 1000 / 60
+            p.observe(next - t)
+            t = next
+            assert.ok(p.budgetMs >= prev, `frame ${i} cut budget from ${prev} to ${p.budgetMs}`)
+        }
+        assert.equal(p.budgetMs, 8, "exact 60 Hz cadence reaches maxMs and stays there")
+    })
 })
 
 describe("preemption — the world builds without hanging the tab", () => {

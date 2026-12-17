@@ -1,13 +1,13 @@
-// The child's letters — session assign, mirrored in localStorage by Box.
-// Shells pass this into askKeep; keep/cell does not read the session.
-
-/** @returns {string | null} */
-export function sessionName() {
+export function readSession() {
     try {
-        if (typeof localStorage === "undefined") return null
-        const session = JSON.parse(localStorage.getItem("session") || "{}")
-        return typeof session?.name === "string" && session.name ? session.name : null
+        const session = JSON.parse(localStorage.getItem("session"))
+        return session && typeof session === "object" && !Array.isArray(session) ? session : {}
     } catch {
-        return null
+        return {}
     }
+}
+
+export function sessionName() {
+    const { name } = readSession()
+    return typeof name === "string" ? name.trim() || null : null
 }

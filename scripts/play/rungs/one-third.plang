@@ -1,0 +1,14 @@
+hide
+let A = (0,0)
+let B
+let M
+
+let M.position - A.position = (B.position - M.position)/2
+
+color steelblue
+let small = trace M world
+as B do
+  color coral
+  speed 80
+  arc 480 360
+end

@@ -1,0 +1,170 @@
+#+TITLE: prodkeep — versioned backups of the prod Keep journal
+#+STARTUP: showall
+
+* prodkeep runbook
+:PROPERTIES:
+:ID: ops-prodkeep
+:TYPE: plan
+:MODULE: scripts/ops/prodkeep.sh
+:KEYWORDS: prod backup fly sqlite keep.db pull versioned snapshot restore census clan submissions disaster recovery
+:END:
+
+The whole room is one file. =/data/keep.db= on Fly app =thedojo=, on the
+=keep_data= volume ([[file:../../fly.toml][fly.toml]]). One machine, one writer,
+one file ([[file:../../specs/weave/keep-access.org][keep-access]] =kb-10=) — so a
+plain copy of that file is the *entire* store: every clan, every root, every
+keep, images and all. That is what makes a backup a =cp=.
+
+** Do it
+
+#+BEGIN_SRC bash
+scripts/ops/prodkeep.sh            # pull a fresh timestamped backup, then census it
+scripts/ops/prodkeep.sh --census   # census the latest local backup (no network)
+scripts/ops/prodkeep.sh --clan TJC # census one clan of the latest backup
+scripts/ops/prodkeep.sh --list     # list backups you already hold
+scripts/ops/prodkeep.sh --book     # the report book, as one self-contained HTML file
+scripts/ops/prodkeep.sh --pdf      # the same book, typeset: PDF, newest hand first
+#+END_SRC
+
+Each pull writes =backups/keep/keep-<UTC-stamp>.db= and never overwrites — the
+directory *is* the version history. =keep-latest.db= is a symlink to the newest.
+Backups hold real submission data (PNG images, author/source hashes), so
+=backups/keep/.gitignore= keeps the blobs out of git; only the script and this
+runbook are tracked.
+
+** The report book, in two faces
+:PROPERTIES:
+:ID: ops-prodkeep-book
+:TYPE: plan
+:MODULE: scripts/ops/keepbook.mjs
+:KEYWORDS: report book keepbook hand work press diff journey HTML PDF pandoc latex
+:END:
+
+A teacher does not want a log; they want the journey. =keepbook.mjs= walks the
+log's own hierarchy — clan → root (a hand) → target (a work) → keeps — and
+prints one chapter per hand, one section per work, one press per keep, with the
+diff between adjacent presses as the evidence of iteration
+([[file:../../specs/weave/keep-access.org][keep-access]] =kb-12=).
+
+It emits ONE self-contained =.html=: images inlined as data URIs, no external
+requests, so the file survives being emailed. Its palette is the room's dusk,
+and it flips to ink on paper under =@media print=.
+
+=keepbook-pdf.mjs= typesets the same walk as a PDF for paper and the staffroom.
+Everything about *what* the book holds comes from that one walk: =keepbook.mjs
+--json= hands its model over a pipe, so the PDF cannot form a second opinion
+about what a hand is or what changed between two presses.
+
+#+BEGIN_SRC
+keepbook.mjs --json  →  keepbook-pdf.mjs  →  pandoc  →  XeTeX
+#+END_SRC
+
+Two things the PDF decides for itself, each argued where it is made:
+
+- *Order.* Newest hand first, newest work first inside it, and the presses
+  inside a work still reading forward — a journey only reads upward from where
+  it started. The HTML book runs oldest-first, which is right for a scroll and
+  wrong for a staffroom: 18 presses from 10 hands, and the question is who has
+  been at it.
+- *Composition.* A plate is a canvas the room kept, and its shape decides its
+  place. A panorama (21:1 is common — a scene drawn across the whole canvas)
+  gets the whole measure; a portrait takes half of it; a roughly square drawing
+  sits beside short code; anything needing more than 20 printed lines goes below
+  the picture instead. Rules, not taste ([[file:../../test/js/keep/keepbook_compose_test.mjs][tests]]).
+
+The design is =scripts/ops/keepbook.tex= — palette, faces, the river down the
+left of a press, the corner-bracketed plate, and the one token→face map; the
+document skeleton is =keepbook-pandoc.tex= (pandoc's own template loads lmodern
+and unicode-math whatever the document is, and lmodern is absent here); the
+composition rules are =keepbook-compose.mjs=. Every colour is the =@media print=
+block of the HTML book, so the two faces are one world, and the tokenizer is
+*not* re-implemented: =plang-mode.js= still decides what a token is
+([[file:../../specs/weave/keep-access.org][gw-grammar]]) — the PDF only re-inks
+it.
+
+*** Installing what the PDF needs
+:PROPERTIES:
+:ID: ops-prodkeep-book-needs
+:END:
+
+=pandoc=, an engine with =fontspec= (=xelatex= by default, =PDF_ENGINE= to
+choose), and the faces it names: EB Garamond, Fira Code, Cormorant SC.
+
+This machine's TeX is minimal — no =texlive-xetex=, no =lmodern=. =xelatex.fmt=
+is therefore built once into the user tree, no root needed:
+
+#+BEGIN_SRC bash
+printf 'xelatex\txetex\t-\t-no-pdf -interaction=nonstopmode *xelatex.ini\n' \
+  >> ~/.texlive/texmf-config/web2c/fmtutil.cnf
+fmtutil --user --byfmt=xelatex
+#+END_SRC
+
+Latin Modern and the =pzdr= dingbat stay absent, so every run prints three
+warnings (a size file, and hyperref's link-border font). The composer counts and
+names them as noise and never mistakes them for an error; installing
+=texlive-fontsrecommended= removes them.
+
+The build is otherwise self-contained: =tmp/keepbook-pdf/= holds the markdown,
+the =.tex=, the plates and the log. Both faces obey =backups/keep/.gitignore=,
+because both *are* submission data.
+
+** How it stays whole
+:PROPERTIES:
+:ID: ops-prodkeep-whole
+:END:
+
+SQLite writes through a WAL. A copy taken mid-write can miss the tail, so the
+script first runs =PRAGMA wal_checkpoint(TRUNCATE)= on the machine to fold the
+WAL back into the main file, *then* SFTP-pulls. After the pull it re-checks the
+remote =keep.db-wal= size; if anything survived, it pulls the =-wal= alongside
+and warns — sqlite3 replays it on open. On a quiet =auto_stop= machine the WAL
+is usually already empty (verified: the first backup pulled a 0-byte WAL).
+
+The =kill_timeout = '30s'= in fly.toml exists for the same reason: it gives the
+BEAM room to checkpoint before Fly SIGKILLs a stopping machine.
+
+** Read a backup
+:PROPERTIES:
+:ID: ops-prodkeep-read
+:END:
+
+It is just SQLite. The =keeps= table shape ([[file:../../priv/keep/migrations/20260811000000_create_keeps_and_roots.exs][migration]]):
+=id · clan · root · kind · target · ts_t · ts_n · message · shared_at ·
+shared_node · inserted_at · image=. Titles live inside the =message= JSON.
+
+#+BEGIN_SRC bash
+db=backups/keep/keep-latest.db
+sqlite3 -header -column "$db" \
+  "SELECT clan, COUNT(*) FROM keeps GROUP BY clan;"
+
+# one clan's submissions, newest first, with title pulled from the message JSON
+sqlite3 -header -column "$db" "
+  SELECT substr(id,1,10) AS id, substr(root,1,8) AS root,
+         json_extract(message,'\$.title') AS title,
+         datetime(ts_t/1000,'unixepoch') AS ts_utc
+  FROM keeps WHERE clan='TJC' ORDER BY ts_t;"
+
+# pull one image out to a PNG
+sqlite3 "$db" \
+  "SELECT writefile('out.png', image) FROM keeps WHERE id LIKE '2789750f%';"
+#+END_SRC
+
+*Reading a clan.* Same =root= + same =buffer_id= (in the message JSON) = a river
+of revisions by one hand. Same =root= + *different* =buffer_id= = separate hands
+forking a shared root ([[file:../../specs/weave/keep-access.org][keep-access]] =kb-12=). Clan is set by the room a buffer
+shipped from, not by its title — so a work titled "TJC NATIONAL DAY" can live in
+the =PaperLand= clan.
+
+** Restore (if it ever comes to that)
+:PROPERTIES:
+:ID: ops-prodkeep-restore
+:END:
+
+Reverse the pull, into a stopped/quiet machine, then let the app reopen the file.
+
+#+BEGIN_SRC bash
+fly ssh sftp shell -a thedojo    # or: fly machine stop, push, start
+# put backups/keep/keep-<stamp>.db /data/keep.db
+#+END_SRC
+
+One writer, one volume — never restore into a live machine mid-write.

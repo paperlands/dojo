@@ -1,6 +1,3 @@
-// Geometry's approximate arithmetic, not the scalar tower or display.
-// Angular precision is dimensionless; cancellation has a tighter roundoff budget.
-// (id:rotation-precision-boundary)
 export const ANGULAR_EPS = 1e-12
 const ROUND_OFF = 8 * Number.EPSILON
 

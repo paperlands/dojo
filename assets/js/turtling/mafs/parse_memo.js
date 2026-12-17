@@ -1,5 +1,3 @@
-// Expanded syntax belongs to its authored term and the parser's vocabulary epoch.
-// Unowned/dynamic spellings use a bounded fallback. (id:runtime-authored-term-lifetime)
 const PARSE_MEMO = new WeakMap()
 const MAX_MEMO = 512
 

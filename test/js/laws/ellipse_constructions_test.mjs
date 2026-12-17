@@ -112,7 +112,7 @@ test('a separate paper law can be added after the length; a satisfied route move
     const source = 'let A\nlet length(A, (0,0)) = 0'
     const satisfied = play(source)
     assert.deepEqual(satisfied.scheduler.errors, [])
-    assert.equal(satisfied.scheduler.laws.active()[0]?.feature, 'length')
+    assert.equal(satisfied.scheduler.laws.active()[0]?.feature, 'distance')
     assert.deepEqual(satisfied.where('A'), [0, 0, 0])
 })
 test('an unsupported route is not installed and does not pin another point', () => {

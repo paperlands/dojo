@@ -1,0 +1,29 @@
+hide
+let C = (3,24,0)
+jmpto 18 24
+let P
+let P.z = 0
+let distance(C,P) = 15
+
+let Q = (P.x,C.y,0)
+let R = (C.x,P.y,0)
+let K = (C.x - (Q.x - C.x)/5,0,0)
+beColour silver
+let spokes = path C P Q C R P
+beColour gold
+let thread = path K Q R
+
+let span = Q.x - K.x
+let lift = R.y - Q.y
+let area = (Q.x - R.x)*lift
+let H = (span,lift,0)
+let A = (span,2*area/15,0)
+beColour turquoise
+let bar = path H A
+
+jmpto 0 -22
+let hand
+let hand.y = -22
+let hand.z = 0
+let t = hand.x/30
+let tip = (span,H.y + t*(A.y - H.y),0)

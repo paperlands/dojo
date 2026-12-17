@@ -1,0 +1,20 @@
+hide
+jmpto -120 0
+as blue do
+  beColour steelblue
+  show 32
+  turnSpeed 25
+  arc 0 60 0 80
+  speed 60
+  fw 90
+end
+
+jmpto 120 0
+as gold do
+  beColour gold
+  show 32
+  turnSpeed 115
+  arc 0 276 0 368
+  speed 60
+  fw 90
+end

@@ -1,62 +1,85 @@
-// Actor selection policy over the pure following kernel; reach and hand keep their own policy.
-// Private proposals only: the scheduler independently checks and publishes.
-// (id:laws-free-relations-f4-actor)
 import { boundParticipants, boundReferences, indexByIdentities, pointQuery } from "./authored.js"
-import { componentOf } from "./component.js"
+import { componentLookup, motionScope } from "./component.js"
 import { treeShape, treeFold, bondOf, nearestChild } from "./following.js"
-import { canMove, lawContext, pinnedLaw, positionPose } from "./candidate.js"
-import { heldFrame, lawViolation } from "./verdict.js"
+import { canMove, lawContext, positionPose } from "./candidate.js"
+import { affineResponsePlan, heldFrame, lawViolation } from "./verdict.js"
 import { directionBetween, INVALID, finite3 } from "./vec3.js"
 import { freePoint } from "./batch.js"
 import { meetAll, nearest as meetNearest } from "./meet.js"
 
-// --- Program following: the actor's own instant ---
-// The offered pose is kept; only followers are grown. `root` is the GEOMETRIC root:
-// the writer, or an installation's retained receiver. Decline (null) leaves the offer.
-// (id:laws-free-relations-f4-actor)
-
-export function programFollowing(verdict, root, registry, laws, world) {
+export function programFollowing(verdict, root, registry, laws, world, travel = false) {
     if (!laws || !world || !root || verdict.kind !== 'accept') return null
     if ((verdict.component?.length ?? 0) > 0) return null
-    const activeLaws = laws.active()
-    const scope = componentOf(activeLaws, [root.id])
-    // TRAVERSAL ONLY: live-live distance coupling orders the placement. A unary distance (to a
-    // literal) is a constraint the frontier meets, never a tree edge; coordinate rows order
-    // nothing. (id:laws-free-relations-f4-actor)
+    const scope = motionScope(laws.active(), [root.id])
+    const fixed = id => scope.pins.has(id)
+    const rows = scope.laws.filter(law => law.feature === 'affine')
+    const rest = scope.laws.filter(law => law.feature !== 'affine')
+    const direct = rows.length ? componentLookup(rest, fixed) : () => scope
+    const island = componentLookup(rows, fixed)
+
+    const work = new Map([[root, verdict.pose]])
+    const links = new Map()
+    const joined = new Set()
+    let pull = false
+    for (const frame of work.keys()) {
+        const input = links.get(frame.id)
+        if (!input || input.plan) {
+            const branch = direct([frame.id])
+            if (branch.laws.some(law => law.feature === 'distance')) {
+                const edges = pullResponse(frame, registry, scope.pins, world, branch, work)
+                if (!edges) return null
+                for (const edge of edges) links.set(edge.child, edge)
+                pull = true
+            }
+        }
+        if (!rows.length || input?.plan || joined.has(frame.id)) continue
+        if (!pull && !travel && verdict.pose.position.every((x, i) => x === root.transform.deref().position[i])) return null
+        const group = island([frame.id])
+        if (!group.laws.length) continue
+        const sources = [...group.frames].filter(id => work.has(registry.get(id)))
+        for (const id of sources) joined.add(id)
+        const plan = affineResponsePlan(frame, [...rest, ...group.laws], registry, target => work.has(target))
+        const edits = plan?.project(lawContext(registry, work, world, { writerId: frame.id }))
+        if (!edits?.size) return null
+        for (const [id, at] of edits) {
+            const target = registry.get(id)
+            if (work.has(target)) return null
+            work.set(target, positionPose(world, target, at))
+            links.set(id, { sources, plan })
+        }
+    }
+    if (!links.size) return null
+    work.delete(root)
+    return { ...verdict, pull, links, component: Array.from(work, ([frame, pose]) => ({ frame, pose })) }
+}
+
+function pullResponse(root, registry, pins, world, scope, work) {
     const coupling = scope.laws.filter((law) => law.feature === "distance" &&
         (law.endpoints ?? []).length === 2 && law.endpoints.every((id) => scope.frames.has(id)))
-    // A pinned anchor bounds the free branch only when it is otherwise a free point:
-    // held, wounded or non-free frames stay in the expansion and decline whole below.
-    const anchors = new Set([...scope.frames].filter((id) => {
-        if (id === root.id) return false
+
+    const anchors = new Set()
+    for (const id of scope.frames) {
+        if (id === root.id || !pins.has(id)) continue
         const frame = registry.get(id)
-        return frame != null && frame.id === id && registry.get(frame.id) === frame &&
-            pinnedLaw(activeLaws, id) != null && freePoint(frame) && !heldFrame(frame)
-    }))
-    // APPLICABILITY, not admission: the given root with unchanged anchors must satisfy
-    // its own incident anchor distance. The original whole-law gate still decides alone.
+        if (!frame || frame.id !== id || !freePoint(frame) || heldFrame(frame)) return null
+        anchors.add(id)
+    }
+
     const rootAnchorLaws = coupling.filter((law) => {
         const [a, b] = law.endpoints ?? []
         return (a === root.id && anchors.has(b)) || (b === root.id && anchors.has(a))
     })
-    if (rootAnchorLaws.length > 0) {
-        const premise = new Map([[root, verdict.pose]])
-        if (lawViolation(rootAnchorLaws, premise, registry, world).status !== 'valid') return null
-    }
-    // Reachability is the ORIGINAL participant graph with pinned anchors removed:
-    // a hyperedge keeps every remaining free endpoint. With no anchors this is the
-    // old scope exactly; non-distance participants are never silently dropped.
-    const free = anchors.size === 0 ? scope.frames : componentOf(scope.laws.map((law) => ({
-        endpoints: (law.endpoints ?? []).filter((id) => !anchors.has(id)),
-    })), [root.id]).frames
+    if (rootAnchorLaws.length && lawViolation(rootAnchorLaws, work, registry, world).status !== 'valid') return null
+
+    const free = anchors.size ? new Set([...scope.frames].filter(id => !anchors.has(id))) : scope.frames
     const treeCoupling = coupling.filter((law) => (law.endpoints ?? []).every((id) => free.has(id)))
     const shape = treeShape(treeCoupling, free, root.id)
     if (!shape || shape.order.length === 0) return null
     for (const id of shape.members) {
         if (id === root.id) continue
         const member = registry.get(id)
-        if (!member || !canMove(member, activeLaws)) return null
-        // A child's placement is independent of the live head. (id:laws-free-relations-f4-actor)
+        if (!member || work.has(member) || !canMove(member, scope.laws)) return null
+
         if (member.parent !== root.parent && member.parent !== root) return null
     }
     const readyIncidence = indexByIdentities(scope.laws, boundParticipants)
@@ -78,11 +101,9 @@ export function programFollowing(verdict, root, registry, laws, world) {
         if (!bond) return null
         edges.push({ parent, child, radius, at: here, bond })
     }
-    const wish = world.read(root, new Map([[root, verdict.pose]]))
+    const wish = world.read(root, work)
     if (!finite3(wish.position)) return null
-    // GIVEN root and provisional FREE positions share work; accepted references do not.
-    // Placement reads remain HELD for an unassigned follower. (id:laws-free-relations-review)
-    const work = new Map([[root, verdict.pose]])
+
     const readyFor = (id) => {
         const positionKnown = (refId) => refId === id || !shape.members.has(refId) || work.has(registry.get(refId))
         return (readyIncidence.get(id) ?? []).filter((law) => {
@@ -98,7 +119,7 @@ export function programFollowing(verdict, root, registry, laws, world) {
             if (!radial) return null
             const ready = readyFor(edge.child)
             work.set(member, positionPose(world, member, radial))
-            // Keep the radial answer when the ready originals already hold.
+
             if (lawViolation(ready, work, registry, world).status === 'valid') return radial
             const ctx = lawContext(registry, work, world, { writerId: member.id })
             const q = pointQuery(edge.child, ready, ctx)
@@ -108,7 +129,5 @@ export function programFollowing(verdict, root, registry, laws, world) {
             work.set(member, positionPose(world, member, near.at))
             return near.at
         } })
-    if (!placed || work.size !== shape.members.size) return null
-    const members = shape.order.map(({ child }) => registry.get(child))
-    return { ...verdict, component: members.map((m) => ({ frame: m, pose: work.get(m) })) }
+    return placed ? edges : null
 }

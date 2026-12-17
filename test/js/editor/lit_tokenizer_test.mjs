@@ -68,6 +68,13 @@ describe("let is a keyword", () => {
     })
 })
 
+describe("trace is a keyword", () => {
+    test("a trace inks like a command", () => {
+        const toks = lex("let ink = trace B")
+        assert.deepEqual(stylesOf(toks, "trace"), ["keyword"])
+    })
+})
+
 
 
 describe("the margin door", () => {

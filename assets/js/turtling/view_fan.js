@@ -1,6 +1,3 @@
-// A frame fan on the kernel's one breath: liveness at delivery, add-waits,
-// and one throwing callback never stops its siblings. Registration wakes one
-// frame. (id:host-embedding-slice-1-view)
 import { createObservable } from "../kernel/observable.js"
 
 export function createViewFan(wake = null) {
