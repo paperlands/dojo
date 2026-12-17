@@ -8,4 +8,4 @@
 - [ ] `mix credo --strict` — no new violations
 - [ ] `mix test` — tests pass
 - [ ] New behavior has tests; bug fixes have a test that fails before this change
-- [ ] `CHANGELOG.md` updated if this is a user-facing change
+- [ ] `CHANGELOG.md` (`[Unreleased]`) updated if user-facing — say what happens on the page, not the internal gear

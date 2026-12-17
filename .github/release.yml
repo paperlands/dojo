@@ -1,0 +1,50 @@
+# GitHub auto-generated release notes configuration.
+# Used by GitHub's "Generate release notes" UI helper and as a structured
+# categorization reference when drafting CHANGELOG.md entries.
+changelog:
+  exclude:
+    labels:
+      - skip-changelog
+      - ignore-for-release
+      - duplicate
+      - invalid
+      - wontfix
+    authors:
+      - dependabot
+      - dependabot[bot]
+      - github-actions
+      - github-actions[bot]
+
+  categories:
+    - title: "Highlights & Features"
+      labels:
+        - feature
+        - enhancement
+        - paperlang
+    - title: "Desktop & Installers"
+      labels:
+        - desktop
+        - installer
+        - packaging
+    - title: "Bug Fixes"
+      labels:
+        - bug
+        - fix
+    - title: "Security"
+      labels:
+        - security
+    - title: "Localization & Documentation"
+      labels:
+        - i18n
+        - localization
+        - documentation
+        - docs
+    - title: "Maintenance & Dependencies"
+      labels:
+        - chore
+        - ci
+        - dependencies
+        - refactor
+    - title: "Other Changes"
+      labels:
+        - "*"
