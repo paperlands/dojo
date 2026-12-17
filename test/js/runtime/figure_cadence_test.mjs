@@ -7,12 +7,14 @@ import { createCompositor } from '../../../assets/js/turtling/compositor.js'
 import { createFocus } from '../../../assets/js/turtling/focus.js'
 import { SE3 } from '../../../assets/js/turtling/se3.js'
 import { createPacer } from '../../../assets/js/turtling/pacer.js'
-import { buildWorld, fork } from '../laws/harness.mjs'
+import { at, buildWorld, fork, worldOf } from '../laws/harness.mjs'
 
 // A deterministic work clock: cadence is asserted logically, not decided by wall time.
 // Wall-time performance belongs in the probes. (id:render-construction-cadence)
 function display(source, { scheduler = buildWorld({ capacity: 512, clock: () => 0 }), pacer } = {}) {
-    const host = scheduler.hotSwapChild('host', fork('host', source))
+    const host = scheduler.hotSwapChild('host', {
+        ...fork('host', source), source: { docId: 'host', sourceRev: 1 },
+    })
     const scene = new Group(), ink = new LineMaterial({ vertexColors: true })
     ink._cached = true
     const compositor = createCompositor(scheduler, {
@@ -53,6 +55,94 @@ test('an ordinary process still draws incrementally and sleeps on the same clock
     assert.equal(r.segments(), 1)
     r.compositor.advance(100)
     assert.equal(r.segments(), 2)
+})
+
+test('a wait-free orbit draws the growing parent and the current circle before replacement', () => {
+    const scheduler = buildWorld({ clock: () => 0, strokeMax: 512, breathEvery: 512, trace: true })
+    const pacer = createPacer({ startMs: -1, minMs: -1, maxMs: -1 })
+    const r = scheduler.withSlice(-1, () => display(`as circle do
+  loop 4 do
+    fw 10
+    rt 1
+    as circling do
+      loop 360 do
+        fw 3
+        rt 1
+      end
+    end
+  end
+end`, { scheduler, pacer }))
+    const outer = r.host.children.get('circle')
+    const inner = outer.children.get('circling')
+    const visible = frame => r.compositor.probeLayerFor(frame.id)?.trails[0]?.geomInstanceCount
+    for (let n = 1; n <= 4; n++) {
+        r.compositor.advance(16 * n)
+        assert.equal(r.compositor.playhead, 0)
+        assert.equal(visible(outer), n)
+        assert.equal(visible(inner), 360)
+        assert.equal((outer.batch ?? outer.actorState).cueLedger.segmentCount, n)
+        assert.equal(inner.actorState.cueLedger.segmentCount, 360)
+        assert.equal(r.segments(), 360 + n)
+        if (n < 4) assert.equal(scheduler.done, false)
+    }
+    assert.equal(scheduler.done, true)
+    assert.equal(scheduler.stock.resident, 364)
+    assert.deepEqual(scheduler.errors, [])
+})
+
+test('a respawned circle and its parent reach the same wait across silent breaths', () => {
+    const scheduler = buildWorld({ clock: () => 0, strokeMax: 512, breathEvery: 512, trace: true })
+    const pacer = createPacer({ startMs: -1, minMs: -1, maxMs: -1 })
+    const r = display(`as charge do
+  loop 5 do
+    fw 1
+    rt 1
+    as spear do
+      loop 360 do
+        fw 1
+        lt 1
+      end
+    end
+    wait 1/15
+  end
+end`, { scheduler, pacer })
+    const charge = r.host.children.get('charge')
+    const spear = charge.children.get('spear')
+    for (let step = 0; step < 5; step++) {
+        const t = Math.ceil(step * 1000 / 15)
+        r.compositor.advance(t)
+        assert.equal(r.compositor.playhead, t)
+        assert.equal(spear.lastEventAt, spear.logicalBirth)
+        assert.equal(r.segments(), 360 + step + 1)
+        assert.equal(scheduler.isSettledThrough(t), true)
+    }
+})
+
+test('a silent walk cannot borrow an unbounded frame while looking for ink', () => {
+    let work = 0
+    const scheduler = buildWorld({ clock: () => ++work, breathEvery: 8 })
+    const pacer = createPacer({ startMs: 1, minMs: 1, maxMs: 1 })
+    const r = display('wait 0.1\nloop 5000 do\n rt 1\nend', { scheduler, pacer })
+    r.compositor.advance(0)
+    r.compositor.advance(100)
+    assert.equal(r.host.suspension.kind, 'breath')
+    assert.ok(r.host.batch.reductions < 64 * 8)
+})
+
+test('a waited polar cardioid exposes each successive chord before completion', () => {
+    const r = display(`as curve do
+  loop 360 do
+    let th = count + 1
+    let r = 40 * (1 - cos(th))
+    goto r * cos(th) r * sin(th)
+    wait 1/20
+  end
+end`)
+    for (const t of [0, 50, 100, 150, 200]) {
+        r.compositor.advance(t)
+        assert.equal(r.segments(), 1 + t / 50)
+        assert.equal(r.scheduler.done, false)
+    }
 })
 
 test('a recursive animation reveals each waited step without needing done', () => {
@@ -135,6 +225,23 @@ let F=r size`)
     assert.ok(F.runIncarnation > run, 'the new question starts a fresh run')
     assert.equal(F.done, false, 'the restarted run is still drawing')
     assert.equal(r.segments(), 5, 'the restarted drawing is visible before it finishes')
+})
+
+test('with budget left, the display pump follows a dependent stop before the next hand sample', () => {
+    const { scheduler, host, compositor } = display(`let U
+let A
+let D
+let D.x >= U.x - A.x - 2
+let D.x <= U.x - A.x + 2
+let A.x = U.x/2`)
+    compositor.advance(0)
+    const { U, D } = Object.fromEntries(host.children)
+    const positions = [12, 24, 12, 0].map((x, i) => {
+        assert.equal(scheduler.requestMotion(U, at(x), scheduler.motionRevision).kind, 'accept')
+        compositor.advance(16 * (i + 1))
+        return worldOf(D)[0]
+    })
+    assert.deepEqual(positions, [4, 10, 8, 2])
 })
 
 test('a spent slice is crossed to the display cut: an instant lands whole, never a prefix', () => {

@@ -14,7 +14,7 @@ import { test, describe } from "node:test"
 import assert from "node:assert/strict"
 
 import { createScheduler, metaRoot, findReferenceFrame } from "../../../assets/js/turtling/scheduler.js"
-import { parseProgram } from "../../../assets/js/turtling/parse.js"
+import { parseProgram, printAST } from "../../../assets/js/turtling/parse.js"
 import { Parser } from "../../../assets/js/turtling/mafs/parse.js"
 import { Evaluator } from "../../../assets/js/turtling/mafs/evaluate.js"
 
@@ -45,15 +45,164 @@ function walk(src, ticks = 80) {
 const wasDepositedInto = (r, name) =>
     r.deposits.some(d => d.landedIn === name && d.deposited)
 
+describe("a live placement is not a deposit into a named layer", () => {
+    test("plain nesting carries; a single name always names the receiving sheet", () => {
+        for (const [sheet, landedIn, deposited] of [
+            ['', 'spear', false],
+            [' rider', 'rider', true],
+            [' me', 'rider', true],
+            [' parent', 'w', true],
+            [' world', 'w', true],
+        ]) {
+            const src = `as rider do\n  as spear${sheet} do\n    fw 35\n  end\nend`
+            const page = printAST(parseProgram(src))
+            assert.equal(page.trim(), src)
+            const result = walk(page)
+            assert.deepEqual(result.wounds, [])
+            assert.deepEqual(result.deposits, [{ landedIn, deposited }], sheet)
+        }
+    })
+
+    test("attachment and deposit modifiers are not part of as", () => {
+        for (const old of ['with', 'in', 'with me', 'with rider', 'in me', 'in rider', 'in parent', 'in world'])
+            assert.equal(parseProgram(`as spear ${old} do\nend`)[0].type, 'Error', old)
+    })
+
+    test("culled .head and carried are no longer attachment modifiers", () => {
+        for (const stale of ['.head', 'carried']) {
+            const result = walk(`as spear ${stale} do\n  fw 35\nend`)
+            assert.equal(result.wounds.length, 1, stale)
+            assert.match(result.wounds[0], new RegExp(`no '${stale.replace('.', '\\.')}' to draw in`))
+        }
+    })
+
+    test("world remains a sheet even inside a drawing named world", () => {
+        const deposit = walk("as world do\n  as spear world do\n    fw 35\n  end\nend")
+        assert.deepEqual(deposit.wounds, [])
+        assert.ok(wasDepositedInto(deposit, 'w'))
+
+        const rideWorld = walk("as world do\n  as spear do\n    fw 35\n  end\nend")
+        assert.deepEqual(rideWorld.wounds, [])
+        assert.deepEqual(rideWorld.deposits, [{ landedIn: 'spear', deposited: false }])
+
+        const depositInMe = walk("as world do\n  as spear me do\n    fw 35\n  end\nend")
+        assert.deepEqual(depositInMe.wounds, [])
+        assert.ok(wasDepositedInto(depositInMe, 'world'))
+    })
+
+    test("an existing child cannot switch between riding and depositing", () => {
+        for (const [first, second] of [['', ' rider'], [' rider', '']]) {
+            const result = walk(`as rider do
+  as spear${first} do
+    fw 1
+  end
+  wait 0.1
+  as spear${second} do
+    fw 2
+  end
+end`)
+            assert.match(result.wounds[0], /different attachment/)
+        }
+    })
+
+    test("a live placement cannot silently invalidate a law on the drawing or its descendants", () => {
+        for (const [part,body] of [['spear','fw 35'],['flag','as flag do\n      fw 10\n    end']]) {
+            const result = walk(`as rider do
+  as spear do
+    ${body}
+  end
+  wait 0.1
+  let ${part}.x = 10
+end`)
+            assert.match(result.wounds[0], /carried drawing/)
+        }
+    })
+})
+
+describe("kinship frame references (me and parent)", () => {
+    test("me names the participant, my introduces a property", () => {
+        assert.match(walk('label me.x').wounds[0], /my.x/)
+        assert.match(walk('as wrist do\nend\nlet wrist.turn = -me.turn').wounds[0], /my.turn/)
+        assert.deepEqual(walk('trace me world\nfw 10\nlabel my.x').wounds, [])
+    })
+    test("parent at top-level has no fallback to a drawing named parent", () => {
+        const sheet = walk("as parent do\nend\nas kid parent do\n  fw 20\nend")
+        assert.equal(sheet.wounds.length, 1)
+        assert.match(sheet.wounds[0], /no 'parent' to draw in/)
+        assert.ok(!wasDepositedInto(sheet, 'parent'))
+
+        const eager = walk("as parent do\n  fw 30\nend\nwait 0.1\nfw parent.x")
+        assert.equal(eager.wounds.length, 1)
+        assert.match(eager.wounds[0], /Undefined assistant: parent/)
+
+        const s = createScheduler(metaRoot(), { createDeps: realDeps, execOpts: { color: '#e77808' } })
+        s.hotSwapChild("buf", {
+            name: "w",
+            code: { ast: parseProgram("as parent do\n  fw 30\nend\nwait 0.1\nlet d = parent.x"), functions: null },
+            style: { color: '#e77808' },
+            env: null,
+        })
+        for (let t = 0; t < 40 && !s.done; t++) s.tick(t * 16)
+        assert.equal(s.readScalar('d', 'buf').kind, 'unsupported')
+        assert.match(s.readScalar('d', 'buf').message, /Undefined assistant: parent/)
+    })
+
+    test("my.x and parent.x match named poses; closed regions block parent reads", () => {
+        const s = createScheduler(metaRoot(), { createDeps: realDeps, execOpts: { color: '#e77808' } })
+        s.hotSwapChild("buf", {
+            name: "w",
+            code: {
+                ast: parseProgram(`as wheel do
+  fw 40
+  wait 0.05
+  label my.x
+  as spoke do
+    fw 15
+    wait 0.05
+    label my.x
+    label parent.x
+  end
+end`),
+                functions: null,
+            },
+            style: { color: '#e77808' },
+            env: null,
+        })
+        const labels = []
+        for (let t = 0; t < 40 && !s.done; t++) {
+            s.tick(t * 16)
+            for (const f of s.registry.values()) {
+                for (const e of f.channel.drain()) {
+                    if (e.type === 'label') labels.push([f.name, e.text])
+                }
+            }
+        }
+        assert.deepEqual(s.errors, [])
+        assert.deepEqual(labels, [['wheel', '40'], ['spoke', '55'], ['spoke', '40']])
+
+        const closed = walk(`def probe do
+  fw parent.x
+end
+let p = probe`)
+        assert.equal(closed.wounds.length, 1)
+        assert.match(closed.wounds[0], /closed region has no world read: parent\.x/)
+    })
+})
+
 describe("a frame of reference can be any frame", () => {
-    test("an ancestor", () => {
+    test("a more distant ancestor still names a sheet", () => {
+        const r = walk("as tree do\n  as branch do\n    as leaf tree do\n      fw 1\n    end\n  end\nend")
+        assert.deepEqual(r.wounds, [])
+        assert.ok(wasDepositedInto(r, "tree"))
+    })
+    test("an explicit deposit on the enclosing drawing", () => {
         const r = walk(`
-as parent do
-  as kid parent do
+as holder do
+  as kid holder do
     fw 20
   end
 end`)
-        assert.ok(wasDepositedInto(r, "parent"))
+        assert.ok(wasDepositedInto(r, "holder"))
         assert.deepEqual(r.wounds, [])
     })
 

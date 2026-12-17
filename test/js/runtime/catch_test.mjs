@@ -15,13 +15,13 @@ import { holdPlay, playOf, releasePlay } from "../../../assets/js/turtling/playb
 
 const world = (f) => frameWorldTransform(f).position.map((n) => Math.round(n * 1e6) / 1e6)
 
-function rig(source, opts = {}) {
+function rig(source, opts = {}, sourceBasis = null) {
     const scheduler = buildWorld({ capacity: 512, clock: () => 0, ...opts })
     const compositor = createCompositor(scheduler, {
         scene: new Group(), camera: { position: new Vector3(0, 0, 1000) },
         materials: createMaterialCache(), requestRender() {}, viewOffset: () => SE3.identity(),
     }, { focus: createFocus(scheduler), createText: () => { throw Error("no labels") } })
-    scheduler.hotSwapChild("host", fork("host", source), { fresh: true, deferStart: true })
+    scheduler.hotSwapChild("host", { ...fork("host", source), source: sourceBasis }, { fresh: true, deferStart: true })
     return { scheduler, compositor, turtle: { scheduler, compositor } }
 }
 const stepTo = (r, from, to) => { for (let t = from + 10; t <= to; t += 10) r.compositor.advance(t); return to }
@@ -200,4 +200,140 @@ test("a wait line catches before its duration is spent", () => {
     assert.equal(read.receipt, receipt)
     assert.equal(seat(r.scheduler).elapsedTime, 0, "the wait itself has not elapsed")
     assert.equal(seat(r.scheduler).resumeAt, 0, "the wait has not even been entered")
+})
+
+test('a full lossless output channel cannot eat a native breakpoint', () => {
+    const r = rig('wait 1\nfw 5', { capacity: 8 })
+    const catcher = createPlayCatch(r.turtle, {
+        seat: 'host', line: 2,
+        hold: () => holdPlay(r.turtle, playOf(r.turtle, 'host'), () => true),
+        release: lease => releasePlay(r.turtle, lease),
+    })
+    r.compositor.advance(0)
+    catcher.arm()
+    stepTo(r, 0, 990)
+    const f = seat(r.scheduler)
+    while (f.channel.put({ type: 'beat' })) {}
+    assert.ok(f.channel.full)
+    r.compositor.advance(1000)
+    assert.equal(catcher.read().state, 'hit')
+    assert.equal(catcher.read().instant, 1000)
+    assert.deepEqual(world(f), [0, 0, 0])
+    catcher.resume()
+    stepTo(r, 1000, 1100)
+    assert.deepEqual(world(f), [5, 0, 0])
+})
+
+test('credit retry delivers the place sampled before the channel drained', () => {
+    const r = rig('let B\nwait 1\nfw (40 + B.x)', { capacity: 8 })
+    const f = seat(r.scheduler)
+    r.compositor.advance(0)
+    const catcher = createPlayCatch(r.turtle, { seat: 'host', line: 3, inspectPlace: ['host', 'B'] })
+    catcher.arm()
+    while (f.channel.put({ type: 'beat' })) {}
+    r.scheduler.tick(4000, 1000)
+    assert.equal(f.suspension.kind, 'breakpoint')
+    assert.equal(r.scheduler.proposePlace(['host', 'B'], [8, 0, 0], r.scheduler.motionRevision).kind, 'accept')
+    assert.deepEqual(world(f.children.get('B')), [8, 0, 0])
+    assert.equal(f.channel.drain().some(event => event.type === 'breakpoint'), false)
+    r.scheduler.tick(4000, 1000)
+    catcher.sink(f, f.channel.drain().find(event => event.type === 'breakpoint'))
+    assert.equal(catcher.read().instant, 1000)
+    assert.deepEqual(catcher.read().preNode.place.position, [0, 0, 0])
+    assert.deepEqual(world(f), [0, 0, 0])
+    catcher.cancel()
+})
+
+test('an opt-in pre-node receipt holds a committed place, not the live Hand reading', () => {
+    const source = { docId: 'place-study', sourceRev: 1 }
+    const r = rig('let B\nlet A = (B.x, 0, 0)\nwait 1\nfw (40 + B.x)', {}, source)
+    const place = ['host', 'B']
+    const catcher = createPlayCatch(r.turtle, {
+        seat: 'host', line: 4, inspectPlace: place,
+        hold: () => holdPlay(r.turtle, playOf(r.turtle, 'host'), () => true),
+        release: lease => releasePlay(r.turtle, lease),
+    })
+    r.compositor.advance(0)
+    catcher.arm()
+    place[1] = 'wrong'
+    stepTo(r, 0, 1200)
+    const stopped = catcher.read()
+    const f = seat(r.scheduler), b = f.children.get('B')
+    assert.equal(stopped.state, 'hit')
+    const snap = stopped.preNode
+    assert.ok(Object.isFrozen(snap) && Object.isFrozen(snap.place) && Object.isFrozen(snap.place.position))
+    assert.equal(snap.instant, 1000)
+    assert.equal(snap.frameId, f.id)
+    assert.equal(snap.runIncarnation, f.runIncarnation)
+    assert.equal(snap.nodeType, 'Call')
+    assert.deepEqual(snap.source, source)
+    assert.deepEqual(snap.span, { line: 4, endLine: 4 })
+    assert.deepEqual(snap.place.path, ['host', 'B'])
+    assert.deepEqual(snap.place.position, [0, 0, 0])
+    assert.equal(snap.place.frameId, b.id)
+    assert.equal(snap.place.runIncarnation, b.runIncarnation ?? 0)
+    assert.equal(snap.place.basis, 'scheduler-embedding')
+    assert.deepEqual(world(f), [0, 0, 0])
+    const move = r.scheduler.proposePlace(['host', 'B'], [8, 0, 0], r.scheduler.motionRevision)
+    assert.equal(move.kind, 'accept')
+    assert.deepEqual(world(b), [8, 0, 0])
+    assert.equal(r.scheduler.lastTickTime, snap.instant)
+    assert.equal(r.scheduler.root._derivedMoves.length, 1)
+    assert.deepEqual(world(f.children.get('A')), [0, 0, 0])
+    assert.ok(r.scheduler.motionRevision > snap.place.motionRevision)
+    assert.equal(catcher.read().preNode, snap)
+    assert.deepEqual(snap.place.position, [0, 0, 0])
+    catcher.resume()
+    stepTo(r, 1200, 1300)
+    assert.deepEqual(world(f), [48, 0, 0])
+    assert.deepEqual(world(f.children.get('A')), [8, 0, 0])
+    assert.ok(f.done)
+    assert.deepEqual(snap.place.position, [0, 0, 0])
+})
+
+test('a second same-line arm rejects the earlier native report without losing its breakpoint', () => {
+    const r = rig('let B\nloop 2 do\nwait 1\nfw 3\nend')
+    const f = seat(r.scheduler)
+    const readEvent = () => f.channel.drain().find(event => event.type === 'breakpoint')
+    r.compositor.advance(0)
+    const first = createPlayCatch(r.turtle, { seat: 'host', line: 4, inspectPlace: ['host', 'B'] })
+    first.arm()
+    r.scheduler.tick(5000, 1000)
+    const old = readEvent()
+    assert.equal(old.instant, 1000)
+    assert.deepEqual(old.preNode.place.position, [0, 0, 0])
+    assert.equal(old.preNode.span, null)
+
+    const second = createPlayCatch(r.turtle, { seat: 'host', line: 4, inspectPlace: ['host', 'missing'] })
+    second.arm()
+    first.cancel()
+    second.sink(f, old)
+    assert.equal(second.read().state, 'armed')
+    assert.equal(second.read().preNode, null)
+    assert.equal(f.batch.breakLine, 4)
+    r.scheduler.tick(5000, 1000)
+    r.scheduler.tick(5000, 2000)
+    second.sink(f, readEvent())
+    const stopped = second.read()
+    assert.equal(stopped.state, 'waiting')
+    assert.equal(stopped.instant, 2000)
+    assert.equal(stopped.authorizedH, 5000)
+    assert.deepEqual(stopped.preNode.place, { path: ['host', 'missing'], status: 'unavailable' })
+    assert.deepEqual(world(f), [3, 0, 0])
+    second.cancel()
+})
+
+test('an ended frame has no breakpoint to arm and requests no render', () => {
+    const r = rig('fw 3')
+    r.compositor.advance(0)
+    assert.ok(seat(r.scheduler).done)
+    let renders = 0
+    r.turtle.requestRender = () => { renders++ }
+    const catcher = createPlayCatch(r.turtle, { seat: 'host', line: 1, inspectPlace: ['host'] })
+    const reading = catcher.arm()
+    assert.equal(reading.state, 'unreachable')
+    assert.equal(reading.stale, false)
+    assert.equal(reading.preNode, null)
+    assert.equal(catcher.armed, false)
+    assert.equal(renders, 0)
 })

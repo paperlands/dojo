@@ -1,0 +1,29 @@
+# Solar Hypotrochoid — 14-ring halo cradling a 7-petal darkorange rose.
+hide
+beColour darkorange
+
+def ring cx cy radius steps do
+  jmpto (cx + radius, cy)
+  loop steps do
+    let a = 360 * (count + 1) / steps
+    goto (cx + radius * cos(a), cy + radius * sin(a))
+  end
+end
+
+bold 0.45
+ring 0 0 224 96
+
+bold 0.7
+loop 14 do
+  let a = 360 * count / 14
+  ring (112 * cos(a)) (112 * sin(a)) 112 72
+end
+
+bold 1.1
+let steps = 720
+jmpto (165, 0)
+loop steps do
+  let t = 720 * (count + 1) / steps
+  let r = 165 * cos(3.5 * t) + 75 * sin(1.5 * t)
+  goto (r * cos(t), r * sin(t))
+end

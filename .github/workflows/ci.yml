@@ -93,6 +93,9 @@ jobs:
       - name: Test
         run: mix test --exclude clustered
 
+      - name: Verify digested desk assets
+        run: mix verify.desk
+
       # Advisory until the existing findings are cleared — see the note in the
       # PR. Flip to a gate by deleting continue-on-error.
       - name: Credo

@@ -126,6 +126,22 @@ test("retirement removes producer associations", () => {
     assert.equal(r.value(b), 2)
 })
 
+test("revoking a frame's producers follows exact frame edges and leaves other drivers alone", () => {
+    const r = createReadouts(), dead = { id: 1 }, other = { id: 1 }
+    const a = r.register("s", "a", () => 1)
+    const b = r.register("s", "b", () => 2)
+    const c = r.register("s", "c", () => 3)
+    r.produces(a, dead); r.produces(a, other)
+    r.produces(b, dead); r.produces(c, other)
+
+    assert.equal(r.releaseProducing(dead), true)
+    assert.equal(r.releaseProducing(dead), false)
+    assert.equal(r.size, 1)
+    assert.equal(r.value(c), 3)
+    assert.equal(r.releaseProducing(other), true)
+    assert.equal(r.size, 0)
+})
+
 test("a preflight is observational: repeated or refused probes leave meaning intact", () => {
     const r = createReadouts(), frame = {}
     let calls = 0
@@ -270,3 +286,119 @@ test("a keyed descendant of a cycle recovers when the cycle breaks", () => {
     r.recompute(); r.drain()
     assert.equal(r.value(id), 15, "and it answers again once the loop is broken")
 })
+
+test("a transient blocked error during keyed build leaves the node pending and retries cleanly", () => {
+    const r = createReadouts(); let midInstant = true
+    const id = r.register("s", "bar", {
+        capture: (snap) => snap.pos,
+        build: (q) => {
+            if (midInstant) {
+                const err = new Error("Blocked on assistant: A (mid-instant)")
+                err.blocked = true
+                throw err
+            }
+            return q * 2
+        },
+    })
+    r.recompute({ pos: 135 })
+    r.drain()
+    assert.equal(r.hasPending(), true, "blocked build must remain pending, not settle as refused")
+    assert.equal(r.stats().builds, 0, "blocked retry does not count as a completed build")
+    midInstant = false
+    r.drain()
+    assert.equal(r.hasPending(), false, "settled once unblocked")
+    assert.equal(r.value(id), 270, "rebuilds with the same retained question")
+    assert.equal(r.stats().builds, 1)
+    assert.equal(r.list().find((n) => n.id === id)?.failure, null)
+})
+
+test("sample: a throw or cycle drops the overlay and leaves the live graph untouched", () => {
+    const r = createReadouts(), fB = { id: "B" }, fC = { id: "C" }
+    let mode = "ok", a, b, c
+    b = r.register("s", "B", () => { r.readsink(fB); return 1 })
+    c = r.register("s", "C", () => { r.readsink(fC); return 2 })
+    a = r.register("s", "A", () => {
+        if (mode === "cycle") return r.value(a)
+        if (mode === "throw") { r.readsink(fC); throw new Error("boom") }
+        return r.value(b) + 1
+    })
+    r.recompute({})
+    const frameIds = () => [...new Set(r.framesOf(a).map((f) => f.id))].sort()
+    assert.deepEqual(frameIds(), ["B"])
+    assert.equal(r.readsAny(a, new Set([fC])), false)
+    assert.equal(r.value(a), 2)
+    mode = "throw"
+    assert.throws(() => r.sample(a), /boom/)
+    assert.deepEqual(frameIds(), ["B"])
+    assert.equal(r.readsAny(a, new Set([fC])), false)
+    assert.equal(r.value(a), 2)
+    mode = "cycle"
+    assert.throws(() => r.sample(a), /stands on itself/)
+    assert.equal(r.revisionOrder(new Set(), new Map(), () => false)([a]), "ready")
+    assert.deepEqual(frameIds(), ["B"])
+    assert.equal(r.readsAny(a, new Set([fC])), false)
+    assert.equal(r.value(a), 2)
+})
+
+test("sample: even a successful branch switch leaves the causal answer and dependencies together", () => {
+    const r = createReadouts(), fB = { id: "B" }, fC = { id: "C" }
+    let mode = "ok", a, b, c
+    b = r.register("s", "B", () => { r.readsink(fB); return 1 })
+    c = r.register("s", "C", () => { r.readsink(fC); return 2 })
+    a = r.register("s", "A", () => {
+        if (mode === "probe") { r.readsink(fC); return r.value(c) + 1 }
+        r.readsink(fB)
+        return 1
+    })
+    r.recompute({})
+    assert.equal(r.value(a), 1)
+    assert.equal(r.readsAny(a, new Set([fC])), false)
+    mode = "probe"
+    assert.equal(r.sample(a), 3)
+    assert.equal(r.value(a), 1)
+    assert.equal(r.readsAny(a, new Set([fC])), false)
+    assert.deepEqual(r.framesOf(a), [fB])
+    assert.equal(r.revisionOrder(new Set([c]), new Map(), () => false)([a]), 'ready')
+})
+
+test('observing a seeded captured answer through a cold alias never authorizes another draw', () => {
+    const r = createReadouts()
+    let draws = 0
+    const id = r.register('s', 'input', {
+        initial: { question: [0], value: 7 },
+        capture: () => [1],
+        compute: () => ({ question: [1], value: ++draws }),
+    })
+    const alias = r.register('s', 'alias', () => r.value(id))
+    assert.deepEqual([r.sample(alias), r.sample(alias), r.sample(id)], [7, 7, 7])
+    assert.equal(draws, 0)
+    r.recompute({})
+    assert.equal(r.sample(alias), 1)
+    assert.equal(draws, 1)
+})
+
+test("an unseeded capture waits for a causal demand", () => {
+    const r = createReadouts(), frame = { id: "F" }
+    let captures = 0, computes = 0
+    const id = r.register("s", "k", {
+        capture: () => { captures++; return ["q"] },
+        compute: () => { computes++; r.readsink(frame); return { question: ["q"], value: 7 } },
+    })
+    assert.equal(r.sample(id), undefined)
+    assert.equal(captures, 0)
+    assert.equal(computes, 0)
+    r.recompute({})
+    assert.equal(r.sample(id), 7)
+    assert.equal(captures, 1)
+    assert.equal(computes, 1)
+    assert.ok(r.framesOf(id).some((f) => f === frame))
+})
+
+test("dependsOnFrame: a throwing probe discards its overlay completely", () => {
+    const r = createReadouts(), frame = { id: "F" }
+    const id = r.register("s", "x", () => { r.readsink(frame); throw new Error("boom") })
+    assert.equal(r.dependsOnFrame(() => r.value(id), frame), true)
+    assert.equal(r.list()[0].hasValue, false)
+    assert.deepEqual(r.framesOf(id), [])
+})
+

@@ -2,12 +2,15 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
     createTower,
+    boundaryBetween,
+    installVectorFloor,
     installScalarFloor,
     TowerRefusal,
     DomainRefusal,
     KindAmbiguity,
     RegistrySealed,
     SCALAR_BUILTINS,
+    TOWER_BUILTINS,
 } from '../../../assets/js/turtling/mafs/tower.js'
 import { Evaluator } from '../../../assets/js/turtling/mafs/evaluate.js'
 import { Parser } from '../../../assets/js/turtling/mafs/parse.js'
@@ -206,8 +209,8 @@ describe('the semantic center — one door, composition as depth', () => {
 
     test('the parser and the center share one builtin signature list', () => {
         const parser = new Parser()
-        assert.equal(parser.builtins.size, SCALAR_BUILTINS.length)
-        for (const { name, arity } of SCALAR_BUILTINS) {
+        assert.equal(parser.builtins.size, TOWER_BUILTINS.length)
+        for (const { name, arity } of TOWER_BUILTINS) {
             assert.deepEqual(parser.builtins.get(name), arity)
         }
     })
@@ -274,6 +277,26 @@ describe('the semantic center — one door, composition as depth', () => {
 // ── The scalar contract — ordered dispatch, domains and edges ───────────────
 // Expectations are derived independently (plain JavaScript), with each law's
 // valid operand domain stated, so the table cannot certify itself.
+test('the selected operation discloses branch changes without a drawing or a second evaluation', () => {
+    const t = installVectorFloor(installScalarFloor(createTower()))
+    const region = (op, ...args) => {
+        const cells = []
+        assert.deepEqual(t.applyIn(cells, op, ...args), t.apply(op, ...args))
+        return cells
+    }
+    assert.equal(boundaryBetween(region('round', 0.49), region('round', 0.5)), 'visits')
+    assert.equal(boundaryBetween(region('round', [0,0]), region('round', [0,1])), 'visits')
+    assert.equal(boundaryBetween(region('mod', -1, 3), region('mod', 0, 3)), 'visits')
+    assert.equal(boundaryBetween(region('/', -2,-2), region('/', 3,3)), 'gap')
+    assert.equal(boundaryBetween(region('tan', 89), region('tan', 91)), 'gap')
+    assert.equal(boundaryBetween(region('abs', -2), region('abs', 2)), null)
+    let calls = 0
+    t.define('round', ['number'], v => { calls++; return v })
+    const cells = []
+    assert.equal(t.applyIn(cells, 'round', 0.5), 0.5)
+    assert.equal(calls, 1)
+    assert.deepEqual(cells, [], 'a replaced meaning does not inherit the old domain')
+})
 describe('the scalar contract', () => {
     const ev = (source) => new Evaluator().run(new Parser().parse(source), {})
 

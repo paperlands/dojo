@@ -1,0 +1,135 @@
+.shell-arrival-dawn,
+.shell-arrival-dawn::before,
+.shell-arrival-dawn > span {
+  position: absolute;
+  inset: 0;
+}
+
+.shell-arrival-dawn::before {
+  content: "";
+  background:
+    radial-gradient(ellipse 79% 17% at 50% calc(var(--arrival-horizon) - 4dvh),
+      color-mix(in srgb, var(--arrival-blue) 44%, transparent), transparent 96%),
+    radial-gradient(ellipse 76% 49% at 50% calc(var(--arrival-horizon) - 10dvh),
+      color-mix(in srgb, var(--arrival-lilac) 43%, transparent), transparent 88%);
+  opacity: calc(var(--arrival-air) * var(--arrival-light-gain, 1));
+  transition: opacity var(--arrival-air-time) ease-in-out;
+}
+
+.shell-arrival-dawn > span {
+  background:
+    radial-gradient(ellipse min(34vw, 250px) clamp(36px, 11dvh, 94px) at 50% calc(var(--arrival-horizon) + 1dvh),
+      color-mix(in srgb, var(--arrival-sun) 66%, transparent),
+      color-mix(in srgb, var(--arrival-sun) 34%, transparent) 31%,
+      color-mix(in srgb, var(--arrival-ember) 20%, transparent) 58%, transparent 100%),
+    radial-gradient(ellipse 85% clamp(6px, 2dvh, 18px) at 50% var(--arrival-horizon),
+      color-mix(in srgb, var(--arrival-sun) 68%, transparent),
+      color-mix(in srgb, var(--arrival-ember) 30%, transparent) 45%, transparent 98%);
+  opacity: calc(var(--arrival-warm) * var(--arrival-light-gain, 1));
+  transition: opacity var(--arrival-warm-time) ease-in-out;
+}
+
+.shell-arrival-horizon {
+  position: absolute;
+  inset: var(--arrival-horizon) 0 auto;
+  height: 1px;
+  background: linear-gradient(90deg, transparent 6%, color-mix(in srgb, var(--arrival-sun) 54%, transparent), transparent 94%);
+  transition: opacity 240ms ease-out;
+}
+
+.shell-arrival-sun {
+  position: absolute;
+  inset: var(--arrival-horizon) auto auto 50%;
+  width: var(--arrival-width);
+  height: auto;
+  overflow: visible;
+  translate: -50% calc(-100% * (1010 - 80) / 1080);
+  color: var(--arrival-sun);
+  opacity: var(--arrival-ink);
+  filter: drop-shadow(0 0 7px color-mix(in oklab, var(--arrival-sun) 29%, transparent));
+  transition: opacity 280ms ease-in 70ms;
+}
+
+.shell-arrival {
+  --arrival-ground: var(--color-base-100);
+  --arrival-sun: #ffb36e;
+  --arrival-ember: #dd714b;
+  --arrival-lilac: #9f7cda;
+  --arrival-blue: #5e80c1;
+  --arrival-horizon: max(0px, calc(100% - var(--disciple-floor) - var(--disciple-strip-pad) - var(--disciple-window-height)));
+  --arrival-width: min(clamp(146px, 16vw, 214px), 36dvh);
+  --arrival-warm: 0.88;
+  --arrival-air: 0.84;
+  --arrival-warm-time: 280ms;
+  --arrival-air-time: 380ms;
+  --arrival-ink: 0.96;
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.shell-arrival-desk {
+  z-index: 0;
+}
+
+:root[data-theme="light"] .shell-arrival {
+  --arrival-sun: oklch(64% 0.155 58);
+  --arrival-ember: oklch(66% 0.14 40);
+  --arrival-lilac: oklch(63% 0.12 302);
+  --arrival-blue: oklch(63% 0.095 260);
+  --arrival-light-gain: 0.42;
+}
+
+.disciple-horizon {
+  --disciple-window-height: 108px;
+  --disciple-strip-pad: 1rem;
+  --disciple-floor: 1rem;
+}
+
+@media (max-width: 640px) {
+  .disciple-horizon { --disciple-window-height: 94px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-arrival-seated]) body > #shell-first-splash .shell-arrival-dawn {
+    transform-origin: 50% var(--arrival-horizon);
+    animation: dawn-bloom 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  :root:not([data-arrival-seated]) body > #shell-first-splash .shell-arrival-horizon {
+    transform-origin: 50% 50%;
+    animation: dawn-horizon 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  :root:not([data-arrival-seated]) body > #shell-first-splash .shell-arrival-rise {
+    transform-box: view-box;
+    animation: dawn-rise 540ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  :root:not([data-arrival-seated]) body > #shell-first-splash .shell-arrival-rays-in {
+    transform-box: fill-box;
+    transform-origin: 50% 85%;
+    animation: dawn-rays 340ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+  }
+}
+
+@keyframes dawn-bloom {
+  from { opacity: 0.14; transform: scale(0.94); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes dawn-horizon {
+  from { transform: scaleX(0.22); }
+  to { transform: scaleX(1); }
+}
+
+@keyframes dawn-rise {
+  from { transform: translateY(calc(100% * (1010 - 620) / 1080)); }
+  to { transform: translateY(0); }
+}
+
+@keyframes dawn-rays {
+  from { opacity: 0; transform: scale(0.86); }
+  to { opacity: 1; transform: none; }
+}

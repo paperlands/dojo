@@ -222,3 +222,31 @@ test("a distance marks as a radius spoke from the point to its centre", () => {
     assert.deepEqual(marksOf({ kind: "circle", center: [0, 0, 0], radius: 3, normal: [0, 0, 1] },
         { at: [3, 0, 0] }).spokes, [[[0, 0, 0], [3, 0, 0]]])
 })
+
+// One shape for "where this point is held against": every relation contributes world
+// positions to truth.spokes, so a new relation is one row here and no adapter in the view.
+// (id:laws-freedom, id:laws-hand-action-state)
+test("every relation folds its holding places into one spoke list", () => {
+    const distance = stateOf({ at: [0, 0, 0],
+        constraints: [{ feature: "distance", other: [5, 0, 0], radius: 5, set: sphereSet([5, 0, 0], 5) }] })
+    assert.deepEqual(distance.truth.spokes, [[[5, 0, 0], [0, 0, 0]]], "a drawn spoke is a pair: other end, this point")
+
+    const span = stateOf({ at: [0, 0, 0], constraints: [{ feature: "length",
+        spans: [[[3, 1, 0], [0, 0, 0]]] }] })
+    assert.deepEqual(span.truth.spokes, [[[3, 1, 0], [0, 0, 0]]], "a length spoke is the same pair")
+
+    const affine = stateOf({ at: [0, 0, 0],
+        constraints: [{ feature: "affine", spokes: [[-40, 0, 0], [40, 0, 0]] }] })
+    assert.deepEqual(affine.truth.spokes, [[[-40, 0, 0], [0, 0, 0]], [[40, 0, 0], [0, 0, 0]]],
+        "the island, not the scope origin")
+    assert.deepEqual(affine.truth.distances, [], "an affine partner is not a distance")
+    assert.equal(affine.tag, "free", "naming the partners does not pin or couple the point")
+    assert.equal(affine.dof, 3, "three free axes remain")
+    assert.equal(affine.locus, null, "the relation alone names no single locus for one point")
+
+    const bare = stateOf({ at: [0, 0, 0] })
+    assert.equal(bare.truth.spokes, undefined, "no relation, no spoke: the view falls back to its scope")
+    assert.ok([distance, span, affine].every((s) => s.truth.spokes.every((pair) =>
+        pair.length === 2 && pair.every((p) => p.length === 3 && p.every(Number.isFinite)))),
+        "one shape for a drawn spoke — two finite places — which is what the projection consumes")
+})

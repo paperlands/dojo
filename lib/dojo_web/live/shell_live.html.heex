@@ -30,7 +30,7 @@
      clearance on narrow screens. An empty or closed strip takes no space. */
   .shell-bottom {
     position: absolute;
-    inset: auto 0 1rem;
+    inset: auto 0 var(--disciple-floor);
     display: grid;
     grid-template-columns: 20% 60% 20%;
     grid-template-areas:
@@ -46,6 +46,8 @@
   .shell-bottom #disciple_panels {
     grid-area: strip;
     min-width: 0;
+    padding: var(--disciple-strip-pad);
+    scrollbar-width: none;
     margin-top: 1rem;
     display: none;
   }
@@ -54,6 +56,9 @@
   }
   @media (min-width: 64rem) {
     .shell-bottom { grid-template-areas: "instruments strip ."; }
+    .shell-bottom:has(#core-sill.has-rail:not([hidden], .visits-only)) {
+      grid-template-columns: max(20%, 25rem) minmax(0, 1fr) 20%;
+    }
     .shell-bottom .core-instruments { width: min(50ch, calc(100% - 1rem)); }
     .shell-bottom #disciple_panels { margin-top: 0; }
   }
@@ -78,6 +83,18 @@
     54%  { transform: translate(-1px, 0) skewX(-0.5deg); }
     72%  { transform: translate(1px, -1px) skewX(0.5deg); }
     100% { transform: translate(0, 0) skewX(0deg);    filter: none; }
+  }
+  #runenv, #outerenv .cm-editor {
+    transition: opacity 180ms ease-out;
+  }
+  #shell-room:has(> #shell-attendance.is-outer) #runenv,
+  #shell-room:has(> #shell-attendance.is-core) #outerenv .cm-editor {
+    opacity: 0.76;
+  }
+  #outerenv .cm-content { padding-inline-end: 3.5rem; }
+
+  @media (prefers-reduced-motion: reduce) {
+    #runenv, #outerenv .cm-editor { transition: none; }
   }
   #outerenv {
     transition: background-color 300ms ease, box-shadow 300ms ease;
@@ -223,6 +240,18 @@
     pointer-events: none;
   }
 
+  #centered[aria-pressed="true"] .centered-arrow {
+    fill: var(--color-secondary-content);
+    filter: drop-shadow(0 0 4px currentColor);
+  }
+
+  html:not([data-conn="online"]) #enter-shell,
+  html[data-conn="online"] #enter-shell + #session-tools,
+  html:not([data-conn="online"]) #sessionbox .langpicker,
+  html:not([data-conn="online"]) #sessionbox [data-hotspot] {
+    display: none;
+  }
+
   /* --- the lamp: three states in the shell's own vocabulary.
      live  = --color-accent-content, the exact colour an ACTIVE tab uses
      reach = --color-warning, amber — lit but not landed
@@ -362,12 +391,16 @@
     }
   }
 </style>
-<div class="relative h-screen w-screen bg-secondary">
+<div id="shell-room" class="disciple-horizon relative h-screen w-screen">
+  <div id="shell-attendance" phx-update="ignore" hidden></div>
   <canvas
     phx-update="ignore"
     id="core-canvas"
-    class="fixed inset-0 w-full h-full z-0 bg-inherit select-none"
+    class="fixed inset-0 w-full h-full z-0 select-none"
   ></canvas>
+  <div id="shell-arrival" phx-update="ignore">
+    <DojoWeb.ShellArrival.preview :if={preview = assigns[:keep_preview]} preview={preview} />
+  </div>
   <!-- Marks layer. JS appends the overlay here; phx-update="ignore" keeps morphdom
        from reconciling the unknown child away on a presence/hatch patch. (id:host-surface) -->
   <div
@@ -378,10 +411,14 @@
   >
   </div>
   <!-- Desktop Layout (lg and up) -->
-  <div class="fixed inset-0 grid grid-cols-[40dvw_20dvw_40dvw] md:grid-cols-[40dvw_25dvw_30dvw]  grid-rows-[60dvh_40dvh]  lg:grid-cols-[25dvw_50dvw_25dvw]  lg:grid-rows-[1fr_30dvh] gap-0.5 lg:gap-1 pointer-events-none">
+  <div
+    id="shell-desk"
+    class="fixed inset-0 grid grid-cols-[40dvw_20dvw_40dvw] md:grid-cols-[40dvw_25dvw_30dvw]  grid-rows-[60dvh_40dvh]  lg:grid-cols-[25dvw_50dvw_25dvw]  lg:grid-rows-[1fr_30dvh] gap-0.5 lg:gap-1 pointer-events-none"
+  >
     <!-- Left Pane - Code Editor -->
     <div
       id="lefthird"
+      data-desk-wake="editor"
       class="row-span-1 col-span-1 lg:row-span-2 mt-2 lg:col-span-1 overflow-y-hidden pointer-events-none scrollbar-hide"
       phx-update="ignore"
     >
@@ -463,19 +500,11 @@
         id="runenv"
         class="w-full mt-5 mb-6 rounded-sm backdrop-blur-xs  pointer-events-auto dark-scrollbar [scrollbar-width:none] [&::-webkit-scrollbar]:hidden cursor-text bg-radial-[at_-25%_10%] from-primary/8 to-transparent  h-8/9"
       >
-        <div phx-click="flipWell">
-          <.folders
-            :if={false}
-            class="absolute top-5 right-6 w-5 h-5  fill-primary/50 hover:fill-amber-400 cursor-pointer"
-          />
-        </div>
-        <div class="relative z-10">
-          <.slider slider_value="50" />
-        </div>
         <textarea
           id="coreshell"
           class="relative rounded-sm pointer-events-auto cursor-text bg-transparent border-none h-11/12"
-          phx-hook="Shell"
+          phx-hook="ShellRoom"
+          hidden
           data-target="coreshell"
         />
       </div>
@@ -488,24 +517,38 @@
       <div id="deck-state" phx-update="ignore" class="deck-open hidden"></div>
       <div id="outer-open" phx-update="ignore" class="hidden"></div>
       <.river_state />
-      <div id="sessionbox" phx-hook="Box" class="fixed z-50 right-0 ml-4 ">
-        <div :if={!@session.name} class="relative right-0 group">
-          <!-- Login Link Button -->
+      <div
+        id="sessionbox"
+        data-desk-wake="session"
+        phx-hook="Box"
+        class="fixed z-50 right-0 ml-4 "
+      >
+        <button
+          id="desk-update"
+          type="button"
+          hidden
+          class="pointer-events-auto text-sm text-primary underline px-3 py-2"
+        >
+          Reload to rejoin the room
+        </button>
+        <div :if={!@session.name} id="enter-shell" class="relative right-0 group">
           <.link
             navigate={~p"/welcome"}
             class="relative px-4 py-2 ml-10 font-mono text-sm transition-colors duration-300 pointer-events-auto text-primary hover:text-primary-content"
           >
             <span class="relative z-10 text-end">Enter the Shell</span>
-            <!-- Animated underscore cursor -->
-            <span class="inline-block w-2 h-0.5 ml-1 bg-amber-400 animate-flicker">_</span>
+            <span
+              aria-hidden="true"
+              class="inline-block w-2 h-0.5 ml-1 bg-amber-400 animate-flicker"
+            >
+              _
+            </span>
           </.link>
         </div>
-
         <div
-          :if={@session.name}
-          class="relative font-mono right-2 text-primary bg-transparent border border-none rounded px-2 py-1 w-full max-w-xs"
+          id="session-tools"
+          class="relative font-mono right-2 text-primary bg-transparent rounded px-2 py-1 w-full max-w-xs"
         >
-          <!-- Welcome message row -->
           <div
             dir={Session.dir(@locale)}
             class="flex items-center text-[12px] sm:text-xs mb-1 border-b border-accent/50 pb-1 overflow-hidden"
@@ -518,6 +561,7 @@
                   <input
                     type="text"
                     id="change-name"
+                    aria-label="Your name"
                     phx-blur="changeName"
                     value={@session.name}
                     class="bg-base-200/50 text-[12px] ms-[0.5ch] sm:text-xs caret-accent-content hover:bg-base-100 focus-within:border-accent-content border-accent focus-within:bg-primary/40 border-t-0 border-l-0 border-r-0 border-b-2 outline-none text-primary-content focus:text-base-content focus:outline-none text-xs -mb-1 min-w-6 max-w-[15ch] field-sizing-content pr-[0.5ch]"
@@ -534,29 +578,12 @@
               <span class="ms-[1ch] hidden sm:block">
                 {Session.t(@locale, "to %{clan}'s shell", clan: to_titlecase(@clan))}
               </span>
-
-              <%!-- The lamp: connection truth where the old blind pulse sat
-                   (id:shell-offline-first). No progress bar — the shell is
-                   offline-first, so the question is "can the socket carry a
-                   frame". ConnectionDot flips data-conn; CSS owns the light. --%>
-              <span class="relative flex items-center ms-1">
-                <span
-                  id="conn-dot"
-                  phx-hook="ConnectionDot"
-                  role="status"
-                  aria-label="connecting"
-                  data-conn="connecting"
-                ></span>
-              </span>
+              <.connection_dot />
             </span>
           </div>
 
           <!-- Command keys row -->
           <div class="flex items-center justify-between">
-            <!-- Empty spacer div with minimum width on small screens -->
-
-
-            <!-- Command buttons always aligned to right and given prio -->
             <div
               dir="rtl"
               class="grid grid-cols-4 sm:ltr  sm:flex flex-shrink-0 gap-1 ml-auto cursor-pointer pointer-events-auto justify-end"
@@ -565,13 +592,7 @@
                 class="flex items-center justify-center w-9 h-9 border-1 border-accent fill-primary  backdrop-blur-sm transform transition-all duration-300 hover:scale-110 hover:rotate-[15deg] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100 disabled:hover:rotate-0 lg:w-8 lg:h-8 lg:mx-1 rounded-sm flex items-center justify-center hover:fill-primary active:border-amber-500 touch-manipulation"
                 title="close command deck"
                 aria-label="close command deck"
-                phx-click={
-                  JS.toggle_class("deck-open", to: "#deck-state")
-                  |> JS.toggle_attribute({"title", "close command deck", "open command deck"})
-                  |> JS.toggle_attribute(
-                    {"aria-label", "close command deck", "open command deck"}
-                  )
-                }
+                id="toggle-deck"
               >
                 <.manual
                   id="manualdeckbutton"
@@ -580,7 +601,7 @@
               </button>
 
               <.live_component
-                :if={local_network?()}
+                :if={local_network?() && @session.name}
                 module={DojoWeb.HotspotLive}
                 id="hotspot"
                 username={binary_part(@session.name, 0, min(20, byte_size(@session.name)))}
@@ -594,34 +615,11 @@
               <button
                 id="startrecording"
                 class="flex items-center justify-center w-9 h-9 border-1 border-accent backdrop-blur-sm transform transition-all duration-300 hover:scale-110 hover:rotate-[15deg] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100 disabled:hover:rotate-0 lg:w-8 lg:h-8   rounded-sm flex items-center justify-center hover:fill-primary active:border-amber-500 touch-manipulation"
-                title="record creation"
+                title="Record creation · Right-click to save a picture"
                 aria-label="record creation"
-                phx-click={
-                  JS.dispatch("phx:relayCamera", detail: %{command: "record"})
-                  |> JS.hide(to: "#startrecording")
-                  |> JS.show(to: "#endrecording")
-                }
-                phx-hook=".rtclick"
-                phx-rtclick={
-                  ((@outershell.active &&
-                      JS.dispatch("phx:outerkeepCanvas",
-                        detail: %{
-                          "title" => DojoWeb.ShellLive.OuterShell.creation_title(@outershell.name)
-                        }
-                      )) ||
-                     JS.dispatch("phx:selfkeepCanvas",
-                       detail: %{"title" => @session.name <> "'s creation"}
-                     ))
-                  |> JS.add_class(
-                    "fill-secondary-content drop-shadow-sm drop-shadow-secondary-content ",
-                    to: "#apertureclose"
-                  )
-                  |> JS.remove_class(
-                    "fill-secondary-content drop-shadow-sm drop-shadow-secondary-content",
-                    to: "#apertureclose",
-                    transition: "ease-out duration-1000",
-                    time: 1000
-                  )
+                data-camera="record"
+                data-outer-title={
+                  if @outershell.active, do: OuterShell.creation_title(@outershell.name)
                 }
               >
                 <.record
@@ -635,11 +633,7 @@
                 class="flex items-center justify-center hidden w-9 h-9 border-2 border-primary/50  backdrop-blur-sm transform transition-all duration-300 hover:scale-110 hover:rotate-[15deg] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100 disabled:hover:rotate-0 lg:w-8 lg:h-8   rounded-sm flex items-center justify-center hover:fill-primary active:border-amber-500 touch-manipulation"
                 title="stop recording"
                 aria-label="stop recording"
-                phx-click={
-                  JS.dispatch("phx:relayCamera", detail: %{command: "endrecord"})
-                  |> JS.hide(to: "#endrecording")
-                  |> JS.show(to: "#startrecording")
-                }
+                data-camera="endrecord"
               >
                 <.record
                   id="apertureopen"
@@ -647,33 +641,24 @@
                 />
               </button>
 
+              <span
+                id="recording-error"
+                role="status"
+                hidden
+                class="absolute right-0 top-full pt-2 text-xs text-primary"
+              >
+                Recording unavailable
+              </span>
+
               <.river_toggle />
 
               <button
                 id="centering"
                 class=" flex items-center justify-center  w-9 h-9 border border-accent backdrop-blur-sm transition-all duration-300 hover:scale-110 hover:rotate-[15deg] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100 disabled:hover:rotate-0   rounded-sm  lg:w-8 lg:h-8   fill-primary hover:fill-primary active:border-primary touch-manipulation"
-                title="recenter"
+                title="Recenter · Right-click to pan"
                 aria-label="recenter"
-                phx-rtclick={
-                  JS.dispatch("phx:relayCamera", detail: %{command: "pan"})
-                  |> JS.toggle_class("hidden", to: "#centering")
-                  |> JS.toggle_class("hidden", to: "#centered")
-                  |> JS.add_class("fill-primary", to: ".centered-arrow")
-                }
-                phx-hook=".rtclick"
-                phx-click={
-                  JS.dispatch("phx:relayCamera", detail: %{command: "recenter"})
-                  |> JS.add_class(
-                    "fill-secondary-content drop-shadow-md drop-shadow-secondary-content ",
-                    to: ".centering-arrow"
-                  )
-                  |> JS.remove_class(
-                    "fill-secondary-content drop-shadow-md drop-shadow-secondary-content",
-                    to: ".centering-arrow",
-                    transition: "ease-out duration-500",
-                    time: 500
-                  )
-                }
+                data-camera="recenter"
+                data-camera-alt="pan"
               >
                 <.centering id="centeringarrow" class="w-6 h-6" />
               </button>
@@ -681,41 +666,14 @@
               <button
                 id="centered"
                 class=" flex items-center justify-center hidden w-9 h-9 border border-accent backdrop-blur-sm transition-all duration-300 hover:scale-110 hover:rotate-[15deg] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100 disabled:hover:rotate-0  rounded-sm  lg:w-8 lg:h-8   fill-primary hover:fill-primary active:border-primary touch-manipulation"
-                title="follow turtle"
+                title="Follow turtle · Right-click to stop following"
                 aria-label="follow turtle"
-                phx-click={
-                  JS.dispatch("phx:relayCamera", detail: %{command: "track"})
-                  |> JS.toggle_class(
-                    "fill-secondary-content drop-shadow-md drop-shadow-secondary-content ",
-                    to: ".centered-arrow"
-                  )
-                }
-                phx-hook=".rtclick"
-                phx-rtclick={
-                  JS.dispatch("phx:relayCamera", detail: %{command: "endtrack"})
-                  |> JS.toggle_class("hidden", to: "#centering")
-                  |> JS.toggle_class("hidden", to: "#centered")
-                  |> JS.remove_class(
-                    "fill-secondary-content drop-shadow-md drop-shadow-secondary-content ",
-                    to: ".centered-arrow"
-                  )
-                }
+                aria-pressed="false"
+                data-camera="track"
+                data-camera-alt="endtrack"
               >
-                <.centered class="w-7 h-7 fill-secondary-content drop-shadow-md drop-shadow-secondary-content" />
+                <.centered class="w-7 h-7 fill-primary" />
               </button>
-
-              <script :type={Phoenix.LiveView.ColocatedHook} name=".rtclick">
-                export default {
-                    mounted() {
-                        this.el.addEventListener("contextmenu", e => {
-                            
-                            e.preventDefault();
-                            this.liveSocket.execJS(e.currentTarget,
-                                                   e.currentTarget.getAttribute("phx-rtclick"))
-                        })
-                    }
-                }
-              </script>
             </div>
           </div>
           <!-- Decorative corners (smaller size for subtlety) -->
@@ -762,7 +720,7 @@
     </div>
     <%!-- The shell places the instruments and disciple strip; each owns its behavior. --%>
     <div id="pane-frame" class="shell-bottom">
-      <div class="core-instruments z-30 font-mono text-xs">
+      <div data-desk-wake="instruments" class="core-instruments z-30 font-mono text-xs">
         <div
           id="nerve-hud"
           phx-hook="NerveHook"
@@ -787,6 +745,7 @@
         class="fixed z-50 -translate-x-1/2 pointer-events-auto transition-transform duration-300 bottom-2 left-1/2"
       >
         <svg
+          data-desk-wake="pane"
           class="z-50 w-6 h-6 text-primary/50 items-center flex m-auto rounded-lg backdrop-blur-sm transform transition-transform duration-300 active:text-amber-400 cursor-pointer rotate-180"
           phx-click={
             JS.toggle_class("pane-open", to: "#pane-state")
@@ -803,8 +762,9 @@
       <%!-- Turtle viewing pane --%>
       <div
         id="disciple_panels"
+        data-desk-wake="strip"
         phx-hook="DiscipleWindow"
-        class="disciple-strip bg-transparent z-40 p-4 overflow-x-scroll rounded-md dark-scrollbar touch-pan-x overscroll-auto pointer-events-none"
+        class="disciple-strip bg-transparent z-40 overflow-x-auto rounded-md touch-pan-x overscroll-auto pointer-events-none"
       >
         <%!-- The living run, on the presence clock. The lantern run is a second
               run on the room's clock — composed, never sorted together. --%>

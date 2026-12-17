@@ -356,4 +356,120 @@ defmodule DojoWeb.ShellLive.OuterShellTest do
       refute OuterShell.errored?(%OuterShell{view: :draft, origin: err()})
     end
   end
+
+  describe "selector contract, restore/1, and chrome enrichment" do
+    test "selector/1, chrome_selector/1, and closed_selector/0 match wire shape" do
+      shell = %OuterShell{
+        addr: "class:shell:PaperLand:a",
+        name: "Alice",
+        root: "root-a",
+        view: :draft,
+        draft_live: false,
+        follow_peer: true,
+        active: true
+      }
+
+      assert OuterShell.selector(shell) == %{
+               addr: "class:shell:PaperLand:a",
+               view: :draft,
+               draft_live: false,
+               follow_peer: true
+             }
+
+      assert OuterShell.chrome_selector(shell) == %{
+               addr: "class:shell:PaperLand:a",
+               view: :draft,
+               draft_live: false,
+               follow_peer: true,
+               name: "Alice",
+               root: "root-a"
+             }
+
+      assert OuterShell.closed_selector() == %{
+               addr: nil,
+               view: :watch,
+               draft_live: true,
+               follow_peer: true
+             }
+    end
+
+    test "restore/1 parses valid recovery descriptors and rejects malformed ones" do
+      assert {:ok, shell} =
+               OuterShell.restore(%{
+                 "addr" => "class:shell:PaperLand:a",
+                 "view" => "draft",
+                 "draft_live" => false,
+                 "follow_peer" => false,
+                 "name" => "Alice",
+                 "root" => "root-a"
+               })
+
+      assert shell.addr == "class:shell:PaperLand:a"
+      assert shell.view == :draft
+      assert shell.draft_live == false
+      assert shell.follow_peer == false
+      assert shell.name == "Alice"
+      assert shell.root == "root-a"
+      assert shell.active == true
+
+      for bad <- [
+            nil,
+            %{},
+            %{"addr" => "", "view" => "watch", "draft_live" => true, "follow_peer" => true},
+            %{"addr" => "a", "view" => "bogus", "draft_live" => true, "follow_peer" => true},
+            %{"addr" => "a", "view" => "watch", "draft_live" => "yes", "follow_peer" => true}
+          ] do
+        assert :error == OuterShell.restore(bad)
+      end
+    end
+
+    test "select_peer/2 and select_keep/1 establish clean defaults" do
+      peer = OuterShell.select_peer("class:shell:PaperLand:a", %{name: "Alice", root: "r1"})
+      assert peer.addr == "class:shell:PaperLand:a"
+      assert peer.active == true
+      assert peer.follow_peer == true
+      assert peer.name == "Alice"
+      assert peer.root == "r1"
+
+      keep = OuterShell.select_keep("/keeps/" <> String.duplicate("a", 64))
+      assert keep.active == true
+      assert keep.follow_peer == false
+    end
+
+    test "enrich/2 and enrich_for/3 update non-empty name/root without altering modes" do
+      shell = %OuterShell{
+        addr: "a",
+        name: "Alice",
+        root: "r1",
+        view: :draft,
+        draft_live: false,
+        follow_peer: false
+      }
+
+      renamed = OuterShell.enrich_for(shell, "a", %{name: "Alicia", root: nil})
+      assert renamed.name == "Alicia"
+      assert renamed.root == "r1"
+      assert renamed.view == :draft
+      assert renamed.draft_live == false
+      assert renamed.follow_peer == false
+
+      assert OuterShell.enrich_for(shell, "other", %{name: "Bob", root: "r2"}) == shell
+      assert OuterShell.enrich(shell, %{name: "", root: ""}) == shell
+    end
+
+    test "toggle_follow_peer/1 and active_follow_addr/1 reflect follow eligibility" do
+      shell = %OuterShell{addr: "a", view: :watch, follow_peer: true}
+      assert OuterShell.active_follow_addr(shell) == "a"
+
+      paused = OuterShell.toggle_follow_peer(shell)
+      assert paused.follow_peer == false
+      assert OuterShell.active_follow_addr(paused) == nil
+
+      # Drafts still want updates even when follow_peer is false.
+      drafted = OuterShell.draft(paused)
+      assert OuterShell.active_follow_addr(drafted) == "a"
+
+      assert OuterShell.active_follow_addr(%OuterShell{}) == nil
+    end
+  end
 end

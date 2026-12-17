@@ -6,6 +6,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { mountSill } from '../../../assets/js/nerve/sill.js'
+import { createVisitComparison } from '../../../assets/js/editor/visit-comparison.js'
+import { CLOSED, openAt, radians } from '../../../assets/js/nerve/ring.js'
+import { createWitnessField } from '../../../assets/js/hooks/shell/witness-field-bind.js'
+import { termInspection } from '../../../assets/js/editor/term-focus.js'
 
 // The smallest host that answers what mountSill asks of one. `innerHTML = …` builds
 // fresh nodes, exactly as a real re-mount would, which is how ownership changes hands.
@@ -38,15 +42,30 @@ class Host {
         this.replaceChildren = () => { this._nodes = null }
         this.contains = (node) => node === this._nodes?.['.sill-winder']
         this.querySelector = (sel) => this._nodes?.[sel] ?? null
+        this.querySelectorAll = (sel) => this._lists?.[sel] ?? []
     }
     get innerHTML() { return this._html ?? '' }
     set innerHTML(html) {
         this._html = html
         const node = () => {
             const listeners = new Map()
+            const attrs = new Map()
+            let transform = ''
             const n = {
-                textContent: '', disabled: false, _classes: new Set(),
-                setAttribute() {}, removeAttribute() {},
+                textContent: '', disabled: false, hidden: false, _classes: new Set(),
+                _attrs: attrs, _transformWrites: 0,
+                style: {
+                    get transform() { return transform },
+                    set transform(v) { transform = v; n._transformWrites++ },
+                },
+                setAttribute(k, v) { attrs.set(k, v) },
+                getAttribute(k) { return attrs.get(k) ?? null },
+                removeAttribute(k) { attrs.delete(k) },
+                toggleAttribute(k, on) { if (on) attrs.set(k, ''); else attrs.delete(k) },
+                getAnimations() { return [] },
+                getBoundingClientRect() { return { left: 0, width: 176, top: 0, height: 28 } },
+                setPointerCapture() {},
+                releasePointerCapture() {},
                 addEventListener(name, fn) {
                     if (!listeners.has(name)) listeners.set(name, [])
                     listeners.get(name).push(fn)
@@ -55,13 +74,36 @@ class Host {
                     const fns = listeners.get(name)
                     if (fns) listeners.set(name, fns.filter((f) => f !== fn))
                 },
+                dispatch(name, evt = {}) { for (const fn of listeners.get(name) ?? []) fn({ type: name, ...evt }) },
                 click() { for (const fn of listeners.get('click') ?? []) fn({ type: 'click' }) },
             }
             return n
         }
-        const winder = node(), dial = node(), ticks = node(), time = node()
-        dial.setAttribute = () => {}
-        this._nodes = { '.sill-winder': winder, '.sill-dial': dial, '.sill-ticks': ticks, '.sill-time span': time }
+        const winder = node(), dial = node(), band = node(), coronaMask = node(), wave = node()
+        const coronaTurn = node(), faceTurn = node(), time = node(), unit = node()
+        const railWrap = node(), rail = node(), railTicksMajor = node(), railTicksMinor = node()
+        const railBaseline = node(), railTrack = node(), railRest = node()
+        const railHover = node(), railSelection = node(), railEnd = node()
+        const railValue = node(), before = node(), join = node(), now = node()
+        Object.defineProperty(railValue, 'textContent', { get: () => before.textContent + join.textContent + now.textContent })
+        const revert = node(), clearRef = node()
+        unit.textContent = 's'
+        this._nodes = {
+            '.sill-winder': winder, '.sill-dial': dial, '.sill-band': band,
+            '.sill-corona-mask': coronaMask, '.sill-wave': wave,
+            '.sill-time span': time, '.sill-time small': unit,
+            '.sill-rail-wrap': railWrap, '.sill-rail': rail,
+            '.sill-rail-ticks-major': railTicksMajor, '.sill-rail-ticks-minor': railTicksMinor,
+            '.sill-rail-baseline': railBaseline, '.sill-rail-track': railTrack, '.sill-rail-rest': railRest,
+            '.sill-rail-hover': railHover, '.sill-rail-selection': railSelection, '.sill-rail-end': railEnd,
+            '.sill-rail-origin': node(), '.sill-rail-values': node(), '.sill-rail-memory': node(),
+            '.sill-rail-series': node(),
+            '.sill-rail-value': railValue, '.sill-rail-prior': node(), '.sill-rail-sample': node(),
+            '.sill-rail-probe': node(),
+            '.sill-rail-before': before, '.sill-rail-join': join, '.sill-rail-now': now, '.sill-rail-thread': node(),
+            '.sill-revert': revert, '.sill-clear-ref': clearRef,
+        }
+        this._lists = { '.sill-turn': [coronaTurn, faceTurn] }
     }
 }
 
@@ -136,14 +178,14 @@ test('a replaced host rejects the old paint and the old acknowledgement', (t) =>
     const first = mountSill(host, { read: paused })
     const staleWinder = host.querySelector('.sill-winder')   // the predecessor's own button
     first.paint()
-    assert.equal(host.dataset.playback, 'paused')
+    assert.equal(host.classList.contains('is-paused'), true)
 
     const second = mountSill(host, { read: running })      // successor takes the host
     second.paint()
-    assert.equal(host.dataset.playback, 'running')
+    assert.equal(host.classList.contains('is-running'), true)
 
     first.paint()                                          // the old organ keeps ticking
-    assert.equal(host.dataset.playback, 'running', 'a stale paint cannot relabel the successor')
+    assert.equal(host.classList.contains('is-running'), true, 'a stale paint cannot relabel the successor')
 
     staleWinder.click()                                    // …and its handler must not fire gold
     t.mock.timers.tick(60)
@@ -337,11 +379,18 @@ test('a second accepted rewind restarts the acknowledgement', (t) => {
     sill.paint()
 
     const winder = host.querySelector('.sill-winder')
+    const wave = host.querySelector('.sill-wave')
     let restarts = 0
+    let waveRestarts = 0
     host.getAnimations = () => []                       // the named path is available
     winder.getAnimations = () => [{
         animationName: 'sill-rewind',
         cancel() { restarts++ },
+        play() {},
+    }]
+    wave.getAnimations = () => [{
+        animationName: 'sill-ack',
+        cancel() { waveRestarts++ },
         play() {},
     }]
 
@@ -349,7 +398,8 @@ test('a second accepted rewind restarts the acknowledgement', (t) => {
     t.mock.timers.tick(300)
     winder.click()                                      // inside the first beat
 
-    assert.equal(restarts, 2, 'each accepted rewind restarts its own animation')
+    assert.equal(restarts, 2, 'each accepted rewind restarts its own winder animation')
+    assert.equal(waveRestarts, 2, 'and restarts the chord riding the band')
 })
 
 // The beat belongs to the winder's gesture, not to the replay method: the dial's
@@ -369,3 +419,1528 @@ test('the winder acknowledges a restart; the dial does not', (t) => {
     host.querySelector('.sill-winder').click()
     assert.equal(host.classList.contains('is-rewinding'), true, 'the winder is')
 })
+
+const degOf = (node) => Number(node.style.transform.match(/rotate\((-?[\d.]+)deg\)/)?.[1])
+
+test('elapsed time turns both band and corona in lockstep and skips redundant writes', () => {
+    const host = new Host()
+    let ms = 0
+    const sill = mountSill(host, {
+        read: () => ({ key: 'A:1', ms, phase: 'running', caught: false, can: {} }),
+    })
+    sill.paint()
+    const [coronaTurn, faceTurn] = host.querySelectorAll('.sill-turn')
+    assert.equal(coronaTurn.style.transform, 'rotate(99deg)')
+    assert.equal(faceTurn.style.transform, 'rotate(99deg)')
+
+    sill.paint()                                        // same instant: zero redundant writes
+    assert.equal(coronaTurn._transformWrites, 1)
+    assert.equal(faceTurn._transformWrites, 1)
+
+    ms = 1300                                           // quarter lap = +90°
+    sill.paint()
+    assert.equal(degOf(coronaTurn), 189)
+    assert.equal(degOf(faceTurn), 189)
+    assert.equal(coronaTurn._transformWrites, 2)
+    assert.equal(faceTurn._transformWrites, 2)
+})
+
+test('settlement closes both contours and glides the head to the nearest zenith', () => {
+    const host = new Host()
+    let current = { key: 'A:1', ms: 3000, phase: 'running', caught: false, can: {} }
+    const sill = mountSill(host, { read: () => current })
+    sill.paint()
+    const [coronaTurn, faceTurn] = host.querySelectorAll('.sill-turn')
+    const before = degOf(faceTurn)                      // ~306.69°
+
+    current = { key: 'A:1', ms: 3000, phase: 'finished', caught: false, can: {} }
+    sill.paint()
+    assert.equal(degOf(faceTurn), 360, 'glides forward to nearest zenith (360°)')
+    assert.equal(degOf(coronaTurn), 360, 'corona shares the zenith settle')
+    assert.ok(Math.abs(degOf(faceTurn) - before) < 60)
+    assert.equal(
+        host.querySelector('.sill-band').getAttribute('d'),
+        host.querySelector('.sill-corona-mask').getAttribute('d'),
+        'band and corona mask share the closed contour',
+    )
+
+    const writes = faceTurn._transformWrites
+    sill.paint()                                        // idle repaints after settle write nothing
+    assert.equal(faceTurn._transformWrites, writes)
+})
+
+// A compositor frame loop the test drives by hand: the closure is a WALK, so its
+// intermediate shapes are facts a browser would show and Node would otherwise skip.
+const contours = d => d.match(/M/g).length
+function clockwork() {
+    const perf = Object.getOwnPropertyDescriptor(globalThis, 'performance')
+    const raf = globalThis.requestAnimationFrame
+    const caf = globalThis.cancelAnimationFrame
+    const frames = []
+    let now = 0
+    Object.defineProperty(globalThis, 'performance', { configurable: true, writable: true, value: { now: () => now } })
+    globalThis.requestAnimationFrame = (fn) => frames.push(fn)
+    globalThis.cancelAnimationFrame = () => { frames.length = 0 }
+    return {
+        frames,
+        at(t) { now = t },
+        tick() { frames.shift()?.() },
+        restore() {
+            if (perf) Object.defineProperty(globalThis, 'performance', perf)
+            if (raf === undefined) delete globalThis.requestAnimationFrame
+            else globalThis.requestAnimationFrame = raf
+            if (caf === undefined) delete globalThis.cancelAnimationFrame
+            else globalThis.cancelAnimationFrame = caf
+        },
+    }
+}
+
+// The turn is a 300ms glide retargeted every tick, so the dial's last TARGET stands ahead
+// of the light the eye actually sees. The brush is the light's, not the clock's.
+// (id:nav-core-sill)
+test('the brush rides the light, never its last target', () => {
+    const prior = globalThis.getComputedStyle
+    const light = 175, pointed = 189        // the dial asked for 189°; the light is still at 175°
+    const rad = light * Math.PI / 180
+    const cos = Math.cos(rad), sin = Math.sin(rad)
+    globalThis.getComputedStyle = () => ({ transform: `matrix(${cos}, ${sin}, ${-sin}, ${cos}, 0, 0)` })
+    try {
+        const host = new Host()
+        const sill = mountSill(host, {
+            read: () => ({ key: 'A:1', ms: 1300, phase: 'running', caught: false, can: {} }),
+        })
+        sill.paint()
+        const band = host.querySelector('.sill-band').getAttribute('d')
+        assert.equal(band, openAt(radians(light)), 'built where the light stands')
+        assert.notEqual(band, openAt(radians(pointed)), 'not where the dial last pointed')
+    } finally {
+        if (prior === undefined) delete globalThis.getComputedStyle
+        else globalThis.getComputedStyle = prior
+    }
+})
+
+test('the day ends by walking the aperture shut, never by switching the face', () => {
+    const clock = clockwork()
+    try {
+        const host = new Host()
+        let current = { key: 'A:1', ms: 0, phase: 'running', caught: false, can: {} }
+        const sill = mountSill(host, { read: () => current })
+        sill.paint()
+        const band = host.querySelector('.sill-band')
+        assert.equal(contours(band.getAttribute('d')), 1, 'a live play leaves an aperture')
+
+        current = { key: 'A:1', ms: 0, phase: 'finished', caught: false, can: {} }
+        sill.paint()
+        assert.equal(clock.frames.length, 1, 'the closure asks for a frame')
+        assert.equal(contours(band.getAttribute('d')), 1, 'and begins on the band that was already there')
+
+        clock.at(310)
+        clock.tick()
+        assert.equal(contours(band.getAttribute('d')), 1, 'halfway the band is still one contour')
+        assert.notEqual(band.getAttribute('d'), CLOSED, 'and not yet the ring')
+
+        clock.at(700)
+        clock.tick()
+        assert.equal(band.getAttribute('d'), CLOSED, 'the seal lands on the shipped ring')
+        assert.equal(
+            host.querySelector('.sill-corona-mask').getAttribute('d'),
+            CLOSED,
+            'the haze wears the same silhouette',
+        )
+        assert.equal(clock.frames.length, 0, 'and the walk stops asking for frames')
+    } finally {
+        clock.restore()
+    }
+})
+
+test('a rewind breathes the aperture open; a sill that arrives finished closes nothing', () => {
+    const clock = clockwork()
+    try {
+        const host = new Host()
+        let current = { key: 'A:1', ms: 0, phase: 'finished', caught: false, can: {} }
+        const sill = mountSill(host, { read: () => current })
+        sill.paint()
+        const band = host.querySelector('.sill-band')
+        assert.equal(band.getAttribute('d'), CLOSED, 'a finished play wears the ring')
+        assert.equal(clock.frames.length, 0, 'and the instrument did not act out a closing it never saw')
+
+        current = { key: 'A:2', ms: 0, phase: 'running', caught: false, can: {} }
+        sill.paint()
+        assert.equal(clock.frames.length, 1, 'the rewind breathes rather than cuts')
+
+        clock.at(400)
+        clock.tick()
+        assert.equal(contours(band.getAttribute('d')), 1, 'and lands on the open band')
+        assert.equal(clock.frames.length, 0, 'in less than the day took to shut it')
+    } finally {
+        clock.restore()
+    }
+})
+
+test('a rewind after multiple laps unwraps within half a turn instead of whipping back', () => {
+    const host = new Host()
+    let current = { key: 'A:1', ms: 0, phase: 'running', caught: false, can: {} }
+    const sill = mountSill(host, { read: () => current })
+    for (let t = 0; t <= 26000; t += 2600) {            // 5 full laps -> 1899°
+        current = { key: 'A:1', ms: t, phase: 'running', caught: false, can: {} }
+        sill.paint()
+    }
+    const [, faceTurn] = host.querySelectorAll('.sill-turn')
+    const atEnd = degOf(faceTurn)
+    assert.equal(atEnd, 1899)
+
+    // Rewind to 0ms (new incarnation): stays at 1899° (0° whip), then advances smoothly.
+    current = { key: 'A:2', ms: 0, phase: 'running', caught: false, can: {} }
+    sill.paint()
+    assert.ok(Math.abs(degOf(faceTurn) - atEnd) <= 180, 'rewind never spins backward across laps')
+
+    current = { key: 'A:2', ms: 1300, phase: 'running', caught: false, can: {} }
+    sill.paint()
+    assert.equal(degOf(faceTurn), 1989, 'continuous advance resumes from the unwrapped lap')
+})
+
+test('reduced motion holds the dial calm without per-tick rotation writes', () => {
+    const prior = globalThis.matchMedia
+    globalThis.matchMedia = () => ({ matches: true })
+    try {
+        const host = new Host()
+        let current = { key: 'A:1', ms: 0, phase: 'running', caught: false, can: {} }
+        const sill = mountSill(host, { read: () => current })
+        sill.paint()
+        const [, faceTurn] = host.querySelectorAll('.sill-turn')
+        assert.equal(degOf(faceTurn), 99)
+
+        current = { key: 'A:1', ms: 2400, phase: 'running', caught: false, can: {} }
+        sill.paint()
+        assert.equal(faceTurn._transformWrites, 1, 'no rotation writes while running under reduced motion')
+
+        current = { key: 'A:1', ms: 2400, phase: 'finished', caught: false, can: {} }
+        sill.paint()
+        assert.equal(degOf(faceTurn), 0, 'finished rests calmly at zenith')
+    } finally {
+        if (prior === undefined) delete globalThis.matchMedia
+        else globalThis.matchMedia = prior
+    }
+})
+
+test('readings past a minute format as m:ss.t and drop the seconds suffix', () => {
+    const host = new Host()
+    let ms = 4200
+    const sill = mountSill(host, {
+        read: () => ({ key: 'A:1', ms, phase: 'running', caught: false, can: {} }),
+    })
+    sill.paint()
+    assert.equal(host.querySelector('.sill-time span').textContent, '4.2')
+    assert.equal(host.querySelector('.sill-time small').textContent, 's')
+
+    ms = 62400
+    sill.paint()
+    assert.equal(host.querySelector('.sill-time span').textContent, '1:02.4')
+    assert.equal(host.querySelector('.sill-time small').textContent, '')
+})
+
+
+test('the sundial rail unfurls only on paused and stays hidden on running and finished', () => {
+    const host = new Host()
+    let current = {
+        ms: 1200, tMs: 1200, phase: 'running', caught: false, key: 'A:1',
+        can: { hold: true, resume: false, replay: true },
+        canScrub: false,
+        pause() { return true }, replay() { return true },
+    }
+    const sill = mountSill(host, { read: () => current })
+    sill.paint()
+    assert.equal(host.classList.contains('has-rail'), false)
+    assert.equal(host.querySelector('.sill-rail-wrap').hidden, true)
+
+    current = {
+        ...current,
+        phase: 'paused', canScrub: true,
+        baseline: { t0Ms: 0, t1Ms: 2400 },
+        can: { hold: false, resume: true, replay: true },
+        resume() { return true }, scrubTo() { return true },
+    }
+    sill.paint()
+    assert.equal(host.classList.contains('has-rail'), true)
+    assert.equal(host.querySelector('.sill-rail-wrap').hidden, false)
+    assert.equal(host.querySelector('.sill-rail-baseline').getAttribute('x2'), '114.4')
+    assert.ok(host.querySelector('.sill-rail-ticks-major').getAttribute('d').length > 0)
+
+    current = { ...current, phase: 'finished', canScrub: false }
+    sill.paint()
+    assert.equal(host.classList.contains('has-rail'), false)
+    assert.equal(host.querySelector('.sill-rail-wrap').hidden, true)
+})
+
+test('the pause magnet takes clicks and drags but never swallows precise key steps', () => {
+    const host = new Host()
+    const stops = []
+    const r = {
+        ms: 500, pinMs: 500, phase: 'paused', key: 'walk', canScrub: true, originMs: 1000.25,
+        endMs: 2000, baseline: { t0Ms: 0, t1Ms: 600 },
+        scrubTo(value) { stops.push(value); r.pinMs = r.ms = value; return true },
+        goToOrigin() { return r.scrubTo(r.originMs) },
+    }
+    const sill = mountSill(host, { read: () => r })
+    sill.paint()
+    const rail = host.querySelector('.sill-rail'), mark = host.querySelector('.sill-rail-origin')
+    const pointer = (name, x) => rail.dispatch(name, { pointerId: 7, clientX: x })
+    assert.equal(mark.getAttribute('x1'), '110.01')
+    pointer('pointerdown', 112)
+    pointer('pointerup', 112)
+    assert.deepEqual(stops, [1000.25])
+    assert.equal(mark.getAttribute('hidden'), '')
+    rail.dispatch('keydown', { key: 'ArrowLeft' })
+    assert.equal(stops.at(-1), 800)
+    pointer('pointerdown', 88)
+    pointer('pointermove', 80)
+    assert.equal(stops.at(-1), 1000.25)
+    pointer('pointermove', 79)
+    pointer('pointermove', 78)
+    assert.equal(stops.length, 3)
+    pointer('pointermove', 75)
+    assert.ok(stops.at(-1) > r.originMs, 'small moves accumulate through the snap zone')
+    pointer('pointerup', 75)
+    rail.dispatch('keydown', { key: 'Enter' })
+    assert.equal(stops.at(-1), r.originMs)
+    sill.destroy()
+})
+test('comparison at the fixed index: thread, reunion, unfinished spelling, then no residue', () => {
+    const host = new Host(), field = createWitnessField()
+    const values = [50, 25, 0], ghost = [0, 25, 50]
+    let series = { values, ghost, preview: true }
+    const visits = { read: () => field.state, comparison: () => series, stepVisit: field.stepVisit }
+    const sill = mountSill(host, { read: () => null, visits })
+    const part = name => host.querySelector('.sill-rail-' + name)
+    const term = { from: 11, to: 12, text: 'x' }
+    field.showSeries({ term, line: 1, caller: { input: 'x', domain: [0, 1, 2] }, values }, 1)
+    sill.paint()
+    assert.equal(part('value').textContent, '0 ⇢ 50')
+    assert.equal(part('thread').getAttribute('y1'), part('prior').getAttribute('cy'))
+    assert.equal(part('thread').getAttribute('y2'), part('sample').getAttribute('cy'))
+    assert.notEqual(part('thread').getAttribute('hidden'), '')
+    field.stepVisit(1)
+    sill.paint()
+    assert.equal(part('value').textContent, '25 = 25')
+    assert.equal(part('prior').getAttribute('cy'), part('sample').getAttribute('cy'))
+    assert.equal(part('thread').getAttribute('hidden'), '')
+    field.stepVisit(1)
+    series = { values: [null, null, null], ghost, holding: true }
+    sill.paint()
+    assert.equal(part('value').textContent, '50 → …')
+    assert.equal(part('sample').getAttribute('hidden'), '')
+    assert.notEqual(part('prior').getAttribute('hidden'), '')
+    assert.match(host.querySelector('.sill-rail').getAttribute('aria-valuetext'), /waiting/)
+    series = { values, ghost }
+    sill.paint()
+    assert.equal(part('value').textContent, '50 → 0')
+    assert.notEqual(part('thread').getAttribute('hidden'), '')
+    field.clear()
+    sill.paint()
+    assert.equal(part('thread').getAttribute('hidden'), '')
+    assert.equal(part('value').textContent, '')
+    sill.destroy()
+})
+test('visits borrow neither the pause magnet nor its clock, and retiring the old curve repaints the same visit', () => {
+    const host = new Host()
+    const field = createWitnessField()
+    const comparison = createVisitComparison()
+    const visits = { read: () => field.state, comparison: comparison.read, stepVisit: field.stepVisit, clear: field.clear }
+    const r = {
+        ms: 5, phase: 'paused', key: 'one', originMs: 2, canScrub: true,
+        scrubTo() { assert.fail('a visit cannot seek time') },
+        goToOrigin() { assert.fail('a visit cannot touch the time magnet') },
+    }
+    const sill = mountSill(host, { read: () => r, visits })
+    const source = 'loop 5 do\n fw count*2\nend'
+    const from = source.indexOf('count')
+    const term = { from, to: from + 7, text: 'count*2' }
+    field.inspectSource(source, 2, { term, evalOpts: termInspection })
+    comparison.select(field.state, source)
+    comparison.reference(source.replace('*2', '*3'))
+    sill.paint()
+    const rail = host.querySelector('.sill-rail'), mark = host.querySelector('.sill-rail-origin')
+    const memory = host.querySelector('.sill-rail-memory')
+    const series = host.querySelector('.sill-rail-series')
+    const curve = memory.getAttribute('d'), position = series.getAttribute('transform')
+    assert.equal(mark.getAttribute('hidden'), '')
+    rail.dispatch('keydown', { key: 'ArrowRight' })
+    assert.equal(host.querySelector('.sill-rail-value').textContent, '3 → 2')
+    assert.ok(memory.getAttribute('d').startsWith('M'))
+    assert.equal(memory.getAttribute('d'), curve, 'stepping does not redraw the function')
+    assert.notEqual(series.getAttribute('transform'), position)
+    comparison.reference(null)
+    sill.paint()
+    assert.equal(memory.getAttribute('d'), '')
+    assert.equal(host.querySelector('.sill-rail-value').textContent, '2')
+    field.clear()
+    sill.paint()
+    assert.equal(rail.getAttribute('aria-label'), 'Scrub time')
+    assert.ok(Number(mark.getAttribute('x1')) < 88)
+    sill.destroy()
+})
+test('one lunar ruler reads the selected expression and then returns to the untouched time axis', () => {
+    const host = new Host(), seeks = []
+    const reading = {
+        ms: 1000, tMs: 1000, phase: 'paused', key: 'A:1', canScrub: true,
+        scrubTo(ms) { seeks.push(ms); return true },
+    }
+    const field = createWitnessField()
+    const visits = { read: () => field.state, stepVisit: field.stepVisit, clear: field.clear }
+    const sill = mountSill(host, { read: () => reading, visits })
+    const source = 'loop 5 do\n  fw count*2\nend'
+    const from = source.indexOf('count')
+    const term = { from, to: from + 5, text: 'count' }
+    field.inspectSource(source, 2, { term, evalOpts: termInspection })
+    sill.paint()
+    const rail = host.querySelector('.sill-rail')
+    assert.equal(rail.getAttribute('aria-label'), 'Inspect count')
+    rail.dispatch('keydown', { key: 'ArrowRight' })
+    assert.equal(field.state.visitIndex, 1)
+    assert.equal(rail.getAttribute('aria-valuenow'), '2')
+    assert.match(rail.getAttribute('aria-valuetext'), /value 1$/)
+    rail.dispatch('pointerdown', { pointerId: 1, clientX: 88 })
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 44 })
+    assert.equal(field.state.visitIndex, 3)
+    field.clear()
+    sill.paint()
+    rail.dispatch('pointerup', { pointerId: 1, clientX: 44 })
+    assert.equal(host.querySelector('.sill-rail'), rail)
+    assert.equal(rail.getAttribute('aria-label'), 'Scrub time')
+    assert.equal(rail.getAttribute('aria-valuenow'), '1')
+    assert.deepEqual(seeks, [])
+    rail.dispatch('keydown', { key: 'ArrowLeft' })
+    assert.deepEqual(seeks, [900])
+    sill.destroy()
+})
+test('an instantaneous loop can use the ruler without fabricating a play or clock', () => {
+    const host = new Host(), field = createWitnessField()
+    const visits = { read: () => field.state, stepVisit: field.stepVisit, clear: field.clear }
+    const sill = mountSill(host, { read: () => null, visits })
+    field.inspectSource('loop 3 do\n fw count\nend', 2, { evalOpts: termInspection })
+    sill.paint()
+    assert.equal(host.hidden, false)
+    assert.equal(host.classList.contains('visits-only'), true)
+    assert.equal(host.querySelector('.sill-dial').disabled, true)
+    host.querySelector('.sill-rail').dispatch('keydown', { key: 'End' })
+    assert.equal(field.state.visitIndex, 2)
+    field.clear()
+    sill.paint()
+    assert.equal(host.hidden, true)
+    sill.destroy()
+})
+test('pointer drag and keyboard arrows on the unfurled rail drive scrubTo', () => {
+    const host = new Host()
+    const scrubbed = []
+    const reading = {
+        ms: 1000, tMs: 1000, pinMs: 1000, phase: 'paused', caught: false, key: 'A:1',
+        can: { hold: false, resume: true, replay: true },
+        canScrub: true, handGrabbing: false,
+        baseline: { t0Ms: 0, t1Ms: 2000 },
+        scrubTo(ms) { scrubbed.push(ms); reading.ms = ms; reading.tMs = ms; reading.pinMs = ms; return true },
+        resume() { return true }, replay() { return true },
+    }
+    const sill = mountSill(host, { read: () => reading })
+    sill.paint()
+
+    const rail = host.querySelector('.sill-rail')
+    const ticks = host.querySelector('.sill-rail-ticks-major')
+    const initial = ticks.getAttribute('d')
+    rail.dispatch('pointerdown', { button: 0, pointerId: 1, clientX: 90, preventDefault() {} })
+    assert.equal(rail.getAttribute('data-rail-contact'), '', 'touch lights the contact before time moves')
+    assert.equal(rail.getAttribute('data-rail-pointer-focus'), '')
+    assert.deepEqual(scrubbed, [], 'taking hold does not jump the time')
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 68 })
+    assert.deepEqual(scrubbed, [1500], 'pulling the ruler left brings later time under the marker')
+    assert.notEqual(ticks.getAttribute('d'), initial)
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 79 })
+    assert.deepEqual(scrubbed, [1500, 1250])
+    rail.dispatch('pointerup', { pointerId: 1, clientX: 79 })
+
+    rail.dispatch('keydown', { key: 'ArrowLeft' })
+    rail.dispatch('keydown', { key: 'ArrowUp', shiftKey: true })
+    rail.dispatch('keydown', { key: 'Home' })
+    assert.deepEqual(scrubbed, [1500, 1250, 1050, 2050, 0])
+    assert.equal(rail.getAttribute('data-rail-contact'), null)
+    assert.equal(rail.getAttribute('data-rail-pointer-focus'), null, 'keyboard restores its own focus affordance')
+
+    rail.dispatch('pointerdown', { button: 0, pointerId: 2, clientX: 132 })
+    rail.dispatch('pointerup', { pointerId: 2, clientX: 132 })
+    assert.equal(scrubbed.at(-1), 1000, 'a tap brings that mark to the center')
+    rail.dispatch('wheel', { deltaX: 22, deltaY: 2 })
+    assert.equal(scrubbed.at(-1), 1500)
+    rail.dispatch('wheel', { deltaX: 2, deltaY: 20, preventDefault() { assert.fail('vertical scroll is not captured') } })
+    assert.equal(scrubbed.length, 7)
+})
+
+test('a short drag retains its scale even when a much longer end becomes known', () => {
+    const host = new Host()
+    const view = {
+        ms: 400, tMs: 400, pinMs: 400, phase: 'paused', key: 'A', canScrub: true,
+        scrubTo(ms) { view.tMs = view.pinMs = ms; view.endMs = 120_000; return true },
+    }
+    const sill = mountSill(host, { read: () => view })
+    sill.paint()
+    const rail = host.querySelector('.sill-rail')
+    const time = host.querySelector('.sill-time span')
+    assert.equal(time.textContent, '0.40')
+    rail.dispatch('pointerdown', { pointerId: 1, clientX: 88 })
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 66 })
+    assert.equal(view.pinMs, 500)
+    assert.equal(time.textContent, '0.50')
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 44 })
+    assert.equal(view.pinMs, 600, 'same drag distance still moves by the same amount of time')
+    rail.dispatch('pointerup', { pointerId: 1, clientX: 44 })
+    assert.equal(view.pinMs, 600, 'regrading the ruler does not move the selected time')
+    assert.equal(time.textContent, '0.6')
+    rail.dispatch('keydown', { key: 'ArrowRight' })
+    assert.equal(view.pinMs, 10_600, 'the arrow key moves by one minor interval on the new scale')
+    sill.destroy()
+})
+
+test('holding a single drag at either edge rolls time until release or loss of authority', (t) => {
+    const frames = new Map()
+    let id = 0
+    globalThis.requestAnimationFrame = (fn) => { frames.set(++id, fn); return id }
+    globalThis.cancelAnimationFrame = (frame) => frames.delete(frame)
+    t.after(() => {
+        delete globalThis.requestAnimationFrame
+        delete globalThis.cancelAnimationFrame
+    })
+    const frame = (now) => {
+        const queued = [...frames.values()]
+        frames.clear()
+        queued.forEach(fn => fn(now))
+    }
+    const host = new Host()
+    const view = {
+        ms: 1000, pinMs: 1000, tMs: 1000, phase: 'paused', key: 'A', canScrub: true,
+        scrubTo(ms) { view.pinMs = view.tMs = ms; view.key += 'A'; return true },
+    }
+    const sill = mountSill(host, { read: () => view })
+    sill.paint()
+    const rail = host.querySelector('.sill-rail')
+    const pointer = (type, clientX) => rail.dispatch(type, { pointerId: 1, clientX })
+    pointer('pointerdown', 88)
+    pointer('pointermove', 0)
+    const pulled = view.pinMs
+    frame(0); frame(33); frame(66)
+    assert.ok(view.pinMs > pulled + 300, 'further time rolls in with no more pointer movement')
+    pointer('pointerup', 0)
+    assert.equal(frames.size, 0)
+    const forward = view.pinMs
+
+    pointer('pointerdown', 156)
+    pointer('pointermove', 176)
+    const rewound = view.pinMs
+    assert.ok(rewound < forward)
+    frame(100); frame(133)
+    assert.ok(view.pinMs < rewound, 'the other edge rolls the ruler backward')
+    const beforeReplacement = view.pinMs
+    view.key = 'successor'
+    sill.paint()
+    frame(166)
+    assert.equal(view.pinMs, beforeReplacement, 'a queued frame cannot steer a replacement')
+    assert.equal(frames.size, 0)
+    sill.destroy()
+})
+
+test('the measured finish stops a drag and leaves no live track to the right', () => {
+    const host = new Host()
+    const end = 100_000 / 24
+    const calls = []
+    const view = {
+        ms: 4000, tMs: 4000, pinMs: 4000, endMs: end, phase: 'paused', key: 'A', canScrub: true,
+        scrubTo(ms) { calls.push(ms); view.pinMs = view.tMs = ms; return true },
+    }
+    const sill = mountSill(host, { read: () => view })
+    sill.paint()
+    const rail = host.querySelector('.sill-rail')
+    rail.dispatch('pointerdown', { pointerId: 1, clientX: 88 })
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 0 })
+    assert.deepEqual(calls, [end])
+    assert.equal(host.querySelector('.sill-rail-track').getAttribute('x2'), '88')
+    assert.equal(rail.getAttribute('aria-valuemax'), String(end / 1000))
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 0 })
+    assert.deepEqual(calls, [end])
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 10 })
+    assert.ok(view.pinMs < end, 'reversing direction leaves the end immediately')
+    rail.dispatch('pointerup', { pointerId: 1, clientX: 10 })
+    rail.dispatch('keydown', { key: 'End' })
+    assert.equal(view.pinMs, end)
+    rail.dispatch('keydown', { key: 'ArrowRight' })
+    assert.equal(calls.length, 3, 'the keyboard also stops at the finish')
+    sill.destroy()
+})
+
+test('a stolen pointer capture releases the rail drag', () => {
+    const host = new Host()
+    const scrubbed = []
+    const reading = {
+        ms: 1000, tMs: 1000, pinMs: 1000, endMs: 1000, phase: 'paused', caught: false, key: 'A:1',
+        can: { hold: false, resume: true, replay: true },
+        canScrub: true, handGrabbing: false,
+        baseline: { t0Ms: 0, t1Ms: 2000 },
+        scrubTo(ms) { scrubbed.push(ms); return true },
+        resume() { return true }, replay() { return true },
+    }
+    const sill = mountSill(host, { read: () => reading })
+    sill.paint()
+    const rail = host.querySelector('.sill-rail')
+
+    rail.dispatch('pointerdown', { button: 0, pointerId: 1, clientX: 88 })
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 70 })
+    assert.equal(scrubbed.length, 1)
+    rail.dispatch('lostpointercapture', { pointerId: 1 })
+    assert.equal(rail.getAttribute('data-rail-contact'), null, 'lost capture also extinguishes contact')
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 140 })
+    assert.equal(scrubbed.length, 1, 'a stolen capture ends the drag; a stray move cannot scrub')
+})
+
+test('the rail distinguishes a selected time beyond playback end and dims for the hand', () => {
+    const host = new Host()
+    const scrubbed = []
+    const reading = {
+        ms: 500, tMs: 500, pinMs: 1800, endMs: 500, phase: 'paused', caught: false, key: 'A:1',
+        can: { hold: false, resume: true, replay: true },
+        canScrub: true, handGrabbing: false,
+        scrubTo(ms) { scrubbed.push(ms); return true },
+        resume() { return true }, replay() { return true },
+    }
+    const sill = mountSill(host, { read: () => reading })
+    sill.paint()
+    const rail = host.querySelector('.sill-rail')
+    assert.equal(rail.getAttribute('data-beyond-end'), '')
+    assert.equal(rail.getAttribute('aria-valuetext'), '1.8 seconds; playback ends at 0.5 seconds')
+    assert.equal(host.querySelector('.sill-rail-rest').getAttribute('x1'), '30.8')
+    assert.equal(host.querySelector('.sill-rail-end').getAttribute('x'), '30.8')
+    assert.equal(host.querySelector('.sill-rail-selection').textContent, '1.8s')
+    assert.equal(host.querySelector('.sill-time span').textContent, '0.5')
+
+    reading.handGrabbing = true
+    sill.paint()
+    assert.equal(host.classList.contains('is-hand-grabbing'), true)
+    assert.equal(host.querySelector('.sill-rail').getAttribute('aria-disabled'), 'true')
+    rail.dispatch('pointerdown', { button: 0, pointerId: 1, clientX: 80 })
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 120 })
+    rail.dispatch('pointerup', { pointerId: 1, clientX: 120 })
+    assert.deepEqual(scrubbed, [], 'rail refuses scrubbing while Thoth Hand grabs a pin')
+})
+
+test('the sill paints a dirty pause with calm Play verb and lets revert act', () => {
+    const host = new Host()
+    const calls = []
+    const reading = {
+        ms: 1200, tMs: 1200, phase: 'paused', caught: false, key: 'A:1', dirty: true,
+        can: { hold: false, resume: true, replay: true },
+        moon: { count: 2, comparing: true, hoverMs: null },
+        revert() { calls.push('revert'); return true },
+        clearBaseline() { calls.push('clear'); return true },
+        resume() { return true }, rewind() { return true },
+    }
+    const sill = mountSill(host, { read: () => reading })
+    sill.paint()
+
+    assert.equal(host.classList.contains('is-comparing'), true)
+    assert.equal(host.classList.contains('is-dirty'), true)
+    assert.equal(host.classList.contains('has-moon'), true)
+    assert.equal(host.querySelector('.sill-revert').hidden, false)
+    assert.equal(host.querySelector('.sill-clear-ref').hidden, true)
+    assert.equal(host.querySelector('.sill-dial').getAttribute('aria-label'), 'Play')
+
+    host.querySelector('.sill-revert').click()
+    assert.deepEqual(calls, ['revert'])
+})
+
+test('the bead reads lunar time and a stale rail action repaints instead of acting', () => {
+    const host = new Host()
+    const calls = []
+    const reading = {
+        ms: 1200, tMs: 1200, phase: 'paused', caught: false, key: 'A:1', dirty: true,
+        can: { hold: false, resume: true, replay: true },
+        moon: { count: 2, comparing: true, hoverMs: 520 },
+        revert() { calls.push('revert'); return true },
+        resume() { return true }, replay() { return true },
+    }
+    const sill = mountSill(host, { read: () => reading })
+    sill.paint()
+    assert.equal(host.classList.contains('is-bead'), true)
+    assert.equal(host.querySelector('.sill-time span').textContent, '0.5', 'the bead shows lunar seconds, not program ms')
+
+    reading.key = 'A:2'
+    host.querySelector('.sill-revert').click()
+    assert.deepEqual(calls, [], 'a press for a key the paint never saw only repaints')
+
+    host.querySelector('.sill-revert').click()
+    assert.deepEqual(calls, ['revert'], 'the next press acts on the fresh paint')
+})
+
+test('a clean paused moon offers clearReference and hides it while running', () => {
+    const host = new Host()
+    const calls = []
+    const reading = {
+        ms: 1200, tMs: 1200, phase: 'paused', caught: false, key: 'A:1', dirty: false,
+        can: { hold: false, resume: true, replay: true },
+        baseline: { t0Ms: 0, t1Ms: 2000 },
+        moon: { count: 1, comparing: false, hoverMs: null },
+        clearBaseline() { calls.push('clearBaseline'); return true },
+        pause() { return true }, resume() { return true }, replay() { return true },
+    }
+    const sill = mountSill(host, { read: () => reading })
+    sill.paint()
+    assert.equal(host.classList.contains('is-comparing'), false)
+    assert.equal(host.classList.contains('has-moon'), true)
+    assert.equal(host.querySelector('.sill-revert').hidden, true)
+    assert.equal(host.querySelector('.sill-clear-ref').hidden, false)
+    host.querySelector('.sill-clear-ref').click()
+    assert.deepEqual(calls, ['clearBaseline'])
+
+    reading.phase = 'running'
+    sill.paint()
+    assert.equal(host.querySelector('.sill-clear-ref').hidden, true)
+})
+
+test('the watch rides time without a second ruler, future ink or a seek on release', () => {
+    const source = 'loop 4 do\n fw count*2\n wait 1\nend'
+    const from = source.indexOf('count')
+    const term = { from, to: from + 7, text: 'count*2' }
+    const field = createWitnessField()
+    field.inspectSource(source, 2, { term, evalOpts: termInspection })
+    field.follow(1)
+    const host = new Host()
+    const play = {
+        key: 'A:1', phase: 'paused', ms: 1000, tMs: 1000, endMs: 4000, can: {},
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: source,
+        scrubTo() { assert.fail('watch changed time') },
+    }
+    const sill = mountSill(host, { read: () => play, visits: { read: () => field.state } })
+    const rail = host.querySelector('.sill-rail')
+    const values = host.querySelector('.sill-rail-values')
+    sill.paint()
+    assert.equal(rail.getAttribute('aria-label'), 'Scrub time')
+    assert.equal(values.getAttribute('d') ?? '', '')
+    field.watch(term)
+    sill.paint()
+    assert.equal(rail.getAttribute('aria-label'), 'Scrub time')
+    assert.equal(values.getAttribute('d').match(/[ML]/g).length, 2)
+    Object.assign(play, { phase: 'running', canScrub: false, ms: 2150, tMs: 2150 })
+    field.follow(2)
+    sill.paint()
+    assert.equal(rail.getAttribute('aria-disabled'), 'true')
+    assert.equal(values.getAttribute('d').match(/[ML]/g).length, 3)
+    field.watch(term)
+    sill.paint()
+    assert.equal(values.getAttribute('d'), '')
+    sill.destroy()
+})
+function movingWatch() {
+    const source = 'loop 4 do\n fw count*2\n wait 1/3\nend'
+    const from = source.indexOf('count')
+    const term = { from, to: from + 7, text: 'count*2' }
+    const field = createWitnessField()
+    field.inspectSource(source, 2, { term, evalOpts: termInspection })
+    field.follow(2)
+    field.watch(term)
+    const host = new Host(), calls = []
+    const play = {
+        key: 'A:1', phase: 'running', ms: 850, tMs: 850, can: { hold: true },
+        authorized: true, canScrub: false, caughtUp: true, admittedSource: source,
+        pause() {
+            calls.push('pause')
+            Object.assign(play, { phase: 'paused', originMs: play.tMs, canScrub: true })
+            sill.paint()
+            return true
+        },
+        scrubTo(t) {
+            calls.push(t)
+            Object.assign(play, { ms: t, tMs: t })
+            field.follow(field.state.visits.findLastIndex(row => row.atMs <= t))
+            sill.paint()
+            return true
+        },
+    }
+    const sill = mountSill(host, { read: () => play, visits: {
+        read: () => field.state, comparison: s => ({ values: s.values, ghost: [1, 3, 5, 7] }),
+    } })
+    sill.paint()
+    const rail = host.querySelector('.sill-rail')
+    const point = (type, clientX, pointerType = 'mouse') => rail.dispatch(type, { pointerId: 1, clientX, pointerType })
+    return { play, host, sill, rail, field, calls, point }
+}
+
+test('brush a moving comparison without displacing the live answer; catch with one drag', () => {
+    const { host, rail, field, calls, point, sill } = movingWatch()
+    const value = () => ['before', 'now'].map(k => host.querySelector('.sill-rail-' + k).textContent)
+    assert.equal(rail.getAttribute('aria-disabled'), 'false')
+    assert.deepEqual(value(), ['5', '4'])
+    point('pointermove', 44)
+    assert.deepEqual(value(), ['3', '2'])
+    assert.equal(host.querySelector('.sill-rail-probe').getAttribute('hidden'), null)
+    assert.equal(field.state.visitIndex, 2)
+    point('pointermove', 132)
+    assert.deepEqual(value(), ['5', '4'])
+    assert.equal(host.querySelector('.sill-rail-probe').getAttribute('hidden'), '')
+    point('pointerleave', 132)
+    rail.dispatch('keydown', { key: 'Tab' })
+    rail.dispatch('wheel', { deltaY: 15 })
+    assert.deepEqual(calls, [])
+    point('pointerdown', 88)
+    assert.deepEqual(calls, ['pause'])
+    point('pointermove', 110)
+    point('pointerup', 110)
+    assert.deepEqual(calls, ['pause', 600])
+    assert.equal(field.state.watching, true)
+    assert.deepEqual(value(), ['3', '2'])
+    sill.destroy()
+})
+
+test('a cancelled touch leaves time alone, a tap or horizontal sweep takes it', () => {
+    for (const drag of [true, false]) {
+        const { point, calls, sill } = movingWatch()
+        point('pointerdown', 88, 'touch')
+        point('pointercancel', 88, 'touch')
+        assert.deepEqual(calls, [])
+        point('pointerdown', drag ? 88 : 66, 'touch')
+        if (drag) point('pointermove', 110, 'touch')
+        point('pointerup', drag ? 110 : 66, 'touch')
+        assert.deepEqual(calls, ['pause', 600])
+        sill.destroy()
+    }
+})
+
+test('live keys land on exact fractional encounters; wheel and Enter can take the same hold', () => {
+    for (const gesture of ['keys', 'wheel', 'enter']) {
+        const { rail, calls, field, sill } = movingWatch()
+        if (gesture === 'keys') {
+            rail.dispatch('keydown', { key: 'ArrowLeft' })
+            rail.dispatch('keydown', { key: 'ArrowRight' })
+            assert.deepEqual(calls, ['pause', field.state.visits[1].atMs, field.state.visits[2].atMs])
+            assert.equal(field.state.visitIndex, 2)
+        } else if (gesture === 'wheel') {
+            rail.dispatch('wheel', { deltaX: -22 })
+            assert.deepEqual(calls, ['pause', 600])
+        } else {
+            rail.dispatch('keydown', { key: 'Enter' })
+            assert.deepEqual(calls, ['pause'])
+        }
+        sill.destroy()
+    }
+})
+
+test('a late frame can still be caught by its confirmed trace, never brushed beyond it', () => {
+    const { host, rail, field, play, point, calls, sill } = movingWatch()
+    field.follow(1, play)
+    play.caughtUp = false
+    sill.paint()
+    assert.equal(rail.getAttribute('aria-disabled'), 'false')
+    point('pointermove', 84)
+    assert.equal(host.querySelector('.sill-rail-probe').getAttribute('hidden'), '')
+    assert.equal(host.querySelector('.sill-rail-now').textContent, '2')
+    point('pointermove', 44)
+    assert.equal(host.querySelector('.sill-rail-probe').getAttribute('hidden'), null)
+    assert.deepEqual(calls, [])
+    point('pointerdown', 88)
+    point('pointerup', 88)
+    assert.deepEqual(calls, ['pause'])
+    sill.destroy()
+})
+test('a painted trace cannot capture a successor, unearned frame, foreign hand or withdrawn permission', () => {
+    for (const patch of [{ key: 'B:1' }, { can: {} }, { authorized: false }, { alone: false },
+        { caughtUp: false }, { handGrabbing: true }, { admittedSource: 'fw 9' }, { moon: { comparing: true } }]) {
+        const { play, point, calls, sill } = movingWatch()
+        Object.assign(play, patch)
+        point('pointerdown', 66)
+        point('pointerup', 66)
+        assert.deepEqual(calls, [])
+        sill.destroy()
+    }
+    const { play, point, calls, rail, sill } = movingWatch()
+    const pause = play.pause
+    play.pause = () => { pause(); play.key = 'B:1'; return true }
+    point('pointerdown', 66)
+    point('pointerup', 66)
+    assert.deepEqual(calls, ['pause'])
+    assert.equal(rail.getAttribute('data-rail-contact'), null)
+    sill.destroy()
+})
+test('the pause magnet brings the reading home without moving the drawing; Escape restores time', () => {
+    const source = 'loop 4 do\n fw count*2\n wait 1\nend'
+    const from = source.indexOf('count*2')
+    const field = createWitnessField()
+    field.inspectSource(source, 2, { term: { from, to: from + 7, text: 'count*2' }, docRevision: 1, evalOpts: termInspection })
+    field.stepVisit(3)
+
+    const host = new Host()
+    const seeks = []
+    const play = {
+        key: 'A:1', ms: 1000, tMs: 1000, pinMs: 1000, originMs: 1000, endMs: 4000,
+        phase: 'paused', incarnationPhase: 'paused', caught: false, handGrabbing: false,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: source,
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { seeks.push(ms); play.ms = play.tMs = play.pinMs = ms; return true },
+        goToOrigin() { seeks.push(play.originMs); play.ms = play.tMs = play.pinMs = play.originMs; return true },
+        resume() { return true }, replay() { return true },
+    }
+    const visits = {
+        read: () => field.state,
+        stepVisit: (d) => field.stepVisit(d),
+        clear: () => { field.clear(); sill.paint() },
+    }
+    const sill = mountSill(host, {
+        read: () => play,
+        visits,
+    })
+    sill.paint()
+
+    const rail = host.querySelector('.sill-rail')
+    const origin = host.querySelector('.sill-rail-origin')
+
+    const label = host.querySelector('.sill-rail-selection')
+    assert.equal(label.textContent, '4/4 · 3s')
+    assert.equal(host.querySelector('.sill-seek-visit'), null)
+    assert.equal(host.querySelector('.sill-rail-mode'), null)
+    assert.equal(origin.getAttribute('hidden'), null, 'pause pin projects onto Visits ruler when away from center')
+    assert.equal(host.querySelector('.sill-at-pin'), null, 'At pause button removed in favor of magnet')
+    assert.equal(host.querySelector('.sill-step-prev'), null, 'stepper buttons removed in favor of drag')
+
+    // Tap within 3px of pause pin snaps directly to pinAt (visit index 1) and hides origin notch at center
+    const originX = Number(origin.getAttribute('x1'))
+    rail.dispatch('pointerdown', { button: 0, pointerId: 1, clientX: originX + 2, preventDefault() {} })
+    rail.dispatch('pointerup', { pointerId: 1, clientX: originX + 2 })
+    assert.equal(field.state.visitIndex, 1, 'tap near pause pin snaps directly to pause visit')
+    assert.equal(origin.getAttribute('hidden'), '', 'origin notch hides when centered on pause visit')
+    assert.deepEqual(seeks, [], 'Visits magnet tap never implicitly drives playback time')
+
+    assert.equal(label.textContent, '2/4 · 1s')
+    rail.dispatch('keydown', { key: 'Escape', preventDefault() {} })
+    assert.equal(rail.getAttribute('aria-label'), 'Scrub time')
+    assert.equal(label.textContent, '')
+    sill.destroy()
+})
+
+test('tap the encounter below the value or press Enter to seek once, without rounding', () => {
+    const source = 'fn x 0\nloop 360 do\n  fw 50sin[x]\n  rt 30\n  fn x x+1\n  wait 1/24\nend'
+    const field = createWitnessField()
+    field.inspectSource(source, 2, { docRevision: 1, evalOpts: termInspection })
+    const host = new Host()
+    const seeks = []
+    const play = {
+        key: 'S:1', ms: 3750, tMs: 3750, pinMs: null, originMs: 3750, endMs: 15000,
+        phase: 'paused', incarnationPhase: 'paused', caught: false, handGrabbing: false,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: source,
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { seeks.push(ms); play.ms = play.tMs = ms; return true },
+        resume() { return true }, replay() { return true },
+    }
+    const visits = { read: () => field.state, stepVisit: (d) => field.stepVisit(d), clear: () => field.clear() }
+    const sill = mountSill(host, { read: () => play, visits })
+    sill.paint()
+
+    const rail = host.querySelector('.sill-rail')
+    const label = host.querySelector('.sill-rail-selection')
+
+    // Visits scrubbing is purely observational: moving to pass 2 (index 1, fractional atMs = 1000/24) never calls scrubTo
+    rail.dispatch('keydown', { key: 'ArrowRight', preventDefault() {} })
+    assert.equal(field.state.visitIndex, 1)
+    assert.deepEqual(seeks, [], 'ordinary Visits scrubbing never drives playback time')
+    assert.equal(label.textContent, '2/360 · 0.042s')
+    assert.equal(label.getAttribute('data-seekable'), '')
+    assert.match(rail.getAttribute('aria-description'), /pass/)
+    assert.equal(rail.getAttribute('aria-keyshortcuts'), 'Enter')
+
+    const pass2Ms = field.state.selectedSighting.atMs
+    assert.ok(Math.abs(pass2Ms - 1000 / 24) < 1e-12 && pass2Ms !== Math.round(pass2Ms))
+    const tap = { pointerId: 3, clientX: 89, clientY: 22, button: 0, preventDefault() {} }
+    rail.dispatch('pointerdown', tap)
+    rail.dispatch('pointercancel', tap)
+    rail.dispatch('pointerdown', tap)
+    rail.dispatch('pointerup', { ...tap, clientX: 104 })
+    assert.deepEqual(seeks, [], 'a slipped release is not a tap')
+    rail.dispatch('pointerdown', tap)
+    rail.dispatch('pointerup', { ...tap, clientY: 5 })
+    assert.deepEqual(seeks, [])
+    rail.dispatch('pointerdown', tap)
+    rail.dispatch('pointerup', tap)
+    assert.deepEqual(seeks, [pass2Ms], 'Seek passes full-precision fractional atMs without rounding')
+    assert.equal(play.phase, 'paused', 'remains paused after Seek')
+    assert.equal(field.state.visitIndex, 1, 'visit bookmark preserved after Seek')
+    assert.equal(label.getAttribute('data-seekable'), null)
+    assert.equal(label.textContent, '2/360 · 0.042s')
+    rail.dispatch('pointerdown', tap)
+    rail.dispatch('pointerup', tap)
+    assert.deepEqual(seeks, [pass2Ms])
+    assert.equal(field.state.visitIndex, 1, 'a second tap at rest cannot jump to an adjacent visit')
+    assert.equal(rail.getAttribute('aria-keyshortcuts'), null)
+
+    // Move to body line (fw 50sin[x], line 3) at pass 31 (index 30, atMs = 1250): label uses "visit" and Enter seeks
+    field.focusLine(3)
+    field.stepVisit(29)
+    sill.paint()
+    assert.equal(field.state.visitIndex, 30)
+    assert.equal(label.getAttribute('data-seekable'), '')
+    assert.match(rail.getAttribute('aria-description'), /visit/)
+
+    // Modified Enter / composing Enter must be refused
+    rail.dispatch('keydown', { key: 'Enter', ctrlKey: true, preventDefault() {} })
+    rail.dispatch('keydown', { key: 'Enter', altKey: true, preventDefault() {} })
+    rail.dispatch('keydown', { key: 'Enter', metaKey: true, preventDefault() {} })
+    rail.dispatch('keydown', { key: 'Enter', shiftKey: true, preventDefault() {} })
+    rail.dispatch('keydown', { key: 'Enter', isComposing: true, preventDefault() {} })
+    assert.equal(seeks.length, 1, 'modified or composing Enter never seeks')
+
+    rail.dispatch('keydown', { key: 'Enter', preventDefault() {} })
+    assert.deepEqual(seeks, [pass2Ms, 1250], 'unmodified Enter on focused Visits rail seeks once to selected visit')
+    assert.equal(label.getAttribute('data-seekable'), null)
+    sill.destroy()
+})
+
+test('Visits magnet catches within 3px on dense 360-visit series, escapes cleanly past 3px, and never magnetizes keyboard or wheel', () => {
+    const source = 'fn x 0\nloop 360 do\n  fw 50sin[x]\n  rt 30\n  fn x x+1\n  wait 1/24\nend'
+    const field = createWitnessField()
+    field.inspectSource(source, 3, { docRevision: 1, evalOpts: termInspection })
+    // Pause at 3750ms -> pass/visit 91 (index 90). Start viewing index 80.
+    field.stepVisit(80)
+
+    const host = new Host()
+    const seeks = []
+    const play = {
+        key: 'M:1', ms: 3750, tMs: 3750, pinMs: null, originMs: 3750, endMs: 15000,
+        phase: 'paused', incarnationPhase: 'paused', caught: false, handGrabbing: false,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: source,
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { seeks.push(ms); play.ms = play.tMs = ms; return true },
+        resume() { return true }, replay() { return true },
+    }
+    const visits = { read: () => field.state, stepVisit: (d) => field.stepVisit(d), clear: () => field.clear() }
+    const sill = mountSill(host, { read: () => play, visits })
+    sill.paint()
+
+    const rail = host.querySelector('.sill-rail')
+    // unit = 200 / 44 = 4.54545... visits/px; 3 * unit = 13.636 visits.
+    // Drag from clientX=100 to clientX=96 (dx=+4px -> raw=98.18, within 13.636 of 90 -> snaps to 90!).
+    rail.dispatch('pointerdown', { button: 0, pointerId: 1, clientX: 100, preventDefault() {} })
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 96 })
+    assert.equal(field.state.visitIndex, 90, 'dense drag catches pause-pin magnet at index 90')
+
+    // Continue dragging +1px (clientX=95 -> raw=102.72, |102.72-90|=12.72 <= 13.636 -> still held at 90)
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 95 })
+    assert.equal(field.state.visitIndex, 90, 'magnet holds within 3px while raw accumulator advances')
+
+    // Drag +1px more (clientX=94 -> raw=107.27, |107.27-90|=17.27 > 13.636 -> escapes cleanly to 107!)
+    rail.dispatch('pointermove', { pointerId: 1, clientX: 94 })
+    assert.equal(field.state.visitIndex, 107, 'raw unsnapped float accumulator escapes magnet smoothly past 3px')
+    rail.dispatch('pointerup', { pointerId: 1, clientX: 94 })
+    assert.deepEqual(seeks, [], 'Visits magnet drag never drives playback time')
+
+    // Keyboard ArrowRight from 89 moves to 90 -> 91 cleanly (never magnetized)
+    field.stepVisit(89 - field.state.visitIndex)
+    sill.paint()
+    rail.dispatch('keydown', { key: 'ArrowRight', preventDefault() {} })
+    assert.equal(field.state.visitIndex, 90)
+    rail.dispatch('keydown', { key: 'ArrowRight', preventDefault() {} })
+    assert.equal(field.state.visitIndex, 91, 'ArrowRight escapes pinAt 90 in a single step without magnet lock')
+
+    // Wheel near pinAt 90 (at 89, deltaX = -1px -> raw = 84.45 -> 84, NOT pulled to 90!)
+    field.stepVisit(89 - field.state.visitIndex)
+    sill.paint()
+    rail.dispatch('wheel', { deltaX: -1, deltaY: 0, deltaMode: 0, preventDefault() {} })
+    assert.equal(field.state.visitIndex, 84, 'wheel is never magnetized to pinAt')
+    sill.destroy()
+})
+
+test('renderer invariant: exiting Visits through hidden/running never leaves a zombie sparkline on the Time ruler', () => {
+    const source = 'fn x 0\nloop 60 do\n  fw 50sin[x]\n  rt 30\n  fn x x+1\n  wait 1/24\nend'
+    const field = createWitnessField()
+    field.inspectSource(source, 3, { docRevision: 1, evalOpts: termInspection })
+
+    const makePlay = () => ({
+        key: 'Z:1', ms: 1000, tMs: 1000, pinMs: 1000, originMs: 1000, endMs: 2500,
+        phase: 'paused', incarnationPhase: 'paused', caught: false, handGrabbing: false,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: source,
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { this.ms = this.tMs = this.pinMs = ms; return true },
+        resume() { return true }, replay() { return true },
+    })
+
+    // Patched host: paused Visits -> running + witness cleared (hidden rail) -> paused Time
+    const patched = new Host()
+    const play = makePlay()
+    const sill = mountSill(patched, {
+        read: () => play,
+        visits: { read: () => field.state, stepVisit: (d) => field.stepVisit(d), clear: () => field.clear() },
+    })
+    sill.paint()
+    assert.ok(patched.querySelector('.sill-rail-values').getAttribute('d').length > 0, 'Visits paints sparkline')
+    assert.equal(patched.querySelector('.sill-rail').getAttribute('data-visits'), '')
+
+    // Resume + clear witness (the exact sequence that previously left the zombie sparkline!)
+    play.phase = 'running'
+    field.clear()
+    sill.paint()
+    assert.equal(patched.querySelector('.sill-rail-wrap').hidden, true)
+    assert.equal(patched.querySelector('.sill-rail-values').getAttribute('d'), '', 'hidden clears sparkline path')
+    assert.equal(patched.querySelector('.sill-rail-series').getAttribute('transform'), null, 'hidden clears series transform')
+    assert.equal(patched.querySelector('.sill-rail').getAttribute('data-visits'), null, 'hidden clears data-visits')
+
+    // Next pause in Time mode: must match a fresh Time-mode host identically
+    play.phase = 'paused'
+    play.ms = play.tMs = play.pinMs = play.originMs = 1500
+    sill.paint()
+
+    const fresh = new Host()
+    const freshPlay = makePlay()
+    freshPlay.ms = freshPlay.tMs = freshPlay.pinMs = freshPlay.originMs = 1500
+    const freshSill = mountSill(fresh, { read: () => freshPlay })
+    freshSill.paint()
+
+    assert.equal(patched.querySelector('.sill-rail-values').getAttribute('d'), fresh.querySelector('.sill-rail-values').getAttribute('d'))
+    assert.equal(patched.querySelector('.sill-rail-memory').getAttribute('d'), fresh.querySelector('.sill-rail-memory').getAttribute('d'))
+    assert.equal(patched.querySelector('.sill-rail-series').getAttribute('transform'), fresh.querySelector('.sill-rail-series').getAttribute('transform'))
+    assert.equal(patched.querySelector('.sill-rail').getAttribute('data-visits'), fresh.querySelector('.sill-rail').getAttribute('data-visits'))
+    assert.equal(patched.querySelector('.sill-rail-prior').getAttribute('hidden'), fresh.querySelector('.sill-rail-prior').getAttribute('hidden'))
+    assert.equal(patched.querySelector('.sill-rail-sample').getAttribute('hidden'), fresh.querySelector('.sill-rail-sample').getAttribute('hidden'))
+    assert.equal(patched.querySelector('.sill-rail-selection').textContent, fresh.querySelector('.sill-rail-selection').textContent)
+    assert.equal(patched.querySelector('.sill-rail-value').textContent, fresh.querySelector('.sill-rail-value').textContent)
+    sill.destroy()
+    freshSill.destroy()
+})
+
+test('resume preserves the visit; the timestamp returns on pause', () => {
+    const source = 'loop 4 do\n fw count*2\n wait 1\nend'
+    const from = source.indexOf('count*2')
+    const field = createWitnessField()
+    field.inspectSource(source, 2, { term: { from, to: from + 7, text: 'count*2' }, docRevision: 1, evalOpts: termInspection })
+    field.stepVisit(2) // visit 3/4
+
+    const host = new Host()
+    const play = {
+        key: 'P:1', ms: 1000, tMs: 1000, pinMs: 1000, originMs: 1000, endMs: 4000,
+        phase: 'paused', incarnationPhase: 'paused', caught: false, handGrabbing: false,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: source,
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { play.ms = play.tMs = play.pinMs = ms; return true },
+        pause() { play.phase = 'paused'; play.can = { hold: false, resume: true, replay: true }; return true },
+        resume() { play.phase = 'running'; play.can = { hold: true, resume: false, replay: true }; return true },
+        replay() { play.phase = 'running'; play.ms = play.tMs = 0; return true },
+    }
+    const sill = mountSill(host, {
+        read: () => play,
+        visits: { read: () => field.state, stepVisit: (d) => field.stepVisit(d), clear: () => field.clear() },
+    })
+    sill.paint()
+
+    const rail = host.querySelector('.sill-rail')
+    const railWrap = host.querySelector('.sill-rail-wrap')
+    const label = host.querySelector('.sill-rail-selection')
+    assert.match(label.textContent, / · /)
+    assert.equal(rail.getAttribute('aria-label'), 'Inspect count*2')
+    host.querySelector('.sill-dial').click() // resume
+    assert.equal(play.phase, 'running')
+    assert.equal(field.state.phase, 'active', 'unpausing never destroys active witness')
+    assert.equal(railWrap.hidden, false, 'Visits ruler stays visible while running')
+    assert.equal(rail.getAttribute('aria-label'), 'Inspect count*2')
+    assert.doesNotMatch(label.textContent, / · /)
+
+    // Advance time & re-pause
+    play.ms = play.tMs = play.pinMs = play.originMs = 2000
+    host.querySelector('.sill-dial').click() // pause
+    assert.equal(play.phase, 'paused')
+    assert.equal(rail.getAttribute('aria-label'), 'Inspect count*2')
+    assert.match(label.textContent, / · /)
+    sill.destroy()
+})
+
+test('guards fail closed under lag (!caughtUp), revoked authority, no-paint gap, preview clock separation, and finite end', () => {
+    const source = 'loop 4 do\n  fw 10\n  wait 1\nend'
+    const field = createWitnessField()
+    field.inspectSource(source, 1, { docRevision: 1, evalOpts: termInspection })
+    field.stepVisit(2) // visit 3 (atMs = 2000)
+
+    const host = new Host()
+    const seeks = []
+    const play = {
+        key: 'G:1', ms: 1000, tMs: 1000, pinMs: null, originMs: 1000, endMs: 4000,
+        phase: 'paused', incarnationPhase: 'paused', caught: false, handGrabbing: false,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: source,
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { seeks.push(ms); play.ms = play.tMs = ms; return true },
+        resume() { return true }, replay() { return true },
+    }
+    const visits = { read: () => field.state, stepVisit: (d) => field.stepVisit(d), clear: () => field.clear() }
+    const sill = mountSill(host, {
+        read: () => play,
+        visits,
+    })
+    sill.paint()
+
+    const rail = host.querySelector('.sill-rail')
+    const label = host.querySelector('.sill-rail-selection')
+    assert.equal(label.textContent, '3/4 · 2s')
+    play.admittedSource = 'loop 4 do\n  fw 10\n  wait 2\nend'
+    rail.dispatch('keydown', { key: 'Enter', preventDefault() {} })
+    assert.deepEqual(seeks, [], 'stale Seek after source change refuses cleanly')
+    assert.equal(label.textContent, '3/4')
+    play.admittedSource = source
+    sill.paint()
+
+    play.caughtUp = false
+    sill.paint()
+    assert.equal(label.textContent, '3/4')
+
+    play.caughtUp = true
+    play.canScrub = false
+    sill.paint()
+    assert.equal(label.textContent, '3/4')
+    play.canScrub = true
+    sill.paint()
+    assert.equal(label.textContent, '3/4 · 2s')
+    sill.destroy()
+
+    const source2 = 'loop 4 do\n fw count*2\n wait 1\nend'
+    const from = source2.indexOf('count*2')
+    const field1 = createWitnessField()
+    field1.inspectSource(source2, 2, { term: { from, to: from + 7, text: 'count*2' }, docRevision: 1, evalOpts: termInspection })
+    const host1 = new Host()
+    const seeks1 = []
+    const play1 = {
+        key: 'NP:1', ms: 1000, tMs: 1000, pinMs: 1000, originMs: 1000, endMs: 4000,
+        phase: 'paused', incarnationPhase: 'paused', caught: false, handGrabbing: false,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: source2,
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { seeks1.push(ms); play1.ms = play1.tMs = play1.pinMs = ms; return true },
+        resume() { return true }, replay() { return true },
+    }
+    const sill1 = mountSill(host1, {
+        read: () => play1,
+        visits: { read: () => field1.state, stepVisit: (d) => field1.stepVisit(d), clear: () => field1.clear() },
+    })
+    sill1.paint()
+    const rail1 = host1.querySelector('.sill-rail')
+    rail1.dispatch('pointerdown', { button: 0, pointerId: 1, clientX: 88, clientY: 22, preventDefault() {} })
+    field1.clear()
+    rail1.dispatch('pointerup', { pointerId: 1, clientX: 88, clientY: 22 })
+    assert.deepEqual(seeks1, [], 'pointerup after visits.clear() with no intervening paint must not seek')
+    sill1.destroy()
+
+    // Numeric preview (d -> 2) suppresses Seek, Enter, and Visits magnet
+    const prevSource = 'fn d 1\nloop 4 do\n fw count*d\n wait d\nend'
+    const termFrom = prevSource.indexOf('count*d')
+    const field2 = createWitnessField()
+    field2.inspectSource(prevSource, 3, { term: { from: termFrom, to: termFrom + 7, text: 'count*d' }, docRevision: 1, evalOpts: termInspection })
+    field2.stepVisit(2)
+    let previewing = false
+    const host2 = new Host()
+    const seeks2 = []
+    const play2 = {
+        key: 'PV:1', ms: 1000, tMs: 1000, pinMs: null, originMs: 1000, endMs: 4000,
+        phase: 'paused', incarnationPhase: 'paused', caught: false, handGrabbing: false,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: prevSource,
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { seeks2.push(ms); play2.ms = play2.tMs = ms; return true },
+        resume() { return true }, replay() { return true },
+    }
+    const sill2 = mountSill(host2, {
+        read: () => play2,
+        visits: {
+            read: () => field2.state,
+            stepVisit: (d) => field2.stepVisit(d),
+            clear: () => field2.clear(),
+            comparison: (state) => previewing
+                ? { values: state.values.map(v => v * 2), ghost: state.values, preview: true }
+                : state,
+        },
+    })
+    sill2.paint()
+    const rail2 = host2.querySelector('.sill-rail')
+    assert.equal(rail2.getAttribute('aria-keyshortcuts'), 'Enter')
+    assert.equal(host2.querySelector('.sill-rail-origin').getAttribute('hidden'), null, 'magnet visible before preview')
+    previewing = true
+    sill2.paint()
+    assert.equal(rail2.getAttribute('aria-keyshortcuts'), null)
+    assert.equal(host2.querySelector('.sill-rail-origin').getAttribute('hidden'), '', 'preview suppresses Visits magnet')
+    rail2.dispatch('keydown', { key: 'Enter', preventDefault() {} })
+    assert.deepEqual(seeks2, [], 'Enter during preview never seeks on another clock')
+    sill2.destroy()
+
+    // Finite known current end suppresses Seek beyond railEndMs
+    const field3 = createWitnessField()
+    field3.inspectSource(source2, 2, { term: { from, to: from + 7, text: 'count*2' }, docRevision: 1, evalOpts: termInspection })
+    field3.stepVisit(2) // visit 3/4 at atMs = 2000
+    const host3 = new Host()
+    const seeks3 = []
+    const play3 = {
+        key: 'END:1', ms: 1000, tMs: 1000, pinMs: 1000, originMs: 3000, endMs: 1000, railEndMs: 1000, baselineEndMs: 4000,
+        phase: 'paused', incarnationPhase: 'paused', caught: false, handGrabbing: false,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: source2,
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { seeks3.push(ms); return true },
+        resume() { return true }, replay() { return true },
+    }
+    const sill3 = mountSill(host3, {
+        read: () => play3,
+        visits: { read: () => field3.state, stepVisit: (d) => field3.stepVisit(d), clear: () => field3.clear() },
+    })
+    sill3.paint()
+    assert.equal(host3.querySelector('.sill-rail').getAttribute('aria-keyshortcuts'), null)
+    host3.querySelector('.sill-rail').dispatch('keydown', { key: 'Enter', preventDefault() {} })
+    assert.deepEqual(seeks3, [], 'Enter does not seek beyond finite known end')
+    sill3.destroy()
+})
+
+test('stale Visits pointer contact cancels on magnet, phase, authority, lag, moon, or key shifts', () => {
+    const source = 'loop 360 do\n fw count*2\n wait 1/24\nend'
+    const from = source.indexOf('count*2')
+    const basePlay = () => ({
+        key: 'D:1', ms: 2800, tMs: 2800, pinMs: null, originMs: 2800, endMs: 15000,
+        phase: 'paused', incarnationPhase: 'paused', caught: false, handGrabbing: false,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: source,
+        moon: { comparing: false },
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { this.ms = this.tMs = ms; return true },
+        resume() { return true }, replay() { return true },
+    })
+
+    const cases = [
+        { name: 'tMs shift + paint', mutate: (p) => { p.ms = p.tMs = 3150 }, paint: true },
+        { name: 'tMs shift without paint', mutate: (p) => { p.ms = p.tMs = 3150 }, paint: false },
+        { name: 'phase -> running + paint', mutate: (p) => { p.phase = p.incarnationPhase = 'running' }, paint: true },
+        { name: 'phase -> running without paint', mutate: (p) => { p.phase = p.incarnationPhase = 'running' }, paint: false },
+        { name: 'revoke canScrub + paint', mutate: (p) => { p.canScrub = false }, paint: true },
+        { name: 'revoke authorized without paint', mutate: (p) => { p.authorized = false }, paint: false },
+        { name: 'caughtUp false + paint', mutate: (p) => { p.caughtUp = false }, paint: true },
+        { name: 'moon comparing + paint', mutate: (p) => { p.moon = { comparing: true } }, paint: true },
+        { name: 'play.key change + paint', mutate: (p) => { p.key = 'D:2' }, paint: true },
+    ]
+
+    for (const c of cases) {
+        const field = createWitnessField()
+        field.inspectSource(source, 2, { term: { from, to: from + 7, text: 'count*2' }, docRevision: 1, evalOpts: termInspection })
+        const host = new Host()
+        const play = basePlay()
+        const sill = mountSill(host, {
+            read: () => play,
+            visits: { read: () => field.state, stepVisit: (d) => field.stepVisit(d), clear: () => field.clear() },
+        })
+        sill.paint()
+        const rail = host.querySelector('.sill-rail')
+        const released = []
+        rail.releasePointerCapture = (id) => released.push(id)
+
+        rail.dispatch('pointerdown', { button: 0, pointerId: 11, clientX: 103, preventDefault() {} })
+        assert.equal(rail.getAttribute('data-rail-contact'), '', `${c.name}: contact active after pointerdown`)
+        assert.equal(field.state.visitIndex, 0)
+
+        c.mutate(play)
+        if (c.paint) {
+            sill.paint()
+            assert.equal(rail.getAttribute('data-rail-contact'), null, `${c.name}: paint clears stale contact`)
+            assert.deepEqual(released, [11], `${c.name}: paint releases pointer capture`)
+        }
+        rail.dispatch('pointerup', { pointerId: 11, clientX: 103 })
+        assert.equal(field.state.visitIndex, 0, `${c.name}: pointerup leaks zero visit jumps`)
+        assert.equal(rail.getAttribute('data-rail-contact'), null, `${c.name}: contact cleared after pointerup`)
+        sill.destroy()
+    }
+
+    // Time-mode drag stays unbroken when its own scrubTo renews play.key
+    const hostT = new Host()
+    const seeks = []
+    let keyGen = 0
+    const playT = {
+        key: 'T:0', ms: 1000, tMs: 1000, pinMs: 1000, originMs: 1000, endMs: 4000,
+        phase: 'paused', incarnationPhase: 'paused', caught: false, handGrabbing: false,
+        authorized: true, canScrub: true, caughtUp: true,
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { seeks.push(ms); playT.key = `T:${++keyGen}`; playT.ms = playT.tMs = playT.pinMs = ms; return true },
+        resume() { return true }, replay() { return true },
+    }
+    const sillT = mountSill(hostT, { read: () => playT })
+    sillT.paint()
+    const railT = hostT.querySelector('.sill-rail')
+    railT.dispatch('pointerdown', { button: 0, pointerId: 3, clientX: 88, preventDefault() {} })
+    railT.dispatch('pointermove', { pointerId: 3, clientX: 66 })
+    railT.dispatch('pointermove', { pointerId: 3, clientX: 44 })
+    railT.dispatch('pointerup', { pointerId: 3, clientX: 44 })
+    assert.ok(seeks.length >= 2, 'Time-mode drag stays continuous across its own key renewals')
+    sillT.destroy()
+})
+
+
+test('hidden rail clears Visits and Time ARIA/focus attributes to match a freshly mounted hidden rail', () => {
+    const source = 'loop 4 do\n fw count*2\n wait 1\nend'
+    const from = source.indexOf('count*2')
+    const field = createWitnessField()
+    field.inspectSource(source, 2, { term: { from, to: from + 7, text: 'count*2' }, docRevision: 1, evalOpts: termInspection })
+    const host = new Host()
+    const freshHost = new Host()
+    const play = {
+        key: 'HY:1', ms: 1000, tMs: 1000, pinMs: 1000, originMs: 1000, endMs: 4000,
+        phase: 'paused', incarnationPhase: 'paused', caught: false, handGrabbing: false,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: source,
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { play.ms = play.tMs = play.pinMs = ms; return true },
+        resume() { return true }, replay() { return true },
+    }
+    const sill = mountSill(host, {
+        read: () => play,
+        visits: { read: () => field.state, stepVisit: (d) => field.stepVisit(d), clear: () => field.clear() },
+    })
+    const freshSill = mountSill(freshHost, {
+        read: () => ({ ...play, phase: 'running', incarnationPhase: 'running', canScrub: false }),
+    })
+    sill.paint()
+    freshSill.paint()
+    const rail = host.querySelector('.sill-rail')
+    const freshRail = freshHost.querySelector('.sill-rail')
+
+    // Touch Visits rail so pointer-focus and Visits ARIA attrs are populated
+    rail.dispatch('pointerdown', { button: 0, pointerId: 1, clientX: 88, preventDefault() {} })
+    rail.dispatch('pointerup', { pointerId: 1, clientX: 88 })
+    assert.equal(rail.getAttribute('data-rail-pointer-focus'), '')
+    assert.equal(rail.getAttribute('aria-label'), 'Inspect count*2')
+
+    field.clear()
+    play.phase = play.incarnationPhase = 'running'
+    play.canScrub = false
+    sill.paint()
+    assert.equal(host.querySelector('.sill-rail-wrap').hidden, true)
+
+    assert.equal(rail.getAttribute('aria-label'), 'Scrub time')
+    assert.equal(rail.getAttribute('aria-valuemin'), '0')
+    assert.equal(rail.getAttribute('aria-valuenow'), '0')
+    for (const attr of [
+        'data-visits', 'data-beyond-end', 'data-rail-pointer-focus',
+        'aria-valuemax', 'aria-valuetext', 'aria-disabled', 'aria-keyshortcuts', 'aria-description',
+    ]) {
+        assert.equal(rail.getAttribute(attr), freshRail.getAttribute(attr), `hidden rail ${attr} matches fresh hidden rail`)
+    }
+    sill.destroy()
+    freshSill.destroy()
+})
+
+test('backward Time drag survives synchronous repaint + key change inside scrubTo and still cancels on failed seek or invariant loss', () => {
+    const source = 'loop 360 do\n fw count*2\n wait 1/24\nend'
+    const from = source.indexOf('count*2')
+
+    const runDrag = ({ syncPaint, failSecond = false, shiftOrigin = false }) => {
+        const field = createWitnessField()
+        field.inspectSource(source, 2, { term: { from, to: from + 7, text: 'count*2' }, docRevision: 1, evalOpts: termInspection })
+        const host = new Host()
+        const calls = []
+        let sill = null
+        const play = {
+            key: 'B:1', ms: 2800, tMs: 2800, pinMs: 2800, originMs: 2800, endMs: 4000,
+            phase: 'paused', incarnationPhase: 'paused', caught: false, handGrabbing: false,
+            authorized: true, canScrub: true, caughtUp: true, admittedSource: source,
+            can: { hold: false, resume: true, replay: true },
+            scrubTo(t) {
+                calls.push(t)
+                play.key += 'a'
+                if (failSecond && calls.length === 1) {
+                    if (syncPaint) sill.paint()
+                    return false
+                }
+                play.tMs = play.ms = play.pinMs = t
+                if (shiftOrigin) play.originMs = t
+                if (syncPaint) sill.paint()
+                return true
+            },
+            resume() { return true }, replay() { return true },
+        }
+        sill = mountSill(host, {
+            read: () => play,
+            visits: { read: () => field.state, stepVisit: (d) => field.stepVisit(d), clear: () => field.clear() },
+        })
+        sill.paint()
+        field.clear()
+        sill.paint()
+        const rail = host.querySelector('.sill-rail')
+        const released = []
+        rail.releasePointerCapture = (id) => released.push(id)
+
+        rail.dispatch('pointerdown', { button: 0, pointerId: 5, clientX: 88, preventDefault() {} })
+        rail.dispatch('pointermove', { pointerId: 5, clientX: 108 })
+        const contactAfterFirst = rail.getAttribute('data-rail-contact')
+        rail.dispatch('pointermove', { pointerId: 5, clientX: 128 })
+        rail.dispatch('pointerup', { pointerId: 5, clientX: 128 })
+        sill.destroy()
+        return { calls, released, contactAfterFirst }
+    }
+
+    const withSync = runDrag({ syncPaint: true })
+    const withoutSync = runDrag({ syncPaint: false })
+    assert.equal(withSync.contactAfterFirst, '', 'sync repaint inside own Time scrubTo keeps pointer contact alive')
+    assert.deepEqual(withSync.calls, withoutSync.calls, 'sync repaint produces identical backward Time drag seeks')
+    assert.equal(withSync.calls.length, 2, 'both backward pointermoves emit seeks')
+    assert.deepEqual(withSync.released, [5], 'capture released once at pointerup')
+
+    const failed = runDrag({ syncPaint: true, failSecond: true })
+    assert.equal(failed.contactAfterFirst, null, 'failed seek with key mutation cancels drag immediately')
+    assert.equal(failed.calls.length, 1, 'cancelled drag emits no further seeks on subsequent pointermove')
+
+    const shiftedOrigin = runDrag({ syncPaint: true, shiftOrigin: true })
+    assert.equal(shiftedOrigin.contactAfterFirst, null, 'originMs shift during sync repaint still cancels drag')
+    assert.equal(shiftedOrigin.calls.length, 1, 'shifted-origin drag does not continue')
+})
+
+test('rail Escape yields under handGrabbing or moonlight comparison and delegates to onEscape when provided', () => {
+    const source = 'loop 4 do\n fw count*2\n wait 1\nend'
+    const from = source.indexOf('count*2')
+    const field = createWitnessField()
+    field.inspectSource(source, 2, { term: { from, to: from + 7, text: 'count*2' }, docRevision: 1, evalOpts: termInspection })
+    const host = new Host()
+    const play = {
+        key: 'E:1', ms: 1000, tMs: 1000, pinMs: 1000, originMs: 1000, endMs: 4000,
+        phase: 'paused', incarnationPhase: 'paused', caught: false, handGrabbing: true,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: source,
+        moon: { comparing: false },
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { play.ms = play.tMs = ms; return true },
+        resume() { return true }, replay() { return true },
+    }
+    const sill = mountSill(host, {
+        read: () => play,
+        visits: { read: () => field.state, stepVisit: (d) => field.stepVisit(d), clear: () => field.clear() },
+    })
+    sill.paint()
+    const rail = host.querySelector('.sill-rail')
+
+    let prevented = false
+    rail.dispatch('keydown', { key: 'Escape', preventDefault() { prevented = true } })
+    assert.equal(prevented, false, 'Escape does not preventDefault while handGrabbing')
+    assert.equal(field.state.phase, 'active', 'Escape does not clear question while handGrabbing')
+
+    play.handGrabbing = false
+    play.moon = { comparing: true }
+    sill.paint()
+    rail.dispatch('keydown', { key: 'Escape', preventDefault() { prevented = true } })
+    assert.equal(prevented, false, 'Escape does not preventDefault while moonlight comparing')
+    assert.equal(field.state.phase, 'active', 'Escape does not clear question while moonlight comparing')
+    sill.destroy()
+
+    // With onEscape coordinator (production clearing.handleEscape path): higher-priority owner handles Escape without clearing question
+    let delegated = 0
+    let onEscapeReturn = true
+    play.moon = { comparing: false }
+    const host2 = new Host()
+    const sill2 = mountSill(host2, {
+        read: () => play,
+        visits: { read: () => field.state, stepVisit: (d) => field.stepVisit(d), clear: () => field.clear() },
+        onEscape: () => { delegated++; return onEscapeReturn },
+    })
+    sill2.paint()
+    prevented = false
+    host2.querySelector('.sill-rail').dispatch('keydown', { key: 'Escape', preventDefault() { prevented = true } })
+    assert.equal(delegated, 1)
+    assert.equal(prevented, true, 'handled onEscape prevents default')
+    assert.equal(field.state.phase, 'active', 'sill does not bypass onEscape to clear question directly')
+
+    onEscapeReturn = false
+    prevented = false
+    host2.querySelector('.sill-rail').dispatch('keydown', { key: 'Escape', preventDefault() { prevented = true } })
+    assert.equal(delegated, 2)
+    assert.equal(prevented, false, 'unhandled onEscape leaves default unprevented')
+    assert.equal(field.state.phase, 'active')
+    sill2.destroy()
+})
+

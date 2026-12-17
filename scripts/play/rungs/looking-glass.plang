@@ -1,0 +1,44 @@
+def star do
+  loop 5 do
+    fw 60
+    rt 144
+  end
+end
+
+def place drawing spot do
+  jmpto spot
+  drawing
+end
+
+def mirror ink a b reach do
+  fn dot(u,v) (u.x*v.x + u.y*v.y)
+  fn turn(v) [-v.y,v.x,0]
+  fn normal turn(b-a)
+  fn toGlass(p) (normal * (dot(a-p,normal)/dot(normal,normal)))
+  fn fold(p) (p + reach*toGlass(p))
+  loop p in ink do
+    when p.start do
+      jmpto fold(p)
+    end
+    when p.start == 0 do
+      goto fold(p)
+    end
+  end
+end
+
+jmpto -120 20
+let S
+jmpto 0 -90
+let A
+jmpto 0 90
+let B
+jmpto 2 0
+let dial
+jmpto 0 0
+
+beColour darkorange
+let target = place star S.position
+beColour teal
+let glass = path A B
+beColour indigo
+let image = mirror target.path A.position B.position dial.x

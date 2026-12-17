@@ -7,7 +7,9 @@ import { readFileSync } from "node:fs"
 import { createContext, runInContext } from "node:vm"
 import { createCapture, copyBody, copyLayers, copyValue, makeSurface, publishCapture } from "../../../assets/js/turtling/capture.js"
 import { mintSnap } from "../../../assets/js/keep/kinds/snap.js"
+import { decideSnapshot, mintErrorMessage } from "../../../assets/js/keep/mint-verdict.js"
 import { askKeep, registerKeeper } from "../../../assets/js/keep/cell.js"
+import { createArena } from "../../../assets/js/kernel/arena.js"
 import { createFocus } from "../../../assets/js/turtling/focus.js"
 
 const stageSrc = readFileSync(new URL("../../../assets/js/turtling/stage.js", import.meta.url), "utf8")
@@ -27,7 +29,7 @@ const hatchFn = "function " + stageSrc.slice(hatchStart, hatchEnd) + "return whi
 // The three production methods the keep path rides, sliced verbatim.
 const snapFn = "function " + grab(turtleSrc, "snap() {", "reflectChanged()").replace(/,\s*$/, "")
 const turtleHatchFn = "function " + grab(turtleSrc, "hatch() {", "snap() {")
-const disposeFn = "function " + grab(turtleSrc, "dispose() {", "// Compose the compositor's reframe")
+const disposeFn = "function " + grab(turtleSrc, "dispose() {", "_view() {")
 const keeperMintFn = grab(innerSrc, "const shot = await turtle.snap?.() ?? null", "if (!id) {")
 const owedFn = "function owed() { " + grab(turtleSrc, "if (this._snapOwed) {", "} else if (verdict.reason)") + " } }"
 const warnings = []
@@ -294,6 +296,7 @@ test("the keeper mints the cut body, not a later reflection", async () => {
         say() {},
         claim: owner,
         seen: { source: "cut-A" },
+        decideSnapshot,
     })
     const result = runInContext(`(async () => {\n${keeper}\nreturn { path, document }\n})()`, ctx)
     const got = await result
@@ -312,13 +315,18 @@ function teardown(overrides = {}) {
     const focus = createFocus({ root, registry: new Map() })
     focus.light = { kindled: "nested" }
     const ambient = { address: "nested", parent: root }
+    const arena = createArena()
     const turtle = {
-        _disposed: false,
+        _arena: arena,
+        get _disposed() { return !this._arena.alive },
         _handRequested: true,
         _onVisibilityChange: null,
-        _onControlsActive: null,
+        _onControlsActive: () => {},
         stage: {
-            controls: { removeEventListener: () => calls.push("controls") },
+            controls: {
+                addEventListener() {},
+                removeEventListener: () => calls.push("controls"),
+            },
             dispose() { calls.push("stage"); caps.close() },
         },
         _handle: { dispose() { calls.push("handle") } },
@@ -333,6 +341,36 @@ function teardown(overrides = {}) {
         _stopHeartbeat() { calls.push("heartbeat") },
     }
     Object.assign(turtle, typeof overrides === "function" ? overrides(turtle) : overrides)
+
+    arena.add(() => turtle.stage.dispose())
+    arena.add(() => { turtle.focus.bind(null); turtle.onBeat = null })
+    arena.add(() => { turtle._overlay?.dispose(); turtle._overlay = null })
+    for (const ev of ["start", "change", "end"]) {
+        arena.on(turtle.stage.controls, ev, turtle._onControlsActive)
+    }
+    const heartbeat = arena.child()
+    heartbeat.add(() => turtle._stopHeartbeat())
+    const session = turtle._session = arena.child()
+    session.add(() => {
+        let err = null
+        for (const key of [...(turtle.scheduler?.root.children.keys() ?? [])]) {
+            try { turtle.scheduler.removeChild(key) } catch (e) { err ??= e }
+        }
+        turtle.scheduler = null
+        turtle.focus.bind(null)
+        if (err) throw err
+    })
+    session.add(() => {
+        const comp = turtle.compositor
+        turtle.compositor = null
+        comp?.dispose()
+    })
+    const hand = turtle._hand = session.child()
+    hand.add(() => {
+        const h = turtle._handle
+        turtle._handle = null
+        h?.dispose()
+    })
     return { caps, calls, turtle, focus, ambient }
 }
 
@@ -357,6 +395,7 @@ test("a failing handle, compositor, admission or control cannot skip stage closu
             stage: {
                 ...t.stage,
                 controls: {
+                    addEventListener() {},
                     removeEventListener(ev) {
                         controls.push(ev)
                         if (ev === "start") throw new Error("listener lost")
@@ -367,14 +406,20 @@ test("a failing handle, compositor, admission or control cannot skip stage closu
     ]) {
         const { caps, calls, turtle, focus, ambient } = teardown(overrides)
         const pending = caps.picture()
+        const origWarn = console.warn
         warnings.length = 0
+        console.warn = (...args) => warnings.push(args)
         admissions.length = 0
         controls.length = 0
-        dispose.call(turtle)
+        try {
+            dispose.call(turtle)
+        } finally {
+            console.warn = origWarn
+        }
         assert.equal(turtle._disposed, true, name)
         assert.ok(calls.includes("stage"), `${name}: the stage still closed`)
         if (name === "admission") assert.deepEqual(admissions, ["one", "two"], "each admission attempted")
-        if (name === "controls") assert.deepEqual(controls, ["start", "change", "end"], "all three listeners attempted")
+        if (name === "controls") assert.deepEqual(controls.slice().sort(), ["change", "end", "start"], "all three listeners attempted")
         if (name !== "admission") assert.ok(calls.includes("admission"), `${name}: admissions still released`)
         assert.equal(focus.inFocusedSubtree(ambient), false, `${name}: the light register still unbound`)
         assert.equal(warnings.length, 1, `${name}: the failure was reported`)
@@ -389,8 +434,8 @@ test("a healthy teardown attempts every release, once", async () => {
     assert.equal(focus.inFocusedSubtree(ambient), true, "the register is bound before teardown")
     dispose.call(turtle)
     assert.deepEqual(calls, [
-        "heartbeat", "controls", "controls", "controls",
-        "handle", "overlay", "compositor", "admission", "stage",
+        "handle", "compositor", "admission", "heartbeat",
+        "controls", "controls", "controls", "overlay", "stage",
     ], "dependency order preserved, stage last")
     assert.equal(await settled(pending), null)
     assert.equal(focus.inFocusedSubtree(ambient), false, "teardown unbinds the light register")
@@ -533,8 +578,10 @@ test("full path: an active cut keeps the keep waiting, and B mints once with B's
     }
     const keepCtx = createContext({
         turtle, held: () => true, say() {}, claim: owner, seen: { source: "cut-B" },
-        eligible: false, handRoot: "r".repeat(64),
+        handRoot: "r".repeat(64),
         captured: { workId: null, bufferId: "b1" },
+        decideSnapshot,
+        mintErrorMessage,
         mintSnap: (...args) => mintSnap(...args),
         journal: door, arena: { alive: true },
     })

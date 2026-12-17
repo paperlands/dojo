@@ -1,0 +1,35 @@
+hide
+jmpto 80 -125
+let hand
+let hand.z = 0
+let hand.x >= -80
+let hand.x <= 80
+let hand.y >= -125
+let hand.y <= -105
+jmpto 0 0
+
+fn walk(t) (160*t-80)
+fn early(t) (1-(1-t)^2)
+fn late(t) (t^2)
+let u = (hand.x+80)/160
+let mix = (hand.y+125)/20
+fn together(t) ((1-mix)*late(t)+mix*early(t))
+
+fn blue(t) (walk(t),-94)
+fn red(t) (-94,walk(together(t)))
+fn duet(t) (walk(t),walk(together(t)))
+let played = 0..u
+let A = blue(u)
+let B = red(u)
+let P = (A.x,B.y)
+color silver
+let guide = path A P B
+let edge = path((-80,-125),(80,-125),(80,-105),(-80,-105),(-80,-125))
+let measure = path((-80,-115),(80,-115))
+color steelblue
+let sideways = path(blue,played)
+color coral
+let upwards = path(red,played)
+bold 2
+color teal
+let song = path(duet,played)

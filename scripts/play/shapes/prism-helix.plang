@@ -1,0 +1,16 @@
+# Prism Helix — polychrome chords twisting up a 3D spindle.
+hide
+bold 0.9
+
+let total = 45
+loop total do
+  let t = count / (total - 1)
+  let py = -245 + t * 490
+  let span = 18 + 145 * sin(t * 180)
+  let a = t * 810
+  let px = span * cos(a)
+  let pz = span * sin(a)
+  beColour random
+  jmpto (-px, py, -pz)
+  goto (px, py, pz)
+end

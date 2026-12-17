@@ -1,0 +1,29 @@
+hide
+jmp -100
+
+as cart do
+  as wheel do
+    as nib do
+      jmp 20
+      color steelblue
+      let floor = trace me world
+      color gold
+      let wheelpaper = trace me parent
+      color coral
+      bold 3
+      wait 1
+      speed 15
+      fw 60
+    end
+
+    wait 1
+    turnSpeed 90
+    lt 360
+  end
+
+  wait 1
+  speed 40
+  fw 160
+  wait 1
+  fw 40
+end

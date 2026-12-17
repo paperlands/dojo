@@ -13,7 +13,7 @@ import {
 } from "../../../assets/js/turtling/laws/handle.js"
 import { touchCone } from "../../../assets/js/turtling/laws/cone.js"
 import { coneRig, coneTurn, magnet, sphereHand } from "../../../assets/js/turtling/laws/hand.js"
-import { readout, outcomeOf, OUTCOME, verdictFade } from "../../../assets/js/turtling/laws/outcome.js"
+import { readout, outcomeOf, OUTCOME, verdictFade, gestureCue } from "../../../assets/js/turtling/laws/outcome.js"
 import { CONE_RATE, CONE_EASE, DETENT_BAND, DETENT_HOLD, VERDICT_DECAY_MS } from "../../../assets/js/turtling/laws/feel.js"
 
 const Q90 = Versor.raw(Math.SQRT1_2, 0, 0, -Math.SQRT1_2)   // rt 90: +x → −y
@@ -161,10 +161,10 @@ test("the handle is hit only where it is drawn", () => {
 
 test("a verdict becomes an outcome in one place", () => {
     const accepted = [1, 0, 0], requested = [2, 0, 0]
-    const line = (verdict) => readout({ point: "a", accepted, requested, outcome: outcomeOf(verdict) })
+    const line = (verdict) => readout({ id: 1, point: "a", before: accepted, requested, outcome: outcomeOf(verdict) })
 
     assert.deepEqual(line({ kind: "accept" }), {
-        point: "a", accepted, requested, outcome: "accepted",
+        id: 1, point: "a", before: accepted, requested, landed: null, followed: [], outcome: "accepted", reason: null,
     })
     assert.equal(line({ kind: "refuse" }).outcome, "rejected")
     assert.equal(line({ kind: "busy" }).outcome, "busy")
@@ -175,7 +175,11 @@ test("a verdict becomes an outcome in one place", () => {
     assert.equal(new Set([OUTCOME.rejected, OUTCOME.busy, OUTCOME.unresolved,
         OUTCOME.unsupported, OUTCOME.obsolete, OUTCOME.cancelled]).size, 6)
     // One outcome representation: no line can describe two contradictory answers.
-    assert.equal(Object.keys(readout({ point: "a", accepted, requested, outcome: OUTCOME.busy })).length, 4)
+    assert.equal(gestureCue(line({ kind: 'accept' })), null)
+    assert.deepEqual(gestureCue(line({ kind: 'busy' })), { text: 'Waiting for the figure', uncertain: true })
+    assert.deepEqual(gestureCue(line({ kind: 'unresolved' })), { text: 'Couldn’t place this', uncertain: true })
+    assert.deepEqual(gestureCue({ outcome: 'rejected', reason: 'The move would break the distance law' }),
+        { text: 'The move would break the distance law' })
 })
 
 test("a touch maps through the view plane and back into birth coordinates", () => {
@@ -222,7 +226,7 @@ test("no planar domain: a pose off its birth plane is still a known pose", () =>
     assert.equal(knownPose(place([3, -1, -1])), true, "pitch 90, then fw 1 — still a point")
 
     // `unsupported` names only a pose that cannot anchor the plane.
-    const line = readout({ point: "a", accepted: [3, -1, -1], requested: null, outcome: OUTCOME.unsupported })
+    const line = readout({ point: "a", before: [3, -1, -1], requested: null, outcome: OUTCOME.unsupported })
     assert.equal(line.outcome, "unsupported")
     assert.notEqual(line.outcome, OUTCOME.busy)
     assert.notEqual(line.outcome, OUTCOME.unresolved)
@@ -335,6 +339,27 @@ test("viewMapping: the drawn mark and the hand share one world frame", () => {
         "the ray through a projected point passes through that point")
     assert.deepEqual(nz(view.facing()), [0, 0, -1],
         "the sight axis, expressed in world coordinates")
+})
+
+test("viewMapping: measures stage.contentRect lazily and once per mapping", () => {
+    let reads = 0
+    const measured = { left: 10, top: 20, width: 400, height: 300 }
+    const seen = []
+    const stage = {
+        contentRect: () => { reads++; return measured },
+        project: (p, rect) => { seen.push(['project', rect]); return { x: p[0], y: p[1] } },
+        unproject: (x, y, rect) => { seen.push(['unproject', rect]); return { origin: [x, y, 5], direction: [0, 0, -1] } },
+        facing: () => [0, 0, -1],
+    }
+    const view = viewMapping(null, stage)
+    assert.equal(reads, 0, "construction does not measure layout eagerly")
+    view.facing()
+    assert.equal(reads, 0, "facing does not trigger layout measurement")
+    for (let i = 0; i < 50; i++) view.project([i, 0, 0])
+    view.rayAt(15, 25)
+    assert.equal(reads, 1, "50 projections + rayAt share one contentRect measurement")
+    assert.equal(seen.length, 51)
+    assert.ok(seen.every(([, r]) => r === measured), "every call receives the cached rect")
 })
 
 test("the magnet holds inside the hold and releases by the band", () => {

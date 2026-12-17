@@ -1,4 +1,5 @@
 import { isBeing } from './frame.js'
+import { Drawing } from './bindings.js'
 import { conditionOf, FINITE, measure, spellingOf } from './numerics.js'
 import { evalOrBlock, evaluateExpr, retryBlocked } from './expressions.js'
 
@@ -6,30 +7,46 @@ export const consumerOf = state => state.strict ? 'construction' : state.rehears
 export const holeDomain = (holes, i) => holes?.[i] ?? 'measure'
 export const isTargetCall = spec => spec?.holes?.length === 1 && spec.holes[0] === 'target'
 
-// A scalar consumer selects a singleton's finite component; all other arrays stay arrays.
-// (id:notation-array-growth)
 const unwrapSingleton = value => Array.isArray(value) && value.length === 1 && (0 in value)
     && !Array.isArray(value[0]) && conditionOf(value[0]) === FINITE ? value[0] : value
 
 function admit(value, expr, domain, state) {
+    if (value instanceof Drawing && domain !== 'input') throw new Error(`${value.name} is a drawing, not a command argument`)
     if (domain !== 'finite') return value
     const scalar = unwrapSingleton(value)
     return conditionOf(scalar) === FINITE ? scalar : measure(scalar, { as: consumerOf(state), expr })
 }
 
-// Bare names retain beings; quoted spellings and local values take the expression door.
-// Calls and figure declarations share this acquisition. (id:being-facets-p2-seam)
-export function* acquireArgument(child, scope, state, domain, target) {
+const IDENT_RE = /^[A-Za-z_][\w-]*$/
+
+export function acquireArgumentSync(child, scope, state, domain, target, read) {
     if (child?.type === 'Value') {
         return target ? child.value : admit(child.value, spellingOf(child.value), domain, state)
     }
     const source = typeof child === 'string' ? child : child?.value
-    if (typeof source === 'string' && /^[A-Za-z_][\w-]*$/.test(source) && !Object.hasOwn(scope ?? {}, source)) {
+    if (typeof source === 'string' && IDENT_RE.test(source) && !Object.hasOwn(scope ?? {}, source)) {
         const being = state.deps.mathEvaluator.resolveSubject?.(source)
         if (being) return being
+        if (domain === 'input' && Object.hasOwn(state.functions, source)) {
+            const { mathParser, mathEvaluator } = state.deps
+            if (!mathParser.isConstant?.(source) && !mathEvaluator.namespace_check(source)) {
+                const value = mathEvaluator.resolveExternal?.(source)
+                if (value !== undefined) return value
+                const fn = state.functions[source]
+                return fn instanceof Drawing ? fn : new Drawing(source, fn.parameters, fn.body)
+            }
+        }
     }
-    const value = yield* evalOrBlock(source, scope, state.deps, domain)
-    return admit(value, source, domain, state)
+    if (read) {
+        const { value, error } = read()
+        if (error) throw error
+        return admit(value, source, domain, state)
+    }
+    return admit(evaluateExpr(source, scope, state.deps, domain), source, domain, state)
+}
+
+export function acquireArgument(child, scope, state, domain, target, read) {
+    return retryBlocked(() => acquireArgumentSync(child, scope, state, domain, target, read))
 }
 
 function projectPosition(subject, deps) {
@@ -52,8 +69,6 @@ function validateVector(value, state) {
     return value
 }
 
-// Complete permitted omissions only; z comes from the sampled world height.
-// (id:world-coordinate-phase-3)
 function completePoint(components, cursorHeight, state) {
     const point = [components[0] ?? 0, components[1] ?? 0, components[2] ?? cursorHeight]
     const bad = point.find(component => conditionOf(component) !== FINITE)
@@ -74,14 +89,11 @@ export function* bindTarget(raw, state, readCursorHeight) {
     return completePoint(parts, readCursorHeight(), state)
 }
 
-// A display reads a being's location; a word hole alone does not. (id:world-coordinate-phase-3)
 export function* bindDisplay(value, hole, display, state) {
     if (!display || hole !== 'word' || !isBeing(value)) return value
     return (yield* projectPosition(value, state.deps)) ?? value
 }
 
-// Retry the whole observation, closing its scope before offering the wait.
-// (id:being-facets-p4-sequence, D011)
 export function readPointArgs(nodes, scope, state, command) {
     return retryBlocked(() => {
         const evaluator = state.deps.mathEvaluator

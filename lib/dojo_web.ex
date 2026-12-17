@@ -17,10 +17,6 @@ defmodule DojoWeb do
   those modules here.
   """
 
-  # `codex` is the fragment press served raw (priv/static/codex, vendored by
-  # `mix press.codex` from codex/fragments — the corpus itself never ships):
-  # the weave parses org IN THE BROWSER — no server-side fragment engine, ever
-  # (specs/groundwork.org Phase 2, the locality fence).
   def static_paths,
     do: ~w(assets fonts images codex papertiger favicon robots.txt vendor)
 
@@ -28,7 +24,6 @@ defmodule DojoWeb do
     quote do
       use Phoenix.Router, helpers: false
 
-      # Import common connection and controller functions to use in pipelines
       import Plug.Conn
       import Phoenix.Controller
       import Phoenix.LiveView.Router
@@ -84,28 +79,22 @@ defmodule DojoWeb do
     quote do
       use Phoenix.Component
 
-      # Import convenience functions from controllers
       import Phoenix.Controller,
         only: [get_csrf_token: 0, view_module: 1, view_template: 1]
 
-      # Include general helpers for rendering HTML
       unquote(html_helpers())
     end
   end
 
   defp html_helpers do
     quote do
-      # HTML escaping functionality
       import Phoenix.HTML
-      # Core UI components and translation
       import DojoWeb.CoreComponents
 
       use Gettext, backend: DojoWeb.Gettext
 
-      # Shortcut for generating JS commands
       alias Phoenix.LiveView.JS
 
-      # Routes generation with the ~p sigil
       unquote(verified_routes())
     end
   end

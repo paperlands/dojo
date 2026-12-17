@@ -12,6 +12,8 @@
   --helios-sun: var(--color-primary);
   --helios-ink: var(--color-base-content);
   --helios-caption: color-mix(in oklch, var(--helios-ink) 72%, transparent);
+  /* One quiet rung below caption: the tally sits under the reading on the rail. */
+  --helios-whisper: color-mix(in oklch, var(--helios-ink) 56%, transparent);
   --helios-moon: oklch(from var(--helios-sun) calc(l * 1.22) calc(c * .19) h);
   --helios-glow-core: var(--helios-sun);
   --helios-glow-85: color-mix(in oklch, var(--helios-sun) 85%, transparent);
@@ -50,6 +52,7 @@
      until the next thing it says. Premixed because color-mix inside keyframes is
      dropped by the build. */
   --ack-core: var(--color-amber-200);
+  --ack-ink: var(--ack-core);
   --ack-70: color-mix(in oklch, var(--color-amber-200) 70%, transparent);
   --ack-32: color-mix(in oklch, var(--color-amber-200) 32%, transparent);
   /* INK CHANGES ARE NOT BLOOMS. --helios-light-in is a spring: it is ~90% home
@@ -71,12 +74,24 @@
      chartreuse (accent-content, "you") has no business on this instrument. */
   --sill-live: var(--helios-sun);
   --sill-held: var(--helios-moon);
+  /* The one token NOT read off the ladder: a verb waiting its turn is unlit
+     hardware, so it is the ROOM's own shadow — the ground's hue, lifted until it
+     reads — never a dimmed lamp. Bone stays the moon's alone. */
+  --sill-cold: oklch(.64 .03 315.13);
 }
 
 /* On paper the same amber needs darker ink rather than more glow. */
 :root[data-theme="light"] {
   --helios-sun: oklch(from var(--color-primary) calc(l * .72) calc(c * .83) h);
+  /* On paper the same shadow rises toward the page instead of falling away from it:
+     darker would out-shout the ink, which is the one thing a waiting verb must not do. */
+  --sill-cold: oklch(.62 .025 315);
+  /* The moon is a phase, not a lamp: lifted off midnight it is nearly white, and a
+     hold on paper has to be ink. The ring reads it as its own held state. */
+  --helios-moon: oklch(from var(--color-primary) calc(l * .58) calc(c * .19) h);
+  --ack-ink: oklch(from var(--ack-core) calc(l * .52) calc(c * .86) h);
   --helios-caption: var(--helios-ink);
+  --helios-whisper: var(--helios-ink);
 }
 
 @keyframes helios-arrive {

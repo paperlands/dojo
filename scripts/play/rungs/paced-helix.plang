@@ -1,0 +1,22 @@
+# Cut 2 rung: SE(3) ScrewFlow via arc(distance, yaw, pitch, roll) + speed/turnSpeed.
+# Left: planar circle + smooth S-curve + tilted 3D helix.
+# Live playhead shadow vector tracks the helix's planar (x, y, 0) projection.
+as H do
+  speed 140
+  turnSpeed 120
+  show 12
+  beColour gold
+  # Exact planar semicircle (R = 50, arc length = 50*pi ≈ 157.08)
+  arc 157.08 180
+  beColour coral
+  # Reverse planar semicircle forming an S-curve
+  arc 157.08 -180
+  beColour skyblue
+  # True 3D helix: simultaneous yaw + roll climbs cleanly out of the XY plane
+  arc 220 360 0 180
+end
+
+# Live 60fps playhead projection vector from origin to H's XY shadow
+beColour slategray
+let shadow = [H.x, H.y, 0]
+hide

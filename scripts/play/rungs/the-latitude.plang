@@ -1,0 +1,12 @@
+hide
+jmpto 0 40 30
+let A
+let distance(A,origin) = 50
+let A.z = 30
+
+as A do
+  color steelblue
+  show 8
+  speed 40
+  fw (20*pi)
+end

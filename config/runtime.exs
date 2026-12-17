@@ -106,7 +106,15 @@ if config_env() == :prod do
         own_ip: own_ip
       }
     }
-else
+end
+
+# Dev/local/LAN run the mDNS engine. Test keeps it off unless the destructive
+# cluster stressors opt in; config/test.exs owns the default test adapter.
+local_network? =
+  config_env() in [:dev, :local, :lan] or
+    (config_env() == :test and System.get_env("DOJO_LOCAL_NETWORK") == "1")
+
+if local_network? do
   # ── Dev/Local: mDNS multicast discovery ────────────────────────────
   # UUID identity survives WiFi roaming; mDNS TXT records carry the name.
   partisan_port = 53627 - :rand.uniform(100)

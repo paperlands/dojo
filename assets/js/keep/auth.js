@@ -1,4 +1,3 @@
-// Own-root proof wire; private keys stay behind the journal worker (id:keep-auth-write-guard).
 import { name, unshaped } from "./entry.js"
 
 export const KEEP_PROOF_DOMAIN = "dojo:keep-auth:v1\0"
@@ -28,7 +27,6 @@ export async function keepProof(bytes, genesis, privateKey, crypto = globalThis.
     return { v: 1, genesis, signature: hex(new Uint8Array(signature)) }
 }
 
-// Admission, not a stored verdict; the cache retains the original proof bytes.
 export async function checkKeepProof(bytes, candidate, crypto = globalThis.crypto) {
     const { v, genesis, signature } = candidate ?? {}
     if (v !== 1 || Object.keys(candidate).length !== 3 ||
@@ -45,7 +43,6 @@ export async function checkKeepProof(bytes, candidate, crypto = globalThis.crypt
     return { v, genesis, signature }
 }
 
-// One interpreter for the public genesis credential: proofs and readiness share it.
 export function publicCredential(genesis) {
     bounded(genesis, 64 * 1024)
     const birth = uniqueJSON(genesis, true)
@@ -77,7 +74,6 @@ function bounded(bytes, limit) {
     }
 }
 
-// JSON.parse supplies syntax; this walk rejects duplicate keys and float clocks.
 function uniqueJSON(bytes, genesis = false) {
     const value = JSON.parse(bytes)
     const frames = []

@@ -21,8 +21,6 @@ defmodule Dojo.Hotspot.Server do
             connected_to: nil,
             peer_count: 0
 
-  # ── Client API ─────────────────────────────────────────────────────
-
   def start_link(opts \\ []) do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
   end
@@ -41,8 +39,6 @@ defmodule Dojo.Hotspot.Server do
   def get_status do
     GenServer.call(__MODULE__, :status)
   end
-
-  # ── Server Callbacks ───────────────────────────────────────────────
 
   @impl true
   def init(_opts) do
@@ -82,7 +78,6 @@ defmodule Dojo.Hotspot.Server do
     state = %{
       state
       | status: :starting,
-        # ssid char limit 32bytes
         ssid: binary_part(ssid, 0, min(30, byte_size(ssid))),
         password: password,
         error: nil,
@@ -143,8 +138,6 @@ defmodule Dojo.Hotspot.Server do
     {:noreply, new_state}
   end
 
-  # ── Helpers ────────────────────────────────────────────────────────
-
   defp sync_status(state) do
     case Dojo.Hotspot.status() do
       {:ok, %{active: true} = info} ->
@@ -171,7 +164,7 @@ defmodule Dojo.Hotspot.Server do
 
   defp broadcast(state) do
     status_map = Map.from_struct(state)
-    # later handle local broadcasting on Dojo.Pubsub module itself
+
     Phoenix.PubSub.local_broadcast(
       Dojo.PubSub,
       "dojo:hotspot",

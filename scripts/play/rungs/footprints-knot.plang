@@ -1,0 +1,20 @@
+hide
+jmpto 0 80
+let P
+let P.z = 0
+let F = (-60,0,0)
+let G = (60,0,0)
+
+beColour silver
+let reed = path((0,-120,0), (0,120,0))
+beColour turquoise
+let tent = path F P G
+let knot = intersect(tent.path, reed.path)
+
+jmpto 18 104
+let Q
+let Q.z = 0
+let distance(knot,Q) = 30
+
+beColour gold
+let thread = path knot Q

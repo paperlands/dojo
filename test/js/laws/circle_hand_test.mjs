@@ -12,7 +12,24 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { circleHand, handFor } from "../../../assets/js/turtling/laws/hand.js"
 import { facingPlane, touchPlane } from "../../../assets/js/turtling/laws/handle.js"
-import { nearest } from "../../../assets/js/turtling/laws/meet.js"
+import { nearest, meet, sphere, halfplane } from "../../../assets/js/turtling/laws/meet.js"
+import { marksOf } from "../../../assets/js/turtling/laws/constraints.js"
+
+test("a short signed arc draws without a seam and the grip cannot escape its ends", () => {
+    const locus = meet(halfplane([0, 3, 0], [0, 0, 1], [0, 1, 0]), sphere([0, 0, 0], 5))
+    const [curve] = marksOf(locus).curves
+    for (const end of [curve[0], curve.at(-1)]) assert.ok(Math.abs(end[1] - 3) < 1e-9)
+    for (let i = 1; i < curve.length; i++)
+        assert.ok(Math.hypot(...curve[i].map((v, j) => v - curve[i - 1][j])) < 0.5)
+    const project = ([x, y]) => ({ x: 100 * x, y: 100 * y })
+    const anchor = [0, 5, 0]
+    const state = circleHand.freeze({ locus, project, anchor })
+    assert.ok(state?.rig.observable)
+    for (const sign of [-1, 1]) {
+        const p = circleHand.place(state, { project, anchor, pointer: { x: 600 * sign, y: 0 } })
+        assert.ok(p[1] >= 3 - 1e-9 && sign * p[0] > 3.99)
+    }
+})
 
 const W = 1000, H = 1000, T = Math.tan(Math.PI / 6), UP = [0, 1, 0]
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -198,4 +215,15 @@ test("the whole-law gate still chooses the hand: circle only, and it rejects not
     assert.notEqual(handFor(sphere), circleHand, "a sphere keeps its own hand")
     assert.equal(handFor({ kind: "plane", point: [0, 0, 0], normal: [0, 0, 1] }), null, "everything else keeps the frozen plane")
     assert.equal(circleHand.rejects, false, "a hand that cannot freeze falls back to the plane, never to a refusal")
+})
+
+test('a pointer across the exact centre supplies no preferred half turn', () => {
+    const anchor = at(0)
+    const project = ([x,y]) => ({ x: 40*x, y: 40*y })
+    const state = circleHand.freeze({ anchor, project, locus: LOCUS })
+    const place = p => circleHand.place(state, { pointer: project(p), project, anchor })
+    assert.deepEqual(place([0,0,0]), anchor)
+    assert.deepEqual(place(at(Math.PI)), anchor)
+    assert.ok(place(at(Math.PI-0.01))[1] > 0)
+    assert.ok(place(at(Math.PI+0.01))[1] < 0)
 })

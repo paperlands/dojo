@@ -255,11 +255,11 @@ test("parameter vs derived: `random` is sampled once; `A.x` recomputes", () => {
     const sampledHost = sampled.hotSwapChild("host", fork("host", "let A\njmp 100\nlet s = random + 0\nwait 1"))
     drive(sampled)
     const sampledA = find(sampledHost, "A")
-    const before = sampledHost.params?.get("s")
+    const before = sampled.bindings.raw(sampledHost, "s")
     assert.equal(typeof before, "number", "the parameter has a sampled value")
     assert.equal(sampled.readouts.size, 0, "a parameter owns no recomputing node")
     assert.equal(drag(sampled, sampledA, 3), "accept", "an unrelated commit lands")
-    assert.equal(sampledHost.params.get("s"), before, "and does not resample the parameter")
+    assert.equal(sampled.bindings.raw(sampledHost, "s"), before, "and does not resample the parameter")
 
     const derived = buildWorld({})
     const derivedHost = derived.hotSwapChild("host", fork("host", "let A\njmp 100\nlet s = A.x\nwait 1"))

@@ -16,26 +16,15 @@ defmodule Dojo.Cluster.MDNS do
   @dns_type_ptr 12
   @dns_type_txt 16
 
-  # seconds — evict peers unseen for this long
   @peer_ttl 30
-  # send multiple goodbyes for WiFi multicast reliability
   @goodbye_count 2
-  # ms between goodbye packets
   @goodbye_interval 250
   @service_fqdn "_erlang._tcp.local"
-  # RFC 6762 §6: random delay range (ms) before responding to shared-record queries
   @jitter_min_ms 20
   @jitter_max_ms 120
-  # Standard announcement TTL — used for known-answer suppression calculations
   @announcement_ttl 120
-  # POOF (RFC 6762 §10.5): evict after this many consecutive missed query cycles.
-  # Invariant: @poof_min_missed * poll_interval_s > @max_announce_interval_s
-  # With poll_interval=5s: 4 * 5 = 20s > 15s ✓
   @poof_min_missed 4
-  # Exponential backoff: cap proactive announcement interval (seconds).
-  # Kept below POOF tolerance so peers are never evicted between proactive announces.
   @max_announce_interval_s 15
-  # Probe: wait time (ms) for conflict responses (RFC 6762 §8.1)
   @probe_wait_ms 250
 
   defstruct [
@@ -55,8 +44,6 @@ defmodule Dojo.Cluster.MDNS do
     monitored_nodes: MapSet.new(),
     debug: false
   ]
-
-  # ── Public API ──────────────────────────────────────────────────────────
 
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
@@ -141,8 +128,6 @@ defmodule Dojo.Cluster.MDNS do
     |> fmt()
   end
 
-  # ── GenServer callbacks ─────────────────────────────────────────────────
-
   @impl true
   def init(opts) do
     adapter = Keyword.fetch!(opts, :adapter)
@@ -171,10 +156,8 @@ defmodule Dojo.Cluster.MDNS do
         ifaces = routable_ipv4_addrs()
         join_multicast(socket, ifaces)
 
-        # RFC 6762 §8.1: single probe for UUID-based names before announcing
         probe_and_claim(state)
 
-        # Boot burst with exponential backoff (RFC 6762 §11)
         Task.Supervisor.start_child(Dojo.TaskSupervisor, fn ->
           do_announce(state)
           send_query(state)
@@ -265,8 +248,6 @@ defmodule Dojo.Cluster.MDNS do
         "join #{inspect(Enum.map(new_ips, &fmt/1))}"
     )
 
-    # Drop OLD memberships explicitly — using old_ips avoids the race where
-    # routable_ipv4_addrs() already returns the new IPs by this point.
     Enum.each(old_ips, fn ip ->
       :inet.setopts(socket, [{:drop_membership, {@mdns_addr, ip}}])
     end)
@@ -276,7 +257,6 @@ defmodule Dojo.Cluster.MDNS do
   end
 
   def handle_cast({:rejoin_multicast, _old_ips, _new_ips}, state) do
-    # Socket not open — will rejoin on next recovery
     {:noreply, state}
   end
 
@@ -304,8 +284,6 @@ defmodule Dojo.Cluster.MDNS do
 
   def handle_info(:poll, state) do
     pre_sweep_count = map_size(state.cache)
-    # Departure baseline taken before the sweep: an entry that only ages out
-    # still departed, and telemetry must say so.
     pre_poll = state.cache
     swept = sweep_cache(state.cache)
     expired = Map.keys(pre_poll) -- Map.keys(swept)
@@ -317,25 +295,18 @@ defmodule Dojo.Cluster.MDNS do
       %{evicted: evicted_count, remaining: map_size(swept)}
     )
 
-    # Exponential backoff: only proactively announce when interval has elapsed
     now_s = System.monotonic_time(:second)
     state = maybe_announce(state, now_s)
 
-    # Snapshot seen_at before collection for POOF tracking
     pre_seen = Map.new(state.cache, fn {k, %{seen_at: s}} -> {k, s} end)
 
     pre_cache_size = map_size(state.cache)
 
-    # Parse buffered packets instead of flushing
     cache = collect_buffered(state)
 
     send_query(%{state | cache: cache})
     cache = collect(%{state | cache: cache}, deadline(state.timeout))
 
-    # Reset announce backoff only when peer population changes
-    # (new peer discovered or existing peer departed).
-    # Previously reset on every query receipt, which meant backoff
-    # never kicked in because queries arrive every 5s from each peer.
     state =
       if map_size(cache) != pre_cache_size do
         now_s = System.monotonic_time(:second)
@@ -344,11 +315,9 @@ defmodule Dojo.Cluster.MDNS do
         state
       end
 
-    # POOF: track missed queries and evict unresponsive peers
     pre_poof = cache
     cache = apply_poof(cache, pre_seen)
 
-    # Notify adapter of discovered peers
     peers = cache |> Map.values() |> Enum.map(&Peer.to_tuple/1)
 
     if state.debug do
@@ -365,19 +334,14 @@ defmodule Dojo.Cluster.MDNS do
       peers: peer_names
     })
 
-    # Report every departure with its cause. Only evidence — an explicit
-    # goodbye, or POOF silence past the threshold — may leave Partisan
-    # membership; TTL aging is cache hygiene and must not orphan a live peer.
     for {name, reason, action} <- departures(pre_poll, pre_poof, cache, expired) do
       if action == :transport, do: state.adapter.on_peer_departed(name)
 
       :telemetry.execute([:dojo, :cluster, :peer_departed], %{}, %{node: name, reason: reason})
     end
 
-    # Node.monitor: monitor new connections for reactive failover
     state = maybe_monitor_nodes(%{state | cache: cache})
 
-    # Deaf-node detection: warn once if no peers found after several cycles
     poll_cycles = state.poll_cycles + 1
 
     state =
@@ -409,7 +373,6 @@ defmodule Dojo.Cluster.MDNS do
       {:noreply, state}
   end
 
-  # Node.monitor/2 → :erlang.monitor_node/2 sends {:nodedown, node}
   def handle_info({:nodedown, node}, state) do
     Logger.warning("[mDNS] nodedown: #{node}")
     :telemetry.execute([:dojo, :cluster, :peer_departed], %{}, %{node: node, reason: :nodedown})
@@ -442,8 +405,6 @@ defmodule Dojo.Cluster.MDNS do
 
   def terminate(_reason, _state), do: :ok
 
-  # ── Node.monitor integration ────────────────────────────────────────────
-
   defp maybe_monitor_nodes(state) do
     if function_exported?(state.adapter, :supports_node_monitor?, 0) and
          state.adapter.supports_node_monitor?() do
@@ -455,8 +416,6 @@ defmodule Dojo.Cluster.MDNS do
       state
     end
   end
-
-  # ── Exponential backoff for proactive announcements ────────────────────
 
   defp maybe_announce(state, now_s) do
     if now_s >= state.next_announce_at do
@@ -473,15 +432,7 @@ defmodule Dojo.Cluster.MDNS do
     %{state | announce_interval: new_interval, next_announce_at: now_s + new_interval}
   end
 
-  # ── Socket — active: false ──────────────────────────────────────────────
-
   defp open_socket do
-    # NOTE: we intentionally do NOT use SO_REUSEPORT here.
-    # On Linux, reuseport distributes incoming multicast packets across
-    # sockets via hash — meaning two nodes on the same machine each get
-    # ~half the packets instead of both receiving all of them.
-    # SO_REUSEADDR alone is sufficient for multicast port sharing and
-    # ensures every socket gets a copy of every multicast packet.
     opts = [
       :binary,
       :inet,
@@ -516,8 +467,6 @@ defmodule Dojo.Cluster.MDNS do
       end
     end)
   end
-
-  # ── Collect loop ─────────────────────────────────────────────────────────
 
   defp collect(%{socket: socket, own_name: own_name, service: service} = state, deadline) do
     now = System.monotonic_time(:millisecond)
@@ -642,7 +591,6 @@ defmodule Dojo.Cluster.MDNS do
   defp do_announce(%{socket: sock, own_name: name, own_port: port, service: svc}) do
     name_str = Atom.to_string(name)
     addrs = routable_ipv4_addrs()
-    # Logger.debug("[mDNS] announcing #{name_str}:#{port} on #{inspect(addrs)}")
 
     Enum.each(addrs, fn ip ->
       :inet.setopts(sock, [{:multicast_if, ip}])
@@ -670,8 +618,6 @@ defmodule Dojo.Cluster.MDNS do
     end)
   end
 
-  # ── Known-answer suppression ────────────────────────────────────────────
-
   @doc false
   def build_known_answers(cache, service) do
     now = System.monotonic_time(:second)
@@ -692,8 +638,6 @@ defmodule Dojo.Cluster.MDNS do
       end
     end)
   end
-
-  # ── Packet parsing ───────────────────────────────────────────────────────
 
   defp extract_peers(records, service, src_ip) do
     txt_idx =
@@ -733,8 +677,6 @@ defmodule Dojo.Cluster.MDNS do
     end
   end
 
-  # ── Cache management ─────────────────────────────────────────────────────
-
   @doc false
   def sweep_cache(cache) do
     Map.reject(cache, fn {_name, peer} -> Peer.expired?(peer, @peer_ttl) end)
@@ -754,8 +696,6 @@ defmodule Dojo.Cluster.MDNS do
           Logger.debug("[mDNS] goodbye for #{name} at #{fmt(ip)} — evicting from cache")
           Map.delete(acc, name)
 
-        # A goodbye is scoped to the address it was sent from (RFC 6762 §10.1).
-        # A delayed goodbye for an old address must not evict the fresh record.
         is_goodbye ->
           Logger.debug(
             "[mDNS] goodbye for #{name} from #{fmt(ip)} ignored — cached address differs"
@@ -776,9 +716,6 @@ defmodule Dojo.Cluster.MDNS do
     end
   end
 
-  # Every disappearance since the poll baseline, with its cause and what that
-  # cause licenses. Sweeping before this comparison is what used to lose TTL
-  # departures silently — but aging out is not evidence a peer left.
   @doc false
   def departures(pre_poll, pre_poof, cache, expired) do
     pre_poll
@@ -792,8 +729,6 @@ defmodule Dojo.Cluster.MDNS do
       end
     end)
   end
-
-  # ── POOF (Passive Observation Of Failure, RFC 6762 §10.5) ──────────────
 
   @doc false
   def apply_poof(cache, pre_seen) do
@@ -812,8 +747,6 @@ defmodule Dojo.Cluster.MDNS do
       end
     end)
   end
-
-  # ── Probing (RFC 6762 §8.1) ────────────────────────────────────────────
 
   defp probe_and_claim(%{socket: sock, own_name: name, service: svc}) do
     name_str = Atom.to_string(name)
@@ -862,8 +795,6 @@ defmodule Dojo.Cluster.MDNS do
     end
   end
 
-  # ── Ephemeral announcement helpers ─────────────────────────────────────
-
   defp send_announcements(ips, ttl, count, interval) do
     {name, port} =
       try do
@@ -871,7 +802,6 @@ defmodule Dojo.Cluster.MDNS do
         {Atom.to_string(n), p}
       catch
         :exit, _ ->
-          # GenServer down (e.g. during prep_stop) — ask the adapter directly
           adapter =
             Application.get_env(:dojo, :cluster_adapter, Dojo.Cluster.MDNS.PartisanAdapter)
 
@@ -905,8 +835,6 @@ defmodule Dojo.Cluster.MDNS do
   defp open_ephemeral_socket do
     :gen_udp.open(0, [:binary, :inet, multicast_loop: true, multicast_ttl: 255])
   end
-
-  # ── Diagnostics ────────────────────────────────────────────────────────
 
   @doc false
   def interface_report do
@@ -971,9 +899,6 @@ defmodule Dojo.Cluster.MDNS do
     end
   end
 
-  # ── Helpers ──────────────────────────────────────────────────────────────
-
-  # Filter virtual/container interfaces by name patterns.
   defp virtual_interface?(name) do
     downcased = String.downcase(name)
 

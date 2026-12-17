@@ -1,0 +1,41 @@
+hide
+let blue = 1
+let red = 2
+
+jmpto 0 135
+let phase
+let phase.y = 135
+let phase.z = 0
+let phase.x >= -180
+let phase.x <= 180
+
+jmpto 90 -150
+let beat
+let beat.y = -150
+let beat.z = 0
+let beat.x >= -180
+let beat.x <= 180
+jmpto 0 0
+
+fn across(t) (90*cos(blue*t))
+fn rise(t) (90*sin(red*t+phase.x))
+fn low(t) (across(t),-110)
+fn high(t) (-110,rise(t))
+fn duet(t) (across(t),rise(t))
+let now = beat.x+180
+let played = 0..now
+let A = low(now)
+let B = high(now)
+let P = (A.x,B.y)
+
+color silver
+let baton = path((-180,-150),(180,-150))
+let delay = path((-180,135),(180,135))
+let guides = path A P B
+bold 2
+color steelblue
+let sideways = path(low,played)
+color coral
+let upwards = path(high,played)
+color teal
+let song = path(duet,played)

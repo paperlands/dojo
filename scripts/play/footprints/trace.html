@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Two pencils, one bar · PaperLang</title>
+<link rel="icon" href="data:,">
+<style>
+* { box-sizing:border-box }
+body { background:#fbf8f0; color:#233534; font:16px/1.5 system-ui; margin:0 }
+main { width:min(94%,860px); margin:4vh auto }
+h1 { font:normal clamp(32px,5vw,48px) Georgia; margin:0 }
+header { display:flex; gap:8px; flex-wrap:wrap; align-items:center; padding:10px 0; border-block:1px solid #d7d2c4 }
+button { font:inherit; border:1px solid #c7c1b2; border-radius:8px; padding:5px 10px; color:inherit; background:none; cursor:pointer }
+button[aria-pressed=true] { background:#235b50; color:white }
+output { margin-left:auto; font-variant-numeric:tabular-nums }
+svg { width:100%; display:block; touch-action:none; cursor:crosshair; font:bold 7px system-ui }
+path { fill:none; stroke-linejoin:round; stroke-linecap:round }
+text { paint-order:stroke; stroke:#fbf8f0; stroke-width:2.6px }
+pre { overflow:auto; font-size:15px }
+summary { cursor:pointer; border-top:1px solid #d7d2c4; padding:12px 0 }
+</style>
+<main>
+<h1>Two pencils, one bar</h1>
+<p>A stays put. Drag M or B to keep drawing. Which pencil travels twice as far?</p>
+<header><button data-drive="B">Star with B</button><button data-drive="M">Star with M</button><button data-drive="">Hand only</button><button data-drive="relay">Three-bar relay</button><output></output></header>
+<svg viewBox="-46 -68 320 206" aria-label="Midpoint machine with two traced paths">
+<g transform="scale(1 -1)"><path id="original"/><path id="small"/><path id="half"/><path id="quarter"/><path id="folded"/><line stroke="#354d49" stroke-width="1.1"/></g>
+<g id="A" fill="#354d49"><circle r="2.6"/><text y="-6" x="-3">A</text></g>
+<g id="M" fill="teal"><circle r="4"/><text y="-6" x="-3">M</text></g>
+<g id="B" fill="darkorange"><circle r="4"/><text y="-6" x="-3" fill="#ac5700">B</text></g>
+<g id="Q" fill="darkorange"><circle r="4"/><text y="-6" x="-3" fill="#ac5700">Q</text></g>
+</svg>
+<details open><summary>PaperLang · change the handle, keep the pencils</summary><pre></pre></details>
+</main>
+<script type="module">
+import { at, buildWorld, drive, fork, worldOf } from '../../../test/js/laws/harness.mjs'
+import { takeSync } from '../../../assets/js/turtling/scheduler.js'
+const $ = selector => document.querySelector(selector)
+const svg = $('svg'), controls = document.querySelectorAll('button')
+const source = await (await fetch('../rungs/trace.plang')).text()
+const relay = await (await fetch('../rungs/trace-relay.plang')).text()
+const title = $('h1').textContent, prompt = $('p').textContent
+let s, host, hand, handles
+const point = name => host.children.get(name)
+const place = name => worldOf(point(name))
+function paint() {
+    for (const mark of takeSync(host)) {
+        if (mark.type !== 'pathmark') continue
+        const path = $('#' + mark.name)
+        path.setAttribute('stroke', mark.color)
+        path.setAttribute('d', mark.runs.map(run => 'M' + run.map(([x,y]) => `${x},${y}`).join('L')).join(' '))
+    }
+    for (const name of ['A', ...handles]) {
+        const [x,y] = place(name)
+        $('#' + name).setAttribute('transform', `translate(${x},${-y})`)
+    }
+    const [x,y] = place('B')
+    $('line').setAttribute('x2', x)
+    $('line').setAttribute('y2', y)
+    $('output').textContent = handles.map(n => `A${n} ${Math.hypot(...place(n)).toFixed(1)}`).join(' · ')
+}
+function start(button) {
+    hand = null
+    const handle = button.dataset.drive
+    const compound = handle === 'relay'
+    const program = compound ? relay : handle ? source.replace('drive B star', `drive ${handle} star`) : source.split('def drive')[0]
+    handles = compound ? ['Q','M','B'] : ['M','B']
+    $('h1').textContent = compound ? 'Which line remembers?' : title
+    $('p').textContent = compound ? 'Drag Q, M or B. Two pencils are still attached. The purple one followed a path already made.' : prompt
+    for (const p of svg.querySelectorAll('path')) p.removeAttribute('d')
+    $('#Q').style.display = compound ? '' : 'none'
+    $('#B').setAttribute('fill', compound ? 'slategray' : 'darkorange')
+    svg.setAttribute('viewBox', compound ? '-38 -65 186 118' : '-46 -68 320 206')
+    $('pre').textContent = program.trim()
+    for (const b of controls) b.setAttribute('aria-pressed', b === button)
+    s = buildWorld()
+    host = s.hotSwapChild('host', fork('host', program))
+    drive(s, { maxTicks: 200 })
+    if (!s.done || s.errors.length) throw Error(s.errors[0]?.message ?? 'Unfinished construction')
+    paint()
+}
+const local = e => new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse())
+svg.onpointerdown = e => {
+    const p = local(e)
+    const distance = ([x,y]) => Math.hypot(x-p.x, y+p.y)
+    hand = handles.reduce((a,b) => distance(place(a)) < distance(place(b)) ? a : b)
+    svg.setPointerCapture(e.pointerId)
+}
+svg.onpointermove = e => {
+    if (!hand || !svg.hasPointerCapture(e.pointerId)) return
+    const p = local(e)
+    if (s.requestMotion(point(hand), at(p.x,-p.y), s.motionRevision, 'world').kind === 'accept') paint()
+}
+svg.onlostpointercapture = () => { hand = null }
+for (const button of controls) button.onclick = () => start(button)
+start(location.hash === '#relay' ? $('[data-drive=relay]') : controls[0])
+</script>
+</html>

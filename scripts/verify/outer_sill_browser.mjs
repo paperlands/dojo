@@ -22,6 +22,9 @@ try {
     await page.goto(new URL('/shell?perf=1', base).href, { waitUntil: 'domcontentloaded', timeout: 20000 })
     await page.waitForFunction(() => window.__probe && document.querySelector('#core-sill .sill-dial'))
     await page.waitForFunction(() => window.__probe.read().done)
+    await page.evaluate(() => {
+        window.__sillPhase = el => el?.className.match(/\bis-(running|paused|finished|fault)\b/)?.[1] ?? null
+    })
 
     const openOuter = (addr) => page.evaluate(({ addr }) => {
         window.dispatchEvent(new CustomEvent('phx:seeOuterShell', { detail: {
@@ -35,12 +38,12 @@ try {
         return {
             present: !!sill,
             hidden: sill?.hidden ?? null,
-            playback: sill?.dataset.playback ?? null,
+            playback: window.__sillPhase(sill),
             leaving: sill?.classList.contains('is-leaving') ?? null,
             anims: sill && typeof sill.getAnimations === 'function' ? sill.getAnimations().length : -1,
             dials: sill ? [...sill.querySelectorAll('button')].map(b => b.disabled) : null,
             selection: document.getElementById('outerenv')?.dataset?.outerSelection ?? null,
-            core: document.querySelector('#core-sill')?.dataset.playback ?? null,
+            core: window.__sillPhase(document.querySelector('#core-sill')),
             coreHidden: document.querySelector('#core-sill')?.hidden ?? null,
         }
     })
@@ -54,9 +57,9 @@ try {
         new MutationObserver(() => window.__trace.push({
             t: Math.round(performance.now()),
             hidden: traced.hidden,
-            playback: traced.dataset.playback ?? null,
+            playback: window.__sillPhase(traced),
             leaving: traced.classList.contains('is-leaving'),
-        })).observe(traced, { attributes: true, attributeFilter: ['hidden', 'data-playback', 'class'] })
+        })).observe(traced, { attributes: true, attributeFilter: ['hidden', 'class'] })
         window.__work = 0
         const sill = document.querySelector('#outer-sill')
         window.__workObs = new MutationObserver((m) => { window.__work += m.length })

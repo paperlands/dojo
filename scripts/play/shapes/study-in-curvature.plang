@@ -1,0 +1,36 @@
+# A Study in Curvature — 27 paired ribs unfurling along a swaying stem.
+hide
+
+def rib x0 y0 x1 y1 cx cy do
+  let steps = 16
+  jmpto (x0, y0)
+  loop steps do
+    let s = (count + 1) / steps
+    let u = 1 - s
+    let px = u * u * x0 + 2 * u * s * cx + s * s * x1
+    let py = u * u * y0 + 2 * u * s * cy + s * s * y1
+    goto (px, py)
+  end
+end
+
+beColour F3ECD8
+bold 0.8
+jmpto (0, -250)
+loop 60 do
+  let t = (count + 1) / 60
+  let py = -250 + t * 500
+  let px = 18 * sin(t * 396)
+  goto (px, py)
+end
+
+let total = 27
+loop total do
+  let t = count / (total - 1)
+  let sy = -240 + t * 470
+  let spread = 15 + 132 * sin(t * 180)
+  let dx = 18 * sin(t * 396)
+  beColour silver
+  bold 0.6
+  rib dx sy (dx - spread) (sy + 42) (dx - spread * 0.45) (sy + 24)
+  rib dx sy (dx + spread) (sy + 42) (dx + spread * 0.45) (sy + 24)
+end

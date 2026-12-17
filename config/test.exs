@@ -60,5 +60,12 @@ config :phoenix_live_view,
 
 config :dojo, :cluster_adapter, Dojo.Cluster.MDNS.DistAdapter
 
+# Loopback-only Partisan: PubSub needs it, discovery must stay off.
+partisan_port = 53627 - :rand.uniform(100)
+
+config :partisan,
+  name: :"admin@dojo-test",
+  listen_addrs: [%{ip: {127, 0, 0, 1}, port: partisan_port}]
+
 # Tests should not print the interactive boot display or open a browser.
 config :dojo, :boot_display, false

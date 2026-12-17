@@ -1,9 +1,3 @@
-// Framing a bounded figure: the camera pose that fills the view with a set of
-// world extents. The mark keeps its true size — only the eye moves, so a bounded
-// locus is framed, never enlarged. (id:laws-freedom)
-//
-// Pure: numbers in, a camera pose out. The stage applies it; no DOM, no THREE.
-
 import { basisOf } from "./meet.js"
 import { SE3 } from "../se3.js"
 import { len, unit, finite3 } from "./vec3.js"
@@ -11,10 +5,6 @@ import { len, unit, finite3 } from "./vec3.js"
 const RAD = Math.PI / 180
 const DEFAULT_DIR = [0.6, 0.5, 0.8]
 
-
-// The smallest sphere enclosing a set of spheres, grown one at a time. Exact for
-// a single bounded mark; a figure's extents are only ever an envelope.
-// (id:laws-freedom)
 export function unionBounds(spheres) {
     const list = (spheres ?? []).filter((s) => s && finite3(s.center) && Number.isFinite(s.radius))
     if (list.length === 0) return null
@@ -34,8 +24,6 @@ export function unionBounds(spheres) {
     return { center, radius }
 }
 
-// An oblique view reveals the primary bounded locus without an edge-on collapse.
-// With no bounded mark, use a studio three-quarter view. (id:laws-freedom)
 export function viewDirection(normal = null) {
     const n = unit(normal)
     if (!n) return [...DEFAULT_DIR]
@@ -48,9 +36,6 @@ export function viewDirection(normal = null) {
     ]) ?? [...DEFAULT_DIR]
 }
 
-// Bounds are measured in the consumer's WORLD; the stage frames in SCENE. One
-// rigid map, no new geometry: center moves, direction turns, radius is unchanged.
-// (id:laws-freedom)
 export function viewTargets(bounds, { dir = null, reframe = null } = {}) {
     if (!bounds || !finite3(bounds.center)) return null
     if (!reframe) return { bounds: { center: [...bounds.center], radius: bounds.radius }, dir: dir ? [...dir] : null }
@@ -59,9 +44,6 @@ export function viewTargets(bounds, { dir = null, reframe = null } = {}) {
     return { bounds: { center, radius: bounds.radius }, dir: turned }
 }
 
-// The camera pose that frames `bounds`. The distance puts the bounding radius on
-// the tighter half-FOV with a margin, floored so the pivot law still holds — a
-// small figure is framed by the floor, not by inflating the mark. (id:laws-freedom)
 export function fitPose(bounds, { dir = DEFAULT_DIR, fovDeg = 60, aspect = 1, floor = 0, margin = 1.12 } = {}) {
     if (!bounds || !finite3(bounds.center)) return null
     const n = unit(dir) ?? [...DEFAULT_DIR]

@@ -22,8 +22,6 @@ defmodule Dojo.Cluster.MDNS.PartisanAdapter do
     cooldown_s: 30
   }
 
-  # ── Discovery behaviour ──────────────────────────────────────────────────
-
   @impl Dojo.Cluster.Discovery
   def identity do
     name =
@@ -66,15 +64,6 @@ defmodule Dojo.Cluster.MDNS.PartisanAdapter do
 
     update_specs = Enum.filter(specs, &evaluate_peer(&1, @track_config))
 
-    # A spec at an address we do not hold is a *rejoin*, not a refresh.
-    #
-    # `update_members/1' merges into the passive view, and passive entries are
-    # only promoted while the active view is below `active_min_size'. On a small
-    # cluster the view sits at the minimum by design, so a peer that roamed would
-    # arrive passively and never be promoted: its old entry had already left the
-    # active view, and nothing refilled the slot. `join/1' establishes a
-    # connection and adds the peer to the active view, which is what a changed
-    # address needs.
     held = held_addresses()
     {rejoin, refresh} = Enum.split_with(update_specs, &(not MapSet.member?(held, key(&1))))
 
@@ -95,8 +84,6 @@ defmodule Dojo.Cluster.MDNS.PartisanAdapter do
       :ok
   end
 
-  # {name, ip} pairs currently held, in any view. The membership snapshot is the
-  # cheapest complete answer and is already lock-free.
   defp held_addresses do
     case :partisan_membership.members() do
       specs when is_list(specs) ->
@@ -226,8 +213,6 @@ defmodule Dojo.Cluster.MDNS.PartisanAdapter do
     end)
   end
 
-  # ── [LC] Instrumentation helpers ────────────────────────────────────────
-
   @doc """
   Snapshot HyParView active/passive views with full listen_addrs.
   Tagged with `label` so the caller can correlate across events.
@@ -268,13 +253,6 @@ defmodule Dojo.Cluster.MDNS.PartisanAdapter do
   defp lc_fmt_ip(ip) when is_tuple(ip), do: ip |> :inet.ntoa() |> to_string()
   defp lc_fmt_ip(ip), do: inspect(ip)
 
-  # ── Peer evaluation pipeline ────────────────────────────────────────
-  # observe → compare → execute
-  #
-  # PeerTrack.observe/4 is the pure state transition.
-  # execute_transition/3 derives transport effects from old → new state.
-  # Returns true if the peer should be included in the update_members batch.
-
   defp evaluate_peer(spec, config) do
     old = lookup_track(spec.name)
     connected? = if old != nil, do: peer_connected?(spec.name), else: false
@@ -289,31 +267,26 @@ defmodule Dojo.Cluster.MDNS.PartisanAdapter do
   defp persist_track(_name, %PeerTrack{} = t),
     do: :ets.insert(@known_peers_table, PeerTrack.to_ets(t))
 
-  # nil → active: first discovery → join
   defp execute_transition(nil, %PeerTrack{status: :active}, spec) do
     Logger.info("[PartisanAdapter] joining new mDNS peer: #{spec.name}")
     :partisan_peer_service.join(spec)
     false
   end
 
-  # active → evicted: persistent TCP failure → evict from mDNS cache
   defp execute_transition(%PeerTrack{status: :active}, %PeerTrack{status: :evicted}, spec) do
     Logger.warning("[PartisanAdapter] evicting #{spec.name} — persistent TCP failure")
     Dojo.Cluster.MDNS.evict_peer(spec.name)
     false
   end
 
-  # evicted → nil: cooldown elapsed → eligible for rediscovery
   defp execute_transition(%PeerTrack{status: :evicted}, nil, spec) do
     Logger.debug("[PartisanAdapter] #{spec.name} cooldown elapsed, eligible for rejoin")
     false
   end
 
-  # active → active: healthy (include in update_members batch)
   defp execute_transition(%PeerTrack{status: :active}, %PeerTrack{status: :active}, _spec),
     do: true
 
-  # evicted → evicted, or any other: noop
   defp execute_transition(_old, _new, _spec), do: false
 
   defp lookup_track(name) do
@@ -332,7 +305,6 @@ defmodule Dojo.Cluster.MDNS.PartisanAdapter do
             is_pid(pid) and Process.alive?(pid)
           end)
 
-        # Opportunistically prune dead connections we discover
         Enum.each(dead, fn conn ->
           pid = :partisan_peer_connections.pid(conn)
           safe(fn -> :partisan_peer_connections.prune(pid) end)
@@ -375,10 +347,6 @@ defmodule Dojo.Cluster.MDNS.PartisanAdapter do
     :exit, reason -> {:error, {:exit, reason}}
   end
 
-  # ── partisan_peer_discovery_agent behaviour ──────────────────────────────
-  # The MDNS GenServer handles its own polling cycle. These callbacks
-  # exist so Partisan's discovery agent can also query the cache.
-
   @impl :partisan_peer_discovery_agent
   def init(opts) do
     {:ok, %{timeout: Map.get(opts, :timeout_ms, 2_000)}}
@@ -386,9 +354,6 @@ defmodule Dojo.Cluster.MDNS.PartisanAdapter do
 
   @impl :partisan_peer_discovery_agent
   def lookup(state, timeout) do
-    # Answer inside the deadline the agent enforces: it kills the worker at
-    # `timeout', so a call that can take longer than that would be reported as a
-    # timeout of our making rather than of the backend's.
     peers = Dojo.Cluster.MDNS.cached_peers(max(100, timeout - 50))
 
     specs =
@@ -398,13 +363,6 @@ defmodule Dojo.Cluster.MDNS.PartisanAdapter do
 
     {:ok, specs, state}
   rescue
-    # A failed observation is reported as a failure, not as an empty answer
-    # (D071). "No peers" and "could not look" are different facts; the second one
-    # must be visible in the agent's health, and neither may evict anyone.
-    #
-    # The classes stay distinct: an absent module is an availability problem,
-    # anything else raised here is our bug and must not be labelled as the
-    # network being down. Neither choice is a retry policy — the agent owns that.
     e in UndefinedFunctionError ->
       {:error, {:adapter_unavailable, Exception.message(e)}, state}
 

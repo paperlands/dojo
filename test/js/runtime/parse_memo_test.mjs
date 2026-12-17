@@ -69,7 +69,7 @@ test('a live store larger than the fallback does not reparse its authored scalar
         }, scheduler.motionRevision).kind, 'accept')
         scheduler.readouts.recompute()
         assert.equal(calls, 0)
-        assert.equal(scheduler.readouts.value(host.scalars.get('s599')), 602)
+        assert.equal(scheduler.readouts.value(scheduler.bindings.readoutId(host, 's599')), 602)
     } finally {
         p.parse = original
     }

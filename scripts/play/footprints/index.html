@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Two ways round · PaperLang</title>
+<link rel="icon" href="data:,">
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#fbf8f0; color:#233534; font:16px/1.5 system-ui,sans-serif }
+main { width:min(94%,880px); margin:clamp(14px,3vh,44px) auto }
+h1 { font:normal clamp(30px,5vw,48px) Georgia,serif; margin:.15em 0 }
+p { margin:.5em 0 1em }
+header,nav,.choices,footer { display:flex; align-items:center; flex-wrap:wrap; gap:.45em }
+header { justify-content:space-between; border-bottom:1px solid #cecabc; padding-bottom:10px }
+small { letter-spacing:.16em; font-size:11px; font-weight:700 }
+button { font:inherit; color:inherit; background:none; border:1px solid #ccc7b9; border-radius:8px; padding:6px 12px; cursor:pointer }
+button[aria-pressed=true] { color:white; background:#156859; border-color:#156859 }
+button:hover { border-color:#156859 }
+nav { font-size:14px }
+svg { display:block; width:100%; margin-top:-.25em; font:600 18px system-ui }
+line { stroke:#c6c2b7; stroke-width:1.5 }
+path { fill:none; stroke-linejoin:round; stroke-linecap:round }
+.solid { color:#a5531f }
+.ghost { color:#006e66 }
+svg text { text-anchor:middle; paint-order:stroke; stroke:#fbf8f0; stroke-width:6; stroke-linejoin:round }
+#drag { cursor:ew-resize; touch-action:none }
+#bands { display:grid; grid-template-columns:5.2em 1fr; font-size:14px; align-items:center; gap:5px }
+#bands div { display:grid; grid-template-columns:repeat(67,1fr); cursor:ew-resize; gap:1px }
+#bands i { height:17px; background:#e5e1d6 }
+#bands .fit { background:currentColor }
+#bands .here { outline:2px solid #172624; z-index:1 }
+#bands + p { min-height:3em }
+label { display:flex; align-items:center; gap:1em; font-variant-numeric:tabular-nums }
+input { min-width:10px; flex:1; accent-color:#006e66; cursor:ew-resize }
+output { min-width:4.5em; font-weight:bold }
+.choices { margin:1em 0; align-items:stretch; gap:16px }
+section { flex:1; min-width:142px; padding-top:.6em; border-top:1px solid #cecabc }
+section span { display:block; font-size:14px; color:#525d5a; margin-top:.15em }
+section button { margin:6px 6px 0 0; font-size:14px }
+#status { font:normal 21px/1.4 Georgia,serif; min-height:1.4em }
+footer,details { font-size:14px }
+footer span { margin-right:auto }
+details { margin:1em 0; padding:.6em 0; border-top:1px solid #cecabc }
+summary { cursor:pointer }
+pre { overflow:auto }
+@media(max-width:550px) { svg { font-size:27px } button { padding:5px 8px } .choices { gap:8px } }
+</style>
+<main>
+<header><small>PAPERLANG · FOOTPRINTS</small>
+<nav aria-label="Second thread">
+<button data-length="15">Pin R · 15</button>
+<button data-length="17">Slide R · 17</button>
+<button data-length="25">Slide R · 25</button>
+</nav></header>
+<h1>Two ways round</h1>
+<p>Move K along the floor. A thread of length 30 reaches the high wire in two places. Can either Q reach R?</p>
+<svg viewBox="0 0 912 508" role="img" aria-label="The thread from K to Q and from Q to R">
+<g id="paper"></g>
+<rect id="drag" x="168" y="396" width="576" height="104" fill="transparent"/>
+</svg>
+<label><output id="x" for="k"></output><input id="k" aria-label="Requested K position" type="range" min="-30" max="36" value="6"><button id="reset">K = 0</button></label>
+<div class="choices"><section id="left"></section><section id="right"></section></div>
+<p id="status" aria-live="polite"></p>
+<footer><span><b class="solid">━ PaperLang's answer</b> &nbsp; <b class="ghost">┄ A possible fit</b></span><button id="toggle">Hide ghost</button><button id="gap">Try K = 3</button><button id="fork">Try K = 6</button></footer>
+<p><a style="color:#156859" href="./wheel.html">Can we travel to the ghost at K = 6? Turn the wheel →</a> · <a style="color:#156859" href="./bench.html">Remix the machines</a></p>
+<details id="map"><summary>Where can K stand? Compare all 67 positions</summary>
+<p>Every column starts again at K = 0. Green marks a fit on that side. Brown marks where the ordinary run landed as requested. Pick a column to inspect it.</p>
+<div id="bands"></div><p id="count" aria-live="polite"></p></details>
+<details><summary>Open the PaperLang construction</summary>
+<p>Each position is a fresh trial from K = 0. The solid thread shows what PaperLang accepted. The ghost tests a complete arrangement against the same laws. It cannot write to the drawing. A fit at one position does not show a way to get there.</p>
+<pre></pre></details>
+</main>
+<script type="module">
+import { trial, inspect } from './fork.mjs'
+
+const $ = query => document.querySelector(query)
+const svg = $('svg')
+const range = $('#k')
+const color = { ink: '#a5531f', ghost: '#006e66', pencil: '#626b68' }
+const px = x => (x + 54) * 8
+const py = y => 446 - y * 8
+const pos = ([x,y]) => px(x) + ',' + py(y)
+const mark = ([x,y], c, r = 6, fill = c) =>
+    `<circle cx="${px(x)}" cy="${py(y)}" r="${r}" fill="${fill}" stroke="${c}" stroke-width="3"/>`
+const thread = (points, c, dash) =>
+    `<path d="M${points.map(pos).join('L')}" stroke="${c}" stroke-dasharray="${dash}" stroke-width="4"/>`
+const label = ([x,y], text, c, dy) => `<text x="${px(x)}" y="${py(y)+dy}" fill="${c}">${text}</text>`
+let length = 15, chosen = 0, end = 0, visible = true, scene
+
+const trials = new Map()
+function reading(x) {
+    const key = length + ':' + x
+    if (!trials.has(key)) trials.set(key, trial(x, length))
+    return trials.get(key)
+}
+
+const map = $('#map')
+let pending, sampling
+map.ontoggle = mapTrials
+function mapTrials() {
+    if (!map.open || sampling !== length) {
+        cancelAnimationFrame(pending)
+        sampling = null
+    }
+    if (!map.open) return
+    const bands = $('#bands')
+    if (bands.dataset.length !== String(length)) {
+        bands.dataset.length = length
+        bands.replaceChildren()
+        for (const title of ['Q₁ fits','Q₂ fits','Landed']) {
+            const row = document.createElement('div')
+            row.className = title === 'Landed' ? 'solid' : 'ghost'
+            for (let x = -30; x <= 36; x++) {
+                const cell = document.createElement('i')
+                cell.title = 'K = ' + x
+                cell.onclick = () => seek(x)
+                row.append(cell)
+            }
+            bands.append(title, row)
+        }
+    }
+    const rows = [...bands.children]
+    rows.forEach(row => {
+        row.querySelector('.here')?.classList.remove('here')
+        row.children[scene.x+30].classList.add('here')
+    })
+    if (sampling === length || bands.dataset.done === String(length)) return
+    sampling = length
+    bands.dataset.done = ''
+    $('#count').textContent = 'Trying each position…'
+    let i = 0, fits = 0, landed = 0
+    function sample() {
+        const t = reading(i-30)
+        const hit = t.branches.map(b => b.ends.length > 0)
+        const reached = t.accepted[0][0] === t.x
+        if (hit.some(Boolean)) fits++
+        if (reached) landed++
+        hit.push(reached)
+        hit.forEach((v,j) => rows[j].children[i].classList.toggle('fit', v))
+        if (++i < 67) pending = requestAnimationFrame(sample)
+        else {
+            bands.dataset.done = length
+            $('#count').textContent = fits + ' positions fit. PaperLang landed on ' + landed + '. What happens between two green marks?'
+        }
+    }
+    sample()
+}
+
+function draw() {
+    svg.setAttribute('viewBox', length === 15 ? '0 184 912 324' : '0 0 912 508')
+    const { x, branches, accepted } = scene
+    const n = branches.reduce((sum,b) => sum + b.ends.length, 0)
+    const ghost = visible ? inspect(scene, chosen, end).map(m => m.reading.position) : []
+    let paper = '<line x1="16" x2="896" y1="254" y2="254"/><line x1="192" x2="720" y1="446" y2="446"/>'
+    if (length !== 15) paper += '<line x1="456" x2="456" y1="20" y2="470" stroke-dasharray="3 7"/>'
+    const k = [x,0]
+    for (const {q} of branches) paper += thread([k,q], '#adafa5', '2 9')
+    paper += thread(accepted, color.ink, 'none') + accepted.map(p => mark(p,color.ink)).join('')
+    if (ghost.length) {
+        paper += thread(ghost, color.ghost, '9 9')
+        paper += ghost.map(p => mark(p, color.ghost, 10, 'none')).join('')
+    }
+    paper += label(ghost[2] ?? accepted[2], 'R', ghost.length ? color.ghost : color.ink, -22)
+    paper += mark(k, color.ghost, 12, 'none') + label(k,'K',color.ghost,42)
+    branches.forEach(({q, ends}, i) => {
+        const c = visible && chosen === i && ends.length ? color.ghost : color.pencil
+        paper += mark(q, c, 9, 'none') + label(q, i ? 'Q₂' : 'Q₁', c, 38)
+        const section = $(i ? '#right' : '#left')
+        const dx = Math.abs(q[0] - 3)
+        const note = length === 15 ? 'Gap to R: ' + dx : 'Gap to rail: ' + dx
+        section.innerHTML = `<b>${i ? 'Q₂' : 'Q₁'} at ${q[0]}</b><span>${note} · thread: ${length}</span>`
+        if (!ends.length) section.insertAdjacentHTML('beforeend', '<span>No fit</span>')
+        ends.forEach((r,j) => {
+            const b = document.createElement('button')
+            b.textContent = ends.length === 1 ? 'See fit' : r[1] > 24 ? 'R above' : 'R below'
+            b.setAttribute('aria-pressed', visible && chosen === i && end === j)
+            b.onclick = () => { chosen = i; end = j; visible = true; draw(); section.querySelectorAll('button')[j].focus() }
+            section.append(b)
+        })
+    })
+    $('#paper').innerHTML = paper
+    $('#x').textContent = 'K = ' + x
+    $('#status').textContent = (accepted[0][0] === x ? 'K stands at ' + x + '. ' : 'K stayed at 0. ') +
+        (n === 0 ? 'Neither side fits here.' : n === 1 ? 'One arrangement fits here.' : n + ' arrangements fit here.') +
+        (ghost.length && pos(ghost[1]) === pos(accepted[1]) && pos(ghost[2]) === pos(accepted[2]) ? ' The ghost lies on the thread.' : '')
+    $('#toggle').disabled = n === 0
+    $('#toggle').textContent = visible ? 'Hide ghost' : 'Show ghost'
+}
+
+function seek(x) {
+    range.value = x
+    scene = reading(+range.value)
+    if (!scene.branches[chosen].ends.length) chosen = scene.branches[0].ends.length ? 0 : 1
+    if (!scene.branches[chosen].ends[end]) end = 0
+    for (const b of document.querySelectorAll('[data-length]')) b.setAttribute('aria-pressed', +b.dataset.length === length)
+    $('pre').textContent = scene.source
+    draw()
+    mapTrials()
+}
+
+for (const b of document.querySelectorAll('[data-length]')) b.onclick = () => { length = +b.dataset.length; seek(range.value) }
+range.oninput = () => seek(range.value)
+$('#reset').onclick = () => seek(0)
+$('#gap').onclick = () => seek(3)
+$('#fork').onclick = () => seek(6)
+$('#toggle').onclick = () => { visible = !visible; draw() }
+const drag = $('#drag')
+const slide = e => seek(Math.round(new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse()).x / 8 - 54))
+drag.onpointerdown = e => { drag.setPointerCapture(e.pointerId); slide(e) }
+drag.onpointermove = e => { if (drag.hasPointerCapture(e.pointerId)) slide(e) }
+seek(6)
+</script>
+</html>

@@ -84,7 +84,7 @@ test("a bound being's facet is read through the identity, not a nearer namesake"
     const result = run(`let A
 let A.position = (7,0,0)
 def use subject do
- as inner do
+ as inner me do
   let A
   let A.position = (99,0,0)
   let R
@@ -104,7 +104,7 @@ test('a quoted subject still deliberately looks up the nearer namesake', () => {
     const result = run(`let A
 let A.position = (7,0,0)
 def use subject do
- as inner do
+ as inner me do
   let A
   let A.position = (99,0,0)
   let R
@@ -128,7 +128,7 @@ as holder do
  emit A
 end`)
     const holder = result.host.children.get('holder')
-    assert.equal(result.scheduler.readouts.value(holder.scalars.get('result')), 8)
+    assert.equal(result.scheduler.readouts.value(result.scheduler.bindings.readoutId(holder, 'result')), 8)
     assert.deepEqual(result.scheduler.errors.map((e) => e.message), [])
 })
 
@@ -164,7 +164,7 @@ as holder do
 end`)
     const holder = bound.host.children.get('holder')
     assert.deepEqual(position(holder), [100, 0, 0])
-    assert.equal(bound.scheduler.readouts.value(holder.scalars.get('result')), 0)
+    assert.equal(bound.scheduler.readouts.value(bound.scheduler.bindings.readoutId(holder, 'result')), 0)
 
     const quoted = run(`jmp 100
 def read subject do
@@ -175,7 +175,7 @@ as holder do
 end`)
     const quotedHolder = quoted.host.children.get('holder')
     assert.deepEqual(position(quotedHolder), [100, 0, 0])
-    assert.equal(quoted.scheduler.readouts.value(quotedHolder.scalars.get('result')), 0)
+    assert.equal(quoted.scheduler.readouts.value(quoted.scheduler.bindings.readoutId(quotedHolder, 'result')), 0)
 })
 
 test('a callable facet resolves on the bound being, not a caller namesake', () => {

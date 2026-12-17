@@ -15,8 +15,6 @@ defmodule Dojo.Diag do
       Dojo.Diag.unwatch()
   """
 
-  # ── Memory ────────────────────────────────────────────────────────────
-
   @doc "BEAM memory breakdown with allocator fragmentation and limits."
   def memory do
     mem = :erlang.memory()
@@ -38,7 +36,6 @@ defmodule Dojo.Diag do
       IO.puts("  #{String.pad_trailing(label <> ":", 12)} #{fmt_bytes(val)}  (#{pct}%)")
     end
 
-    # Allocator fragmentation
     try do
       used = :recon_alloc.memory(:used)
       allocated = :recon_alloc.memory(:allocated)
@@ -52,7 +49,6 @@ defmodule Dojo.Diag do
       _ -> :ok
     end
 
-    # Limits
     procs = :erlang.system_info(:process_count)
     proc_limit = :erlang.system_info(:process_limit)
     ports = :erlang.system_info(:port_count)
@@ -63,8 +59,6 @@ defmodule Dojo.Diag do
     IO.puts("  Ports:      #{ports} / #{port_limit}")
     :ok
   end
-
-  # ── Top Processes ─────────────────────────────────────────────────────
 
   @doc """
   Top N processes by `:memory`, `:reductions`, or `:message_queue_len`.
@@ -110,8 +104,6 @@ defmodule Dojo.Diag do
     :ok
   end
 
-  # ── ETS Tables ────────────────────────────────────────────────────────
-
   @doc "All ETS tables sorted by memory usage."
   def ets do
     word_size = :erlang.system_info(:wordsize)
@@ -154,8 +146,6 @@ defmodule Dojo.Diag do
     :ok
   end
 
-  # ── Scheduler Utilization ─────────────────────────────────────────────
-
   @doc "Per-scheduler utilization over `sample_ms` window."
   def schedulers(sample_ms \\ 1000) do
     IO.puts("=== Scheduler Utilization (#{sample_ms}ms sample) ===")
@@ -197,13 +187,10 @@ defmodule Dojo.Diag do
     :ok
   end
 
-  # ── Partisan Resources ───────────────────────────────────────────────
-
   @doc "Partisan connection process memory, plumtree state, member count."
   def partisan do
     IO.puts("=== Partisan Resources ===")
 
-    # Connection inventory
     case safe(fn -> :partisan_peer_connections.nodes() end) do
       nodes when is_list(nodes) ->
         total_mem = 0
@@ -242,7 +229,6 @@ defmodule Dojo.Diag do
 
     IO.puts("")
 
-    # Plumtree state
     case safe(fn -> :partisan_plumtree_broadcast.broadcast_members() end) do
       {:ok, members} when is_list(members) ->
         IO.puts("  Broadcast members: #{length(members)}")
@@ -259,7 +245,6 @@ defmodule Dojo.Diag do
         :ok
     end
 
-    # Partisan ETS tables
     IO.puts("")
     IO.puts("  ETS tables:")
     word_size = :erlang.system_info(:wordsize)
@@ -278,8 +263,6 @@ defmodule Dojo.Diag do
 
     :ok
   end
-
-  # ── Network IO ─────────────────────────────────────────────────────────
 
   @doc """
   Per-socket TCP stats for all Partisan connections.
@@ -368,8 +351,6 @@ defmodule Dojo.Diag do
     :ok
   end
 
-  # ── Process Activity Window ──────────────────────────────────────────
-
   @doc """
   Top N processes by activity DELTA over a time window.
 
@@ -421,8 +402,6 @@ defmodule Dojo.Diag do
 
     :ok
   end
-
-  # ── Message Tracing ──────────────────────────────────────────────────
 
   @doc """
   Trace Plumtree broadcast sends. Shows what's being gossipped.
@@ -487,8 +466,6 @@ defmodule Dojo.Diag do
     :ok
   end
 
-  # ── Correlate: network → process ─────────────────────────────────────
-
   @doc """
   Identify which Partisan connections are hottest and correlate to
   peer node, channel, and owning process state.
@@ -550,8 +527,6 @@ defmodule Dojo.Diag do
     :ok
   end
 
-  # ── Snapshot ──────────────────────────────────────────────────────────
-
   @doc "Combined diagnostic report."
   def snapshot do
     IO.puts("╔══════════════════════════════════════════════════════════════╗")
@@ -584,8 +559,6 @@ defmodule Dojo.Diag do
 
     :ok
   end
-
-  # ── Telemetry Integration ─────────────────────────────────────────────
 
   @doc false
   def emit_vm_stats do
@@ -631,8 +604,6 @@ defmodule Dojo.Diag do
     end
   end
 
-  # ── Watch (periodic compact report) ──────────────────────────────────
-
   @doc "Start periodic compact diagnostics to console."
   def watch(interval_ms \\ 5000) do
     case Process.whereis(Dojo.Diag.Watcher) do
@@ -661,7 +632,6 @@ defmodule Dojo.Diag do
     procs = :erlang.system_info(:process_count)
     run_q = :erlang.statistics(:run_queue)
 
-    # Max message queue across all processes (sampled)
     mqmax =
       :erlang.processes()
       |> Enum.reduce(0, fn pid, acc ->
@@ -687,7 +657,6 @@ defmodule Dojo.Diag do
           0
       end
 
-    # Network IO snapshot (cheap — no sleep, just current totals)
     {net_recv, net_send} =
       case safe(fn -> :partisan_peer_connections.nodes() end) do
         nodes when is_list(nodes) ->
@@ -729,8 +698,6 @@ defmodule Dojo.Diag do
 
     "[#{time}] mem=#{mem_mb}MB bin=#{bin_mb}MB ets=#{ets_mb}MB procs=#{procs} runq=#{run_q} mqmax=#{mqmax} partisan=#{partisan_conns}conns net=#{net_recv_kb}K/#{net_send_kb}K plumtree_mq=#{plumtree_mq} outstanding=#{outstanding}"
   end
-
-  # ── Formatting Helpers ───────────────────────────────────────────────
 
   defp fmt_bytes(bytes) when bytes >= 1_048_576, do: "#{Float.round(bytes / 1_048_576, 1)} MB"
   defp fmt_bytes(bytes) when bytes >= 1024, do: "#{Float.round(bytes / 1024, 1)} KB"
@@ -810,11 +777,6 @@ defmodule Dojo.Diag do
 
   defp process_name_for_pid(other), do: inspect(other)
 
-  # ── Network Helpers ──────────────────────────────────────────────────
-
-  # Collect per-socket TCP stats for all Partisan connections.
-  # Walks the partisan_peer_connections ETS, resolves each connection PID
-  # to its linked port (TCP socket), and calls :inet.getstat/1.
   defp partisan_socket_stats do
     case safe(fn -> :partisan_peer_connections.nodes() end) do
       nodes when is_list(nodes) ->
@@ -858,8 +820,6 @@ defmodule Dojo.Diag do
     end
   end
 
-  # Find the TCP port owned by a Partisan connection process.
-  # The connection process links to its TCP socket port.
   defp find_tcp_port(pid) do
     case Process.info(pid, :links) do
       {:links, links} ->
@@ -891,7 +851,6 @@ defmodule Dojo.Diag do
   defp fmt_trace(trace_msg) do
     try do
       info = :recon_trace.format(trace_msg)
-      # Truncate long traces to keep output readable
       str = IO.iodata_to_binary(info)
 
       if byte_size(str) > 500 do

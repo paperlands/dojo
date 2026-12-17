@@ -1,0 +1,21 @@
+hide
+jmpto -30 18
+let A
+let A.z = 0
+jmpto 30 32
+let B
+let B.z = 0
+beColour silver
+let bar = path A B
+
+jmpto 0 -15
+let hand
+let hand.y = -15
+let hand.z = 0
+let hand.x >= -30
+let hand.x <= 30
+
+let t = (hand.x + 30)/60
+let tip = (A.x + t*(B.x - A.x), A.y + t*(B.y - A.y), 0)
+beColour gold
+let part = path A tip
