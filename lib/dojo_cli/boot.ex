@@ -191,10 +191,31 @@ JPPPP?~^::::::         .YPPP5:     7PPPPPJ~    ^!~^^~!~.     .YPPPY.   !PPPP~   
       "\n#{green}  Remember to connect to the same Local Area Network Wifi or Ethernet Network#{reset}"
     )
 
-    if Keyword.get(opts, :open_browser, true) and is_nil(System.get_env("DOJO_SPLASH")) do
-      open_with_fallback(ip_visible <> "/welcome")
+    endpoint_url = "http://#{ip_visible}/welcome"
+
+    cond do
+      # Desktop: the shell owns the browser tab and the tray, so it gets the
+      # address instead of a terminal nobody is watching.
+      Dojo.Desktop.enabled?() ->
+        Dojo.Desktop.ready(endpoint_url, lan_url(endpoint_url))
+
+      Keyword.get(opts, :open_browser, true) and is_nil(System.get_env("DOJO_SPLASH")) ->
+        open_with_fallback(endpoint_url)
+
+      true ->
+        :ok
     end
 
     IO.puts("\n#{dim}  Press Ctrl+C to stop#{reset}\n")
+  end
+
+  # The address a peer on the same network dials, for the shell's "Copy LAN
+  # Address" item. nil when this machine is offline — the tray then only offers
+  # "Open".
+  defp lan_url(loopback_url) do
+    case Dojo.Cluster.MDNS.get_routable_ipv4_addr() do
+      nil -> nil
+      ip -> String.replace(loopback_url, "127.0.0.1", ip)
+    end
   end
 end

@@ -132,6 +132,18 @@ jobs:
       - name: Test
         run: node --expose-gc --test test/js/*/*_test.mjs test/js/adapter_test.mjs
 
+      # Catch malformed CHANGELOG.md or version drift on every PR, and require
+      # a stamped release section before a PR into `release` can merge.
+      - name: Check changelog & version lockstep
+        env:
+          IS_RELEASE_PR: ${{ github.event_name == 'pull_request' && github.base_ref == 'release' }}
+        run: |
+          if [ "$IS_RELEASE_PR" = "true" ]; then
+            node scripts/release/changelog.mjs check --strict
+          else
+            node scripts/release/changelog.mjs check
+          fi
+
   # ── Fan-in: branch protection ───────────────────────────────────────────
   # if: always() so a red leaf does not leave this check "skipped" (which
   # would look like permission to merge under required checks).

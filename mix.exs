@@ -71,7 +71,7 @@ defmodule Dojo.MixProject do
       {:observer_cli, "~> 2.0"},
       {:dns_cluster, "~> 0.2"},
       {:bandit, "~> 1.2"},
-      {:burrito, burrito_dep()},
+      {:elixirkit, github: "livebook-dev/elixirkit"},
       {:partisan, partisan_dep()},
       # The PubSub adapter is its own app on purpose: a host compile unloads
       # every module it recompiles, and the Gate's tracker calls the adapter by
@@ -115,16 +115,6 @@ defmodule Dojo.MixProject do
   defp local_path!(var, path) do
     Path.type(path) == :absolute || Mix.raise("#{var} must be absolute, got: #{path}")
     path
-  end
-
-  # Like PARTISAN_PATH: point at a local Burrito fork for development
-  # (e.g. testing 32-bit Windows wrapper changes) without a push/lock cycle.
-  defp burrito_dep() do
-    if path = System.get_env("BURRITO_PATH") do
-      [path: local_path!("BURRITO_PATH", path)]
-    else
-      [github: "paperlands/burrito", commit: "latest"]
-    end
   end
 
   # Aliases are shortcuts or tasks specific to the current project.
@@ -237,21 +227,96 @@ defmodule Dojo.MixProject do
   end
 
   def releases do
-    steps =
-      if Mix.env() == :local do
-        [:assemble, &prune_journals/1, &Burrito.wrap/1, &post_wrap/1]
-      else
-        [:assemble, &prune_journals/1]
-      end
-
     [
       dojo: [
-        steps: steps,
-        burrito: [
-          targets: burrito_targets()
-        ]
+        steps: [:assemble, &prune_journals/1] ++ desktop_steps(),
+        # The desktop release carries its own ERTS, built natively on the host
+        # that ships it. No cross-compiled runtime, no ERTS download at wrap
+        # time: one `mix release` per platform, packaged by Tauri.
+        include_executables_for: [:unix, :windows],
+        # ElixirKit.Release.codesign/1 always passes `--options runtime`, so the
+        # signed binaries must carry the BEAM's hardened-runtime exceptions.
+        # Without this the ad-hoc signature is a hardened runtime with no JIT
+        # exception: the VM dies on boot and exqlite.so will not load.
+        entitlements: Path.join(__DIR__, "rel/app/src-tauri/App.entitlements")
       ]
     ]
+  end
+
+  # Desktop is MIX_ENV=local (start_permanent, server: true, ~/.dojo all key
+  # off it in config/runtime.exs). Server releases (:prod) must never carry a
+  # desktop COOKIE or be signed with a desktop identity.
+  defp desktop_steps do
+    if Mix.env() == :local do
+      [&remove_cookie/1] ++ codesign_step()
+    else
+      []
+    end
+  end
+
+  # macOS arm64 will not execute an unsigned Mach-O, and Tauri signs the app
+  # bundle without descending into it, so every binary in the release is signed
+  # here. Off macOS this is a no-op. DOJO_SKIP_CODESIGN=1 is the escape hatch
+  # for a host with no codesign at all.
+  defp codesign_step do
+    if System.get_env("DOJO_SKIP_CODESIGN") == "1" do
+      []
+    else
+      [&codesign_release/1]
+    end
+  end
+
+  # A Developer ID goes through ElixirKit verbatim — it passes `--timestamp`,
+  # which only a Developer ID can honour. An ad-hoc identity, which is all we
+  # have until the certificate exists, is signed here instead: the same walk
+  # and the same entitlements, without the timestamp, because
+  # `codesign --sign - --timestamp` fails.
+  defp codesign_release(%Mix.Release{} = release) do
+    cond do
+      :os.type() != {:unix, :darwin} -> release
+      developer_id?() -> ElixirKit.Release.codesign(release)
+      true -> ad_hoc_sign(release)
+    end
+  end
+
+  defp developer_id? do
+    case System.get_env("APPLE_SIGNING_IDENTITY") do
+      identity when identity in [nil, "", "-"] -> false
+      _ -> true
+    end
+  end
+
+  # ElixirKit's walk, minus the timestamp. `--options runtime` stays: the
+  # entitlements only mean anything under the hardened runtime.
+  defp ad_hoc_sign(%Mix.Release{path: path} = release) do
+    entitlements = release.options[:entitlements]
+
+    # The same walk Livebook/ElixirKit does, widened twice: `-perm -111` wants
+    # u+g+o execute, so a 0700 binary would be skipped; and a NIF can be 0644,
+    # so extension is a candidate too. `file` decides — this list may include
+    # non-Mach-O and costs nothing.
+    script =
+      "find \"#{path}\" -type f \\( -perm -u+x -o -name '*.so' -o -name '*.dylib' \\) " <>
+        "-exec sh -c 'file \"$1\" | grep --silent Mach-O && echo \"$1\"' _ {} \\;"
+
+    {output, 0} = System.cmd("sh", ["-c", script])
+
+    binaries = String.split(output, "\n", trim: true)
+    Mix.shell().info("codesign(ad-hoc): signing #{length(binaries)} Mach-O files")
+
+    Enum.each(binaries, fn binary ->
+      args =
+        ["--force", "--options", "runtime", "--sign", "-"] ++
+          if(entitlements, do: ["--entitlements", entitlements], else: []) ++
+          [binary]
+
+      case System.cmd("codesign", args, stderr_to_stdout: true) do
+        {_, 0} -> :ok
+        {output, code} -> Mix.raise("codesign failed (#{code}) on #{binary}:\n#{output}")
+      end
+    end)
+
+    release
   end
 
   # priv/ ships whole, so a keep_dev.db left in the tree would ride into an
@@ -268,302 +333,11 @@ defmodule Dojo.MixProject do
     release
   end
 
-  # Burrito build targets.
-  #
-  # The 32-bit Windows target is isolated behind BURRITO_WIN32=1 because
-  # Erlang/OTP discontinued 32-bit Windows builds at OTP 29 — there is no
-  # otp_win32 ERTS for OTP 29–32. The x86 installer must therefore be built
-  # on a host running OTP 28.5.0.2 (the last line with a win32 release), so
-  # BOTH the compiled BEAM and the bundled ERTS are OTP 28 (forward-loading
-  # OTP-29 bytecode on an OTP-28 VM would fail). CI runs that target in a
-  # dedicated OTP-28 job; everything else builds on the current OTP 29.
-  defp burrito_targets do
-    if System.get_env("BURRITO_WIN32") == "1" do
-      [windows_x86: [os: :windows, cpu: :x86]]
-    else
-      [
-        macos: [os: :darwin, cpu: :x86_64],
-        macos_silicon: [os: :darwin, cpu: :aarch64],
-        linux: [os: :linux, cpu: :x86_64],
-        windows: [os: :windows, cpu: :x86_64]
-      ]
-    end
-  end
-
-  defp post_wrap(%Mix.Release{} = release) do
-    strip_linux(release)
-    build_windows_installer(release)
-    build_macos_app_bundle(release)
-    build_macos_dmg(release)
+  # One build-time cookie shipped to every install would let any Dojo on the
+  # LAN join another's cluster. Desktop assemblies drop it; each install then
+  # generates its own. (Server releases keep theirs.)
+  defp remove_cookie(%Mix.Release{path: path} = release) do
+    File.rm(Path.join(path, "releases/COOKIE"))
     release
-  end
-
-  defp strip_linux(%Mix.Release{name: name}) do
-    binary = "burrito_out/#{name}_linux"
-
-    if File.exists?(binary) do
-      IO.puts("==> Stripping Linux binary: #{binary}")
-
-      case System.cmd("strip", ["--strip-all", binary], stderr_to_stdout: true) do
-        {_, 0} -> IO.puts("    Strip successful")
-        {output, code} -> Mix.raise("strip failed (exit #{code}): #{output}")
-      end
-    else
-      IO.puts("==> Skipping strip — #{binary} not found (not on Linux host?)")
-    end
-  end
-
-  # Each Windows arch gets its own installer, rendered from the shared EEx
-  # template. `:source` is the Burrito-emitted binary (target name keyed),
-  # installed under the stable name dojo_windows.exe so the firewall/shortcut
-  # logic is arch-agnostic. `:label` is the artifact arch in filenames
-  # (matches the x86_64/x86 convention used by release.yml).
-  defp windows_installer_variants do
-    [
-      %{
-        label: "x86_64",
-        arch: "x64",
-        source: "dojo_windows.exe",
-        program_files: "$PROGRAMFILES64",
-        reg_view: "64",
-        vc_redist: "VC_redist.x64.exe",
-        vcredist_key: "SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64",
-        guard_running_x64: true
-      },
-      %{
-        label: "x86",
-        arch: "x86",
-        source: "dojo_windows_x86.exe",
-        program_files: "$PROGRAMFILES",
-        reg_view: "32",
-        vc_redist: "VC_redist.x86.exe",
-        vcredist_key: "SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86",
-        guard_running_x64: false
-      }
-    ]
-  end
-
-  defp build_windows_installer(%Mix.Release{version: version}) do
-    template = "rel/packaging/installer.nsi.eex"
-
-    cond do
-      System.find_executable("makensis") == nil ->
-        IO.puts("==> Skipping NSIS — makensis not found (Burrito binaries still built)")
-
-      !File.exists?(template) ->
-        IO.puts("==> Skipping NSIS — #{template} not found")
-
-      true ->
-        build_windows_installers(template, version)
-    end
-  end
-
-  defp build_windows_installers(template, version) do
-    # Stage resources into burrito_out/ where NSIS expects them
-    File.mkdir_p!("burrito_out/resources")
-
-    for file <- File.ls!("rel/packaging/resources") do
-      File.copy!("rel/packaging/resources/#{file}", "burrito_out/resources/#{file}")
-    end
-
-    File.copy!("rel/packaging/resources/app-icon.ico", "burrito_out/app-icon.ico")
-
-    erts_version = :erlang.system_info(:version) |> to_string()
-    template_src = File.read!(template)
-
-    Enum.each(windows_installer_variants(), fn variant ->
-      build_windows_installer_variant(template_src, version, erts_version, variant)
-    end)
-  end
-
-  defp build_windows_installer_variant(template_src, version, erts_version, variant) do
-    binary = "burrito_out/#{variant.source}"
-
-    if File.exists?(binary) do
-      IO.puts("==> Building Windows #{variant.label} installer with NSIS")
-
-      rendered =
-        EEx.eval_string(template_src,
-          assigns: [
-            app_version: version,
-            erts_version: erts_version,
-            label: variant.label,
-            arch: variant.arch,
-            source_binary: variant.source,
-            program_files: variant.program_files,
-            reg_view: variant.reg_view,
-            vc_redist: variant.vc_redist,
-            vcredist_key: variant.vcredist_key,
-            guard_running_x64: variant.guard_running_x64
-          ]
-        )
-
-      nsi = "burrito_out/installer_#{variant.arch}.nsi"
-      File.write!(nsi, rendered)
-
-      IO.puts("    Rendered → #{nsi} (#{variant.label}, v#{version}, ERTS #{erts_version})")
-
-      case System.cmd("makensis", [nsi], stderr_to_stdout: true) do
-        {_, 0} ->
-          IO.puts("    NSIS #{variant.label} build successful")
-
-        {output, code} ->
-          Mix.raise("makensis (#{variant.label}) failed (exit #{code}): #{output}")
-      end
-    else
-      IO.puts("==> Skipping NSIS #{variant.label} — #{binary} not found")
-    end
-  end
-
-  defp build_macos_app_bundle(%Mix.Release{name: name, version: version}) do
-    Enum.each([:macos, :macos_silicon], fn target ->
-      binary_name = "#{name}_#{target}"
-      binary_src = "burrito_out/#{binary_name}"
-
-      if File.exists?(binary_src) do
-        IO.puts("==> Creating macOS .app bundle for #{target}")
-
-        bundle_path = "burrito_out/PaperLandDojo_#{target}.app"
-        contents = "#{bundle_path}/Contents"
-        macos_dir = "#{contents}/MacOS"
-        resources_dir = "#{contents}/Resources"
-
-        File.mkdir_p!(macos_dir)
-        File.mkdir_p!(resources_dir)
-
-        dest_binary = "#{macos_dir}/dojo"
-        File.copy!(binary_src, dest_binary)
-        File.chmod!(dest_binary, 0o755)
-
-        File.write!("#{contents}/Info.plist", info_plist(version))
-        File.write!("#{contents}/PkgInfo", "APPL????")
-
-        icns_src = "rel/packaging/resources/app-icon.icns"
-
-        if File.exists?(icns_src) do
-          File.copy!(icns_src, "#{resources_dir}/app-icon.icns")
-          IO.puts("    Copied #{icns_src} into bundle")
-        else
-          IO.puts(
-            "    No .icns found at #{icns_src} — skipping icon (convert app-icon.ico to .icns)"
-          )
-        end
-
-        IO.puts("    Bundle created at #{bundle_path}")
-      else
-        IO.puts("==> Skipping .app bundle for #{target} — #{binary_src} not found")
-      end
-    end)
-  end
-
-  defp build_macos_dmg(%Mix.Release{version: version}) do
-    if System.find_executable("genisoimage") == nil do
-      IO.puts("==> Skipping macOS DMG — genisoimage not found (.app bundles still built)")
-    else
-      Enum.each([{"macos", "x86_64"}, {"macos_silicon", "arm64"}], fn {target, arch} ->
-        app_name = "PaperLandDojo_#{target}.app"
-        app_path = "burrito_out/#{app_name}"
-        dmg_out = "burrito_out/PaperLandDojo-#{version}-macos-#{arch}.dmg"
-
-        if File.exists?(app_path) do
-          IO.puts("==> Building macOS DMG for #{target} (#{arch})")
-          build_dmg(app_path, app_name, dmg_out, version)
-        else
-          IO.puts("==> Skipping DMG for #{target} — #{app_path} not found")
-        end
-      end)
-    end
-  end
-
-  defp build_dmg(app_path, app_name, dmg_out, _version) do
-    tmp_dir =
-      System.tmp_dir!()
-      |> Path.join("dmgstage_#{:erlang.unique_integer([:positive])}")
-
-    File.mkdir_p!(tmp_dir)
-
-    try do
-      run!("cp", ["-r", app_path, Path.join(tmp_dir, app_name)], "staging .app")
-      File.ln_s!("/Applications", Path.join(tmp_dir, "Applications"))
-
-      run!(
-        "sh",
-        [
-          "-c",
-          """
-          genisoimage \
-          -V "PaperLand Dojo" -D -R -apple -no-pad \
-          -o #{dmg_out} #{tmp_dir}
-          """
-        ],
-        "genisoimage → #{dmg_out}"
-      )
-
-      IO.puts("    DMG created at #{dmg_out}")
-    after
-      File.rm_rf(tmp_dir)
-    end
-  end
-
-  defp run!(cmd, args, label) do
-    IO.puts("    [#{label}] #{cmd} #{Enum.join(args, " ")}")
-
-    case System.cmd(cmd, args, stderr_to_stdout: true) do
-      {_, 0} -> :ok
-      {output, code} -> Mix.raise("#{label} failed (exit #{code}):\n#{output}")
-    end
-  end
-
-  defp info_plist(version) do
-    """
-    <?xml version="1.0" encoding="UTF-8"?>
-    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
-    "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-    <plist version="1.0">
-    <dict>
-    <key>CFBundleName</key>
-    <string>PaperLand Dojo</string>
-
-    <key>CFBundleDisplayName</key>
-    <string>PaperLand Dojo</string>
-
-    <key>CFBundleIdentifier</key>
-    <string>com.paperland.dojo</string>
-
-    <key>CFBundleVersion</key>
-    <string>#{version}</string>
-
-    <key>CFBundleShortVersionString</key>
-    <string>#{version}</string>
-
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-
-    <key>CFBundleSignature</key>
-    <string>????</string>
-
-    <key>CFBundleExecutable</key>
-    <string>dojo</string>
-
-    <key>CFBundleIconFile</key>
-    <string>app-icon.icns</string>
-
-    <key>LSMinimumSystemVersion</key>
-    <string>11.0</string>
-
-    <key>NSHighResolutionCapable</key>
-    <true/>
-
-    <key>LSUIElement</key>
-    <false/>
-
-    <key>NSPrincipalClass</key>
-    <string>NSApplication</string>
-
-    <key>NSHumanReadableCopyright</key>
-    <string>© PaperLand</string>
-    </dict>
-    </plist>
-    """
   end
 end

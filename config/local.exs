@@ -1,6 +1,6 @@
 import Config
 
-# Local release config — Burrito-wrapped desktop binary.
+# Local release config — the desktop release, packaged by rel/app/src-tauri.
 # Mirrors prod.exs: static manifest, no debug noise, no Swoosh local storage.
 config :dojo, DojoWeb.Endpoint, cache_static_manifest: "priv/static/cache_manifest.json"
 
