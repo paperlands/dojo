@@ -404,7 +404,7 @@ export function evaluateCandidate(source, opts = {}) {
     return result.status === "partial" ? unavailable(result.reason, result.basis) : result
 }
 
-export function* observeCandidate(source, opts = {}, { sliceMs = 4, clock } = {}) {
+export function* observeCandidate(source, opts = {}, { sliceMs = 4, clock, prefixes = true } = {}) {
     const caps = { ...DEFAULT_CAPS, ...(opts.caps ?? {}) }
     const rawTicks = opts.caps?.maxTicks
     if (
@@ -547,9 +547,8 @@ export function* observeCandidate(source, opts = {}, { sliceMs = 4, clock } = {}
         }
         while (true) {
             const cut = scheduler.withSlice(sliceMs, advance)
-            const reading = readCut(run, cut, evidence)
-            if (cut.extent !== "building") return reading
-            yield reading
+            if (cut.extent !== "building") return readCut(run, cut, evidence)
+            yield prefixes ? readCut(run, cut, evidence) : null
         }
     } finally {
         scheduler.removeChild(DETACHED_SLOT)

@@ -3,7 +3,7 @@ import { createVisitReel, paintReel } from './visit-reel.js'
 import { watchTarget } from './term-focus.js'
 export function createWitnessLens(
     { Decoration, EditorView, StateEffect, StateField, WidgetType } = {},
-    { watch = null, transfer = null, roll = null, previewVisit = null } = {},
+    { watch = null, transfer = null, roll = null, previewVisit = null, focusVisit = null } = {},
 ) {
     if (![Decoration, EditorView, StateEffect, StateField, WidgetType]
         .every(api => typeof api === "function" || (typeof api === "object" && api != null))) {
@@ -62,7 +62,26 @@ export function createWitnessLens(
     const sameReading = (a, b) => a === b || (!!a && !!b && a.old === b.old &&
         a.number === b.number && a.join === b.join && a.preview === b.preview && a.holding === b.holding &&
         a.refusal === b.refusal)
-    const reel = createVisitReel(roll, previewVisit)
+    const reel = createVisitReel(roll, previewVisit, focusVisit)
+
+    function align(dom, place, view) {
+        const space = place ? place.column - view.state.doc.line(place.line).length : 0
+        if (space > 0) dom.style.setProperty("--witness-space", String(Math.min(3, space)))
+        else dom.style?.removeProperty?.("--witness-space")
+    }
+    class Waiting extends WidgetType {
+        constructor(place) {
+            super()
+            this.place = place
+        }
+        toDOM(view) {
+            const dot = view.dom.ownerDocument.createElement("span")
+            dot.className = "cm-witness-waiting"
+            dot.setAttribute("aria-hidden", "true")
+            align(dot, this.place, view)
+            return dot
+        }
+    }
 
     class WitnessLensWidget extends WidgetType {
         constructor(spec, badge) {
@@ -78,6 +97,8 @@ export function createWitnessLens(
             this.text = badge.text
             this.effect = badge.effect
             this.reading = badge.reading
+            this.place = badge.reading && spec.place
+            this.continuing = spec.continuing
             this.focused = badge.focused === true
             this.offer = badge.offer
             this.term = watch && !spec.stale && (spec.watching || spec.phase !== "holding") ? spec.term : null
@@ -103,6 +124,7 @@ export function createWitnessLens(
                 other.term === this.term && other.watching === this.watching && other.canRoll === this.canRoll &&
                 other.following === this.following && other.samples === this.samples && other.loopPosition === this.loopPosition &&
                 other.text === this.text && other.effect === this.effect &&
+                other.continuing === this.continuing && other.place?.column === this.place?.column &&
                 sameReading(other.reading, this.reading) &&
                 sameSwatches(other.swatches, this.swatches)
         }
@@ -133,13 +155,15 @@ export function createWitnessLens(
                     reel.unbind(span)
                 }
                 span.onclick = e => {
-                    if (reel.moved(span) && e?.detail) return
-                    if (view.destroyed) return
+                    if (view.destroyed || reel.activate(span, e)) return
                     if (this.offer) transfer(this.term, this.offer)
                     else watch(this.term)
                 }
             }
             span.className = this.stale ? "cm-witness-lens cm-witness-lens-stale" : "cm-witness-lens"
+            align(span, this.place, view)
+            if (this.continuing) span.dataset.continuing = "true"
+            else delete span.dataset.continuing
             if (this.focused) span.dataset.focused = "true"
             span.dataset.stale = this.stale ? "true" : "false"
             span.dataset.line = String(this.line)
@@ -213,10 +237,38 @@ export function createWitnessLens(
     }
 
 
+    function position(spec, previous, doc) {
+        if (!spec?.term || !spec.reading || spec.stale || spec.watching || spec.following ||
+            spec.spans || spec.caller || spec.reading.preview) return spec
+        const { line, term, reading } = spec
+        if (reading.holding) {
+            if (previous?.line !== line || term.from < previous.from || term.to > previous.to ||
+                !previous.enclosing) return spec
+            return { ...spec, place: previous, waiting: true }
+        }
+        if (reading.old) return spec
+        const { from, to } = spec.resultSpan ?? term
+        const continuing = previous?.line === line && from === previous.from && to === previous.to
+        const length = doc.line(line).length
+        const column = continuing ? Math.max(length, previous.column) : length
+        const enclosing = from !== term.from || to !== term.to
+        return { ...spec, place: { line, from, to, column, enclosing }, continuing }
+    }
+
+    function editedPlace(place, tr) {
+        if (!place || tr.newSelection.ranges.length !== 1 || !tr.newSelection.main.empty) return null
+        const { from, to } = place
+        let local = true
+        tr.changes.iterChangedRanges((a, b) => { if (a < from || b > to) local = false })
+        if (!local || tr.newDoc.lines !== tr.startState.doc.lines) return null
+        return { carry: { ...place, to: tr.changes.mapPos(to, 1) } }
+    }
+
     const field = StateField.define({
         create: () => null,
         update(value, tr) {
-            let next = tr.docChanged ? null : value
+            let next = tr.docChanged ? editedPlace(value?.place, tr) : value
+            if (!tr.docChanged && tr.selection && next?.carry) next = null
             for (const effect of tr.effects) {
                 if (effect.is(setLens)) next = effect.value ?? null
             }
@@ -249,29 +301,37 @@ export function createWitnessLens(
                     widgets.push(Decoration.mark({ class: mark + held }).range(from, to))
                 }
             }
+            if (spec?.waiting) {
+                add(spec.line, new Waiting(spec.place))
+                return Decoration.set(widgets, true)
+            }
             if (reading) {
-                const input = reading.old ? spec.sharedInput : spec.compositeInput
+                const shown = spec.probe ?? spec
+                const input = reading.old ? spec.sharedInput : shown.compositeInput
                 const text = spec.caller ? `trial · ${inputLabel(spec.caller, spec.visitIndex)}`
                     : input && !reading.preview ? `${input.name} = ${number(input.value)}` : ""
                 const effects = new Map()
                 for (const start of spec.starts ?? []) effects.set(start.line, procession(start.values))
-                for (const { line, values } of spec.effects ?? []) {
+                for (const { line, values, reads } of shown.effects ?? []) {
                     if (line === spec.line && spec.visitCount === 1 && values.length === 1 && values[0] === spec.value) continue
+                    for (const { from, to } of reads ?? [])
+                        widgets.push(Decoration.mark({ class: "cm-witness-use" }).range(from, to))
+                    if (reads?.some(read => read.argument)) continue
                     const result = procession(values)
                     effects.set(line, effects.has(line) ? effects.get(line) + ", " + result : "→ " + result)
                 }
                 for (const [line, result] of effects)
                     if (line !== spec.line) add(line, new WitnessLensWidget({ line }, { text: result, focused: true }))
-                const source = spec.supplier ?? input?.origin
+                const source = shown.supplier ?? input?.origin
                 const name = source?.nameRange
                 if (spec.watching && name && !spec.termsTruncated && !reading.preview && !reading.holding &&
                     source.line !== spec.line && name.to <= state.doc.length && state.doc.sliceString(name.from, name.to) === name.name) {
                     widgets.push(Decoration.mark({ class: "cm-witness-source" }).range(name.from, name.to))
                 }
                 add(spec.line, new WitnessLensWidget(spec, { text, reading, effect: effects.get(spec.line), focused: true }))
-                if (spec.turn && spec.turn.line !== spec.line) {
-                    const count = spec.turnCount ? "/" + spec.turnCount : ""
-                    add(spec.turn.line, new WitnessLensWidget({ line: spec.turn.line }, { text: (spec.turn.index + 1) + count }))
+                if (shown.turn && shown.turn.line !== spec.line) {
+                    const count = shown.turnCount ? "/" + shown.turnCount : ""
+                    add(shown.turn.line, new WitnessLensWidget({ line: shown.turn.line }, { text: (shown.turn.index + 1) + count }))
                 }
             } else if (spec && Number.isInteger(spec.line) && isValidDigest(spec.basisDigest)) {
                 const compact = watch && !spec.stale && spec.visitCount && !spec.omittedCount && !spec.filtered &&
@@ -315,6 +375,7 @@ export function createWitnessLens(
             Boolean(a.truncated) === Boolean(b.truncated) &&
             Boolean(a.filtered) === Boolean(b.filtered) &&
             (a.omittedCount ?? 0) === (b.omittedCount ?? 0) &&
+            a.probe === b.probe && a.write === b.write &&
             a.argument === b.argument && a.reached === b.reached && a.turn === b.turn &&
             a.phase === b.phase && a.caller === b.caller &&
             a.watchSource === b.watchSource && a.watching === b.watching && a.following === b.following &&
@@ -331,12 +392,27 @@ export function createWitnessLens(
 
     return {
         extension: [field],
+        place(view, selection) {
+            if (!view || view.destroyed || !selection?.empty) return null
+            const spec = view.state.field(field, false)
+            const place = spec?.place ?? spec?.carry
+            return place && selection.head >= place.from && selection.head <= place.to ? place : null
+        },
+        wait(view, place) {
+            const pending = { waiting: true, place, line: place.line }
+            view.dispatch({ effects: setLens.of(pending) })
+            return () => {
+                if (!view.destroyed && view.state.field(field, false) === pending)
+                    view.dispatch({ effects: setLens.of(null) })
+            }
+        },
         paint(view, spec) {
             if (!view || view.destroyed) return
             const next = spec ?? null
             const cur = view.state.field(field, false) ?? null
-            if (sameSpec(cur, next)) return
-            view.dispatch({ effects: setLens.of(next) })
+            if (sameSpec(cur, next) || (!next && cur?.carry)) return
+            const placed = position(next, cur?.place ?? cur?.carry, view.state.doc)
+            view.dispatch({ effects: setLens.of(placed) })
         },
         exhale(view, term) {
             if (!view?.dom || view.destroyed || view.state.field(field, false) !== null ||
@@ -356,7 +432,7 @@ export function createWitnessLens(
         read(view) {
             if (!view || view.destroyed) return null
             const spec = view.state.field(field, false)
-            return spec?.afterglow ? null : spec ?? null
+            return spec?.afterglow || spec?.waiting || spec?.carry ? null : spec ?? null
         },
     }
 }

@@ -1,7 +1,7 @@
 import { initialWitnessField, projectWitnessView, stepWitness } from "../../editor/witness-field.js"
 import { observeVisit } from "../../editor/series-reading.js"
 import { evaluateCandidate } from "../../turtling/detached_eval.js"
-import { visitCue } from "../../turtling/visit_cue.js"
+import { exhaleTurns, visitCue } from "../../turtling/visit_cue.js"
 
 export function createWitnessField({
     turtle,
@@ -11,24 +11,32 @@ export function createWitnessField({
     isSuppressed = null,
     onRevealLine = null,
     onStateChange = null,
+    onPreviewChange = null,
 } = {}) {
     let alive = true
     let state = initialWitnessField()
     let revealingLine = null
     let syncing = false
     let projected = null
+    function paintCue(departing = null) {
+        const shown = projected?.probe ?? projected
+        turtle?.setCue?.("witness", shown?.cue ?? departing)
+    }
+
     function paintLens(payload) {
         const view = viewOf?.()
         if (!view || !witnessLens?.paint) return
-        witnessLens.paint(view, payload)
+        const probe = projected?.probe?.lens
+        witnessLens.paint(view, probe?.write ? { ...payload, probe } : payload)
     }
 
-    function syncView(targetState) {
+    function syncView(targetState, exhale = false) {
         if (!alive || state !== targetState) return
         const prevSyncing = syncing
         syncing = true
         try {
             const visible = targetState.phase !== "idle" && !isSuppressed?.()
+            const departing = exhale ? exhaleTurns((projected?.probe ?? projected)?.cue, performance.now()) : null
             const series = visible ? comparison?.read(targetState) : null
             if (!alive || state !== targetState) return
             if (!visible) projected = null
@@ -36,7 +44,7 @@ export function createWitnessField({
                 const { highlight, prior, lens } = projectWitnessView(targetState, series)
                 projected = { state: targetState, series, lens, cue: visitCue(highlight, prior) }
             }
-            turtle?.setCue?.("witness", projected?.cue ?? null)
+            paintCue(departing)
             if (!alive || state !== targetState) return
             paintLens(projected?.lens ?? null)
         } finally {
@@ -70,7 +78,7 @@ export function createWitnessField({
         state = next
         if (next !== prev) {
             comparison?.select(next, viewOf?.()?.state?.doc)
-            syncView(next)
+            syncView(next, event.exhale)
         }
         if (!alive || state !== next) return reply.consumed
         runActions(reply.effects, next)
@@ -114,20 +122,30 @@ export function createWitnessField({
             if (revealingLine !== null && line === revealingLine) return false
             return dispatch({ type: "focusLine", line, term })
         },
+        focusVisit(term, index) {
+            return dispatch({ type: "focusVisit", term, index })
+        },
         stepVisit(delta, grip = null) {
             return dispatch({ type: "stepVisit", delta, grip })
         },
+        probe() { return projected?.probe?.state ?? null },
         previewVisit(term, index) {
             if (!alive || !projected || state.term !== term || state.following || isSuppressed?.()) return
             if (index == null) {
-                turtle?.setCue?.("witness", projected.cue)
-                return
+                if (!projected.probe) return
+                projected.probe = null
+            } else {
+                if (!Number.isInteger(index) || index < 0 || index >= state.values.length) return
+                const delta = index - (state.visitIndex ?? -1)
+                const next = stepWitness(state, { type: "stepVisit", delta }).state
+                if (next.visitIndex !== index) return
+                const { highlight, prior, lens } = projectWitnessView(next, projected.series)
+                projected.probe = { state: next, cue: visitCue(highlight, prior), lens }
             }
-            const row = state.visits[index]
-            if (!row) return
-            const next = stepWitness(state, { type: "stepVisit", delta: index - (state.visitIndex ?? -1) })
-            const { highlight, prior } = projectWitnessView(next.state, projected.series)
-            turtle?.setCue?.("witness", visitCue(highlight, prior))
+            paintCue()
+            if (!alive || projected?.state !== state) return
+            paintLens(projected.lens)
+            onPreviewChange?.()
         },
         selectVisit(seq) {
             return dispatch({ type: "selectVisit", seq })
@@ -159,8 +177,8 @@ export function createWitnessField({
             if (!alive || syncing || state.phase === "idle") return
             syncView(state)
         },
-        clear() {
-            return dispatch({ type: "clear" })
+        clear({ exhale = false } = {}) {
+            return dispatch({ type: "clear", exhale })
         },
         dispose() {
             if (!alive) return

@@ -18,7 +18,8 @@ export function createVisitComparison() {
         const ghost = changed < 0 ? null : old
         const firstDifference = ghost && !preview && selected.phase === 'active' && selected.term &&
             !selected.following && values.length > 1 ? changed : null
-        return Object.freeze({ values, ghost, firstDifference, output: preview?.output, preview: !!preview, holding: selected.phase === 'holding' })
+        return Object.freeze({ values, ghost, firstDifference, output: preview?.output,
+            preview: !!preview, scrub: preview?.scrub, holding: selected.phase === 'holding' })
     }
 
     function compare() {
@@ -64,7 +65,7 @@ export function createVisitComparison() {
                 else sincePause = sincePause && changes && sincePause.newLength === changes.length
                     ? sincePause.composeDesc(changes) : null
             }
-            return selected && previous === source ? { baseline, witness: preview?.scrubWitness } : null
+            return selected && previous === source ? { baseline, witness: preview?.scrub?.witness } : null
         },
         preview(candidate, witness, changes = null, scrub = null) {
             const prior = preview
@@ -75,7 +76,8 @@ export function createVisitComparison() {
             preview = result ? {
                 values: result.values,
                 output: operand ? enclosingValues(result.rows, result.term) : null,
-                scrubWitness: scrub ? result.witness : null,
+                scrub: scrub && result.rows ? { witness: result.witness, visits: result.rows,
+                    term: result.term, back: changes?.invertedDesc } : null,
             } : null
             plot = project()
             return preview !== prior

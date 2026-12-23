@@ -13,6 +13,26 @@ function capture(source, options = {}) {
     return result.witness
 }
 
+test('a turn keeps the signed sweep of the live guide, even when its start and end coincide', () => {
+    for (const source of [
+        'rt 0\nrt 10440\nlt 450\nroll 90\npitch 45\narc 0 90 90',
+        'turnSpeed 127\nloop 10 do\n rt 33\nend',
+    ]) {
+        const { cue, witness } = evaluateCandidate(source, { ...termInspection, witnessOnly: false })
+        const moves = witness.sightings.filter(row => row.sweep)
+        const view = visitCue({ moves })
+        assert.equal(view.turns.length, cue.turns.length)
+        assert.deepEqual(view.heads, [])
+        for (const [i, live] of cue.turns.entries()) {
+            const seen = view.turns[i]
+            assert.ok(Object.isFrozen(moves[i].sweep.omegaRad))
+            assert.ok(Math.abs(seen.angleRad - live.angleRad) < 1e-10)
+            assert.equal(seen.rollOnly, live.rollOnly)
+            for (const key of ['position', 'axis', 'start', 'tangent', 'end', 'forward', 'up'])
+                assert.ok(seen[key].every((v, j) => Math.abs(v - live[key][j]) < 1e-10), key)
+        }
+    }
+})
 test('a visit retains each part of a path, including the approach with the pen lifted', () => {
     const [row] = capture('path (2,0,0) (3,0,0) (3,5,0)').sightings
     const cue = visitCue({ sighting: row, moves: [] })

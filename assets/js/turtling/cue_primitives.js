@@ -2,10 +2,6 @@ import { MIN_ARTIFACT_PX, admitPoints, admitStrokes, createSolve } from './cue_s
 import { FALLBACK_DARK_RGB, FALLBACK_LIGHT_RGB, parseHexRgb, resolveColorRgb, readCuePalette, rgbStr, rgbaStr } from './palette.js'
 import { cross3, normalize3 as normalizeVec3, sameVec3, sweep3 } from './vec3.js'
 export { readCuePalette }
-const KINDLE_MS = 240
-const EXHALE_MS = 220
-const FLASH_DURATION_MS = 700
-const REDUCED_FLASH_MS = 360
 const GHOST_DASH = [4, 5]
 const GHOST_HAIRLINE_PX = 1.0
 const GHOST_HAZE_PX = 3.5
@@ -47,61 +43,6 @@ function paletteRgb(palette, key) {
     return parseHexRgb(palette[key]) ?? fallback[key]
 }
 
-const clamp01 = v => v <= 0 ? 0 : v >= 1 ? 1 : v
-
-export function kindleEnvelope(startedAt, { riseMs = KINDLE_MS, reducedMotion = false } = {}) {
-    return Object.freeze({
-        startedAt,
-        durationMs: reducedMotion ? 0 : riseMs,
-        active: () => true,
-        animating: (now) => !reducedMotion && now - startedAt < riseMs,
-        progress: (now) => reducedMotion || riseMs <= 0 ? 1 : clamp01((now - startedAt) / riseMs),
-        intensity(now) {
-            if (reducedMotion || riseMs <= 0) return 1
-            const t = clamp01((now - startedAt) / riseMs)
-            const eased = 1 - Math.pow(1 - t, 3)
-            return 0.18 + 0.82 * eased
-        },
-    })
-}
-
-export function exhaleEnvelope(startedAt, { fadeMs = EXHALE_MS, from = 1, reducedMotion = false } = {}) {
-    const startLevel = clamp01(from)
-    return Object.freeze({
-        startedAt,
-        durationMs: reducedMotion ? 0 : fadeMs,
-        active: (now) => !reducedMotion && startLevel > 0 && fadeMs > 0 && now - startedAt < fadeMs,
-        animating: (now) => !reducedMotion && startLevel > 0 && fadeMs > 0 && now - startedAt < fadeMs,
-        progress: (now) => fadeMs <= 0 ? 1 : clamp01((now - startedAt) / fadeMs),
-        intensity(now) {
-            if (reducedMotion || startLevel <= 0 || fadeMs <= 0) return 0
-            const t = clamp01((now - startedAt) / fadeMs)
-            return startLevel * Math.pow(1 - t, 1.85)
-        },
-    })
-}
-
-export function pulseEnvelope(startedAt, { durationMs = null, reducedMotion = false } = {}) {
-    const spanMs = durationMs ?? (reducedMotion ? REDUCED_FLASH_MS : FLASH_DURATION_MS)
-    return Object.freeze({
-        startedAt,
-        durationMs: spanMs,
-        active: (now) => now - startedAt < spanMs,
-        animating: (now) => !reducedMotion && now - startedAt < spanMs,
-        progress: (now) => spanMs <= 0 ? 1 : clamp01((now - startedAt) / spanMs),
-        intensity(now) {
-            const elapsed = Math.max(0, now - startedAt)
-            if (elapsed >= spanMs) return 0
-            if (reducedMotion) return 0.78
-            const k = elapsed / spanMs
-            if (k < 0.13) {
-                return 0.22 + 0.78 * Math.sin((k / 0.13) * (Math.PI * 0.5))
-            }
-            const u = (k - 0.13) / 0.87
-            return Math.pow(1 - u, 1.85)
-        },
-    })
-}
 
 const normalize3 = (v) => normalizeVec3(v, 1e-6)
 const samePos = (a, b) => sameVec3(a, b, SAME_POS_EPS_SQ)
@@ -365,7 +306,7 @@ function paintGhostRibbon(sink, buckets, palette, intensity) {
     }
 }
 
-function paintRadiantSegments(sink, projected, palette, { intensity, halo, tone = 'hearth', progress = 0 }) {
+function paintRadiantSegments(sink, projected, palette, { intensity, halo, tone = 'hearth', progress = 0, continuous = false }) {
     if (!projected.length || intensity <= 1e-3) return
     const isKindle = tone === 'kindle'
     const sunRgb = paletteRgb(palette, 'sun')
@@ -373,6 +314,13 @@ function paintRadiantSegments(sink, projected, palette, { intensity, halo, tone 
     const inkRgb = paletteRgb(palette, 'ink')
     const ackRgb = paletteRgb(palette, 'ack')
     const haloRgb = haloRgbOf(halo, palette)
+
+    if (tone === 'receding') {
+        sink.strokePolyline(projected, [{
+            width: 3.2, paint: solidPaint(paletteRgb(palette, 'base'), palette.base, .68 * intensity),
+        }])
+        return
+    }
 
     if (tone === 'ash') {
         const bands = []
@@ -413,7 +361,7 @@ function paintRadiantSegments(sink, projected, palette, { intensity, halo, tone 
                 { width: 2.2, paint: solidPaint(haloRgb, halo, 0.16 * intensity) },
                 { width: 1.2, paint: solidPaint(haloRgb, halo, 0.66 * intensity) },
             ]
-        sink.strokePolyline(projected, bands, { dash: CONTINUATION_DASH })
+        sink.strokePolyline(projected, bands, continuous ? undefined : { dash: CONTINUATION_DASH })
         return
     }
 
@@ -730,7 +678,7 @@ function paintProjectedHead(sink, geom, { palette, intensity, progress = 0, tone
     }])
 }
 
-function projectTurnArc(turn, origin, radiusPx, projectPoint, scaleFactor = 1, knownPxPerWorld = 0) {
+export function projectTurnArc(turn, origin, radiusPx, projectPoint, scaleFactor = 1, knownPxPerWorld = 0) {
     const pxPerWorld = knownPxPerWorld > 1e-6
         ? knownPxPerWorld
         : sampleAxisScale(turn.position, [turn.start, turn.tangent], origin, projectPoint)
@@ -1056,7 +1004,7 @@ function headScaleForCount(count) {
     return 0.62
 }
 
-export function makeStrokeLayer({ segments, tone = 'hearth', envelope, frameId = null, color = null, halo = null }) {
+export function makeStrokeLayer({ segments, tone = 'hearth', envelope, frameId = null, color = null, halo = null, continuous = false }) {
     const list = segments ?? []
     const solve = createSolve()
     const explicitTint = color ?? halo
@@ -1072,16 +1020,18 @@ export function makeStrokeLayer({ segments, tone = 'hearth', envelope, frameId =
                 envelope,
                 count: list.length,
                 solve,
-                build: (e) => tone === 'ghost'
-                    ? prepareGhostRibbon(list, e.project)
-                    : admitStrokes(projectSegments(list, e.project)),
+                build: (e) => {
+                    if (tone === 'ghost') return prepareGhostRibbon(list, e.project)
+                    const projected = projectSegments(list, e.project)
+                    return continuous ? projected : admitStrokes(projected)
+                },
                 draw: (items, parts) => {
                     if (tone === 'ghost') return paintGhostRibbon(parts.sink, items, parts.palette, parts.intensity)
                     const resolvedHalo = explicitTint ?? (tone === 'peer' ? null : resolveHalo(parts.palette, frameId, parts.env.inkOf))
                     paintRadiantSegments(parts.sink, items, parts.palette, {
                         intensity: parts.intensity,
                         halo: resolvedHalo,
-                        tone,
+                        tone, continuous,
                         progress: parts.progress,
                     })
                 },

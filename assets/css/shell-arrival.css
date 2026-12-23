@@ -182,7 +182,16 @@ details.shell-arrival:not([open]) { display: none; }
 
 #shell-desk #runenv { position: relative; }
 
+#shell-desk[data-walk-focus] :is([data-desk-wake="deck"], [data-desk-wake="strip"]):not(:hover, :focus-within) {
+  opacity: calc(1 - .73 * var(--walk-light, 0));
+  transition: none;
+}
+
 @media (prefers-reduced-motion: no-preference) and (scripting: enabled) {
+  #shell-desk :is([data-desk-wake="deck"], [data-desk-wake="strip"]) {
+    transition: opacity 170ms ease-out;
+  }
+
   [data-desk-wake="editor"] { --wake-offset: -6px 0; --wake-delay: 80ms; }
   [data-desk-wake="deck"] { --wake-offset: 6px 0; }
   [data-desk-wake="session"] { --wake-offset: 0 -5px; --wake-delay: 165ms; }

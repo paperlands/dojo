@@ -174,12 +174,18 @@ export function createWitnessCollector({ basisDigest = null, lines = null, maxSi
             drew,
             displaced,
             color: typeof raw.color === 'string' || typeof raw.color === 'number' ? raw.color : null,
+            ...(Number.isFinite(raw.thickness) ? { thickness: raw.thickness } : null),
+            ...(raw.durationMs > 0 ? { durationMs: raw.durationMs } : null),
             position,
             rotation,
             endRotation: displaced ? null : rotationOf(raw.endRotation),
             endPosition,
             vars,
             omittedVars: omitted,
+        }
+        if (raw.sweep && rotation && row.endRotation && endPosition) {
+            const { omegaRad, axial } = raw.sweep
+            row.sweep = Object.freeze({ omegaRad: Object.freeze([...omegaRad]), axial })
         }
         if (raw.readTrace && endPosition) {
             if (!pending.has(raw.readTrace)) pending.set(raw.readTrace, [])
@@ -246,7 +252,7 @@ function indexOf(witness) {
             headers.get(row.turn.line).push(row)
         }
         branch.direct.push(row)
-        if (hasMovement(row)) branch.walk.push(row)
+        if (row.sweep || hasMovement(row)) branch.walk.push(row)
     }
     for (const entries of headers.values()) Object.freeze(entries)
     for (const branch of groups.values()) Object.freeze(branch.direct)
@@ -257,6 +263,26 @@ function indexOf(witness) {
 
 export function originOf(witness, token) {
     return token ? indexOf(witness).origins.get(token) ?? null : null
+}
+
+export function readersOf(witness, write) {
+    if (!originOf(witness, write)) return EMPTY
+    const index = indexOf(witness)
+    if (!index.readers) {
+        const readers = new Map()
+        for (const row of sighted(witness)) {
+            if (row.termsTruncated) continue
+            for (const term of row.terms ?? EMPTY) {
+                if (!term.write) continue
+                let rows = readers.get(term.write)
+                if (!rows) readers.set(term.write, rows = [])
+                if (rows.at(-1) !== row) rows.push(row)
+            }
+        }
+        for (const rows of readers.values()) Object.freeze(rows)
+        index.readers = readers
+    }
+    return index.readers.get(write) ?? EMPTY
 }
 export function loopVisits(witness, line) {
     return indexOf(witness).headers.get(line) ?? null

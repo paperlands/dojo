@@ -11,6 +11,32 @@ const ERROR_RED = 'oklch(0.63 0.21 25)';
 const GOLD      = 'rgb(241 219 164)';
 const DIM       = 'rgb(93 83 102)';
 
+const cursorStyles = (backgroundColor, color) => ({
+    '.cm-content': { lineHeight: BASE_LINE_HEIGHT, caretColor: backgroundColor },
+    '.cm-cursor, .cm-dropCursor': { borderLeftColor: backgroundColor },
+    '.cm-content ::selection': { backgroundColor, color, textShadow: 'none' },
+    '.cm-block-end': {
+        position: 'absolute',
+        pointerEvents: 'none',
+        width: '1ch',
+        height: '1.1em',
+        marginTop: '0.25em',
+    },
+    '&.cm-focused .cm-line:has(.cm-block-caret)': { caretColor: 'transparent' },
+    '&.cm-focused .cm-block-caret': {
+        '--caret-ink': backgroundColor,
+        backgroundColor,
+        color,
+        textShadow: 'none',
+        boxShadow: `0 0 0.45em color-mix(in srgb, ${backgroundColor} 36%, transparent)`,
+    },
+    '&.cm-focused .cm-block-caret *': { color: 'inherit', textShadow: 'none' },
+    '&.cm-focused .cm-block-end:has(+ .cm-proposal-ghost)': {
+        backgroundColor: 'transparent',
+        boxShadow: `inset 0 0 0 1px ${backgroundColor}`,
+    },
+});
+
 const completionStyles = ({ shadow, facetColor, boldKeywords }) => ({
     '.cm-tooltip.cm-tooltip-autocomplete, .cm-tooltip.cm-slot-hint': {
         backgroundColor: 'color-mix(in oklch, var(--color-base-100) 94%, transparent)',
@@ -393,14 +419,7 @@ const abbottDark = ({ EditorView, HighlightStyle, syntaxHighlighting, tags }) =>
         },
         '.cm-lineNumbers .cm-gutterElement': { color: '#FF9933' },
 
-        '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#a0ea00' },
-        '.cm-content':  {
-            caretColor: '#a0ea00',
-            lineHeight: BASE_LINE_HEIGHT,
-        },
-        '&.cm-focused .cm-selectionBackground': { background: 'color-mix(in oklch, var(--helios-sun, #f5a552) 28%, transparent)' },
-        '.cm-selectionBackground':              { background: 'color-mix(in oklch, var(--helios-sun, #f5a552) 16%, transparent)' },
-        '.cm-content ::selection':              { background: 'color-mix(in oklch, var(--helios-sun, #f5a552) 28%, transparent)' },
+        ...cursorStyles(PHOSPHOR, 'rgb(22 15 27)'),
         '.cm-activeLine':      { backgroundColor: 'rgba(60, 48, 34, 0.3)' },
         '.cm-activeLineGutter':{ backgroundColor: '#3c3022' },
         '.cm-widgetBuffer': { color: '#fbb32f' },
@@ -436,7 +455,7 @@ const abbottDark = ({ EditorView, HighlightStyle, syntaxHighlighting, tags }) =>
             fontWeight:  'bold',
         },
         '.cm-matchingBracket': {
-            outline: '1px solid oklch(0.992 0.015 100 / 0.5)',
+            outline: '1px solid oklch(0.992 0.015 100 / 0.22)',
         },
         '&.cm-focused .cm-nonmatchingBracket': {
             background: '#f80450',
@@ -557,9 +576,6 @@ const everforestLight = ({ EditorView, HighlightStyle, syntaxHighlighting, tags 
             fontFamily: '"FiraCode", monospace',
             fontSize: BASE_FONT_SIZE,
         },
-        '.cm-content': {
-            lineHeight: BASE_LINE_HEIGHT,
-        },
 
         '.cm-indent-guide': {
             backgroundImage: 'linear-gradient(to right, rgba(141,161,1,0.38) 1px, transparent 1px)',
@@ -569,10 +585,7 @@ const everforestLight = ({ EditorView, HighlightStyle, syntaxHighlighting, tags 
             border: 'none',
         },
         '.cm-lineNumbers .cm-gutterElement': { color: 'rgba(164, 173, 158, 0.63)' },
-        '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#5c6a72' },
-        '&.cm-focused .cm-selectionBackground': { background: 'color-mix(in oklch, var(--helios-sun, #a86924) 24%, transparent)' },
-        '.cm-selectionBackground': { background: 'color-mix(in oklch, var(--helios-sun, #a86924) 14%, transparent)' },
-        '.cm-content ::selection': { background: 'color-mix(in oklch, var(--helios-sun, #a86924) 24%, transparent)' },
+        ...cursorStyles('#814b15', '#fff6de'),
         '.cm-activeLine': { backgroundColor: 'rgba(239, 235, 212, 0.44)' },
         '.cm-activeLineGutter': { backgroundColor: 'rgba(239, 235, 212, 0.44)' },
 
@@ -607,7 +620,7 @@ const everforestLight = ({ EditorView, HighlightStyle, syntaxHighlighting, tags 
             fontWeight: 'bold',
         },
         '.cm-matchingBracket': {
-            outline: '1px solid oklch(0.088 0.0413 315.13 / 0.5)',
+            outline: '1px solid oklch(0.088 0.0413 315.13 / 0.22)',
         },
         '&.cm-focused .cm-nonmatchingBracket': {
             background: '#f85552',

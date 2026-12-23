@@ -455,6 +455,25 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
         assert.deepEqual(commits[0].changes, { from: 3, to: 5, insert: '55.2' })
     })
 
+    test('the inline number and release follow the displayed sample, not a queued movement', () => {
+        const h = makeScrubEditorHarness('fw 50')
+        h.handlers.pointerdown({ pointerId: 7, button: 0, clientX: 40, clientY: 18, preventDefault() {} }, h.view)
+        const move = x => h.win.emit('pointermove', { pointerId: 7, clientX: x, clientY: 18 })
+        move(60)
+        h.scrubber.present(h.changes.at(-1).edit, true)
+        move(80)
+        const middle = h.changes.at(-1).edit
+        move(100)
+        assert.equal(h.decor.items[0].widget.text, '55')
+        h.scrubber.present(middle, true)
+        assert.equal(h.decor.items[0].widget.text, '60')
+        assert.equal(h.doc, 'fw 50')
+        h.win.emit('pointerup', { pointerId: 7 })
+        assert.equal(h.doc, 'fw 60')
+        h.scrubber.present(h.changes.at(-1).edit, true)
+        assert.equal(h.doc, 'fw 60')
+    })
+
     test('dragging a bound variable previews inline on let binding + handle readout, magnetizes home, and commits once', () => {
         const doc = 'let angle = 90\nrt angle'
         const h = makeScrubEditorHarness(doc, {
@@ -688,12 +707,15 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
                     const { from, to, insert } = tr.changes
                     docText = docText.slice(0, from) + insert + docText.slice(to)
                     docChanges += 1
+                    clearing.onDoc({ text: docText, local: true })
                 }
             },
         }
 
         let clock = 0
+        const landings = []
         const clearing = createClearing({
+            onCommitPreview: (id, shown) => landings.push({ id, ...shown }),
             nowMs: () => clock += 10,
             bufferIdOf: () => 'slot-a',
             cm6: { EditorView, StateEffect, StateField, Decoration, WidgetType },
@@ -725,6 +747,9 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
         assert.ok(scrubCue, 'flushed frame publishes candidate cue on number-scrub channel')
         assert.equal(scrubCue.kind, 'proposal')
         assert.equal(scrubCue.tone, 'continuation')
+        const guide = cue => cue.layers.find(layer => layer.kind === 'measure-layer')?.measure
+        assert.equal(guide(scrubCue).kind, 'distance')
+        assert.equal(guide(scrubCue).to[0], 60)
         assert.ok(scrubCue.segments.length >= 2)
         const firstSeg = scrubCue.segments[0]
         const segLen = Math.hypot(
@@ -740,13 +765,18 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
 
         win.emit('pointermove', { clientX: 100, clientY: 18, shiftKey: false, altKey: false })
         flushFrames()
-        assert.equal(activeCues.has('number-scrub'), true)
+        const held = activeCues.get('number-scrub')
+        assert.ok(held)
 
         win.emit('pointerup', { type: 'pointerup' })
         assert.equal(clearing.faces.scrub.isActive(), false)
         assert.equal(docChanges, 1, 'releasing commits exactly once')
         assert.ok(docText.startsWith('fw 62\n') || docText.startsWith('fw 63\n') || docText.startsWith('fw 65\n'))
         assert.equal(activeCues.has('number-scrub'), false, 'scrub end clears candidate cue')
+        assert.equal(landings.length, 1)
+        assert.equal(landings[0].source, docText)
+        assert.equal(landings[0].id, 'slot-a')
+        assert.equal(landings[0].cue, held, 'the displayed reading survives synchronous document publication')
 
         docText = 'loop 5 do\n  fw 100\n  rt 90\nend'
         cursor = docText.indexOf('90') + 1
@@ -757,6 +787,8 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
         const pentagon = activeCues.get('number-scrub')
         assert.equal(pentagon.segments.length, 5)
         assert.deepEqual(pentagon.anchors[0].position, [100,0,0])
+        assert.equal(guide(pentagon).kind, 'heading')
+        assert.deepEqual(guide(pentagon).from, pentagon.anchors[0].position)
         assert.equal(clearing.faces.audition.suppressesLamp('slot-a'), true)
         assert.equal(clearing.faces.audition.suppressesLamp('slot-b'), false)
         const proposed = pentagon.layers.find(l => l.tone === 'continuation' && l.kind === 'stroke-layer')
@@ -774,6 +806,7 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
         view.state.readOnly = true
         win.emit('pointerup', { type: 'pointerup' })
         assert.equal(docChanges, 1, 'write permission was revoked')
+        assert.equal(landings.length, 1)
         assert.equal(activeCues.has('number-scrub'), false)
         view.state.readOnly = false
 
@@ -793,6 +826,9 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
         win.emit('pointerup', { type: 'pointerup' })
         assert.equal(docChanges, 2)
         assert.equal(docText, 'loop 5 do\n  fw 100\n  rt 72\nend')
+        assert.equal(landings.length, 2)
+        assert.equal(landings[1].source, docText)
+        assert.deepEqual(landings[1].cue.coverage, pentagon.coverage)
         assert.equal(activeCues.has('number-scrub'), false)
         assert.equal(clearing.faces.audition.suppressesLamp('slot-a'), false)
         for (const held of [false, true]) {
@@ -818,6 +854,8 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
         const first = ghost()
         assert.ok(first.segments.length > 0 && first.segments.length < 360)
         assert.equal(first.partial, true)
+        assert.deepEqual(first.layers.map(l => l.kind), ['stroke-layer'], 'no fan of turns during the first frame')
+        assert.equal(guide(first), undefined)
         assert.equal(first.segments[0].to[0], 160)
         assert.equal(frames.size, 1)
         aim(120)
@@ -831,6 +869,7 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
         assert.equal(ghost().stale, false)
         assert.equal(ghost().coverage, null)
         assert.equal(ghost().pose, null)
+        assert.equal(ghost().passage, null, 'a bounded drawing cannot cross release')
         assert.equal(docChanges, 2)
         aim(80)
         flushFrames()

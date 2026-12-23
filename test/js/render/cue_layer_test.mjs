@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { kindleEnvelope } from '../../../assets/js/turtling/cue_light.js'
 import assert from 'node:assert/strict'
 import { Scene, PerspectiveCamera } from '../../../assets/js/utils/three-entry.js'
 import { GrowLine } from '../../../assets/js/turtling/render/line/GrowLine.js'
@@ -17,7 +18,6 @@ import { SE3 } from '../../../assets/js/turtling/se3.js'
 import { buildWorld, fork } from '../laws/harness.mjs'
 import {
     canvas2dSink,
-    kindleEnvelope,
     makeGlideLayer,
     makeHeadLayer,
     makeStrokeLayer,

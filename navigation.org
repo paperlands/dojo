@@ -1375,7 +1375,7 @@ Held inputs, signed length vs destination at a cut, induced rotation vs steering
 [[id:journey-grant][Which part of an arc survived admission?]] · =scheduler.js::acceptVerdict= → =executor.js::runCommand/runPacedMotion= · =test/js/turtling/screw_pacing_test.mjs= (changed pose, cut, group and standing reader).
 [[id:journey-clock-origin][Can a wait bend a circle?]] · [[file:specs/turtle/journey-grant.org][controls]] → =test/js/turtling/journey_clock_test.mjs= (local instrument: =node probe/journey-clock.mjs=).
 [[id:journey-parameter-grid][One sweep, two readings]] · =executor.js::screwPacedArm= → =flow.js::interiorParameters/flowPolyline/splitFlow= → =motion_interval.js::remainderRecord=; replay =epoch.js::visitInterior= → =ghost_ledger.js::samplesOf=. A deadline that cannot advance: =scheduler.js::flowEffect=.
-[[id:continuation-seams][What continues through a cut?]] · [[file:specs/turtle/continuation-seams.org][identity and data flow]] · local =node probe/continuation-seams.mjs= · =motion_interval.js::sameInterval= (tail), =standing_trace.js::deposit= (contact), =cue_ledger.js::querySubtreeCues= (live), =epoch.js::flowHistoryEpoch= (gaps).
+[[id:continuation-realised][What continues through a cut?]] · [[file:specs/turtle/continuation-seams.org][identity and data flow]] · [[file:test/js/turtling/continuation_seams_test.mjs][paired controls]] · =scheduler.js::rememberReceiver= (intervention), =cue_ledger.js::collectHeads= (arrival), =epoch.js::captureFlowSegment= (timed boundary).
 [[id:journey-carried-reading][A waiting tip still draws the circle]] · =scripts/play/rungs/three-papers.plang= · =standing_trace.js::cutCarriage= → =paper_passage.js::instantCarriage/paperPassage= · copied tip: =frame_tree.js::carriedBasis= → =laws/reading_plan.js::readingPlan= → =reading_grid.js::observedGrid= · =test/js/laws/carried_trace_test.mjs=.
 [[id:journey-two-papers][One step, two papers]] · =scripts/play/rungs/two-papers.plang= · =frame_tree.js::coherentPose/movingBases= → =paper_passage.js::paperPassage= → =standing_trace.js::previewOnPaper= and =trace_evidence.js::worldWalk= · =test/js/laws/paper_clock_test.mjs=.
 [[id:journey-placement-passage][Where did the bridge go?]] · =scripts/play/rungs/missing-bridge.plang= · =placement_passage.js::placementIntervals/placementAt/clockKnots= → =paper_passage.js::rememberCarriage/paperPassage= · copied coordinates: =reading_grid.js::flightGrid/joinedReading= · =test/js/laws/passage_agreement_test.mjs=.
@@ -2977,7 +2977,8 @@ in the deposit's chart and lifted through the same layer basis as native ink.
 and follows the same source across Replay and hand changes; only local edits arm
 Change Flash and it compares coverage and terminal pose at settle.
 =turtling/play_cue_paint.js= (=makeLiveWalkLampCue=, =makeChangeFlashCue=) over
-=turtling/cue_primitives.js= (=kindleEnvelope=/=exhaleEnvelope=/=pulseEnvelope=,
+=turtling/cue_light.js= (=kindleEnvelope=/=exhaleEnvelope=/=pulseEnvelope=)
+and =turtling/cue_primitives.js= (
 =makeStrokeLayer=/=makeHeadLayer=/=makeAnchorLayer=/=makeTurnLayer=, tones
 ='hearth'=/='ghost'=/='continuation'=/='peer'=)
 pairs N-tenant GPU stroke brushing (=turtling/turtle.js::_prepareGpuCues=,
@@ -3795,7 +3796,7 @@ Realizes [[id:physis-clearing][specs/compiler/physis-clearing.org]] across six u
 - =assets/js/turtling/carrier.js= — zero-import pure runtime =createCarrierStore({ host, ghosts, defaultModel })= wired via =carrierHost= as =scheduler.carriers= (=bind=, =unbind=, =has=, =admitIntervention=, =witness=): explicit model composition (=model.toFlow=), fixed-chunk D011 unfolding, single =poseOwnedExternally= guard on live write doors (=flowEffect=, =requestMotion=, =offerChoices=), and O3 retirement. Fence: =test/js/turtling/physis_carrier_test.mjs=.
 - [[id:carrier-local-landing][Controller retirement]]: =carrier.js::retire= → =unbind= → =scheduler.js::landFlow=, not the hand's =cutEpochAt=. Nested carriers: =test/js/runtime/lifecycle_bindings_test.mjs=.
 - To separate a physical edit from a numerical schedule difference at a held rotor cut: =node --test --test-name-pattern='fork attribution' test/js/turtling/physis_carrier_test.mjs= compares momentum and orientation on the live and ghost arms.
-- =assets/js/turtling/cue_primitives.js=, =ghost_cue.js=, =ink_subtract.js=, =hand_ghost.js=, =play_cue_paint.js= & =turtle.js= — reusable cue envelopes/sinks/layers live directly in =cue_primitives.js= (zero shims), including calm diaphanous =tone: 'peer'= (zero bloom on paper, GPU =gpuCueSink= parity) alongside Thoth =tone: 'ghost'= (eclipse cut and bead; =prepareGhostRibbon= caches arc-length bands per view, respecting =breakBefore= and =fadeFrom= from visible track samples; wakes brighten toward the head) and =tone: 'continuation'=; =ghost_cue.js= (=makeGhostCue=, =buildGhostGeometry=, =buildBeadGeometry=, =pickRibbonTime=) partitions geometry per group for independent kindle/exhale envelopes, clips =previous-walk= projection against live compositor ink via =ink_subtract.js::createInkCoverage= + =compositor.js::visibleInkSegments()= / =visibleInkSignature()= so moonlight appears only on uncovered deltas while keeping =ghost_ledger= intact, decouples hover-bead projection from group geometry via =cue_surface.js::createSolve=, paints ='potential'= / ='peer'= / ='past'= / ='hold'= voices, and supports voice-filtered ribbon picking; =hand_ghost.js= (=captureHandHoldGhosts=, =endHandHoldGhosts=, =capturePreviousWalkSpecs=, =collectFlowContinuations=) composes ='hand-hold'= and ='previous-walk'= moonlight comparisons over =epoch.js=. Live instrument: =probe/thoth-hand/serve.mjs= (=--verify=). Fences: =test/js/turtling/ink_subtract_test.mjs=, =test/js/turtling/ghost_cue_test.mjs=, =test/js/turtling/ghost_hover_cache_test.mjs=, =test/js/shell/play_cue_paint_test.mjs=, =test/js/turtling/turtle_lifecycle_test.mjs=.
+- =assets/js/turtling/cue_primitives.js=, =ghost_cue.js=, =ink_subtract.js=, =hand_ghost.js=, =play_cue_paint.js= & =turtle.js= — envelopes live in =cue_light.js=; sinks and layers live in =cue_primitives.js=, including calm diaphanous =tone: 'peer'= (zero bloom on paper, GPU =gpuCueSink= parity) alongside Thoth =tone: 'ghost'= (eclipse cut and bead; =prepareGhostRibbon= caches arc-length bands per view, respecting =breakBefore= and =fadeFrom= from visible track samples; wakes brighten toward the head) and =tone: 'continuation'=; =ghost_cue.js= (=makeGhostCue=, =buildGhostGeometry=, =buildBeadGeometry=, =pickRibbonTime=) partitions geometry per group for independent kindle/exhale envelopes, clips =previous-walk= projection against live compositor ink via =ink_subtract.js::createInkCoverage= + =compositor.js::visibleInkSegments()= / =visibleInkSignature()= so moonlight appears only on uncovered deltas while keeping =ghost_ledger= intact, decouples hover-bead projection from group geometry via =cue_surface.js::createSolve=, paints ='potential'= / ='peer'= / ='past'= / ='hold'= voices, and supports voice-filtered ribbon picking; =hand_ghost.js= (=captureHandHoldGhosts=, =endHandHoldGhosts=, =capturePreviousWalkSpecs=, =collectFlowContinuations=) composes ='hand-hold'= and ='previous-walk'= moonlight comparisons over =epoch.js=. Live instrument: =probe/thoth-hand/serve.mjs= (=--verify=). Fences: =test/js/turtling/ink_subtract_test.mjs=, =test/js/turtling/ghost_cue_test.mjs=, =test/js/turtling/ghost_hover_cache_test.mjs=, =test/js/shell/play_cue_paint_test.mjs=, =test/js/turtling/turtle_lifecycle_test.mjs=.
 - =assets/js/turtling/physis_lens.js= — read-only =projectPoinsot(epoch)= (knots-only polhode on $S^2$, refuses forced/zero-momentum), =poinsotSeparatrix=, and D063 private candidate proposer =poinsotPull= (B11 thresholds + scalar/2D/off-sphere refusals). Fence: =test/js/turtling/physis_lens_test.mjs=.
 
 ** detached continuation evaluator — basis-tagged counterfactual Epochs
@@ -3924,8 +3925,11 @@ slots through helpers. =visitIndex: null= leaves the extent whole.
 [[id:authoring-visit-observation][One reading, several views]] — =faces.witness.observe()= returns the current
 =series-reading.js::observeVisit= result without repainting. =witness.js::clockOf=
 finds the recorded ordinal at a time; equal values need not be the same visit.
+Click a value: =visit-reel.js::activate= → =witness-field-bind.js::focusVisit= pins
+that occurrence. A stationary hand winds from the new center, not the cell sliding under it.
 [[id:authoring-visit-reel][Which 8?]] =visit-reel.js::gripEmber= winds the inline readings;
-=witness-field-bind.js::previewVisit= borrows just the pointed visit's cue.
+=witness-field-bind.js::previewVisit= lends one visit to the canvas and
+=visit-rail.js::visitAxis=; leaving restores the selected visit. A probe cannot seek.
 =visit-motion.js::visitDrag= computes the stop, elastic offset and release.
 =visit-reel.js::coast= schedules the frames. The dot offers Watch. During playback
 =term-focus.js::followPlay= advances the same reel without a drag or a pin.
@@ -3936,6 +3940,10 @@ sill (=visit-rail.js::visitAxis=). =cue_pick.js::pointerMove= traces
 the same family through its strokes without seeking.
 [[id:evaluator-pause-watch][Pause, touch a value, play]] — =term-focus.js= finds the recorded term under the caret. =witness-field.js::canKeepWatch= keeps the last confirmed reading and its =visit-rail.js= trace together during a late running frame. Neither seeks.
 =witness-lens.js= and =sill.css= — fixed touch point, source-name echo and release. =expression_question_test.mjs= checks the first and next writes, and a new question during release.
+Inline result continuity: =witness-field.js::enclosingArgument= locates the answer shared by
+=30= and =sin(30)=. =witness-lens.js::editedPlace= maps only its span and column;
+=clearing.js::restOnTerm= retires the inert dot if inspection returns no reading.
+=typing_browser.mjs= checks the column through typing and bracket crossings.
 Brush or catch a moving trace: =visit-rail.js= projects the past sample and adjacent instants; =sill.js= takes the dial's pause or =dial.js::pinFinish= before scrubbing. =sill_host_test.mjs= exercises tap, touch cancellation, drag, wheel and keys.
 [[id:authoring-first-difference][First unequal visit]]: =visit-comparison.js::project= → =visit-rail.js::visitAxis=
 → =sill.js::jumpDifference=. Tap the marked pair or use Shift+Enter to go
@@ -3957,6 +3965,15 @@ edit → switch → return → revert.
 [[id:evaluator-comparison-lifetime][Comparing two readings]] — pause, inspection and candidate lifetimes; when to omit the ghost.
 [[id:evaluator-dynamic-context][The word keeps its work]] — =executor.js= links calls and turns; =witness.js= indexes descendant movement.
 [[id:evaluator-evidence-relations][Which write, which run, which trial?]] — =term_readings.js= captures suppliers; =originOf= resolves writes and launches within one recording. =visit_cost_bench.mjs= separates capture from presentation.
+=witness.js::readersOf= follows a scalar write in the other direction.
+=witness-field.js::directUses= follows one selected write or all the writes in the overview.
+=witness-lens.js= lights a direct read; only a containing expression adds a second value.
+=term-focus.js::binding= lends the dragged definition to the lens without moving the caret.
+=visit-comparison.js= carries the scrub recording and maps the reads back onto the unchanged text.
+=loop_visits_test.mjs= checks the last pass and equal-valued overwrites.
+=executor.js= retains the signed sweep of a witnessed turn, not just its final heading.
+=visit_cue.js= and the live lamp share =cue_ledger.js::materializeTurn=; =exhaleTurns=
+releases the guides when the caret leaves. See =inspection_test.mjs= for geometry parity.
 ** paperlang forms — single canonical lexicon across Deck, autocomplete, ghosts, scrubbing, and mode
 :PROPERTIES:
 :ID: nav-lang-forms
@@ -4810,13 +4827,37 @@ under =Shift= fine mode), and supports unbounded incremental stepping (=Shift= =
 =Alt= =10x=). =createNumberScrubExtension= (mounted in =clearing.js=) keeps the
 document untouched mid-drag — showing the live value via =Decoration.replace= /
 =Decoration.widget= inline widgets. =walk-preview.js::latestFrame= coalesces
-both scrubs and slot samples. =createWalkPreview= owns the held reference
+both scrubs and slot samples. [[id:authoring-scrub-measure][See the measure]] · =walk-preview.js::readWalkReference= →
+=walk_measure.js::readWalkMeasure= (argument, visit, launch, affected trip) →
+=measure_cue.js::makeMeasureLayer= (leg, heading, compass, width, pace).
+=play_cue_paint.js::makeProposalCue= gives the attended exit pose one
+=makeHeadLayer= above the measure, independent of the final turtle.
+[[id:walk-measure-focus][One leg under the hand]] · =pointer_field.js::solveRayOnOccurrencePose= →
+=slot-audition.js::applyRay= uses the same measure; a changed hit with
+unchanged text reuses the trial. Fence: =test/js/shell/slot_audition_test.mjs=.
+[[file:test/js/shell/scrub_measure_test.mjs][Gesture controls]] · [[file:specs/turtle/scrub-measures.org][what holds still]].
+=walk-preview.js::advance= lets a complete sample finish while only the latest pointer
+position waits. =detached_eval.js::observeCandidate= can yield without exposing a prefix.
+=number-scrub-extension.js::present= keeps the visible number and the committed edit together.
+=createWalkPreview= owns the held reference
 and replaceable candidate → =trial_reading.js::observeTrial= →
 =detached_eval.js::driveCandidate= (advance) / =readCut= (read evidence).
 [[id:authoring-observed-walk][Which ink is drawable?]] =makeProposalCue= paints
 =building= or =bounded= geometry without a diff on =turtle.setCue("number-scrub", cue)=
 over the intact live drawing. =Escape= drops the ghost with zero doc edits;
 =pointerup= commits once (=userEvent: "input.scrub"=).
+[[id:walk-measure-landing][Release to admission]] · =walk-display.js::createWalkDisplay= (scrub and aim) →
+=clearing.js::commitPreview= → =core-play-cues.js::carryPreview= →
+=play_cue_paint.js::yieldLight= → =makeChangeFlashCue= →
+=cue_light.js::pulseEnvelope= (shared with Tab).
+Which head and ink? =walk_attention.js::previewAttention= / =changeAttention=.
+A numeric drag with no single measure and changing ink shows the whole candidate,
+not its turn guides. =cue_primitives.js::makeStrokeLayer= keeps even subpixel steps
+in continuous ink. Only a confirmed comparison carries the form across release.
+=turtle.js::_drawCues= honors =coversVisits= through that pulse without retiring Watch.
+[[id:walk-measure-light][How the hand lends light]] · =cue_light.js::gestureLight= →
+=turtle.js::onFrame= → =inner.js::reflectLight= →
+=shell-arrival.css= (=--walk-light= on the desk).
 Fence: =test/js/editor/numeric_scrubber_test.mjs=.
 
 ** selection control wrap — Control Deck wrap mode inside completion-field
@@ -5634,6 +5675,20 @@ scrubbing against Thoth Hand pin grabs. =scheduler.end= is completion; =playOf()
 (derived from monotonic =frame.lastEventAt= across =stepFrame= and =commitFlowKnot=) is
 duration — never read =scheduler.end= for walk length.
 Fence: =test/js/shell/session_clock_test.mjs=, =test/js/shell/dial_test.mjs=, =test/js/runtime/scrub_test.mjs=.
+
+** terminal caret — block and selection
+:PROPERTIES:
+:ID: nav-terminal-caret
+:KEYWORDS: CodeMirror block caret cursor phosphor selection ghost
+:MODULE: extensions.js, theme.js
+:PATH: assets/js/terminal/extensions.js
+:END:
+=blockCaret= marks one grapheme or places an empty cell before the line's readout.
+=assets/js/editor/theme.js::cursorStyles= pairs the block with native selection ink;
+the cell goes hollow over a [[id:clearing-caret][completion]].
+Only document, selection or focus changes reset =caret-wait= in =assets/css/sill.css=.
+The first blink follows the 1.6s witness reading; reduced motion holds the block steady.
+=--witness-gap= is margin, not padding: clicks in the gap still land in code.
 
 ** terminal buffers — tabs, writethrough
 :PROPERTIES:

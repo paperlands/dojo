@@ -38,6 +38,57 @@ try {
         if (text) await keyboard.insertText(text)
     }
 
+    const lens = editor.locator('button.cm-witness-lens')
+    const toggleWatch = () => lens.click({ position: { x: 8, y: 12 } })
+    const block = editor.locator('.cm-block-caret')
+    await start('fw sin(30)')
+    await expect(editor.locator('.cm-block-end')).toBeVisible()
+    await expect(lens).toHaveAttribute('aria-pressed', 'false')
+    const endCell = await block.boundingBox()
+    await keyboard.press('ArrowLeft')
+    await page.mouse.click(endCell.x + 1.5 * endCell.width, endCell.y + endCell.height / 2)
+    await expect(editor.locator('.cm-block-end')).toBeVisible()
+    await expect(lens).toHaveAttribute('aria-pressed', 'false')
+    await keyboard.press('ArrowLeft')
+    await expect(block).toHaveText(')')
+    await expect(block).toHaveCSS('animation-name', 'caret-wait')
+    expect(await block.evaluate(el => {
+        const blink = el.getAnimations().find(a => a.animationName === 'caret-wait')
+        blink.pause()
+        blink.currentTime = 1200
+        const ink = getComputedStyle(el)
+        return ink.backgroundColor === 'rgba(0, 0, 0, 0)' && ink.boxShadow.includes('inset')
+    })).toBe(true)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await expect(block).toHaveCSS('animation-name', 'none')
+    await keyboard.press('ArrowLeft')
+    await expect(block).toHaveText('0')
+    expect(await block.evaluate(el => {
+        const glyph = el.firstElementChild ?? el
+        const selection = getComputedStyle(glyph, '::selection')
+        return getComputedStyle(el).backgroundColor === selection.backgroundColor &&
+            getComputedStyle(glyph).color === selection.color
+    })).toBe(true)
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await expect(block).toHaveCSS('animation-name', 'caret-wait')
+    await keyboard.type('1')
+    expect(await source()).toBe('fw sin(310)')
+    await keyboard.press('Shift+ArrowLeft')
+    await expect(block).toHaveCount(0)
+
+    await start('fw s')
+    await expect(ghost).toContainText('in(30)')
+    await keyboard.press('Tab')
+    const resultInk = lens.locator('.cm-witness-now')
+    await expect(resultInk).toHaveText('0.5')
+    const column = (await resultInk.boundingBox()).x
+    for (const [key, answer] of [['4', '0.0697565'], ['5', '0.707107'], ['End', '0.707107'], ['ArrowLeft', '0.707107']]) {
+        await keyboard.press(key)
+        await expect(resultInk).toHaveText(answer)
+        await expect(resultInk).toHaveCSS('animation-name', 'none')
+        expect(Math.abs((await resultInk.boundingBox()).x - column)).toBeLessThan(1)
+    }
+
     for (const [prefix, letter, choice, suffix, result] of [
         ['fw 100\n', 'r', 'rt', 't 30', 'rt 30'],
         ['fw ', 's', 'sin', 'in(30)', 'sin(30)'],
@@ -192,7 +243,6 @@ try {
     await expect(caption).toHaveCount(0)
     expect(await height()).toBe(before)
 
-    const lens = editor.locator('button.cm-witness-lens')
     const selectedText = () => view.evaluate(v => {
         const { from, to } = v.state.selection.main
         return v.state.sliceDoc(from, to)
@@ -516,7 +566,7 @@ try {
     await pointAt(watchedSource.indexOf('x +'))
     await expect(lens).toHaveAttribute('title', /Watch x · 5 visits/)
     await expect(lens).toHaveCSS('cursor', 'pointer')
-    await lens.click()
+    await toggleWatch()
     await expect(watched).toHaveAttribute('title', /Release x/)
     const replaceToken = async (text, insert) => {
         const anchor = (await source()).indexOf(text)
@@ -578,12 +628,33 @@ try {
     await expect(reel.locator('[data-visit]')).toHaveText(['0', '8', '4'])
     await expect(reel).toHaveCSS('cursor', 'ew-resize')
     await reel.locator('[data-visit="1"]').hover()
+    await expect(rail).toHaveAttribute('aria-valuetext', 'Preview visit 2/5, value 8')
+    await expect(rail.locator('.sill-rail-now')).toHaveText('8')
+    const visitInk = await reel.locator('[data-probe]').evaluate(el => getComputedStyle(el).color)
+    await expect(rail.locator('.sill-rail-now')).toHaveCSS('fill', visitInk)
+    await expect(reel).toHaveAttribute('data-progress', '…')
     await page.mouse.wheel(0, 100)
     await expect(center).toHaveText('4')
     await expect(reel).toHaveAttribute('data-progress', '3/5')
+    await expect(rail).toHaveAttribute('aria-valuenow', '3')
+    await reel.locator('[data-visit="3"]').hover()
+    await expect(rail).toHaveAttribute('aria-valuetext', 'Preview visit 4/5, value 0')
+    await expect(center).toHaveText('4')
     await page.mouse.move(0, 0)
     await expect(reel).toHaveAttribute('data-progress', '…')
-    await lens.click()
+    await reel.locator('[data-visit="2"]').click()
+    await expect(center).toHaveText('4')
+    await expect(watched).toHaveCount(1)
+    await expect(rail).toHaveAttribute('aria-valuenow', '3')
+    await page.mouse.wheel(0, 100)
+    await expect(center).toHaveText('0')
+    await expect(rail).toHaveAttribute('aria-valuenow', '4')
+    await page.mouse.move(0, 0)
+    await expect(reel).toHaveAttribute('data-progress', '4/5')
+    await reel.locator('[data-visit="2"]').click()
+    await expect(center).toHaveText('4')
+    await expect(watched).toHaveCount(1)
+    await page.mouse.move(0, 0)
     const cell = await reel.locator('[data-visit="1"]').boundingBox()
     const cx = cell.x + cell.width / 2, cy = cell.y + cell.height / 2
     await page.mouse.move(cx, cy)
@@ -591,9 +662,11 @@ try {
     await page.mouse.move(cx + 7, cy)
     await expect(lens).toHaveAttribute('data-winding', 'true')
     await expect(center).toHaveText('8')
+    await expect(rail).toHaveAttribute('aria-valuenow', '2')
     await page.mouse.move(cx + 130, cy)
     await expect(reel).toHaveAttribute('data-progress', '5/5')
     await expect(center).toHaveText('8')
+    await expect(rail).toHaveAttribute('aria-valuenow', '5')
     await page.mouse.move(cx + 30, cy)
     await expect(center).toHaveText('0')
     await page.mouse.move(cx + 100, cy)
@@ -607,13 +680,13 @@ try {
     expect(await reel.evaluate(node => getComputedStyle(node, '::after').content)).toBe('none')
     const traceBounds = () => rail.locator('.sill-rail-values').evaluate(path => path.getBoundingClientRect().toJSON())
     const smallTrace = await traceBounds()
-    await lens.click()
+    await toggleWatch()
 
     const fifty = repeated.replace('5 do', '50 do')
     await start(fifty)
     await pointAt(fifty.indexOf(')') + 1)
     await expect(lens).toHaveAttribute('title', /50 visits/)
-    await lens.click()
+    await toggleWatch()
     await expect(rail).toHaveAttribute('aria-valuemax', '50')
     await expect.poll(async () => (await traceBounds()).width).toBeGreaterThan(smallTrace.width)
     const trace50 = await traceBounds()
@@ -630,7 +703,7 @@ try {
     await page.mouse.up()
     await expect(rail).toHaveAttribute('aria-valuenow', '50')
     expect(Math.abs((await traceBounds()).x - trace50.x)).toBeLessThan(1)
-    await lens.click()
+    await toggleWatch()
     await start('wait 0.5\nfw 30\nwait 0.1')
     const gutter = line => page.locator('#runenv .cm-catchNumbers .cm-gutterElement').filter({ hasText: String(line) }).last()
     const announcement = page.locator('#core-source-catch')

@@ -84,6 +84,21 @@ test('no lit cue means no render pass and no autoClear mutation', () => {
     assert.equal(renderer.autoClear, true)
 })
 
+test('a scrub covers visit guides only while its ink is active, without retiring the watch', () => {
+    const seen = []
+    const witness = { paint: () => seen.push('visit') }
+    const peer = { paint: () => seen.push('peer') }
+    const form = { coversVisits: true, active: now => now < 20, paint: () => seen.push('form') }
+    const { turtle } = rig({
+        cues: [['witness', witness], ['peer', peer], ['landing', form]],
+        prepare: () => null,
+    })
+    turtle._overlay = { left: 0, top: 0, begin() {}, ctx: {} }
+    turtle._drawCues(10)
+    assert.deepEqual(seen, ['peer', 'form'])
+    turtle._drawCues(20)
+    assert.deepEqual(seen, ['peer', 'form', 'visit', 'peer'])
+})
 test('each rendered cue brushes its own strokes, and an unbuilt cue brushes none', () => {
     const seen = new Map()
     const cue = (key, state) => ({

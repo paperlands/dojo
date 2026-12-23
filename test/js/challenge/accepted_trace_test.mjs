@@ -198,7 +198,7 @@ let hunting = behave fox`, at(10, 20)))
     assert.deepEqual(worldOf(receiver), [10, 27, 0])
     const sealed = cuts.find(cut => cut.frameId === runner.id && cut.extent === 'sealed')
     assert.deepEqual([...tracePoints(sealed)].map(({ pt, cont }) => [pt, cont]), [
-        [[10, 20, 0], 0], [[10, 23, 0], 1], [[10, 23, 0], 0], [[10, 27, 0], 1],
+        [[10, 20, 0], 0], [[10, 23, 0], 1], [[10, 27, 0], 1],
     ])
     assert.equal(s.readAcceptedTrace(['host', 'fox']), null)
     assert.equal(s.readAcceptedTrace(['host', 'hunting', 'fox']), null)

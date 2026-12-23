@@ -1,7 +1,8 @@
 import { fileURLToPath } from 'node:url'
 import { PerspectiveCamera, Vector3 } from '../../../assets/js/utils/three-entry.js'
 import { createViewSnapshot, pointProjector, worldToViewOf } from '../../../assets/js/turtling/view_snapshot.js'
-import { kindleEnvelope, makeTurnLayer } from '../../../assets/js/turtling/cue_primitives.js'
+import { kindleEnvelope } from '../../../assets/js/turtling/cue_light.js'
+import { makeTurnLayer } from '../../../assets/js/turtling/cue_primitives.js'
 
 const DARK_PALETTE = Object.freeze({
     light: false,

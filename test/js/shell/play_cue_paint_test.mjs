@@ -1,11 +1,9 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { createGuideLayer } from "../../../assets/js/turtling/render/line/cue-guide-material.js"
+import { kindleEnvelope, exhaleEnvelope, pulseEnvelope } from "../../../assets/js/turtling/cue_light.js"
 import {
     canvas2dSink,
-    kindleEnvelope,
-    exhaleEnvelope,
-    pulseEnvelope,
     makeStrokeLayer,
     makeGlideLayer,
     makeHeadLayer,

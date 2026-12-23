@@ -1101,11 +1101,14 @@ export class Turtle {
             },
         }
         try {
-            for (const [key, cue] of [...this._cues.entries()]) {
+            const cues = [...this._cues.entries()]
+            const visitsCovered = cues.some(([, cue]) => cue.coversVisits && cue.active(now))
+            for (const [key, cue] of cues) {
                 if (cue.active && !cue.active(now)) {
                     if (cue.persistent !== true) this._cues.delete(key)
                     continue
                 }
+                if (key === 'witness' && visitsCovered) continue
                 const gpuState = gpuStates.get(cue)
                 const env = gpuState
                     ? {
@@ -1664,9 +1667,10 @@ export class Turtle {
 
         const recording = !!this.stage.recorder?.isRecording
         const controlsSettling = now < this._controlsActiveUntil
-        let cueAnimating = false
+        let cueAnimating = false, focusLight = 0
         for (const cue of this._cues.values()) {
-            if (cue.animating?.(now)) { cueAnimating = true; break }
+            if (cue.animating?.(now)) cueAnimating = true
+            if (cue.focusLight) focusLight = Math.max(focusLight, cue.focusLight(now))
         }
 
         this._keepRendering = (walking && !this.compositor?.held) || recording || controlsChanged || controlsSettling
@@ -1676,7 +1680,7 @@ export class Turtle {
 
         if (!this._disposed && this._viewFan.size > 0) {
             try {
-                this._viewFan.notify(Object.freeze({ view: this._lastView }))
+                this._viewFan.notify(Object.freeze({ view: this._lastView, focusLight }))
             } catch (error) {
                 console.error('view observer error:', error)
             }

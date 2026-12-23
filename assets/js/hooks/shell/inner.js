@@ -117,9 +117,26 @@ function mountInner(hook, { term, cm6 }) {
         readPlay: () => dial?.read?.() ?? null,
         onVisitChange: () => sill?.paint(),
         visitComparison,
-        onAuditionVisibilityChange: () => playCues?.refreshLamp(),
+        onAuditionVisibilityChange: event => playCues?.onAttentionChange(event),
+        onCommitPreview: (id, shown) => {
+            if (coreAttended()) playCues?.carryPreview(id, shown)
+        },
     })
     arena.add(clearing.dispose)
+    const desk = document.getElementById("shell-desk")
+    if (desk) {
+        let light = 0
+        const reflectLight = ({ focusLight = 0 }) => {
+            const next = Math.round(focusLight * 255)
+            if (next === light) return
+            light = next
+            desk.toggleAttribute("data-walk-focus", light > 0)
+            if (light) desk.style.setProperty("--walk-light", String(light / 255))
+            else desk.style.removeProperty("--walk-light")
+        }
+        arena.add(turtle.onViewFrame(reflectLight))
+        arena.add(() => reflectLight({}))
+    }
     term.inner({
         onLineNumber: catchFromEditor,
         gutterMark: catchMark.extension,

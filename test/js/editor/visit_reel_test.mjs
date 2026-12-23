@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createVisitReel } from '../../../assets/js/editor/visit-reel.js'
+import { visitDrag, visitWheel } from '../../../assets/js/editor/visit-motion.js'
 
 function reel({ reduced = false } = {}) {
     const frames = new Map()
@@ -18,17 +19,19 @@ function reel({ reduced = false } = {}) {
     }
     const widget = { term: {}, watching: true, visitIndex: 1, visitCount: 10 }
     const stops = []
-    const control = createVisitReel((delta, grip) => {
-        widget.visitIndex = grip.visitIndex + delta
-        stops.push(widget.visitIndex)
+    function select(index) {
+        widget.visitIndex = index
+        stops.push(index)
         control.bind(button, widget)
-    })
+    }
+    const control = createVisitReel((delta, grip) => select(grip.visitIndex + delta), null, (_, index) => select(index))
     control.bind(button, widget)
     const pointer = { pointerId: 2, button: 0, clientX: 10, clientY: 100 }
     return {
         stops, frames, button,
         offset: () => style.get('--wind'),
-        press: () => button.onpointerdown({ ...pointer, timeStamp: 0, target: { dataset: { visit: widget.visitIndex } } }),
+        press: (visit = widget.visitIndex) => button.onpointerdown({ ...pointer, timeStamp: 0, target: { dataset: { visit } } }),
+        click: () => control.activate(button, { ...pointer, target: button, detail: 1 }),
         wind: (dy, timeStamp) => button.onpointermove({ ...pointer, clientY: 100 - dy, timeStamp }),
         release: timeStamp => button.onpointerup({ ...pointer, type: 'pointerup', timeStamp }),
         frame(now) {
@@ -41,6 +44,40 @@ function reel({ reduced = false } = {}) {
     }
 }
 
+test('a dense drag takes up the grip before counting visits from the touched neighbor', () => {
+    const drag = visitDrag({ visitIndex: 1, visitCount: 500 }, 2, 0)
+    assert.equal(drag.move(5, 0, 100), null)
+    assert.equal(drag.move(6, 0, 200).index, 2)
+    assert.equal(drag.move(7, 0, 300).index, 3)
+    assert.equal(drag.move(-7, 0, 400).index, 1)
+})
+
+test('a wheel burst begins on the pointed visit, then steps from the new center', () => {
+    const wheel = visitWheel()
+    const grip = visitIndex => ({ visitIndex, visitCount: 500 })
+    assert.equal(wheel(12, 0, 0, grip(2), 3), null)
+    assert.equal(wheel(24, 0, 20, grip(2), 3), 4)
+    assert.equal(wheel(36, 0, 50, grip(4), 5), 5)
+    assert.equal(wheel(-36, 0, 280, grip(5), 4), 3)
+})
+
+test('a captured click focuses the pressed visit; a drag there starts from the new center', () => {
+    const r = reel()
+    r.press(2)
+    r.release(100)
+    assert.equal(r.click(), true)
+    assert.deepEqual(r.stops, [2])
+    r.press(3)
+    r.wind(18, 200)
+    r.release(300)
+    assert.equal(r.click(), true)
+    assert.deepEqual(r.stops, [2, 3], 'the neighbor slid under the pointer; the drag did not click it')
+    r.button.onpointerleave()
+    r.press(4)
+    r.wind(18, 400)
+    r.release(500)
+    assert.deepEqual(r.stops, [2, 3, 5])
+})
 test('a slow hand moves between visits without changing the cue until it crosses the midpoint', () => {
     const r = reel()
     r.press()

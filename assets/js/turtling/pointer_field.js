@@ -330,6 +330,7 @@ export function solveRayOnOccurrencePose({
         readout: `→ ${text}`,
         source: `${cmd} ${text}`,
         hit: Object.freeze([hit[0], hit[1], hit[2]]),
+        foot: Object.freeze(pose.position.map((p, i) => p + x * fwd[i])),
         mode: "audition",
     })
 }

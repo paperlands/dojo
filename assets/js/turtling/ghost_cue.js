@@ -1,6 +1,5 @@
+import { exhaleEnvelope, kindleEnvelope } from './cue_light.js'
 import {
-    exhaleEnvelope,
-    kindleEnvelope,
     makeAnchorLayer,
     makeHeadLayer,
     makeStrokeLayer,

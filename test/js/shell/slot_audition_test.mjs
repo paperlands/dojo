@@ -278,13 +278,15 @@ function makeAuditionHarness(initialDoc, cursor = initialDoc.length, { bufferId:
     }
 
     let playCues = null
+    const landings = []
     const clearing = createClearing({
+        onCommitPreview: (id, shown) => landings.push({ id, ...shown }),
         scheduleWorld,
         cm6,
         turtle,
         viewOf: () => view,
         bufferIdOf: () => bufferId,
-        onAuditionVisibilityChange: () => playCues?.refreshLamp(),
+        onAuditionVisibilityChange: event => playCues?.onAttentionChange(event),
         requestFrame,
         cancelFrame,
     })
@@ -322,7 +324,7 @@ function makeAuditionHarness(initialDoc, cursor = initialDoc.length, { bufferId:
         turtle,
         canvas,
         view,
-        cues,
+        cues, landings,
         dispatches,
         docChanges,
         frames,
@@ -403,6 +405,13 @@ describe('slot audition (Cut 3A + 3B)', () => {
         assert.equal(cue.kind, 'slot-audition')
         assert.equal(cue.segments.length, 5, 'whole counterfactual pentagon must show all 5 sides')
         assert.ok(cue.removed.length >= 1, 'removed straight reference ink must be distinguished')
+        const guide = cue.layers.find(layer => layer.kind === 'measure-layer')
+        assert.equal(guide.measure.kind, 'heading')
+        assert.equal(guide.measure.turn, cue.turns[0])
+        assert.equal(cue.layers.some(l => ['anchor-layer', 'turn-layer'].includes(l.kind)), false)
+        assert.deepEqual(cue.layers.at(-1).heads, [guide.measure.head])
+        assert.ok(near3(guide.measure.head.position, [100, 0, 0]))
+        assert.ok(near3(guide.measure.head.forward, cue.turns[0].end))
         const continuation = cue.layers.find(layer => layer.kind === 'stroke-layer' && layer.tone === 'continuation')
         assert.equal(continuation.segments.length, 4, 'the shared first leg stays in the walk, not in the preview')
         assert.deepEqual(continuation.segments[0].from, [100,0,0])
@@ -760,6 +769,47 @@ describe('slot audition (Cut 3A + 3B)', () => {
         h.clearing.dispose()
     })
 
+    test('distance is the first leg; moving normal to it updates only the thread to the hand', () => {
+        const src = 'loop 5 do\n  fw \nend'
+        const h = makeAuditionHarness(src, src.indexOf('fw ') + 3)
+        h.clearing.faces.spatial.refresh()
+        const point = y => {
+            const pt = worldToClient(35, y)
+            h.canvas.emit('pointermove', { target: h.canvas, clientX: pt.x, clientY: pt.y, buttons: 0 })
+            h.flushFrames()
+            const cue = h.cues.get('slot-audition')
+            assert.equal(cue.segments.length, 5)
+            assert.deepEqual(cue.layers.map(l => l.kind), ['stroke-layer', 'measure-layer', 'head-layer'])
+            assert.ok(near3(cue.layers.at(-1).heads[0].position, [35, 0, 0]))
+            return cue.layers.at(-2)
+        }
+        const first = point(20)
+        assert.equal(first.measure.kind, 'distance')
+        assert.ok(near3(first.measure.to, [35,0,0]))
+        assert.ok(near3(first.aim.foot, [35,0,0]))
+        assert.ok(near3(first.aim.hit, [35,20,0]))
+        const proposal = h.clearing.faces.proposal.read().proposal
+        const next = point(45)
+        assert.equal(next.measure, first.measure)
+        assert.equal(h.clearing.faces.proposal.read().proposal, proposal)
+        assert.ok(near3(next.aim.hit, [35,45,0]))
+        const thread = layer => {
+            const point = ([x, y]) => [x, y]
+            const lines = []
+            layer.paint({
+                now: 100, projectPoint: point, project: (a, b) => [point(a), point(b)],
+                sink: { strokePolyline: (runs, _, opts) => { if (opts?.dash) lines.push(...runs) } },
+            })
+            return lines
+        }
+        const [[foot, tip]] = thread(next)
+        assert.ok(Math.abs(foot[0] - 35) < 1e-6 && Math.abs(foot[1] - 5) < 1e-6)
+        assert.ok(Math.abs(tip[1] - thread(first)[0][1][1] - 25) < 1e-6)
+        assert.deepEqual(thread(point(2)), [], 'no thread when the pointer rests on the leg')
+        assert.equal(h.docChanges.length, 0)
+        h.clearing.dispose()
+    })
+
     test('the same rule carries a distance through a rotated call in a different actor', () => {
         const src = 'def leg do\n  fw \nend\nfw 100\nrt 90\nas B do\n  leg\nend'
         const h = makeAuditionHarness(src, src.indexOf('fw ') + 3)
@@ -771,6 +821,15 @@ describe('slot audition (Cut 3A + 3B)', () => {
         h.flushFrames()
         assert.equal(h.clearing.faces.audition.read().lastText, '35')
         assert.equal(h.pressKey('Tab'), true)
+        assert.equal(h.landings.length, 1)
+        assert.equal(h.landings[0].source, h.view.state.doc.toString())
+        const held = h.landings[0].cue
+        const guide = held.layers.find(l => l.kind === 'measure-layer')
+        assert.equal(guide.aim, null)
+        const accepted = held.yieldLight(300)
+        assert.equal(accepted.layers.find(l => l.kind === 'measure-layer').aim, null)
+        assert.deepEqual(accepted.layers.at(-1).heads, [guide.measure.head])
+        assert.equal(accepted.focusLight(300), held.focusLight(300))
         assert.equal(h.view.state.doc.toString(), src.replace('fw ', 'fw 35'))
         h.clearing.dispose()
     })

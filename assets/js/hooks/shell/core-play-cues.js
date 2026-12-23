@@ -53,6 +53,7 @@ export function createPlayCues({
 }) {
     const lampKey = `${key}-walk-lamp`, flashKey = `${key}-change-flash`
     let alive = true, lamp = null, fading = false, voice = "hearth", ticket = null, cancelFlash = null
+    let landing = null
     let indexedAst = null, index = null
 
     const observe = (admitted, intent) => createSeatCueObserver(turtle.scheduler, admitted.slot, admitted.source, intent)
@@ -75,8 +76,14 @@ export function createPlayCues({
         turtle.setCue?.(flashKey, null)
     }
 
+    function endLanding(next = null) {
+        landing?.cancel()
+        landing = null
+        turtle.setCue?.(`${key}-landing`, next)
+    }
+
     function refreshLamp() {
-        if (!alive) return
+        if (!alive || landing) return
         const live = readLiveDoc(), admitted = admittedFor(live)
         if (!admitted) return clearLamp()
         if (isLampSuppressed?.(admitted) === true) return clearLamp()
@@ -137,9 +144,27 @@ export function createPlayCues({
     }
 
     const stopSettle = turtle.onPass?.(resolveTicket) ?? turtle.onAcceptedChange?.(resolveTicket)
-    const onLost = () => { ticket = null; clearLamp(); clearFlash() }
+    const onLost = () => { ticket = null; endLanding(); clearLamp(); clearFlash() }
     return {
+        carryPreview(id, { source, cue }) {
+            if (!alive || !cue || cue.partial || cue.stale) return
+            const live = readLiveDoc()
+            if (!live || live.id !== id || live.text !== source) return
+            onLost()
+            const cancel = scheduleTimer(() => {
+                if (landing?.cancel !== cancel) return
+                endLanding()
+                refreshLamp()
+            }, 800)
+            landing = { cancel, cue, id, source }
+            turtle.setCue?.(`${key}-landing`, cue)
+        },
+        onAttentionChange(event) {
+            if (event?.visible) endLanding()
+            refreshLamp()
+        },
         onDocChange(meta) {
+            endLanding()
             if (!alive) return
             clearLamp()
             if (!meta?.local) { ticket = null; clearFlash(); return }
@@ -150,7 +175,15 @@ export function createPlayCues({
         },
         onCursorChange: refreshLamp,
         refreshLamp,
-        onAdmitted() { resolveTicket(); refreshLamp() },
+        onAdmitted() {
+            if (landing) {
+                const { cue, id, source } = landing
+                const live = readLiveDoc()
+                const accepted = live?.id === id && live.text === source && admittedFor(live)
+                endLanding(accepted ? cue.yieldLight?.(now()) : null)
+            } else resolveTicket()
+            refreshLamp()
+        },
         onLost() { if (alive) onLost() },
         dispose() { if (alive) { alive = false; stopSettle?.(); onLost() } },
     }

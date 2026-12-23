@@ -1,6 +1,6 @@
 import { slotCaption } from "../../turtling/forms.js"
 import { sameViewProjection } from "../../turtling/view_snapshot.js"
-import { makeAuditionCue } from "../../turtling/play_cue_paint.js"
+import { createWalkDisplay } from "./walk-display.js"
 import { solveRayOnOccurrencePose, supportsRayOccurrence } from "../../turtling/pointer_field.js"
 import {
     applyCheckedSplice,
@@ -25,8 +25,7 @@ export function createSlotAudition({
     cueKey = "slot-audition",
     caps = PREVIEW_CAPS,
     getAmbients = () => turtle?.ambientsSnapshot?.() ?? [],
-    now = () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
-    reducedMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true,
+    now, reducedMotion,
     requestFrame,
     cancelFrame,
 } = {}) {
@@ -44,7 +43,7 @@ export function createSlotAudition({
         if (event && event === lastMoveEvent) return
         lastMoveEvent = event
         if (!alive || !session || !attachedCanvas) return
-        if (!session.visible && event?.target !== attachedCanvas) return
+        if (!display.visible && event?.target !== attachedCanvas) return
         if ((event.buttons ?? 0) !== 0) return
         if (shouldYield?.() === true) return
         if (!Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return
@@ -56,7 +55,7 @@ export function createSlotAudition({
     }
 
     const onWindowPointerDown = (event) => {
-        if (!alive || !session?.visible) return
+        if (!alive || !display.visible) return
         if (event?.target === attachedCanvas) return
         retire()
         if (proposalField?.state?.proposal?.meta?.mode === "audition") {
@@ -103,13 +102,14 @@ export function createSlotAudition({
         attachedCanvas = canvas
     }
 
-    const setVisible = visible => {
-        if (!session || !!session.visible === visible) return
-        session.visible = visible
-        if (visible) attachWindow()
-        else detachWindow()
-        onVisibilityChange?.(Object.freeze({ visible, bufferId: session.bufferId }))
-    }
+    const display = createWalkDisplay({
+        turtle, key: cueKey, kind: "slot-audition", now, reducedMotion,
+        onVisibilityChange(event) {
+            if (event.visible) attachWindow()
+            else detachWindow()
+            onVisibilityChange?.(event)
+        },
+    })
 
     const retire = () => {
         offView?.()
@@ -118,12 +118,8 @@ export function createSlotAudition({
         detachCanvas()
         lastMoveEvent = null
         generation += 1
-        const prev = session
         session = null
-        turtle?.setCue?.(cueKey, null)
-        if (prev?.visible) {
-            onVisibilityChange?.(Object.freeze({ visible: false, bufferId: prev.bufferId ?? null }))
-        }
+        display.clear()
     }
 
     const displayedView = () => {
@@ -138,8 +134,7 @@ export function createSlotAudition({
         session.lastText = null
         session.reference = reference
         session.generation = ++generation
-        setVisible(false)
-        turtle?.setCue?.(cueKey, null)
+        display.clear()
         if (proposalField?.state?.proposal?.meta?.auditionGeneration === previous) proposalField.clear()
     }
 
@@ -206,7 +201,7 @@ export function createSlotAudition({
             return Object.freeze({ ok: false, reason: reference.baseline.reason ?? "no-reached-occurrence" })
         }
 
-        session = { ...target, view, reference, generation: ++generation, lastText: null, visible: false }
+        session = { ...target, view, reference, generation: ++generation, lastText: null }
         refreshVisit()
         const owner = session
         offView = turtle?.onViewFrame?.(({ view }) => {
@@ -227,13 +222,13 @@ export function createSlotAudition({
         (proposalField?.state?.phase !== "proposed" || proposalField.state.proposal?.kind === "spatial")
 
 
-    const applyRay = (ray, expectedGen = session?.generation ?? -1) => {
+    const applyRay = (ray, expectedGen = session?.generation ?? -1, x = 0, y = 0) => {
         if (!current(expectedGen)) return false
         const solved = solveRayOnOccurrencePose({ command: session.open.command, ray, pose: session.reference.pivotPose })
         if (!solved) return false
         const { text } = solved
         const replacement = session.open.needsLeadingSpace ? ` ${text}` : text
-        if (replacement === session.lastText) return false
+        if (replacement === session.lastText) return display.reaim(solved, x, y)
 
         const { snapshot, conditions } = session.reference.baseline
         const spliced = applyCheckedSplice(snapshot, {
@@ -244,20 +239,13 @@ export function createSlotAudition({
         })
         if (!spliced.ok) return false
 
-        const candidateTrial = runTrial(spliced.toSnapshot, conditions, { witness: false })
+        const candidateTrial = runTrial(spliced.toSnapshot, conditions, { witness: true, terms: true })
         if (!current(expectedGen)) return false
         if (candidateTrial.status !== "ready") {
             resetAim(session.reference)
             return false
         }
 
-        const cue = makeAuditionCue({
-            candidate: candidateTrial.cue,
-            ...session.reference.compare(candidateTrial),
-            startedAt: now(),
-            reducedMotion: Boolean(reducedMotion()),
-            immediate: session.visible,
-        })
 
         const advance = !session.open.isLastSlot
             ? "next-slot"
@@ -300,8 +288,10 @@ export function createSlotAudition({
         )
         if (!proposed || !resident || !alive || !session || session.generation !== expectedGen) return false
         session.lastText = replacement
-        turtle?.setCue?.(cueKey, cue)
-        setVisible(true)
+        display.move(x, y)
+        display.show(session.bufferId, spliced.toSnapshot.source, {
+            cue: candidateTrial.cue, ...session.reference.compare(candidateTrial),
+        }, solved)
         return true
     }
 
@@ -309,7 +299,7 @@ export function createSlotAudition({
         if (!alive || !session || session.generation !== expectedGen) return false
         const ray = turtle?.rayAtClient?.(clientX, clientY) ?? null
         if (!ray) return false
-        return applyRay(ray, expectedGen)
+        return applyRay(ray, expectedGen, clientX, clientY)
     }
 
     const queueClientSample = (x, y) => {
@@ -328,7 +318,7 @@ export function createSlotAudition({
         expectedText = "",
         replacement = null,
     } = {}) => {
-        if (!session?.visible || !current(expectedGen)) return false
+        if (!display.visible || !current(expectedGen)) return false
         if (session.bufferId !== bufferId || session.docRevision !== docRevision) return false
         if (from !== session.head || to !== session.head) return false
         if (docText !== session.docText) return false
@@ -341,7 +331,7 @@ export function createSlotAudition({
         get state() {
             return Object.freeze({
                 armed: session !== null,
-                visible: session?.visible === true,
+                visible: display.visible,
                 bufferId: session?.bufferId ?? null,
                 generation: session?.generation ?? generation,
                 entryPose: session?.reference?.pivotPose ?? null,
@@ -356,6 +346,7 @@ export function createSlotAudition({
         sampleClient: (x, y) => ready() && sampleClient(x, y),
         queueClientSample,
         validateCommit,
+        releasePreview: display.snapshot,
         refreshView,
         refreshVisit,
         retire,

@@ -256,7 +256,7 @@ export function createCueLedger(provenance, opts = {}) {
         }
         ensureTape(tapeLen + 1)
         const i = tapeLen++
-        tapeMeta[i] = (tag & TAG_MASK) | (kind << KIND_SHIFT) | (cont ? CONT_BIT : 0) | (rebase ? REBASE_BIT : 0)
+        tapeMeta[i] = (tag & TAG_MASK) | (kind << KIND_SHIFT) | (rebase ? REBASE_BIT : 0)
         tapeStep[i] = step
         const p3 = i * 3, r4 = i * 4
         if (pos) {
@@ -368,6 +368,10 @@ export function createCueLedger(provenance, opts = {}) {
             return false
         },
 
+        lastStrokeSelected(mask) {
+            return diffCount > 0 && mask[diffTags[diffCount - 1] & TAG_MASK]
+        },
+
         collectAllSegments(wt, out, limit) {
             return this.collectSelectedSegments(null, wt, out, limit)
         },
@@ -423,7 +427,7 @@ export function createCueLedger(provenance, opts = {}) {
             return true
         },
 
-        collectHeads(matchMask, glideMask, wt, out, runOf = null) {
+        collectHeads(matchMask, glideMask, wt, out, runOf = null, live = null) {
             const id = isIdentitySE3(wt)
             if (tapeOverflow) {
                 let latest = null
@@ -447,18 +451,15 @@ export function createCueLedger(provenance, opts = {}) {
                 return
             }
 
-            let runActive = false
-            let chainRun = -1
-            let rpx = 0, rpy = 0, rpz = 0
-            let rqx = 0, rqy = 0, rqz = 0, rqw = 0
-            const runIndex = (tag) => runOf ? (runOf[tag] ?? -1) : 0
-            // a knot is a chain end the walk passes through; only a real stop earns an arrival
-            const endRun = (knot) => {
-                if (!runActive) return
-                runActive = false
-                if (knot) return
-                const pose = poseFromRawQuat([rpx, rpy, rpz], rqx, rqy, rqz, rqw, wt, id)
+            let place = -1, facing = -1, chain = -1
+            const runIndex = tag => runOf ? (runOf[tag] ?? -1) : 0
+            const finish = () => {
+                if (place < 0) return
+                const p = place * 3, r = facing * 4
+                const pose = poseFromRawQuat([tapePos[p], tapePos[p + 1], tapePos[p + 2]],
+                    tapeRot[r], tapeRot[r + 1], tapeRot[r + 2], tapeRot[r + 3], wt, id)
                 if (pose) out.push(pose)
+                place = -1
             }
 
             const walk = tapeWalkOrder ? null : tapeWalkSteps()
@@ -467,40 +468,20 @@ export function createCueLedger(provenance, opts = {}) {
                 const meta = tapeMeta[i]
                 const tag = meta & TAG_MASK
                 const kind = (meta >>> KIND_SHIFT) & 0xf
-                const cont = (meta & CONT_BIT) !== 0
-                const rebase = (meta & REBASE_BIT) !== 0
-                const p3 = i * 3, r4 = i * 4
-                if (kind === KIND_STROKE) {
-                    if (matchMask[tag]) {
-                        const sameRun = runIndex(tag) === chainRun
-                        if (runActive && (!cont || rebase || !sameRun)) endRun(sameRun && !rebase)
-                        if (!runActive) {
-                            runActive = true
-                            chainRun = runIndex(tag)
-                        }
-                        rpx = tapePos[p3]; rpy = tapePos[p3 + 1]; rpz = tapePos[p3 + 2]
-                        rqx = tapeRot[r4]; rqy = tapeRot[r4 + 1]; rqz = tapeRot[r4 + 2]; rqw = tapeRot[r4 + 3]
-                    } else if (runActive) {
-                        endRun(false)
-                    }
-                } else if (kind === KIND_TURN) {
-                    if (runActive && matchMask[tag] && runIndex(tag) === chainRun) {
-                        rqx = tapeRot[r4]; rqy = tapeRot[r4 + 1]; rqz = tapeRot[r4 + 2]; rqw = tapeRot[r4 + 3]
-                    }
-                } else if (kind === KIND_GLIDE) {
-                    const sameRun = runIndex(tag) === chainRun
-                    if (runActive) endRun(sameRun && !rebase && glideMask[tag] === 1)
-                    if (glideMask[tag]) {
-                        runActive = true
-                        chainRun = runIndex(tag)
-                        rpx = tapePos[p3]; rpy = tapePos[p3 + 1]; rpz = tapePos[p3 + 2]
-                        rqx = tapeRot[r4]; rqy = tapeRot[r4 + 1]; rqz = tapeRot[r4 + 2]; rqw = tapeRot[r4 + 3]
-                    }
-                } else if (runActive) {
-                    endRun(false)
+                const run = runIndex(tag)
+                if (kind === KIND_TURN) {
+                    if (place >= 0 && matchMask[tag] && run === chain) facing = i
+                    continue
+                }
+                const selected = kind === KIND_STROKE ? matchMask[tag] : kind === KIND_GLIDE && glideMask[tag]
+                if (!selected || run !== chain || (meta & REBASE_BIT)) finish()
+                if (selected) {
+                    place = facing = i
+                    chain = run
                 }
             }
-            endRun(false)
+            if (!live?.head || chain !== runIndex(live.tag) || live.rebase) finish()
+            else if (live.turn && place >= 0) out.push(live.head)
         },
     }
 }
@@ -559,9 +540,10 @@ const liveFlowOf = (entry) => entry.flow === undefined ? entry.frame?.inFlight :
 
 const maskHit = (mask, tag, whole) => whole || Boolean(mask?.[tag ?? 0])
 
-function liveCueAt(entry, mask, glideMask, t, worldTransformOf, includeSegments, whole = false) {
+function liveCueAt(entry, mask, t, worldTransformOf, includeSegments, whole, topology) {
     const flow = liveFlowOf(entry)
-    if (!flow || !Number.isFinite(t) || t <= flow.t0 || !maskHit(flow.draw ? mask : glideMask, flow.tag, whole)) return null
+    if (!flow || !Number.isFinite(t) || t <= flow.t0 || !maskHit(mask, flow.tag, whole)) return null
+    const state = entry.frame?.batch ?? entry.frame?.actorState
     const target = flow.frameTarget ?? flow.target ?? entry.frame
     const basis = worldTransformOf?.(target)
     const wt = basis && flow.frameTransform ? SE3.compose(basis, flow.frameTransform) : basis ?? flow.frameTransform
@@ -575,18 +557,27 @@ function liveCueAt(entry, mask, glideMask, t, worldTransformOf, includeSegments,
     if (omegaRad) {
         const axial = axialCue(flow, t)
         const turn = { seq: Infinity, position: flow.q0, omegaRad, fromRot: flow.r0, nextRot: rotation, ...(axial ? { axial } : {}) }
-        return { head, segments, draw: false, turn: { turn, wt, identity } }
+        return { head, segments, tag: flow.tag, draw: false, turn: { turn, wt, identity } }
     }
     if (!flow.draw || includeSegments) {
+        const join = topology && flow.draw && !state?.cueBreak && entry.ledger?.lastStrokeSelected(mask)
         const { points } = passage
-        let from = applyPos(wt, identity, points[0])
+        let from
+        if (join) {
+            const sheet = flow.frameTransform ? SE3.apply(flow.frameTransform, points[0]) : points[0]
+            from = applyPos(basis, isIdentitySE3(basis), sheet.map(Math.fround))
+        } else from = applyPos(wt, identity, points[0])
         for (let i = 1; i < points.length; i++) {
             const to = applyPos(wt, identity, points[i])
-            if (distSq(from, to) > GLIDE_EPS_SQ) segments.push({ from, to, seq: Infinity })
+            if (flow.draw || distSq(from, to) > GLIDE_EPS_SQ) {
+                const piece = { from, to, seq: Infinity }
+                if (topology) piece.breakBefore = !join && !segments.length
+                segments.push(piece)
+            }
             from = to
         }
     }
-    return { head, segments, draw: flow.draw }
+    return { head, segments, draw: flow.draw, tag: flow.tag, rebase: flow.draw && state?.cueBreak === 'rebase' }
 }
 
 function* markedRuns(entry, mask, whole = false) {
@@ -623,7 +614,7 @@ function runIndexByTag(provenance, runs) {
     }
     return out
 }
-function materializeTurn({ turn, wt, identity }) {
+export function materializeTurn({ turn, wt, identity = !wt }) {
     const { fromRot, nextRot, omegaRad, axial } = turn
     const [x, y, z] = omegaRad
     const direction = (rot, v) => Object.freeze(applyDir(wt, identity, rot.rotateVec(...v)))
@@ -665,14 +656,9 @@ export function querySubtreeCues(frames, selection, worldTransformOf, opts = {})
     const matchMask = whole
         ? new Uint8Array(Math.max(1, provenance?.size ?? 1)).fill(1)
         : provenance.resolveMask(selection.coveredLines)
-    const turnMask = matchMask
-    const glideMask = matchMask
     const runOf = whole ? null : runIndexByTag(provenance, selection.runs)
 
-    let hasStrokes = false
-    for (let i = 0; i < frames.length; i++) {
-        if (hasLiveStroke(frames[i], matchMask, whole)) { hasStrokes = true; break }
-    }
+    const hasStrokes = frames.some(entry => hasLiveStroke(entry, matchMask, whole))
 
     const segments = []
     let segmentsOverflow = false
@@ -680,24 +666,33 @@ export function querySubtreeCues(frames, selection, worldTransformOf, opts = {})
     const topology = selection.topology === true
     const maxSegments = Number.isSafeInteger(opts.maxSegments) && opts.maxSegments >= 0 ? opts.maxSegments : MAX_DIFF_SEGMENTS
     const rawTurns = []
-    const rawGlides = []
-    const rawHeads = []
+    const glides = []
+    const heads = []
 
-    for (let i = 0; i < frames.length; i++) {
-        const { frame, ledger } = frames[i]
-        const wt = worldTransformOf ? worldTransformOf(frames[i].basis ?? frame) : null
-        if (includeSegments && !segmentsOverflow) {
-            if (ledger && !ledger.collectSelectedSegments(matchMask, wt, segments, maxSegments, topology)) {
-                segmentsOverflow = true
-                segments.length = 0
-            }
+    for (const entry of frames) {
+        const { frame, ledger } = entry
+        const wt = worldTransformOf?.(entry.basis ?? frame)
+        const live = liveCueAt(entry, matchMask, opts.time, worldTransformOf, includeSegments, whole, topology)
+        ledger?.collectTurnCandidates(matchMask, wt, rawTurns)
+        ledger?.collectGlides(matchMask, wt, glides, MAX_GLIDES_TOTAL, topology)
+        ledger?.collectHeads(matchMask, matchMask, wt, heads, runOf, live)
+        if (live?.turn) rawTurns.push(live.turn)
+        else if (live) {
+            if (live.head) heads.push(live.head)
+            if (!live.draw) glides.push(...live.segments)
         }
-        ledger?.collectTurnCandidates(turnMask, wt, rawTurns)
-        ledger?.collectGlides(glideMask, wt, rawGlides, MAX_GLIDES_TOTAL, topology)
-        ledger?.collectHeads(matchMask, glideMask, wt, rawHeads, runOf)
-        if (includeSegments && !segmentsOverflow && frames[i].marks?.size) {
+        if (!includeSegments || segmentsOverflow) continue
+        const tip = live?.draw ? live.segments : null
+        const limit = maxSegments - (tip?.length ?? 0)
+        if (segments.length > limit || (ledger && !ledger.collectSelectedSegments(matchMask, wt, segments, limit, topology))) {
+            segmentsOverflow = true
+            segments.length = 0
+            continue
+        }
+        if (tip) segments.push(...tip)
+        if (entry.marks?.size) {
             const markWorld = (opts.markWorldOf ?? worldTransformOf)?.(frame)
-            for (const run of markedRuns(frames[i], matchMask, whole)) {
+            for (const run of markedRuns(entry, matchMask, whole)) {
                 if (segments.length + run.length - 1 > maxSegments) {
                     segmentsOverflow = true
                     segments.length = 0
@@ -712,27 +707,11 @@ export function querySubtreeCues(frames, selection, worldTransformOf, opts = {})
                 }
             }
         }
-        const live = liveCueAt(frames[i], matchMask, glideMask, opts.time, worldTransformOf, includeSegments, whole)
-        if (!live) continue
-        if (topology) live.segments.forEach((piece, j) => { piece.breakBefore = j === 0 })
-        if (live.head) rawHeads.push(live.head)
-        if (live.turn) rawTurns.push(live.turn)
-        if (!live.draw) rawGlides.push(...live.segments)
-        else if (includeSegments && !segmentsOverflow) {
-            if (segments.length + live.segments.length <= maxSegments) segments.push(...live.segments)
-            else {
-                segmentsOverflow = true
-                segments.length = 0
-            }
-        }
     }
 
     rawTurns.sort((a, b) => a.turn.seq - b.turn.seq)
     const turns = sampleOrdered(rawTurns, MAX_TURN_CANDIDATES)
         .map(materializeTurn)
-    const glides = rawGlides
-
-    const heads = rawHeads
 
     return {
         matchMask,
@@ -782,9 +761,12 @@ function seatCueEntries(scheduler, rootFrame, sourceAdmission, pins = null) {
         const state = frame.batch ?? frame.actorState
         if (state?.sourceAdmission === sourceAdmission && state.cueLedger) {
             const flight = frame.awaitingFlow ?? frame.inFlight
-            const flow = flight && (flight.owner ?? frame) === frame ? flight : null
+            const owned = flight && (flight.owner ?? frame) === frame ? flight : null
+            const sheet = owned?.draw ? owned.frameTarget ?? owned.target ?? frame : frame
+            const flow = sheet === frame ? owned : null
             const basis = state.cueBasis ?? frame
             const marks = marksOf(frame)
+            if (sheet !== frame && !sheet.sinkCueLedgers?.has(frame)) frames.push({ frame, basis: sheet, ledger: null, flow: owned })
             if (liveIn(scheduler.registry, basis)) frames.push({ frame, basis, ledger: state.cueLedger, flow, marks })
             else if (flow || marks?.size) frames.push({ frame, basis: frame, ledger: null, flow, marks })
             for (const [basis, ledger] of state.hostedCueLedgers ?? []) {
@@ -795,7 +777,7 @@ function seatCueEntries(scheduler, rootFrame, sourceAdmission, pins = null) {
                 const hosted = marksOf(sink)
                 if (hosted?.size) frames.push({ frame: sink, basis: sink, ledger: null, flow: null, marks: hosted, marksOnly: true })
                 const ledger = sink.sinkCueLedgers?.get(frame)
-                if (ledger) frames.push({ frame, basis: sink, ledger, flow: null })
+                if (ledger) frames.push({ frame, basis: sink, ledger, flow: sink === sheet ? owned : null })
             }
         }
         for (const child of ownedFrames(frame)) visit(child)

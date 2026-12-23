@@ -183,7 +183,7 @@ export function* observeTrial(snapshot, conditions, options, timing) {
         while (true) {
             const { value, done } = run.next()
             if (done) return request.read(value)
-            yield request.read(value)
+            yield value && request.read(value)
         }
     } finally {
         run.return()

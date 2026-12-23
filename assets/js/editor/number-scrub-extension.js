@@ -218,6 +218,16 @@ export function createNumberScrubExtension(cm6, {
         view.dispatch({ effects: setVisualEffect.of(visual) })
     }
 
+    function showSample(state, edit) {
+        state.shown = edit
+        dispatchVisual(state.view, {
+            hover: null,
+            active: { from: state.from, to: state.to },
+            handle: state.isVariable ? { from: state.initialHandleFrom, to: state.initialHandleTo } : null,
+            text: edit.change.insert,
+            magnetized: state.magnetized,
+        })
+    }
     const setHover = (view, next) => {
         if (sameHover(hoverVisual, next)) return
         hoverVisual = next
@@ -290,7 +300,7 @@ export function createNumberScrubExtension(cm6, {
             return
         }
 
-        const { edit } = state
+        const edit = state.shown
         const { change } = edit
         const changed = change.insert !== edit.expectedText
         let committed = false
@@ -427,7 +437,7 @@ export function createNumberScrubExtension(cm6, {
                         if (state.pointerId != null) state.captureEl?.setPointerCapture?.(state.pointerId)
                     } catch {}
                     setGlobalScrubClass(view, true)
-                    onScrubStart?.({ view, target: hit, initialDoc: state.snapshot.source })
+                    onScrubStart?.({ view, target: hit, startX: state.startX, initialDoc: state.snapshot.source })
                 }
                 const deltaPx = ev.clientX - state.lastX
                 state.lastX = ev.clientX
@@ -448,16 +458,12 @@ export function createNumberScrubExtension(cm6, {
                     state.edit = checked.edit
                 }
                 state.magnetized = nextMagnet
-                dispatchVisual(view, {
-                    hover: null,
-                    active: { from: state.from, to: state.to },
-                    handle: state.isVariable ? { from: state.initialHandleFrom, to: state.initialHandleTo } : null,
-                    text: snap.text,
-                    magnetized: nextMagnet,
-                })
+                if (snap.text === state.initialText) state.sampled = false
+                if (!state.sampled) showSample(state, state.edit)
                 if (justStarted || textChanged) {
                     const { edit } = state
                     onScrubChange?.({
+                        clientX: ev.clientX,
                         view,
                         target: hit,
                         edit,
@@ -496,6 +502,11 @@ export function createNumberScrubExtension(cm6, {
         isScrubbing: () => Boolean(drag?.dragging),
         cancel,
         canPreview: () => current(drag) && drag.dragging,
+        present(edit, complete) {
+            if (!drag?.dragging || drag.snapshot !== edit.fromSnapshot) return
+            drag.sampled = complete
+            if (edit !== drag.shown) showSample(drag, edit)
+        },
         dispose() {
             if (!alive) return
             alive = false

@@ -469,6 +469,79 @@ test("turn edit flashes head sweep and pure 3D roll flashes rollOnly head cue", 
     assert.equal(roll.coverage, null)
 })
 
+test("the displayed candidate bridges release to admission, not a second change flash", () => {
+    const b = bench()
+    b.admit("A", "fw 10")
+    b.typeLocal("A", "fw 15")
+    const cue = { kind: "proposal" }
+    const shown = { source: "fw 15", cue }
+    b.playCues.carryPreview("B", shown)
+    b.playCues.carryPreview("A", { ...shown, source: "fw 14" })
+    b.playCues.carryPreview("A", { ...shown, cue: { partial: true } })
+    assert.equal(b.cues.has("core-landing"), false)
+    b.playCues.carryPreview("A", shown)
+    assert.equal(b.cues.get("core-landing"), cue)
+    b.admit("A", "fw 15")
+    assert.equal(b.cues.has("core-landing"), false)
+    assert.ok(b.timers.at(-1).cancelled)
+    assert.equal(b.flash(), null)
+    b.playCues.dispose()
+})
+
+test("only a matching admission can release the light; a new edit removes even a fading head", () => {
+    const b = bench()
+    b.admit("A", "fw 10")
+    const glow = { kind: "change-flash" }
+    const cue = { yieldLight: now => now === 1250 && glow }
+    const hold = () => {
+        b.typeLocal("A", "fw 20")
+        b.playCues.carryPreview("A", { source: "fw 20", cue })
+    }
+    b.setClock(1250)
+    hold()
+    b.admit("A", "fw 30")
+    assert.equal(b.cues.has("core-landing"), false)
+    hold()
+    const start = b.cueLog.length
+    b.admit("A", "fw 20")
+    assert.deepEqual(b.cueLog.slice(start).filter(e => e.key === "core-landing").map(e => e.cue), [glow],
+        "replace the held reading with its pulse in one write")
+    assert.equal(b.cues.get("core-landing"), glow)
+    assert.equal(b.flash(), null)
+    b.typeLocal("A", "fw 15")
+    assert.equal(b.cues.has("core-landing"), false)
+    hold()
+    b.admit("A", "fw 20")
+    b.playCues.onAttentionChange({ visible: false })
+    assert.equal(b.cues.get("core-landing"), glow)
+    b.playCues.onAttentionChange({ visible: true })
+    assert.equal(b.cues.has("core-landing"), false)
+    b.playCues.dispose()
+})
+
+test("an interrupted handoff cannot outlive the document or cancel a later handoff", () => {
+    const b = bench()
+    b.admit("A", "fw 10")
+    const hold = source => {
+        b.typeLocal("A", source)
+        b.playCues.carryPreview("A", { source, cue: { kind: "proposal" } })
+        assert.ok(b.cues.has("core-landing"))
+        return b.timers.at(-1)
+    }
+    const prior = hold("fw 20")
+    b.typeLocal("A", "fw 21")
+    assert.equal(b.cues.has("core-landing"), false)
+    const next = hold("fw 30")
+    prior.fn()
+    assert.ok(b.cues.has("core-landing"))
+    next.fn()
+    assert.equal(b.cues.has("core-landing"), false)
+    hold("fw 40")
+    b.loseOwner()
+    assert.equal(b.cues.has("core-landing"), false)
+    b.playCues.dispose()
+})
+
 test("fast tab-switch falsifier: edit fw 10 -> fw 15 then switch tab before settle flashes NEITHER tab", () => {
     const b = bench()
     b.admit("A", "fw 10", { line: 1 })

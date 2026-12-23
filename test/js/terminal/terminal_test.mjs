@@ -191,7 +191,7 @@ function makeMockCm6() {
         static scrollMargins   = { of: (_fn) => [] };
         static domEventHandlers = (_handlers) => [];
         static theme           = (_spec, _opts) => [];
-        static decorations     = { from: (_f) => [] };
+        static decorations     = { from: (_f) => [], compute: () => [] };
 
         constructor({ state, parent: _parent } = {}) {
             this._state = state || EditorState.create({});
@@ -254,7 +254,8 @@ function makeMockCm6() {
         defaultHighlightStyle: [],
         HighlightStyle:      { define: (_rules) => [] },
         tags:                new Proxy({}, { get: (_t, k) => typeof k === 'string' ? (() => k) : k }),
-        Decoration:          { mark: (_spec) => ({ spec: _spec }), line: (_spec) => ({ spec: _spec, range: (_pos) => ({}) }), none: [] },
+        WidgetType:          class {},
+        Decoration:          { mark: (_spec) => ({ spec: _spec }), line: (_spec) => ({ spec: _spec, range: (_pos) => ({}) }), widget: () => ({}), none: [] },
         ViewPlugin:          { fromClass: (_cls, _opts) => [] },
         RangeSetBuilder:     class { add() {} finish() { return []; } },
         StateField:          { define: (_config) => [] },

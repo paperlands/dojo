@@ -172,6 +172,53 @@ function decorations(view) {
     return rows
 }
 
+test('editing a sine keeps its place, never its old answer or watch target', t => {
+    const e = editor(t, 'fw sin(30)')
+    e.view.hasFocus = true
+    const lens = () => decorations(e.view).find(row => row.widget?.place)?.widget
+    e.focus('30')
+    assert.equal(lens().reading.number, '0.5')
+    assert.equal(lens().continuing, false)
+    e.replace('30', '4')
+    assert.equal(lens().place.column, 10)
+    assert.equal(lens().term, undefined)
+    assert.equal(lens().reading, undefined)
+    assert.equal(e.cues.get('witness'), null)
+    e.settle()
+    assert.equal(lens().reading.number, '0.0697565')
+    assert.equal(lens().place.column, 10)
+    e.edit({ from: 8, insert: '5' }, 9)
+    e.settle()
+    assert.equal(lens().reading.number, '0.707107')
+    assert.equal(lens().continuing, true)
+    e.select(10)
+    assert.equal(lens().term.text, 'sin(45)')
+    assert.equal(lens().continuing, true)
+    e.select(9)
+    assert.equal(lens().term.text, '45')
+    assert.equal(lens().continuing, true)
+    e.edit({ from: 8, to: 9, insert: '' }, 8)
+    assert.equal(lens().reading, undefined)
+    e.select(0)
+    assert.equal(lens(), undefined)
+    e.clearing.clear()
+    t.mock.timers.tick(300)
+    assert.equal(lens(), undefined)
+})
+
+test('a fresh line cannot inherit a result from the previous line', t => {
+    const e = editor(t, 'fw sin(30)\nfw sin(30)')
+    e.view.hasFocus = true
+    const lens = () => decorations(e.view).find(row => row.widget?.reading)?.widget
+    e.select(9)
+    t.mock.timers.tick(200)
+    assert.equal(lens().reading.number, '0.5')
+    e.select(20)
+    assert.equal(lens(), undefined)
+    t.mock.timers.tick(200)
+    assert.equal(lens().continuing, false)
+})
+
 test('the button stays under the hand; its quiet echo follows the write, not the spelling', t => {
     const e = editor(t, walk, paused(walk, 0))
     const { view } = e
@@ -512,6 +559,24 @@ test('same pass with different inputs is not labelled as a shared x', t => {
     assert.equal(lens.sharedInput, null)
 })
 
+test('a wider scrub maps downstream arguments back onto the editor without borrowing the old values', t => {
+    const source = 'fn x 7\nfw 2*x\nrt x\nfn x 7\nfw x'
+    const e = editor(t, source)
+    e.focus('7')
+    const change = { from: 5, to: 6, insert: '123' }
+    const changes = e.view.state.changes(change)
+    e.comparison.preview(changes.apply(e.view.state.doc).toString(), undefined, changes, change)
+    e.field.refresh()
+    const marks = () => decorations(e.view).filter(r => r.mark === 'cm-witness-use').map(r => r.from)
+    const values = () => decorations(e.view).filter(r => r.widget?.text?.startsWith('→')).map(r => r.widget.text)
+    assert.deepEqual(marks(), [source.indexOf('*x') + 1, source.indexOf('rt x') + 3])
+    assert.deepEqual(values(), ['→ 246'], 'a direct use glows; only a transformed argument repeats a number')
+    assert.equal(e.cues.get('witness'), null)
+    e.comparison.preview(null)
+    e.field.refresh()
+    assert.deepEqual(values(), ['→ 14'])
+    assert.equal(e.source(), source)
+})
 test('the dragged operand is already visible; the lens previews the enclosing command argument at that visit', t => {
     const e = editor(t, 'loop 3 do\n  arc 50 sin(59 + count)\nend')
     e.focus('59')

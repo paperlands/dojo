@@ -253,6 +253,7 @@ function timed(spec, geometry) {
         draw: Boolean(spec.draw ?? true),
         pass: spec.pass === true,
         strand: spec.strand ?? 0,
+        timedRun: spec.timedRun,
         color: spec.color ?? "silver",
         thickness: spec.thickness ?? 2,
         headSize: spec.headSize ?? 10,

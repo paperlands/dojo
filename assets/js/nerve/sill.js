@@ -343,6 +343,7 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         difference?.setAttribute('hidden', '')
         returnVisit = null
         rail?.removeAttribute?.('data-visits')
+        rail?.removeAttribute?.('data-visit-probe')
         railCursor?.removeAttribute('transform')
         el.style?.removeProperty?.('--visits')
         railValues?.setAttribute('d', '')
@@ -521,6 +522,7 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
             axis.at !== axis.difference || r.handGrabbing)) returnVisit = null
         if (axis && domRuler === 'visits' && domPlot === axis.plot &&
             painted?.ruler === 'visits' && painted.series === axis.key && painted.visit === axis.at &&
+            painted.probing === axis.probing &&
             painted.phase === r.phase && painted.key === r.key &&
             painted.pinAt === axis.pinAt && painted.timeLinked === axis.timeLinked &&
             painted.canSeek === canSeek && painted.selectedAtMs === axis.selectedAtMs &&
@@ -535,6 +537,7 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         if (axis || trace) {
             const plot = trace ?? layout
             rail?.toggleAttribute?.('data-visits', true)
+            rail?.toggleAttribute?.('data-visit-probe', !!axis?.probing)
             if (trace || domRuler !== 'visits' || domPlot !== axis.plot) {
                 railValues?.setAttribute('d', plot.path ?? '')
                 railMemory?.setAttribute('d', plot.ghost ?? '')
@@ -684,6 +687,7 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
             painted = {
                 ruler: proj.ruler, hasQuestion: proj.hasQuestion,
                 series: axis.key, rawSeries: rawAxis?.key ?? null, plot: axis.plot, visit: axis.at,
+                probing: axis.probing,
                 pinAt: axis.pinAt, timeLinked: axis.timeLinked, canSeek: false, selectedAtMs: axis.selectedAtMs,
                 hoverX: railHoverX, standalone: true,
             }
@@ -741,6 +745,7 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
             step, digits, ms: dialMs, key: r.key, phase: r.phase, caught: r.caught,
             ruler: proj.ruler, hasQuestion: proj.hasQuestion,
             series: axis?.key ?? null, rawSeries: rawAxis?.key ?? null, plot: axis?.plot ?? null, visit: axis?.at ?? null,
+            probing: axis?.probing,
             pinAt: axis?.pinAt ?? null, timeLinked: axis?.timeLinked ?? false,
             canSeek, selectedAtMs: axis?.selectedAtMs ?? null,
             hoverX: railHoverX, grabbing: r.handGrabbing,

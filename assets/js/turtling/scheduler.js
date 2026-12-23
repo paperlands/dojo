@@ -16,7 +16,7 @@ import { createAmbientStore } from "./ambient_beings.js"
 import { installAmbientDoor } from "./ambient.js"
 import { report, notice as noticeWire } from "./report.js"
 import { matchPattern } from "./match.js"
-import { execute, createActorState, headEventOf, mayAffectBindings } from "./executor.js"
+import { execute, createActorState, headEventOf, timedRunOf, mayAffectBindings } from "./executor.js"
 import { contractOf } from "./commands.js"
 import { sameStartingStyle } from "./instruments.js"
 import { cuesOf, attachCue, inkPath } from "./stroke.js"
@@ -1670,18 +1670,32 @@ function wait(ctx, value, route) {
         }, frameTarget, frameTransform)))
     }
 
-    if (ctx.installation) ctx.refreshOnResume = true
+    if (ctx.installation) rememberReceiver(ctx, destination, route.instant ?? now)
     metaRootFrame(ctx)._evidence?.cut(ctx)
     return { verdict: 'paused', produced: true }
 }
 
-function syncFlowReceiverBaseline(owner, target) {
-    if (owner.installation === true && owner.receiver === target) {
-        for (let node = owner; node; node = node.parent) {
-            const entry = node.consumed?.get(receiverKey(target))
-            if (entry) entry.baseline = captureReceiver(target)
-        }
+function rememberReceiver(writer, target, t) {
+    const pose = target.transform.deref(), basis = worldTransform(target, t)
+    const carriers = Array.from(placementHeads(target), head => ({
+        head, origin: head.origin, run: timedRunOf(head.batch ?? head.actorState),
+    }))
+    writer.receiverChanged = now => pose !== target.transform.deref() ||
+        !identicalPose(basis, worldTransform(target, now)) ||
+        carriers.some(({ head, origin, run }) => head.origin !== origin || ((head.batch ?? head.actorState)?.timedRun ?? null) !== run) ||
+        (now > t && ancestorMovedDuring(target, t, now))
+}
+
+function syncReceiverBaseline(writer) {
+    const target = writer.receiver
+    for (let node = writer; node; node = node.parent) {
+        const entry = node.consumed?.get(receiverKey(target))
+        if (entry) entry.baseline = captureReceiver(target)
     }
+}
+
+function syncFlowReceiverBaseline(owner, target) {
+    if (owner.installation && owner.receiver === target) syncReceiverBaseline(owner)
     if (!target.done && target.batch && owner !== target) {
         target.batch.rebase = SE3.clone(target.transform.deref())
     }
@@ -1750,6 +1764,7 @@ function commitFlowKnot(frame, tEnd, split, pump, opts = null) {
         }, flow.frameTarget, flow.frameTransform)))
     }
     if (resumes) {
+        if (owner.installation) rememberReceiver(owner, target, tEnd)
         owner._flowOutcome = {
             pose,
             durationMs: tEnd - flow.t0,
@@ -1926,7 +1941,6 @@ function flowEffect(ctx, value, route, pump) {
     cutCarriage(members, t0)
     for (const member of members) activateFlowMember(member)
     observeFlight(pump, members)
-    if (ctx.installation) ctx.refreshOnResume = true
     metaRootFrame(ctx)._evidence?.cut(ctx)
     return { verdict: 'paused', produced: true }
 }
@@ -2073,12 +2087,7 @@ function publishAccepted(writer, entries, registry, install = null, project = nu
     const notify = prepared.map(write)
     const changed = notify.some(Boolean)
 
-    if (writer.installation === true && writer.receiver) {
-        for (let node = writer; node; node = node.parent) {
-            const entry = node.consumed?.get(receiverKey(writer.receiver))
-            if (entry) entry.baseline = captureReceiver(writer.receiver)
-        }
-    }
+    if (writer.installation && writer.receiver) syncReceiverBaseline(writer)
     if (changed) {
         for (const { frame } of entries) {
             if (frame !== travel?.writer && !frame.done && frame.batch) frame.batch.rebase = SE3.clone(frame.transform.deref())
@@ -4230,6 +4239,10 @@ function stepOnce(ctx, route, pump) {
         pump.motionAdmissionAsync != null || pump.laws.count() > 0 ||
         ctx.batch.touch != null
     try {
+        if (ctx.receiverChanged) {
+            if (ctx.receiverChanged(route.instant ?? route.now)) ctx.batch.rebase = SE3.clone(destination.transform.deref())
+            ctx.receiverChanged = null
+        }
         const flowOutcome = ctx._flowOutcome
         if (flowOutcome) {
             ctx._flowOutcome = null
@@ -4268,7 +4281,8 @@ function drainUntilPause(child, now, pump, deferredShouts) {
     child.inlineAdvancing = true
     clearSpentPark(child)
 
-    const route = { ...depositRoute(child, pump.registry, now), now, deferredShouts }
+    const instant = metaRootFrame(child)._playheadTime
+    const route = { ...depositRoute(child, pump.registry, instant ?? now), instant, now, deferredShouts }
 
     while (true) {
         const step = stepOnce(child, route, pump)
@@ -5114,12 +5128,6 @@ export function createScheduler(generator, opts = {}) {
                         clearSpentPark(ctx)
 
                         const route = { ...depositRoute(ctx, pump.registry, frontier), now, instant: frontier, deferredShouts }
-
-                        if (ctx.refreshOnResume) {
-                            ctx.refreshOnResume = false
-                            const receiver = route.destination ?? ctx.receiver
-                            if (receiver) ctx.batch.rebase = SE3.clone(receiver.transform.deref())
-                        }
 
                         while (!ctx.done) {
                             const step = stepOnce(ctx, route, pump)

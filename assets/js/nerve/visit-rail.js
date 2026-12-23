@@ -49,7 +49,7 @@ export const isTimeLinked = (state, play) =>
     state?.phase === 'active' && Boolean(state.selectedSighting) && isTimeCompatible(state.witness, state.visits, play)
 
 export function seriesKey(state) {
-    if (state?.glance && !state.watching) return null
+    if (state?.glance && !state.watching && (state.overviewAt == null || state.visitIndex == null)) return null
     if (state?.following) return state.watching ? state.visits : null
     if (state?.phase === 'active' && (state.selectedSighting || state.glance)) return state.visits
     if (state?.phase === 'trial' || state?.phase === 'holding') return state.values
@@ -92,7 +92,8 @@ export function seriesAxis({ key, at, end, values, ghost, first, origin, written
     }
 }
 export function visitAxis(field, play = null) {
-    const state = field?.read()
+    const probe = field?.probe?.()
+    const state = probe ?? field?.read()
     const key = seriesKey(state)
     if (!key) return null
     const series = field.comparison?.(state) ?? state
@@ -133,13 +134,13 @@ export function visitAxis(field, play = null) {
             },
         }
     }
-    const time = state.selectedSighting ? timeProjection(state, play, preview)
+    const time = state.selectedSighting ? timeProjection(state, play, preview || probe)
         : { timeLinked: false, pinAt: null, canSeekVisit: false, selectedAtMs: null }
     const isLoopPass = !!selectedSighting && state.line === selectedSighting.turn?.line
     const label = term?.label || term?.text || (isLoopPass ? 'loop' : selectedSighting?.nodeValue)
     const count = visitIndex === null ? `${length} visits`
         : caller ? inputLabel(caller, at) : `${at + 1}/${length}${state.witness?.truncated ? '+' : ''}`
-    const kind = preview ? 'Preview' : state.phase === 'holding' ? 'Editing' : caller ? 'Trial' : 'Detached'
+    const kind = preview || probe ? 'Preview' : state.phase === 'holding' ? 'Editing' : caller ? 'Trial' : 'Detached'
     const end = length - 1
     const axis = seriesAxis({
         key, at, end, values, ghost, first: caller ? 0 : 1, origin: time.pinAt, written: state.values,
@@ -148,6 +149,7 @@ export function visitAxis(field, play = null) {
     const { number, old } = reading
     const difference = series.firstDifference ?? null
     return {
+        probing: !!probe,
         observation, reading: visitIndex == null ? null : reading,
         difference,
         ...axis,
@@ -158,6 +160,7 @@ export function visitAxis(field, play = null) {
             `${kind} ${caller ? 'input' : 'visit'} ${count}${reading.holding ? ', waiting for a reading' : number ? ', ' + (reading.refusal ?? 'value ' + number) : ''}${old ? ', previously ' + old : ''}`,
         ...time,
         seek(index) {
+            if (probe) return false
             const current = field.read()
             if (seriesKey(current) !== key || current.following || !Number.isInteger(index) || index < 0 || index > end) return false
             return field.stepVisit(index - (current.visitIndex ?? -1))

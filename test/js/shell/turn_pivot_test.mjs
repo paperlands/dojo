@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { buildWorld, drive, fork } from '../laws/harness.mjs'
 import { querySubtreeCues } from '../../../assets/js/turtling/cue_ledger.js'
 import { worldTransform } from '../../../assets/js/turtling/scheduler.js'
-import { kindleEnvelope, makeTurnLayer } from '../../../assets/js/turtling/cue_primitives.js'
+import { kindleEnvelope } from '../../../assets/js/turtling/cue_light.js'
+import { makeTurnLayer } from '../../../assets/js/turtling/cue_primitives.js'
 
 const seat = 'study'
 const projectPoint = ([x, y]) => [400 + x * 2, 400 - y * 2]

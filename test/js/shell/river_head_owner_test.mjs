@@ -73,7 +73,7 @@ function makeMockCm6() {
         static scrollMargins = { of: () => [] }
         static domEventHandlers = () => []
         static theme = () => []
-        static decorations = { from: () => [] }
+        static decorations = { from: () => [], compute: () => [] }
         constructor({ state } = {}) { this._state = state || EditorState.create({}) }
         get state() { return this._state }
         dispatch(tr = {}) {
@@ -104,7 +104,8 @@ function makeMockCm6() {
         bracketMatching: () => [], foldGutter: () => [], gutter: () => [], syntaxHighlighting: () => [],
         defaultHighlightStyle: [], HighlightStyle: { define: () => [] },
         tags: new Proxy({}, { get: (_t, k) => () => k }),
-        Decoration: { mark: () => ({}), line: () => ({ range: () => ({}) }), none: [] },
+        WidgetType: class {},
+        Decoration: { mark: () => ({}), line: () => ({ range: () => ({}) }), widget: () => ({}), none: [] },
         ViewPlugin: { fromClass: () => [] }, RangeSetBuilder: class { add() {} finish() { return [] } },
         StateField: { define: () => [] }, StateEffect: { define: () => ({ of: (v) => ({ value: v }) }) },
         hoverTooltip: () => [], autocompletion: () => [], lintGutter: () => [],

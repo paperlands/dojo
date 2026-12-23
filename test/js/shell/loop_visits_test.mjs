@@ -64,7 +64,12 @@ test('each value in the inline reel borrows only its own stroke, including repea
     const { doc } = EditorState.create({ doc: source })
     const head = source.indexOf(')') + 1
     let cue
-    const field = createWitnessField({ turtle: { setCue: (_, value) => { cue = value } } })
+    let dial
+    const field = createWitnessField({
+        turtle: { setCue: (_, value) => { cue = value } },
+        onPreviewChange: () => { dial = visitAxis(controls) },
+    })
+    const controls = { read: () => field.state, probe: field.probe, stepVisit: field.stepVisit }
     createTermFocus().rest(field, { doc, head, context: { line: 2 } }, 1)
     const overview = field.state
     const glance = field.observe()
@@ -84,20 +89,46 @@ test('each value in the inline reel borrows only its own stroke, including repea
         check(index)
         assert.equal(field.state, overview)
         assert.equal(field.observe(), glance)
+        assert.equal(dial.at, index)
+        assert.equal(dial.observation.sighting, overview.visits[index])
+        assert.equal(dial.number, String(overview.values[index]))
+        assert.equal(dial.seek(1), false)
+        assert.equal(dial.canSeekVisit, false)
     }
     field.previewVisit(term, null)
     assert.equal(cue, full)
+    assert.equal(dial, null)
     const grip = { term, visitIndex: null, visitCount: 5 }
     field.stepVisit(99, grip)
+    assert.equal(visitAxis(controls).at, 4)
     assert.equal(field.state.visitIndex, 4)
     check(4)
     field.previewVisit(term, 1)
+    assert.equal(dial.at, 1)
+    assert.equal(field.state.visitIndex, 4)
     check(1)
     field.previewVisit(term, null)
+    assert.equal(dial.at, 4)
     check(4)
     field.stepVisit(-99, { ...grip, visitIndex: 4 })
     assert.equal(field.state.visitIndex, 0)
     check(0)
+    field.previewVisit(term, 1)
+    assert.equal(field.focusVisit(term, 1), true)
+    assert.equal(field.probe(), null)
+    assert.equal(field.state.watching, true)
+    assert.equal(visitAxis(controls).at, 1)
+    check(1)
+    assert.equal(field.focusVisit(term, 4), true)
+    assert.equal(visitAxis(controls).at, 4)
+    assert.equal(field.state.watching, true)
+    check(4)
+    assert.equal(field.focusVisit({ ...term }, 0), false)
+    assert.equal(field.focusVisit(term, 5), false)
+    assert.equal(field.state.visitIndex, 4)
+    assert.equal(field.watch(term, head), true)
+    assert.equal(field.state.watching, false)
+    assert.equal(field.state.visitIndex, null)
     field.clear()
     field.previewVisit(term, 1)
     assert.equal(cue, null)
@@ -456,6 +487,114 @@ test('a cut or a filtered recording still has its own parent chain, never a gues
     assert.notEqual(capped.sightings.at(-1).context.parent, outer)
 })
 
+test('a resting turn keeps all 500 sweeps, lends one to the reel and exhales only on leaving', () => {
+    const source = 'fn angle\nloop 500 do\n  fw 1\n  rt angle\n  fn angle angle+29\nend'
+    const { doc } = EditorState.create({ doc: source })
+    let cue
+    const field = createWitnessField({ turtle: { setCue(_, value) { cue = value } } })
+    const focus = createTermFocus()
+    const site = { doc, head: doc.line(4).to, context: { line: 4 } }
+    focus.rest(field, site, 1)
+    const all = cue
+    assert.equal(all.turns.length, 500)
+    assert.equal(all.heads.length, 0)
+    assert.equal(all.active(60000), true)
+    assert.equal(all.animating(60000), false)
+    const { term } = field.state
+    field.previewVisit(term, 360)
+    assert.equal(cue.turns.length, 1)
+    assert.equal(cue.turns[0].axial.degrees, -10440)
+    field.previewVisit(term, null)
+    assert.equal(cue, all)
+    const head = doc.line(3).to
+    focus(field, doc, { from: head, to: head, head }, 1)
+    assert.equal(field.state.phase, 'idle')
+    assert.equal(cue.layers[0].turns, all.turns)
+    assert.ok(cue.animating(cue.startedAt))
+    assert.equal(cue.active(cue.startedAt + 220), false)
+    focus.rest(field, site, 1)
+    field.onContextChange({ docRevision: 2 })
+    assert.equal(cue, null)
+})
+test('scrubbing a binding previews its direct readers across the loop, not the seed or the last unused write', () => {
+    const source = 'fn angle\nloop 5 do\n  fw 1\n  rt angle\n  fn angle angle+38\nend'
+    const state = EditorState.create({ doc: source })
+    const comparison = createVisitComparison()
+    const field = createWitnessField({ comparison, viewOf: () => ({ state }) })
+    const focus = createTermFocus()
+    const handleFrom = source.indexOf('38'), handleTo = handleFrom + 2
+    const handle = { handleLine: 5, handleFrom, handleTo }
+    const baseline = evaluateCandidate(source, termInspection).witness
+    const borrowed = focus.binding(field, state.doc, 1, handle, baseline)
+    assert.equal(borrowed.text, 'angle+38')
+    assert.equal(field.state.visitIndex, null)
+    comparison.select(field.state, state.doc, true)
+    const change = { from: handleFrom, to: handleTo, insert: '43' }
+    const changes = state.changes(change)
+    const project = () => projectWitnessView(field.state, comparison.read(field.state))
+    assert.deepEqual(project().lens.effects[0].values, [38, 76, 114, 152])
+    comparison.preview(changes.apply(state.doc).toString(), undefined, changes, change)
+    const { lens, highlight } = project()
+    assert.equal(highlight, null)
+    assert.equal(lens.effects.length, 1)
+    assert.equal(lens.effects[0].line, 4)
+    assert.deepEqual(lens.effects[0].values, [43, 86, 129, 172])
+    comparison.preview(null)
+    assert.deepEqual(project().lens.effects[0].values, [38, 76, 114, 152])
+})
+test('the write on pass 46 lights the turn on pass 47; the final write has no reader', () => {
+    const source = 'fn angle 0\nloop 500 do\n  fw 1\n  rt angle\n  fn angle angle+1\nend'
+    const { doc } = EditorState.create({ doc: source })
+    let lens, cue
+    const field = createWitnessField({
+        turtle: { setCue(_, value) { cue = value } },
+        viewOf: () => ({}),
+        witnessLens: { paint(_, value) { lens = value } },
+    })
+    const head = source.indexOf('+1') + 2
+    createTermFocus().rest(field, { doc, head, context: { line: 5 } }, 1)
+    const { term } = field.state
+    field.watch(term, head)
+    field.stepVisit(46)
+    const selected = field.state
+    const turn = selected.witness.sightings.find(row => row.line === 4 && row.turn.index === 46)
+    const { highlight } = projectWitnessView(selected)
+    assert.deepEqual(highlight.moves, [turn])
+    assert.equal(lens.compositeInput.value, 45)
+    assert.equal(lens.effects[0].reads[0].write, selected.selectedSighting.writes[0])
+    assert.deepEqual(lens.effects[0].values, [46])
+    assert.equal(lens.effects[0].pass, 47)
+    assert.equal(cue.heads.length, 0)
+    assert.equal(cue.turns.length, 1)
+    assert.equal(cue.turns[0].axial.degrees, -46)
+    assert.deepEqual(cue.turns[0].position, turn.endPosition)
+    assert.deepEqual(cue.segments, [])
+    field.previewVisit(term, 46)
+    assert.equal(field.state, selected)
+    assert.equal(lens.probe.effects[0].pass, 48)
+    assert.deepEqual(lens.probe.effects[0].values, [47])
+    field.previewVisit(term, null)
+    assert.equal(lens.effects[0].pass, 47)
+    field.stepVisit(454)
+    assert.equal(lens.value, 500)
+    assert.deepEqual(lens.effects, [])
+    assert.equal(cue, null)
+})
+
+test('one scalar definition reaches its direct reads, not an equal-valued overwrite or a later derivation', () => {
+    const source = 'fn x 7\nfw x+x\nfn y x+1\nrt y\nfn x 7\nfw x'
+    const field = createWitnessField()
+    const term = { from: 3, to: 4, text: 'x' }
+    field.inspectSource(source, 1, { term, evalOpts: termInspection })
+    const { lens, highlight } = projectWitnessView(field.state)
+    assert.deepEqual(lens.effects.map(e => [e.line, e.values]), [[2, [14]], [3, [8]]])
+    assert.equal(lens.effects[0].reads.length, 2)
+    assert.deepEqual(highlight.moves.map(row => row.line), [2, 3])
+    assert.equal(visitCue(highlight).segments.length, 1)
+    field.follow(0, { key: 'play', tMs: 0 })
+    assert.deepEqual(projectWitnessView(field.state).lens.effects, [])
+})
+
 test('a purely numerical recurrence has state, not a pretend spatial effect', () => {
     const { field, lens } = inspect('fn q 0.1\nloop 3 do\n fn q 3q*(1-q)\nend', 2)
     assert.equal(lens().readings[0].previous, 0.1)
@@ -483,6 +622,8 @@ lotus 100`, 3)
     field.stepVisit(4)
     assert.equal(lens().turn.index, 4)
     paths('glides', 4, 6, 8)
+    assert.deepEqual(cue().turns.map(t => t.axial.degrees), [-126, -126, -180])
+    assert.deepEqual(cue().heads.at(-1).forward, cue().turns.at(-1).forward)
     field.focusLine(6)
     assert.ok(Math.abs(field.state.selectedSighting.scalar - 117.55705045849) < 1e-8)
     paths('glides', 6)

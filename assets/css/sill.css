@@ -761,6 +761,19 @@
   }
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .cm-editor.cm-focused .cm-caret-idle .cm-block-caret {
+    animation: caret-wait 1.6s step-end infinite;
+  }
+  @keyframes caret-wait {
+    62.5% {
+      color: var(--caret-ink);
+      background-color: transparent;
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 55%, transparent);
+    }
+  }
+}
+
 .cm-editor .cm-proposal-ghost {
   color: var(--helios-moon);
   opacity: 0.56;
@@ -856,15 +869,26 @@
   opacity: .88;
   transform: none;
 }
-.cm-editor button.cm-witness-lens:not([data-winding]) .cm-witness-reel > [data-visit]:hover {
+.cm-editor .cm-witness-reel,
+.nerve-sill [data-visits] {
+  --visit-ink: var(--helios-moon);
+}
+:root[data-theme="light"] :is(.cm-witness-reel, .nerve-sill [data-visits]) {
+  --visit-ink: var(--helios-sun);
+}
+.cm-editor button.cm-witness-lens .cm-witness-reel > [data-probe] {
+  color: var(--visit-ink);
+  font-weight: 650;
+  text-shadow: 0 0 .55em var(--helios-sun);
   opacity: 1;
   background: var(--helios-glow-18);
   border-radius: .35em;
   transform: none;
 }
-.cm-editor button.cm-witness-lens .cm-witness-reel .cm-witness-now {
+.cm-editor button.cm-witness-lens .cm-witness-reel:not(:has([data-probe])) .cm-witness-now {
   opacity: 1;
-  text-shadow: 0 0 .55em currentColor;
+  color: var(--visit-ink);
+  text-shadow: 0 0 .55em var(--helios-sun);
 }
 @media (prefers-reduced-motion: no-preference) {
   .cm-editor .cm-witness-reel > span {
@@ -874,13 +898,28 @@
     transition: translate 165ms cubic-bezier(.2, .9, .3, 1.18), opacity 95ms, transform 110ms ease-out;
   }
 }
+.cm-editor button.cm-witness-lens,
+.cm-editor .cm-witness-waiting {
+  --witness-gap: calc(3ch + var(--witness-space, 0) * 1ch / .88);
+}
+.cm-editor .cm-witness-waiting {
+  display: inline-block;
+  position: relative;
+  font-size: .88em;
+  margin-inline-start: var(--witness-gap);
+  width: 2.4ch;
+  height: 1em;
+  vertical-align: middle;
+  opacity: .55;
+  pointer-events: none;
+}
 .cm-editor button.cm-witness-lens {
   appearance: none;
   position: relative;
   display: inline-flex;
   flex-wrap: wrap;
   align-items: baseline;
-  max-inline-size: calc(100% - .6ch);
+  max-inline-size: calc(100% - var(--witness-gap));
   background: none;
   border: 0;
   font-family: inherit;
@@ -890,9 +929,10 @@
   cursor: pointer;
   pointer-events: auto;
   padding: .2em .15ch .2em 2.4ch;
-  margin: -.2em 0 -.2em .6ch;
+  margin: -.2em 0 -.2em var(--witness-gap);
   border-radius: .4em;
 }
+.cm-editor .cm-witness-waiting::before,
 .cm-editor button.cm-witness-lens::before {
   content: "";
   position: absolute;
@@ -941,6 +981,9 @@
 .cm-editor button.cm-witness-lens .cm-witness-join:first-child + .cm-witness-now,
 .cm-editor button.cm-witness-lens:has(.cm-witness-effect) .cm-witness-now {
   min-inline-size: 0;
+}
+.cm-editor button.cm-witness-lens > .cm-witness-now:first-child {
+  margin-inline-start: 1.8ch;
 }
 .cm-editor button.cm-witness-lens .cm-witness-join:not(:last-child) {
   white-space: normal;
@@ -1024,8 +1067,17 @@
 }
 .nerve-sill .sill-rail-before { text-anchor: end; fill: var(--sill-held); opacity: .85; }
 .nerve-sill .sill-rail-join { fill: var(--helios-caption); }
-.nerve-sill [data-visits] :is(.sill-rail-now, .sill-rail-sample) { fill: var(--helios-sun); }
-.nerve-sill [data-visits] .sill-rail-now { font-weight: 650; }
+.nerve-sill [data-visits] :is(.sill-rail-now, .sill-rail-sample) { fill: var(--visit-ink); }
+.nerve-sill [data-visits] .sill-rail-now {
+  font-weight: 650;
+  text-shadow: 0 0 .55em var(--helios-sun);
+}
+.nerve-sill [data-visits] .sill-rail-sample {
+  stroke: var(--helios-sun);
+  stroke-width: 1;
+  filter: drop-shadow(0 0 2px var(--helios-sun));
+}
+.nerve-sill [data-visit-probe] .sill-rail-selection { fill: var(--helios-sun); }
 .nerve-sill [data-preview] .sill-rail-sample {
   stroke: var(--helios-sun);
   stroke-width: 2.8;
@@ -1036,6 +1088,15 @@
 .nerve-sill [data-visits] :is(.sill-rail-cue, .sill-rail-limb, .sill-rail-halo, .sill-rail-graze) { display: none; }
 .nerve-sill [data-visits] .sill-rail-cut { opacity: .22; }
 .nerve-sill .sill-rail:not([data-visits]) .sill-rail-series { display: none; }
+.cm-editor .cm-witness-use {
+  background: var(--helios-glow-18);
+  border-radius: .2em;
+  text-shadow: 0 0 .5em var(--helios-sun);
+}
+.cm-editor .cm-line:has(.cm-witness-use) > span.cm-witness-lens[data-focused] {
+  color: var(--helios-sun);
+  font-style: normal;
+}
 .cm-editor .cm-family-read {
   background: color-mix(in oklch, var(--helios-sun) 18%, transparent);
   border-radius: .2em;
@@ -1051,10 +1112,10 @@
   text-shadow: 0 0 .5em color-mix(in srgb, currentColor 50%, transparent);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .cm-editor button.cm-witness-lens[aria-pressed=false]::before {
+  .cm-editor button.cm-witness-lens[aria-pressed=false]:not([data-continuing])::before {
     animation: witness-ember 1.6s ease-out;
   }
-  .cm-editor button.cm-witness-lens[aria-pressed=false]:not([data-roll]) > .cm-witness-now {
+  .cm-editor button.cm-witness-lens[aria-pressed=false]:not([data-roll], [data-continuing]) > .cm-witness-now {
     animation: witness-reading 1.6s ease-out;
   }
   @keyframes witness-ember {

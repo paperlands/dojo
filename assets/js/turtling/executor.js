@@ -3,6 +3,7 @@ import { instruments, instant } from "./instruments.js"
 import { identicalPose, SE3 } from "./se3.js"
 import { recenterPose } from "./view.js"
 import { createStroke, drawPassage, extendContour, flush as strokeFlush, lift, fill } from "./stroke.js"
+import { meets } from "./ink.js"
 import { matchPattern } from "./match.js"
 import { storageSpace } from "./localize.js"
 import { parseMemo } from "./mafs/parse_memo.js"
@@ -245,6 +246,8 @@ export function* execute(ast, deps, opts = {}) {
     return { commandCount: state.commandCount, actorState: state }
 }
 
+export const timedRunOf = state => state ? (state.timedRun ??= Symbol()) : null
+
 export function headEventOf(state, pose = state?.transform) {
     return {
         type: 'head', position: [...pose.position], rotation: pose.rotation,
@@ -260,6 +263,7 @@ function adoptRebase(state) {
 
     state.rebased = true
     state.cueBreak = 'rebase'
+    state.timedRun = null
 }
 
 const PURE_POINT_READ = /^[A-Za-z_][A-Za-z_0-9]*\.(?:x|y|z)$/
@@ -511,6 +515,7 @@ function* walkBody(body, rootScope, state, stroke) {
                 const startP = entryWorld.position
                 const startR = entryWorld.rotation
                 witnessEntry = {
+                    departureMs: state.elapsedTime,
                     context: top.context ?? null,
                     owner: state.witnessRun,
                     firstPoint: state.traceBuilder?.pointCount,
@@ -937,6 +942,8 @@ function* walkBody(body, rootScope, state, stroke) {
                 witnessEntry.endRotation = endWorld.rotation
                 witnessEntry.displaced = displaced
                 witnessEntry.color = state.pen.color
+                if (witnessEntry.draw) witnessEntry.thickness = state.pen.thickness
+                if (witnessEntry.draw != null) witnessEntry.durationMs = state.elapsedTime - witnessEntry.departureMs
                 witnessEntry.scope = witnessScopeOf(scope, state)
                 const trace = state.traceBuilder
                 if (witnessEntry.firstPoint === 0 && witnessEntry.draw) witnessEntry.firstPoint++
@@ -1045,7 +1052,10 @@ function runDirectCommand(name, spec, args, state, stroke, observedFw, witness) 
     const from = state.transform
     const result = propose(cmd, state, from, args)
     const draw = draws(state, result)
-    if (witness) witness.draw = draw
+    if (witness) {
+        witness.draw = draw
+        witness.sweep = result.turn
+    }
     const before = observedFw && state.traceBuilder.pointCount
     const out = commitInstant(state, stroke, from, result, draw)
     if (observedFw && draw && state.traceBuilder.pointCount > before && args.length === 1 && Number.isFinite(args[0]) && args[0] !== 0) {
@@ -1064,6 +1074,7 @@ function commitInstant(state, stroke, from, result, draw, basis, fromWorld, atom
     if (transform) state.transform = transform
     if (travel) {
         const to = transform.position
+        if (state.timedRun && (!draw || points?.length || !meets(from.position, to))) state.timedRun = null
         if (!atomicCouple && state.plots) recordTravel(state.plots, from.position, to, draw || (state.lens && !result.jump), points)
         if (state.traceBuilder) retainTravel(state, from.position, to, points, draw, basis, fromWorld)
         if (draw) return drawPassage(stroke, from.position, to, points, state.pen, state.stmtTag, inkCue(state, transform.rotation))
@@ -1104,7 +1115,7 @@ function commitInstant(state, stroke, from, result, draw, basis, fromWorld, atom
 
 const stepDistance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
 
-function* runPacedMotion(state, stroke, arm, pass, interval, walk) {
+function* runPacedMotion(state, stroke, arm, pass, interval, walk, witness) {
     const { name, guard, hit, draw } = arm
     const { pen: { color, thickness }, pace: { speed }, headSize } = state
     const flushed = draw || arm.turning ? strokeFlush(stroke) : lift(stroke)
@@ -1128,6 +1139,7 @@ function* runPacedMotion(state, stroke, arm, pass, interval, walk) {
             pass,
             draw,
             strand: stroke.strand,
+            timedRun: timedRunOf(state),
             color, thickness, headSize,
             trace: !arm.turning && state.traceBuilder
                 ? { continuous: draw, fromWorld: cursor.fromWorld ?? null } : null,
@@ -1144,7 +1156,12 @@ function* runPacedMotion(state, stroke, arm, pass, interval, walk) {
             for (let i = 1; i < points.length; i++) extendContour(stroke, points[i - 1], points[i])
         }
         const remainder = outcome?.remainder ?? null
-        if (!remainder) break
+        if (!remainder) {
+            const complete = outcome?.pose ? !outcome.split : actualMs === durationMs
+            if (witness && arm.turning && !displaced && complete) witness.sweep = step
+            break
+        }
+        witness = null
         const { coupled } = cursor
         if (!displaced && outcome.reuse) {
             walk = remainder.walk
@@ -1470,7 +1487,7 @@ function* runCommand(cmd, spec, name, args, state, stroke, baseRevision, witness
     if (screwStep && !atomicCouple && operation.transform) {
         return yield* runPacedMotion(state, stroke, screwPacedArm({
             step: screwStep, from, fromWorld, convert: basis, coupledFlow, name, guard, hit,
-        }), pass, interval, walk)
+        }), pass, interval, walk, witness)
     }
 
     const flowDist = wantsPaced && !atomicCouple && operation.transform
@@ -1484,6 +1501,7 @@ function* runCommand(cmd, spec, name, args, state, stroke, baseRevision, witness
     }
 
     if (operation.travel && hit) state.close = { loop: guard.loop }
+    if (witness) witness.sweep = operation.turn
     const out = commitInstant(state, stroke, from, operation, draw, basis, fromWorld, atomicCouple)
     if (out) yield* out
 }

@@ -85,6 +85,21 @@ export function createTermFocus() {
         return entry
     }
 
+    focus.cached = (doc, revision) => recordings.get(doc)?.revision === revision
+
+    focus.binding = (field, doc, revision, handle, baseline) => {
+        if (!doc || baseline.experiment?.source !== doc.toString()) return null
+        const witness = baseline.experiment.standalone ? baseline : record(doc, revision).witness
+        if (!witness || witness.truncated || witness.filtered) return null
+        const row = sightingsAtLine(witness, handle.handleLine)[0]
+        if (!row?.nameRange || row.termsTruncated) return null
+        const part = row.terms?.find(t => t.argument && t.from <= handle.handleFrom && t.to >= handle.handleTo)
+        if (!part) return null
+        const { from, to } = part
+        const term = Object.freeze({ from, to, text: doc.sliceString(from, to) })
+        return field.attend(witness, row.line, handle.handleTo, revision, term) ? term : null
+    }
+
     focus.edit = (field, before, doc, revision, changes, schedule, evidence = null) => {
         const state = field.state
         if (!state.term || !before || !doc || !changes?.desc || state.docRevision + 1 !== revision) return false
@@ -170,7 +185,8 @@ export function createTermFocus() {
         if (cached && (from === to || cached.line !== line.number)) cached.anchor = null
         if (from === to) {
             if (active && !prior) return field.focusLine(line.number)
-            return field.clear()
+            const leaving = active && !following && field.state.docRevision === revision && field.state.line !== line.number
+            return field.clear({ exhale: leaving })
         }
         if (from < line.from || to > line.to || to - from > 256) return field.clear()
         const raw = doc.sliceString(from, to), text = raw.trim()

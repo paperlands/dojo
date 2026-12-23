@@ -1,6 +1,10 @@
 const clamp = (value, end) => Math.max(0, Math.min(end, value))
 const threshold = 6
 
+export function withinGrip(dx, dy) {
+    return Math.max(Math.abs(dx), Math.abs(dy)) < threshold
+}
+
 function sample(raw, end) {
     const position = clamp(raw, end)
     const index = Math.round(position)
@@ -16,7 +20,7 @@ export function visitDrag({ visitIndex, visitCount }, hit, time) {
     return {
         move(dx, dy, now) {
             if (vertical == null) {
-                if (Math.max(Math.abs(dx), Math.abs(dy)) < threshold) return null
+                if (withinGrip(dx, dy)) return null
                 vertical = Math.abs(dy) > Math.abs(dx)
             }
             const delta = vertical ? dy : dx
@@ -29,7 +33,8 @@ export function visitDrag({ visitIndex, visitCount }, hit, time) {
                 return { index: null, offset: 0 }
             }
             const origin = hit ?? visitIndex ?? (delta > 0 ? -1 : visitCount)
-            const steps = hit != null ? delta / spacing : Math.abs(delta) < threshold ? delta / (2 * threshold)
+            const travel = Math.sign(delta) * Math.max(0, Math.abs(delta) - (spacing < 2 * threshold ? threshold : 0))
+            const steps = hit != null ? travel / spacing : Math.abs(delta) < threshold ? delta / (2 * threshold)
                 : Math.sign(delta) * (.5 + (Math.abs(delta) - threshold) / spacing)
             position = clamp(origin + steps, end)
             return sample(origin + steps, end)
@@ -46,15 +51,19 @@ export function visitDrag({ visitIndex, visitCount }, hit, time) {
 }
 
 export function visitWheel() {
-    let time, rest = 0
+    let time, origin, rest = 0
     return (distance, mode, now, { visitIndex, visitCount }, hit) => {
-        if (now - time >= 180 || distance * rest < 0) rest = 0
+        if (time == null || now - time >= 180 || distance * rest < 0) {
+            origin = hit
+            rest = 0
+        }
         time = now
         rest += Math.sign(distance) * (mode ? 36 : Math.min(Math.abs(distance), 36))
         const step = Math.trunc(rest / 36)
         if (!step) return null
         rest -= step * 36
-        const start = visitIndex ?? hit ?? (step > 0 ? -1 : visitCount)
+        const start = origin ?? visitIndex ?? (step > 0 ? -1 : visitCount)
+        origin = null
         return clamp(start + step, visitCount - 1)
     }
 }

@@ -1,7 +1,15 @@
 import { makeWalkHighlightCue } from './play_cue_paint.js'
+import { materializeTurn } from './cue_ledger.js'
 import { Versor } from './mafs/versors.js'
 import { visitEdges } from './witness.js'
+import { sameVec3 } from './vec3.js'
 
+const rotationOf = ({ w, x, y, z }) => Versor.raw(w, x, y, z)
+
+export function exhaleTurns(cue, startedAt) {
+    if (!cue?.turns.length || globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return null
+    return makeWalkHighlightCue({ startedAt, exhaling: { turns: cue.turns, fromIntensity: 1 } })
+}
 export function visitCue(highlight, prior = null) {
     const memory = []
     if (prior?.drew) visitEdges(prior, (from, to, draw) => { if (draw) memory.push({ from, to }) })
@@ -12,9 +20,22 @@ export function visitCue(highlight, prior = null) {
             if (row.drew && !focused.has(row))
                 visitEdges(row, (from, to, draw) => { if (draw) memory.push({ from, to }) })
     }
-    const segments = [], glides = [], heads = []
+    const segments = [], glides = [], heads = [], turns = []
     for (const s of seen) {
         if (!s.position || !s.endPosition || s.displaced) continue
+        if (s.sweep) {
+            const turn = materializeTurn({ turn: {
+                ...s.sweep, seq: s.seq, position: s.position,
+                fromRot: rotationOf(s.rotation), nextRot: rotationOf(s.endRotation),
+            } })
+            turns.push(turn)
+            const arrival = heads.at(-1)
+            if (arrival && sameVec3(arrival.position, turn.position)) {
+                arrival.forward = turn.forward
+                arrival.up = turn.up
+            }
+            continue
+        }
         let moved = false
         visitEdges(s, (from, to, draw) => {
             const path = draw ? segments : glides
@@ -24,11 +45,10 @@ export function visitCue(highlight, prior = null) {
         const rotation = s.endRotation ?? s.rotation
         const turned = rotation && ['w', 'x', 'y', 'z'].some(k => rotation[k] !== s.rotation?.[k])
         if (rotation && (turned || (moved && highlight.sighting && !highlight.strokeOnly))) {
-            const { w, x, y, z } = rotation
-            const pose = new Versor(w, x, y, z)
+            const pose = rotationOf(rotation)
             heads.push({ position: s.endPosition, forward: pose.rotateVec(1, 0, 0), up: pose.rotateVec(0, 0, 1) })
         }
     }
-    if (!memory.length && !segments.length && !glides.length && !heads.length) return null
-    return makeWalkHighlightCue({ segments, glides, heads, memory, reducedMotion: true })
+    if (!memory.length && !segments.length && !glides.length && !heads.length && !turns.length) return null
+    return makeWalkHighlightCue({ segments, glides, heads, turns, memory, reducedMotion: true })
 }

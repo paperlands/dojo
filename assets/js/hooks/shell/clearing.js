@@ -10,7 +10,6 @@ import { isNumericLiteral } from "../../turtling/mafs/number.js"
 import { functionTrial } from "../../editor/function-trial.js"
 import { evaluateCandidate } from "../../turtling/detached_eval.js"
 import { captureAmbients, valueKey } from "../../turtling/trial_inputs.js"
-import { makeProposalCue } from "../../turtling/play_cue_paint.js"
 import { nearestSightingProjected } from "../../turtling/witness.js"
 import { classify, ROLE, splitLines } from "../../turtling/parse.js"
 import { requiredSlotsOf, POINT_COMMANDS, slotCaption } from "../../turtling/forms.js"
@@ -21,6 +20,7 @@ import { createProposalField } from "./proposal-field-bind.js"
 import { createOccurrenceWatch } from "./occurrence-watch.js"
 import { canAim, createSlotAudition } from "./slot-audition.js"
 import { createWalkPreview, PREVIEW_CAPS } from "./walk-preview.js"
+import { createWalkDisplay } from "./walk-display.js"
 import { createWitnessField } from "./witness-field-bind.js"
 
 export function resolveClearingEscapeOwner({
@@ -138,6 +138,7 @@ export function createClearing({
     readPlay = null,
     isWitnessSuppressed = null,
     onAuditionVisibilityChange = null,
+    onCommitPreview = null,
     onVisitChange = null,
     visitComparison = null,
     nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
@@ -155,16 +156,15 @@ export function createClearing({
     let completionField = null
     let slotInstrument = null
     let numberScrub = null
-    let scrubVisible = false
+    let scrub = null
     let inspectionTimer = null
-    let restTimer = null
+    let cancelRest = null
     let moonChanging = false
     let pointerArmed = false
     let offAmbientChange = null
 
     const isHandGrabbing = () => Boolean(turtle?.moonState?.grabbing)
     const isMoonlightHeld = () => Boolean(turtle?.moonState?.comparing || turtle?.moonState?.grabbing)
-    const isReducedMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true
 
     const instrumentActive = () => isMoonlightHeld() || numberScrub?.isScrubbing() === true ||
         slotInstrument?.isOpen(viewOf?.()) === true
@@ -183,6 +183,16 @@ export function createClearing({
         }
     }
 
+    function commitPreview(view, shown) {
+        if (alive && shown && shown.bufferId === bufferId && view.state.doc.toString() === shown.source) {
+            onCommitPreview?.(bufferId, shown)
+        }
+    }
+
+    const scrubDisplay = createWalkDisplay({
+        turtle, key: "number-scrub", scrubbing: true, now: nowMs,
+        onVisibilityChange: onAuditionVisibilityChange,
+    })
     const scrubPreview = createWalkPreview({
         getAmbients, clock: nowMs, requestFrame, cancelFrame,
         canPreview() {
@@ -190,19 +200,16 @@ export function createClearing({
             numberScrub.cancel()
             return false
         },
-        publish(result, edit) {
-            const cue = result?.cue && makeProposalCue({
-                cue: result.cue, diff: result.diff, pivotPose: result.pivotPose, partial: result.status === "partial",
-                startedAt: nowMs(), reducedMotion: isReducedMotion(), immediate: true,
-            })
-            const visible = Boolean(cue?.layers.length)
-            if (visible || scrubVisible) turtle?.setCue?.("number-scrub", visible ? cue : null)
-            if (visible !== scrubVisible) {
-                scrubVisible = visible
-                onAuditionVisibilityChange?.({ visible, bufferId })
-            }
+        publish(result, edit, reference) {
+            if (edit) numberScrub.present(edit, result?.status === "ready")
+            scrubDisplay.show(bufferId, edit?.toSnapshot.source, result)
             if (result?.status === "ready" && result.conditions?.comparable) {
-                previewSeries(edit.toSnapshot.source, edit.change, result.witness ?? undefined, true)
+                if (scrub?.inspectBinding && reference?.sighting?.nameRange && witnessField.state.phase === "idle") {
+                    const doc = viewOf()?.state.doc
+                    scrub.borrowed = focusTerm.binding(witnessField, doc, docRevision, scrub.handle, reference.baseline.witness)
+                    if (scrub.borrowed) visitComparison.select(witnessField.state, doc, true)
+                }
+                previewSeries(edit.toSnapshot.source, edit.change, result.conditions.ambients.length ? undefined : result.witness ?? undefined, true)
             } else previewSeries(null)
         },
     })
@@ -261,10 +268,10 @@ export function createClearing({
     }
     function cancelInspection() {
         clearTimeout(inspectionTimer)
-        clearTimeout(restTimer)
+        cancelRest?.()
     }
 
-    function restOnTerm(view, edited, scrub = null) {
+    function restOnTerm(view, edited, scrub = null, place = null) {
         const site = completionField.siteOf(view.state)
         const command = site.context.kind === "statement" && site.form?.slots.length === 1
         const header = site.form?.id === "def"
@@ -284,8 +291,19 @@ export function createClearing({
             if (play?.phase === "paused") return
             focusTerm.rest(witnessField, site, docRevision, play?.phase === "running" ? play : null)
         }
-        if (scrub) read()
-        else restTimer = setTimeout(read, 160)
+        if (scrub) return read()
+        const release = place && witnessLens.wait(view, place)
+        const finish = () => {
+            cancelRest = null
+            try { read() } finally { release?.() }
+        }
+        if (place && !edited && focusTerm.cached(view.state.doc, docRevision)) return finish()
+        const timer = setTimeout(finish, 160)
+        cancelRest = () => {
+            cancelRest = null
+            clearTimeout(timer)
+            release?.()
+        }
     }
 
     function onPlay() {
@@ -329,7 +347,7 @@ export function createClearing({
         if (!alive) return false
         const owner = escapeOwner(target, opts)
         if (!owner || owner === "hand-grab" || owner === "editor-input" || owner === "moonlight") return false
-        clearTimeout(restTimer)
+        cancelRest?.()
         const view = viewOf?.()
         if (owner === "scrub") {
             return numberScrub?.cancel(view) === true
@@ -645,7 +663,14 @@ export function createClearing({
             slotInstrument?.isOpen(viewOf?.()) === true
         ),
         inspectedTerm: () => witnessField?.state.term,
-        onScrubStart: ({ view, target }) => {
+        onScrubStart: ({ view, target, startX }) => {
+            const { selectedSighting, visitIndex } = witnessField.state
+            const line = target.handleLine
+            scrubDisplay.move(startX)
+            scrub = {
+                line, handle: target.kind === "choice" ? null : target,
+                occurrence: selectedSighting?.line === line ? visitIndex ?? 0 : 0,
+            }
             if (focusTerm && witnessField.state.phase === "idle") restOnTerm(view, false, target)
             const state = witnessField.state
             if (state.glance && !state.watching) {
@@ -654,17 +679,26 @@ export function createClearing({
                     visitComparison?.select(state, view.state.doc, true)
                 else witnessField.clear()
             }
+            scrub.inspectBinding = !!(focusTerm && visitComparison && witnessField.state.phase === "idle" &&
+                target.kind === "literal" && !target.commandName && !isWitnessSuppressed?.())
+            scrub.whole = scrub.inspectBinding || witnessField.state.witness?.experiment?.extent === "finished"
             yieldToInstrument(view)
         },
-        onScrubChange: ({ edit, target, changed }) => {
-            const command = target.kind === "literal" ? target.commandName : null
-            scrubPreview.replace(changed ? edit : null, { command, line: target.line },
-                visitComparison?.active ? termInspection.witness : null)
+        onScrubChange: ({ edit, changed, clientX }) => {
+            if (changed) scrubDisplay.move(clientX)
+            scrubPreview.replace(changed ? edit : null, scrub,
+                visitComparison?.active || scrub?.inspectBinding ? termInspection.witness : null)
         },
         onScrubEnd: ({ view, target, committed }) => {
+            const shown = committed && scrubDisplay.snapshot()
+            const borrowed = scrub?.borrowed
+            scrub = null
             scrubPreview.clear()
+            scrubDisplay.clear()
+            commitPreview(view, shown)
             const state = witnessField.state
-            if (state.glance && !state.watching) visitComparison?.select(state, view.state.doc)
+            if (!committed && borrowed && borrowed === state.term && !state.watching) witnessField.clear()
+            else if (state.glance && !state.watching) visitComparison?.select(state, view.state.doc)
             else if (committed && focusTerm && state.phase === "idle") restOnTerm(view, true, target)
         },
     })
@@ -706,6 +740,7 @@ export function createClearing({
     })
     const witnessLens = createWitnessLens(cm6, onVisitChange ? {
         watch, roll: (delta, grip) => witnessField.stepVisit(delta, grip),
+        focusVisit: (term, index) => witnessField.focusVisit(term, index),
         previewVisit: (term, index) => witnessField.previewVisit(term, index),
         transfer(term, witness) {
             const state = witnessField.state
@@ -761,6 +796,7 @@ export function createClearing({
             const len = view.state.doc.length
             const from = Math.max(0, Math.min(len, anchor.from))
             const to = Math.max(from, Math.min(len, anchor.to ?? from))
+            let shown = null
             if (proposal?.meta?.mode === "audition") {
                 const main = view.state.selection?.main
                 const editableAtHead = !view.state.readOnly &&
@@ -777,6 +813,7 @@ export function createClearing({
                     expectedText: proposal.meta.expectedText ?? "",
                     replacement,
                 }) === true
+                if (valid && onCommitPreview) shown = slotAudition.releasePreview()
                 slotAudition?.retire()
                 if (!valid) return
             } else {
@@ -796,6 +833,7 @@ export function createClearing({
                 selection: { anchor: from + patch.insert.length },
                 scrollIntoView: true,
             })
+            commitPreview(view, shown)
             if (nextSlot) {
                 refreshSpatialGhost({ allowAfterExhale: true })
             }
@@ -807,7 +845,7 @@ export function createClearing({
         getVisit: () => witnessField?.state,
         turtle,
         proposalField,
-        onVisibilityChange: onAuditionVisibilityChange,
+        now: nowMs, onVisibilityChange: onAuditionVisibilityChange,
         shouldYield: () => (
             instrumentActive() ||
             completionField?.isOpen(viewOf?.()) === true
@@ -884,6 +922,7 @@ export function createClearing({
         witnessLens,
         comparison: visitComparison,
         isSuppressed: isWitnessSuppressed,
+        onPreviewChange: onVisitChange,
         onStateChange(next) {
             if (next.watching && next.phase === "active") {
                 stopFollowing ??= turtle?.onViewFrame?.(onPlay)
@@ -1003,11 +1042,11 @@ export function createClearing({
             const continued = focusTerm?.edit(witnessField, meta?.before, view?.state?.doc, docRevision,
                 changes, run => { inspectionTimer = setTimeout(run, 75) }, evidence)
             if (!continued) witnessField.clear()
-            scrubPreview.clear()
             refreshSpatialGhost()
         },
         onSelection(sel, docChanged = false) {
-            clearTimeout(restTimer)
+            const place = alive && focusTerm && witnessLens.place?.(viewOf?.(), sel?.main)
+            cancelRest?.()
             if (!alive) return
             const main = sel?.main
             if (!main) return
@@ -1030,7 +1069,7 @@ export function createClearing({
                 if (play?.phase === "paused") pausedAt = play.tMs
                 focusTerm(witnessField, view.state.doc, main, docRevision, play)
                 if (main.from === main.to && witnessField.state.phase === "idle")
-                    restOnTerm(view, docChanged)
+                    restOnTerm(view, docChanged, null, place)
             }
             else if (witnessField.state.phase === "active") witnessField.focusLine(view.state.doc.lineAt(main.head).number)
         },
@@ -1055,7 +1094,6 @@ export function createClearing({
             numberScrub?.cancel(view)
             cancelInspection()
             witnessField.clear()
-            scrubPreview.clear()
             slotInstrument?.close(view, { revert: true })
             const passage = completionField?.leave(view)
             proposalField?.clear()
@@ -1067,7 +1105,6 @@ export function createClearing({
             slotAudition.retire()
             occurrenceWatch.clear()
             cancelInspection()
-            scrubPreview.clear()
             numberScrub?.cancel(null, true)
             bufferId = nextBufferId ?? bufferIdOf?.() ?? null
             docRevision += 1
@@ -1095,7 +1132,6 @@ export function createClearing({
             const view = viewOf?.()
             numberScrub?.cancel(view)
             cancelInspection()
-            scrubPreview.clear()
             slotInstrument?.close(view, { revert: true })
             completionField?.close(view, { leaving: true })
             proposalField.clear()
@@ -1141,7 +1177,7 @@ export function createClearing({
                 read: () => slotAudition.state,
                 suppressesLamp: addr => {
                     const slot = slotAudition.state
-                    return (scrubVisible && bufferId === addr) || (slot.visible && slot.bufferId === addr)
+                    return (scrubDisplay.visible && bufferId === addr) || (slot.visible && slot.bufferId === addr)
                 },
                 sampleRay: (ray) => slotAudition.sampleRay(ray),
                 sampleClient: (x, y) => slotAudition.sampleClient(x, y),
@@ -1162,6 +1198,7 @@ export function createClearing({
             },
             witness: {
                 comparison: (state) => visitComparison?.read(state),
+                probe: witnessField.probe,
                 inspectAtCaret,
                 watch,
                 inspectSource: (src, line, opts) => witnessField.inspectSource(src, line, { docRevision, ...opts }),
@@ -1187,7 +1224,6 @@ export function createClearing({
             occurrenceWatch.dispose()
             offWitnessPick?.()
             numberScrub?.dispose()
-            scrubPreview.clear()
             slotInstrument?.dispose()
             completionField?.dispose()
             proposalField.dispose()

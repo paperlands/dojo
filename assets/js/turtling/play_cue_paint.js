@@ -1,9 +1,7 @@
+import { exhaleEnvelope, kindleEnvelope, pulseEnvelope } from './cue_light.js'
 import {
     readCuePalette,
     peerCueRgb,
-    kindleEnvelope,
-    exhaleEnvelope,
-    pulseEnvelope,
     makeAnchorLayer,
     makeStrokeLayer,
     makeGlideLayer,
@@ -12,170 +10,92 @@ import {
     makeTurnLayer,
     composeCue,
 } from './cue_primitives.js'
-import { sameVec3 } from './vec3.js'
+import { changeAttention, movementHeads, previewAttention } from './walk_attention.js'
+import { makeMeasureLayer } from './measure_cue.js'
 
-const SAME_POS_EPS_SQ = 1e-8
-const samePos = (a, b) => sameVec3(a, b, SAME_POS_EPS_SQ)
-
-function filterMovementHeads(heads, turns) {
-    if (!heads?.length) return { freeHeads: [], arrivals: [] }
-    if (!turns?.length) return { freeHeads: heads, arrivals: [] }
-    const freeHeads = []
-    const arrivals = []
-    for (let i = 0; i < heads.length; i++) {
-        const h = heads[i]
-        let stop = false
-        for (let j = 0; j < turns.length && !stop; j++) stop = samePos(turns[j].position, h.position)
-        if (!stop) freeHeads.push(h)
-        else arrivals.push(h)
-    }
-    return { freeHeads, arrivals }
-}
-
-function buildActionLayers({
-    segments,
-    turns,
-    glides,
-    spans,
-    heads,
-    anchors = null,
-    envelope,
-    frameId,
-    tone = 'hearth',
-    turnTone = null,
-    headPool = undefined,
-    headScale = null,
+function actionLayers({ segments, turns, glides, spans, heads, anchors }, {
+    envelope, frameId, tone = 'hearth', proposal = false, continuous = false,
 }) {
     const layers = []
     if (spans?.length) layers.push(makeRelationLayer({ spans, envelope, tone }))
     if (glides?.length) layers.push(makeStrokeLayer({ segments: glides, envelope, frameId, tone: tone === 'peer' ? 'peer' : 'ash' }))
-    if (segments?.length) layers.push(makeStrokeLayer({ segments, tone, envelope, frameId }))
-    const { freeHeads, arrivals } = filterMovementHeads(heads, turns)
-    if (freeHeads.length) {
-        layers.push(makeHeadLayer({
-            heads: freeHeads,
-            tone,
-            envelope,
-            frameId,
-            ...(headPool !== undefined ? { pool: headPool } : {}),
-            ...(headScale != null ? { scale: headScale } : {}),
-        }))
-    }
-    if (turns?.length) {
-        layers.push(makeTurnLayer({
-            turns,
-            envelope,
-            frameId,
-            isFlash: false,
-            arrivals,
-            ...(turnTone != null ? { tone: turnTone } : {}),
-        }))
-    }
-    if (anchors?.length) {
-        layers.push(makeAnchorLayer({ anchors, tone: tone === 'hearth' ? 'hearth' : 'ghost', envelope }))
-    }
+    if (segments?.length) layers.push(makeStrokeLayer({ segments, tone, envelope, frameId, continuous }))
+    const { freeHeads, arrivals } = movementHeads(heads, turns)
+    if (freeHeads.length) layers.push(makeHeadLayer({
+        heads: freeHeads, tone, envelope, frameId,
+        ...(proposal ? { pool: false, scale: .92 } : {}),
+    }))
+    if (turns?.length) layers.push(makeTurnLayer({
+        turns, arrivals, envelope, frameId, tone: proposal ? tone : null,
+    }))
+    if (anchors?.length) layers.push(makeAnchorLayer({ anchors, tone: tone === 'hearth' ? 'hearth' : 'ghost', envelope }))
     return layers
+}
+
+function exhale(snapshot, startedAt, reducedMotion, { frameId, tone, proposal } = {}) {
+    if (!snapshot) return { envelope: null, layers: [] }
+    const envelope = exhaleEnvelope(startedAt, { from: snapshot.fromIntensity, reducedMotion })
+    const layers = actionLayers(snapshot, {
+        envelope, frameId: snapshot.frameId ?? frameId, tone: snapshot.tone ?? tone, proposal,
+    })
+    return { envelope, layers }
 }
 
 function beforeImage(removed, envelope, frameId) {
     return removed.length ? [makeStrokeLayer({ segments: removed, tone: 'ash', envelope, frameId })] : []
 }
-export function makeProposalCue({
-    cue = null,
-    stale = false,
-    partial = false,
-    startedAt = 0,
-    reducedMotion = false,
-    immediate = false,
-    exhaling = null,
-    diff = null,
-    pivotPose = null,
-    kind = 'proposal',
-} = {}) {
+
+export function makeProposalCue(options = {}) {
+    const {
+        cue, pivotPose = null, stale = false, partial = false, kind = 'proposal',
+        startedAt = 0, reducedMotion = false, immediate, exhaling, aim = null, light,
+    } = options
+    const { walk, actions, anchors, segmentsOverflow, coverage, pose, removed, measure,
+        continuous, canLand } = previewAttention(options)
     const tone = stale || partial ? 'ghost' : 'continuation'
-    const layers = []
-    if (exhaling) {
-        const fadeEnv = exhaleEnvelope(startedAt, {
-            from: exhaling.fromIntensity ?? 1,
-            reducedMotion,
-        })
-        const exTone = exhaling.tone ?? tone
-        layers.push(...buildActionLayers({
-            segments: exhaling.segments,
-            turns: exhaling.turns,
-            glides: exhaling.glides,
-            heads: exhaling.heads,
-            anchors: exhaling.anchors,
-            envelope: fadeEnv,
-            frameId: exhaling.frameId ?? null,
-            tone: exTone,
-            turnTone: exTone,
-            headPool: false,
-            headScale: 0.92,
-        }))
-    }
+    const { layers } = exhale(exhaling, startedAt, reducedMotion, { tone, proposal: true })
+    const frameId = cue?.frameId ?? null
 
-    const segmentsOverflow = cue?.segmentsOverflow === true
-    const segments = segmentsOverflow ? EMPTY_SEGS : cue?.segments ?? EMPTY_SEGS
-    const turns = cue?.turns ?? EMPTY_SEGS
-    const glides = cue?.glides ?? EMPTY_SEGS
-    const heads = cue?.heads ?? EMPTY_SEGS
-    const anchors = pivotPose?.position
-        ? Object.freeze([Object.freeze({ position: pivotPose.position, kind: 'from-here' })])
-        : cue?.anchors ?? EMPTY_SEGS
-    const delta = !stale && !partial && diff?.status === 'ready' ? diff : null
-    const removed = delta?.ink?.status === 'ready' ? delta.ink.removed : EMPTY_SEGS
-    const actions = delta?.previewTails ?? { segments, turns, glides, heads }
-    const hasTarget = removed.length || anchors.length || actions.segments.length || actions.turns.length ||
-        actions.glides.length || actions.heads.length
+    const hasTarget = measure || removed.length || actions.anchors?.length || hasActionTarget(actions)
     const envelope = hasTarget
-        ? kindleEnvelope(startedAt, { ...(immediate ? { riseMs: 0 } : {}), reducedMotion })
+        ? (!reducedMotion && light) || kindleEnvelope(startedAt, { riseMs: immediate ? 0 : undefined, reducedMotion })
         : null
-    if (envelope) {
-        layers.push(...beforeImage(removed, envelope, cue?.frameId ?? null))
-        layers.push(...buildActionLayers({
-            ...actions,
-            anchors,
-            envelope,
-            frameId: cue?.frameId ?? null,
-            tone,
-            turnTone: tone,
-            headPool: false,
-            headScale: 0.92,
-        }))
-    }
 
-    const composed = composeCue(layers, {
+    if (envelope) {
+        if (removed.length) layers.push(makeStrokeLayer({
+            segments: removed, tone: continuous ? 'receding' : 'ash', envelope, continuous,
+        }))
+        layers.push(...actionLayers(actions, { envelope, frameId, tone, proposal: true, continuous }))
+        if (measure) layers.push(makeMeasureLayer(measure, envelope, reducedMotion, aim, startedAt))
+        if (measure?.head) layers.push(makeHeadLayer({ heads: [measure.head], envelope, pool: false }))
+    }
+    const coversVisits = options.scrubbing === true
+    const passage = canLand && envelope
+        ? Object.freeze({ measure, beatAt: startedAt, light: envelope, coversVisits }) : null
+    return composeCue(layers, {
+        passage, coversVisits,
+        focusLight: light && envelope ? envelope.intensity : null,
         kind,
         pivotPose,
         segmentsOverflow,
         removed,
-        coverage: delta?.ink ?? null,
-        pose: delta?.pose ?? null,
+        coverage, pose,
         tone,
         stale: Boolean(stale),
         partial,
-        segments: Object.freeze([...segments]),
-        turns: Object.freeze([...turns]),
-        glides: Object.freeze([...glides]),
-        heads: Object.freeze([...heads]),
-        anchors: Object.freeze([...anchors]),
+        ...walk,
+        anchors,
         startedAt,
         envelope,
         reducedMotion,
-    })
-
-    return Object.freeze({
-        ...composed,
+        yieldLight(now) {
+            if (!passage || reducedMotion) return null
+            return makeChangeFlashCue({ startedAt: now, frameId, coverage, passage })
+        },
         snapshotForExhale(now = startedAt) {
             const fromIntensity = envelope?.intensity(now) ?? 0
-            if (fromIntensity <= 1e-3 || !hasTarget) return null
-            return Object.freeze({
-                ...actions,
-                anchors: composed.anchors,
-                tone,
-                fromIntensity,
-            })
+            if (fromIntensity <= 1e-3) return null
+            return Object.freeze({ ...actions, tone, fromIntensity })
         },
     })
 }
@@ -194,27 +114,13 @@ export function makeWalkHighlightCue({
     reducedMotion = false,
     exhaling = null,
 }) {
-    const layers = []
-    if (exhaling) {
-        const fadeEnv = exhaleEnvelope(startedAt, {
-            from: exhaling.fromIntensity ?? 1,
-            reducedMotion,
-        })
-        layers.push(...buildActionLayers({
-            segments: exhaling.segments,
-            turns: exhaling.turns,
-            glides: exhaling.glides,
-            heads: exhaling.heads,
-            envelope: fadeEnv,
-            frameId: exhaling.frameId ?? frameId,
-        }))
-    }
-
-    const hasTarget = memory.length > 0 || segments.length > 0 || turns.length > 0 || glides.length > 0 || heads.length > 0
+    const { layers } = exhale(exhaling, startedAt, reducedMotion, { frameId })
+    const actions = { segments, turns, glides, heads }
+    const hasTarget = memory.length || hasActionTarget(actions)
     const envelope = hasTarget ? kindleEnvelope(startedAt, { reducedMotion }) : null
     if (envelope) {
         if (memory.length) layers.push(makeStrokeLayer({ segments: memory, tone: 'ghost', envelope }))
-        layers.push(...buildActionLayers({ segments, turns, glides, heads, envelope, frameId }))
+        layers.push(...actionLayers(actions, { envelope, frameId }))
     }
 
     return composeCue(layers, {
@@ -267,21 +173,7 @@ export function makeLiveWalkLampCue({
     reducedMotion = false,
     exhaling = null,
 }) {
-    const exhaleEnv = exhaling
-        ? exhaleEnvelope(startedAt, { from: exhaling.fromIntensity ?? 1, reducedMotion })
-        : null
-    const exhaleLayers = exhaleEnv
-        ? buildActionLayers({
-            segments: exhaling.segments ?? EMPTY_SEGS,
-            turns: exhaling.turns,
-            glides: exhaling.glides,
-            heads: exhaling.heads,
-            envelope: exhaleEnv,
-            frameId: exhaling.frameId ?? frameId,
-            tone: exhaling.tone ?? tone,
-        })
-        : []
-
+    const { envelope: exhaleEnv, layers: exhaleLayers } = exhale(exhaling, startedAt, reducedMotion, { frameId, tone })
     let cachedVersion = null
     let cachedData = EMPTY_LIVE
     let activeLayers = []
@@ -295,21 +187,9 @@ export function makeLiveWalkLampCue({
         if (next.version === cachedVersion && cachedVersion !== null) return cachedData
         cachedVersion = next.version
         cachedData = next
-        if (!envelope && hasActionTarget(next)) {
-            envelope = kindleEnvelope(at, { reducedMotion })
-        }
-        activeLayers = hasActionTarget(next)
-            ? buildActionLayers({
-                segments: next.segments ?? EMPTY_SEGS,
-                turns: next.turns,
-                glides: next.glides,
-                spans: next.spans,
-                heads: next.heads,
-                envelope,
-                frameId: next.frameId ?? frameId,
-                tone,
-            })
-            : []
+        const hasTarget = hasActionTarget(next)
+        if (hasTarget) envelope ??= kindleEnvelope(at, { reducedMotion })
+        activeLayers = hasTarget ? actionLayers(next, { envelope, frameId: next.frameId ?? frameId, tone }) : []
         return cachedData
     }
 
@@ -423,36 +303,6 @@ export function makeLiveWalkLampCue({
     })
 }
 
-function poseToTurn(pose) {
-    const start = pose.rollOnly ? pose.before.up : pose.before.forward
-    const end = pose.rollOnly ? pose.after.up : pose.after.forward
-    const dot = Math.max(-1, Math.min(1, start[0] * end[0] + start[1] * end[1] + start[2] * end[2]))
-    const angleRad = Math.acos(dot)
-    const tx = end[0] - dot * start[0], ty = end[1] - dot * start[1], tz = end[2] - dot * start[2]
-    const tLen = Math.hypot(tx, ty, tz)
-    let tangent
-    if (tLen > 1e-6) {
-        tangent = [tx / tLen, ty / tLen, tz / tLen]
-    } else {
-        const ref = pose.rollOnly ? pose.before.forward : pose.before.up
-        const cx = ref[1] * start[2] - ref[2] * start[1]
-        const cy = ref[2] * start[0] - ref[0] * start[2]
-        const cz = ref[0] * start[1] - ref[1] * start[0]
-        const cLen = Math.hypot(cx, cy, cz)
-        tangent = cLen > 1e-6 ? [cx / cLen, cy / cLen, cz / cLen] : [0, 1, 0]
-    }
-    return Object.freeze({
-        position: pose.after.position,
-        start,
-        tangent,
-        end,
-        forward: pose.after.forward,
-        up: pose.after.up,
-        angleRad,
-        rollOnly: Boolean(pose.rollOnly),
-    })
-}
-
 export function makeChangeFlashCue({
     coverage = null,
     pose = null,
@@ -460,41 +310,23 @@ export function makeChangeFlashCue({
     startedAt,
     durationMs = null,
     reducedMotion = false,
+    passage = null,
 }) {
-    const envelope = pulseEnvelope(startedAt, { durationMs, reducedMotion })
-    const added = coverage?.status === 'ready' ? coverage.added : []
-    const removed = coverage?.status === 'ready' ? coverage.removed : []
-    const poseReady = pose?.status === 'ready' && pose.changed
+    const envelope = pulseEnvelope(startedAt, { durationMs, reducedMotion, held: passage?.light })
+    const { added, removed, glide, turn, head, measure } = changeAttention(coverage, pose, passage)
 
     const layers = beforeImage(removed, envelope, frameId)
-    if (added.length) {
-        layers.push(makeStrokeLayer({ segments: added, tone: 'kindle', envelope, frameId }))
-    }
-    if (poseReady && pose.moved && !added.length && !removed.length) {
-        layers.push(makeGlideLayer({
-            glides: [Object.freeze({ from: pose.before.position, to: pose.after.position })],
-            envelope,
-            frameId,
-        }))
-    }
-    if (poseReady && pose.turned) {
-        layers.push(makeTurnLayer({
-            turns: [poseToTurn(pose)],
-            envelope,
-            frameId,
-            isFlash: true,
-        }))
-    } else if (poseReady && pose.after) {
-        layers.push(makeHeadLayer({
-            heads: [pose.after],
-            tone: 'kindle',
-            envelope,
-            frameId,
-        }))
-    }
-
+    if (added.length) layers.push(makeStrokeLayer({
+        segments: added, tone: 'kindle', envelope, frameId, continuous: !!passage,
+    }))
+    if (glide) layers.push(makeGlideLayer({ glides: [glide], envelope, frameId }))
+    if (measure) layers.push(makeMeasureLayer(measure, envelope, reducedMotion, null, passage.beatAt))
+    if (turn) layers.push(makeTurnLayer({ turns: [turn], envelope, frameId, isFlash: true }))
+    if (head) layers.push(makeHeadLayer({ heads: [head], tone: 'kindle', envelope, frameId }))
     return composeCue(layers, {
         kind: 'change-flash',
+        coversVisits: passage?.coversVisits,
+        focusLight: passage ? envelope.intensity : null,
         coverage,
         pose,
         frameId,

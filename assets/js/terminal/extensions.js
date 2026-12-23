@@ -3,6 +3,51 @@ import { createIndentGuidesExtension } from "../editor/indent-guides.js"
 import { createDoEndMatchingExtension } from "../editor/do-end-matching.js"
 import { createCodeCellActivationExtension } from "../editor/code-cell-activation.js"
 import { createDiagnosticsExtension } from "../editor/diagnostics.js"
+import { temporal } from "../utils/temporal.js"
+
+function blockCaret({ EditorView, Decoration, WidgetType, ViewPlugin }) {
+    if (!Intl.Segmenter || globalThis.matchMedia?.('(forced-colors: active)').matches) return []
+    const graphemes = new Intl.Segmenter()
+    const ink = Decoration.mark({ class: 'cm-block-caret' })
+    class EndCell extends WidgetType {
+        toDOM(view) {
+            const cell = view.dom.ownerDocument.createElement('span')
+            cell.className = 'cm-block-caret cm-block-end'
+            cell.setAttribute('aria-hidden', 'true')
+            return cell
+        }
+    }
+    const end = Decoration.widget({ widget: new EndCell(), side: 1 })
+
+    const cells = EditorView.decorations.compute(['doc', 'selection'], ({ doc, selection }) => {
+        const { empty, head } = selection.main
+        if (!empty) return Decoration.none
+        const line = doc.lineAt(head)
+        if (head === line.to) return Decoration.set([end.range(head)])
+        const { index, segment } = graphemes.segment(line.text).containing(head - line.from)
+        const from = line.from + index
+        return Decoration.set([ink.range(from, from + segment.length)])
+    })
+
+    const blink = ViewPlugin.fromClass(class {
+        constructor(view) {
+            this.host = view.scrollDOM
+            this.wait = temporal.quiet(() => this.host.classList.add('cm-caret-idle'), 600)
+            if (view.hasFocus && view.state.selection.main.empty) this.wait()
+        }
+        update({ view, docChanged, selectionSet, focusChanged }) {
+            if (!docChanged && !selectionSet && !focusChanged) return
+            this.host.classList.remove('cm-caret-idle')
+            if (view.hasFocus && view.state.selection.main.empty) this.wait()
+            else this.wait.cancel()
+        }
+        destroy() {
+            this.wait.cancel()
+            this.host.classList.remove('cm-caret-idle')
+        }
+    })
+    return [cells, blink]
+}
 
 export const buildExtensions = (cm6, {
     onDocChange,
@@ -45,6 +90,7 @@ export const buildExtensions = (cm6, {
             '.cm-scroller': { overflow: 'auto' },
         }),
 
+        blockCaret(cm6),
         ...(gutterMark ?? [lineNumbers()]),
         highlightActiveLine(),
         foldGutter({ openText: '▾', closedText: '▸' }),

@@ -158,6 +158,7 @@ export function archiveFlowSegment(target, flow, tEnd, coverage) {
     const entry = captureFlowSegment(target, flow, tEnd, { archive: true })
     if (!entry) return
     const history = target._flowHistory ??= []
+    target._timedRun = flow.timedRun
     history.push(coverage ? Object.freeze({ ...entry, coverage }) : entry)
     if (history.length > HISTORY_LIMIT) {
         history.shift()
@@ -216,7 +217,9 @@ export function captureFlowSegment(target, flow, tEnd, { archive = false } = {})
         if (!archive || !target.children?.size || !Array.from(target.children.values()).some(child => !child.origin)) return null
         return basisOnly(flow, t1)
     }
-    return captureInterval(target, flow, flow.t0, t1, archive)
+    const entry = captureInterval(target, flow, flow.t0, t1, archive)
+    return target?._flowHistory?.length && target._timedRun !== flow.timedRun
+        ? Object.freeze({ ...entry, interrupted: true }) : entry
 }
 
 export function flowEpoch(member, tCutMs, tEndMs) {
@@ -336,7 +339,7 @@ export function flowHistoryEpoch(entries, { shiftMs = 0 } = {}) {
     const spans = []
     let interrupted = false
     const pieces = entries.some(e => e?.parts)
-        ? entries.flatMap(e => e?.parts ? e.parts.map(part => ({ ...part, coverage: e.coverage })) : [e])
+        ? entries.flatMap(e => e?.parts ? e.parts.map((part, i) => i || !e.interrupted ? part : { ...part, interrupted: true }) : [e])
         : entries
     for (const entry of pieces) {
         if (entry?.basisOnly) {
@@ -355,7 +358,7 @@ export function flowHistoryEpoch(entries, { shiftMs = 0 } = {}) {
             flow: samples ? null : entry.flow,
             samples,
             parentWt,
-            coverage: entry.coverage, interrupted,
+            interrupted: interrupted || entry.interrupted,
             from: entry.t0,
             to: entry.t1,
             shift: shiftMs,
@@ -374,9 +377,7 @@ export function flowHistoryEpoch(entries, { shiftMs = 0 } = {}) {
         const next = spans[i]
         const before = spanWorldPose(prev, prev.t1)
         const after = spanWorldPose(next, next.t0)
-        const a = prev.coverage, b = next.coverage
-        const gap = a && b && a !== b && (a.source !== b.source || a.end !== b.start)
-        if (next.interrupted || gap || distance3(before.position, after.position) > MOVE_EPS) {
+        if (next.interrupted || distance3(before.position, after.position) > MOVE_EPS) {
             runs.push(current)
             current = [next]
         } else {

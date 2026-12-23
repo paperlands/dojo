@@ -9,6 +9,7 @@ import {
     matchesPlayback,
     encounterIndex,
     originOf,
+    readersOf,
     relatedVisit,
     visitMovements,
     sightingsAtLine,
@@ -221,11 +222,12 @@ function stepVisit(state, event) {
     return chooseVisit(state, index)
 }
 
-function chooseVisit(state, index) {
+function chooseVisit(state, index, watching = state.watching) {
     if (state.following) return REPLY(state)
     const next = Object.freeze({
         ...state,
         visitIndex: index,
+        watching,
         selectedSighting: state.visits[index] ?? null,
         tieSeqs: NONE,
     })
@@ -344,41 +346,88 @@ function isConstantUnselectedWait(witness, row, focusedLine) {
     return constant
 }
 
+function enclosingArgument(row, term) {
+    if (row?.nodeType !== 'Call' || row.invocation || row.termsTruncated) return null
+    const input = row.terms?.find(t => t.from === term.from && t.to === term.to)
+    if (!input || input.argument) return null
+    return row.terms.find(t => t.argument && t.slot === input.slot &&
+        t.from <= term.from && t.to >= term.to)
+}
+
 export function enclosingValues(rows, term) {
     if (!rows?.length || !isNumericLiteral(term?.text)) return null
-    const values = rows.map(row => {
-        if (row.nodeType !== 'Call' || row.invocation || row.termsTruncated) return null
-        const input = row.terms?.find(t => t.from === term.from && t.to === term.to)
-        if (!input || input.argument) return null
-        return row.terms.find(t => t.argument && t.slot === input.slot &&
-            t.from <= term.from && t.to >= term.to)?.value
-    })
+    const values = rows.map(row => enclosingArgument(row, term)?.value)
     return values.every(finiteScalar) ? Object.freeze(values) : null
 }
-function effectReadings(state, highlight) {
-    if (!highlight) return NONE
+
+function selectedWrite(sighting, term) {
+    if (!sighting?.nameRange || sighting.termsTruncated) return null
+    const write = sighting.writes?.[0]
+    if (!write) return null
+    const selected = span => span.from === term.from && span.to === term.to
+    if (selected(sighting.nameRange)) return write
+    return sighting.terms?.some(t => t.argument && t.slot === write.slot && selected(t)) ? write : null
+}
+
+function directUses(state, source, output) {
+    if (!source || state.family || state.following || state.question?.onTime) return null
+    const { witness, visits, term, back } = source
+    const index = state.visitIndex
+    const row = visits?.[index ?? 0]
+    if (!row?.nameRange) return null
+    const target = output ? enclosingArgument(row, term) : term
+    const write = target && selectedWrite(row, target)
+    if (!write) return null
+    if (index != null) {
+        const moves = readersOf(witness, write).filter(r => r.line !== row.line)
+        return { write, moves, matches: read => read.write === write, back }
+    }
+    const writes = new Set(visits.map(r => selectedWrite(r, target)))
+    writes.delete(null)
+    const matches = read => writes.has(read.write)
+    const moves = witness.sightings.filter(r => r.line !== row.line && !r.termsTruncated && r.terms?.some(matches))
+    return { matches, moves, back }
+}
+
+function effectReadings(state, highlight, uses) {
+    if (!highlight && !uses) return NONE
     const { family, visitIndex } = state
     const overview = visitIndex === null
     const member = family?.members[visitIndex]
     const { term, following } = state
+    function matches(read) {
+        if (uses) return uses.matches(read)
+        if (family) return read.write && family.owns(read.write, member)
+        return read.from === term.from && read.to === term.to
+    }
     const results = new Map()
-    for (const row of family || overview ? highlight.moves : [state.selectedSighting]) {
-        if (row.nodeType !== 'Call' || (row.invocation && !family) || !row.terms || row.termsTruncated) continue
+    const rows = uses?.moves ?? (family || overview ? highlight.moves : [state.selectedSighting])
+    for (const row of rows) {
+        if (row.nodeType !== 'Call' || (row.invocation && !family && !uses) || !row.terms || row.termsTruncated) continue
         const slots = new Set()
-        for (const read of row.terms) {
-            if (family && !read.write) continue
-            const matches = family ? family.owns(read.write, member) : read.from === term.from && read.to === term.to
-            if (matches) slots.add(read.slot)
-        }
+        for (const read of row.terms) if (matches(read)) slots.add(read.slot)
         for (const arg of row.terms) {
-            if (!arg.argument || !slots.has(arg.slot) || (arg.from === term.from && arg.to === term.to)) continue
+            if (!arg.argument || !slots.has(arg.slot) || (!uses && arg.from === term.from && arg.to === term.to)) continue
             const result = results.get(arg.from)
-            if (!result || following) results.set(arg.from, { line: row.line, values: [arg.value] })
-            else if (overview || !sameReading(result.values.at(-1), arg.value)) result.values.push(arg.value)
+            if (!result || following) {
+                const effect = { line: row.line, values: [arg.value] }
+                if (uses) {
+                    const reads = row.terms.filter(t => t.slot === arg.slot && matches(t))
+                    const { back } = uses
+                    effect.reads = back ? reads.map(t => ({ ...t, from: back.mapPos(t.from), to: back.mapPos(t.to) })) : reads
+                    const turn = state.selectedSighting?.turn
+                    if (turn && row.turn?.line === turn.line && row.turn.parent === turn.parent &&
+                        row.turn.index !== turn.index) effect.pass = row.turn.index + 1
+                }
+                results.set(arg.from, effect)
+            } else {
+                if (uses) delete result.pass
+                if (overview || !sameReading(result.values.at(-1), arg.value)) result.values.push(arg.value)
+            }
         }
     }
     const effects = [...results.values()]
-    if (!overview || family) return effects
+    if (uses || !overview || family) return effects
     return effects.filter(({ values }) => values.length !== state.values.length ||
         values.some((v, i) => !sameReading(v, state.values[i])))
 }
@@ -400,12 +449,18 @@ export function projectWitnessView(state, series = null) {
     const swatches = swatch ? [{ ...swatch, name: state.term.text }] : view.lens.swatches
     const samples = output ?? series?.values ?? state.values
     const compact = state.visitIndex == null && singleReading(samples)
+    const uses = reading.holding ? null : directUses(state, reading.preview ? series?.scrub : state, output)
+    const write = uses?.write
+    const highlight = write && !reading.preview ? { ...view.highlight, moves: uses.moves } : view.highlight
+    const hideEffects = !uses && (output || reading.preview || reading.old || view.lens.starts)
     return Object.freeze({
         lens: Object.freeze({ ...view.lens, observation, reading, sharedInput, swatches,
+            resultSpan: output ? enclosingArgument(state.visits[0], state.term) : state.term,
             samples: compact || reading.preview || reading.old || reading.holding || view.lens.starts ? null : samples,
-            effects: output || reading.preview || reading.old || view.lens.starts ? NONE : effectReadings(state, view.highlight),
+            write,
+            effects: hideEffects ? NONE : effectReadings(state, highlight, uses),
             watchSource: state.watching ? state.witness : null, watching: state.watching, following: state.following }),
-        highlight: reading.preview ? null : view.highlight,
+        highlight: reading.preview ? null : highlight,
         prior: observation.sighting && view.highlight && remembered ? base.visits[state.visitIndex] : null,
     })
 }
@@ -488,6 +543,11 @@ export function stepWitness(state, event) {
     if (type === 'inspect' || type === 'attend' || type === 'rewatch') return inspect(field, event)
     if (type === 'series') return showSeries(field, event)
     if (type === 'focusLine') return focusLine(field, event)
+    if (type === 'focusVisit') {
+        if (!field.term || event.term !== field.term || !['active', 'trial'].includes(field.phase) ||
+            !Number.isInteger(event.index) || event.index < 0 || event.index >= field.values.length) return REPLY(field)
+        return chooseVisit(field, event.index, true)
+    }
     if (type === 'stepVisit') return stepVisit(field, event)
     if (type === 'selectVisit') return selectVisit(field, event)
     if (type === 'pickMatches') return pickMatches(field, event)
