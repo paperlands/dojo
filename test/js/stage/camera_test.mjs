@@ -77,4 +77,11 @@ describe("one camera command, one view", () => {
         assert.match(innerSrc, /turtle\.stage\.command/)
         assert.match(innerSrc, /arena\.add\(stopCamera\)/)
     })
+
+    test("the stage exposes a bounded per-pass renderView using a private passCamera", () => {
+        assert.match(stageSrc, /const passCamera = new PerspectiveCamera\(\)/)
+        assert.match(stageSrc, /renderView\(view,\s*\{\s*scene:\s*targetScene\s*=\s*scene,\s*renderTarget,\s*clear\s*=\s*true\s*\}\s*=\s*\{\}\)/)
+        assert.match(stageSrc, /if \(disposed\) return false/)
+        assert.match(stageSrc, /return renderViewPass\(renderer,\s*targetScene,\s*view,\s*\{[\s\S]*camera:\s*passCamera/)
+    })
 })

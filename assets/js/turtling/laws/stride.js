@@ -18,8 +18,20 @@ function variations(laws, ctx, at, velocity) {
         if (!pointSubjects(law).includes(ctx.writerId) || row.tautology?.(law)) continue
         const variation = row.variation?.(law, ctx, at, velocity)
         if (!variation) return null
-        if (variation.guard) continue
-        const { gradient, second } = variation
+        if (!variation.guard) rows.push(variation)
+    }
+    return rows
+}
+
+export function normalAcceleration(laws, ctx, at, velocity) {
+    if (!finite3(at) || !finite3(velocity)) return unavailable
+    return bendFromVariations(variations(laws, ctx, at, velocity), velocity)
+}
+
+function normalRows(variations) {
+    if (!variations) return null
+    const rows = []
+    for (const { gradient, second } of variations) {
         const norm = len(gradient)
         if (!(norm > REL_TOL) || !Number.isFinite(norm) || !Number.isFinite(second / norm)) return null
         rows.push({ normal: scale(gradient, 1 / norm), bend: -second / norm })
@@ -27,9 +39,9 @@ function variations(laws, ctx, at, velocity) {
     return rows
 }
 
-export function normalAcceleration(laws, ctx, at, velocity) {
-    if (!finite3(at) || !finite3(velocity)) return unavailable
-    const rows = variations(laws, ctx, at, velocity)
+export function bendFromVariations(variations, velocity) {
+    if (!finite3(velocity)) return unavailable
+    const rows = normalRows(variations)
     if (!rows) return unavailable
     const equations = []
     let largest = 0
@@ -44,7 +56,7 @@ export function normalAcceleration(laws, ctx, at, velocity) {
 }
 
 function departure(laws, ctx, at, chord) {
-    const rows = variations(laws, ctx, at, chord)
+    const rows = normalRows(variations(laws, ctx, at, chord))
     if (!rows) return unavailable
     const equations = rows.map(({ normal }) => [...normal, dot(normal, chord)])
     const tolerance = REL_TOL * len(chord)

@@ -13,7 +13,7 @@ import Render from "./render/index.js"
 import { createMaterialCache } from "./render/line/material-cache.js"
 import { surfaceOfCanvas, observeSurface, contentRectOf, projectClient } from "./viewport.js"
 import { applyViewCommand } from "./camera_command.js"
-import { createViewSnapshot, worldToViewOf } from "./view_snapshot.js"
+import { createViewSnapshot, worldToViewOf, renderViewPass } from "./view_snapshot.js"
 
 import { SE3, AXIS_Z } from "./se3.js"
 import { CLIENT_SPACE } from "./laws/handle.js"
@@ -143,6 +143,7 @@ export function createStage(canvas, bridge, instruments = {}, input = null) {
     const _ndc = new Vector2()
     const _raycaster = new Raycaster()
     const _facing = new Vector3()
+    const passCamera = new PerspectiveCamera()
 
     const stage = {
         canvas,
@@ -265,6 +266,17 @@ export function createStage(canvas, bridge, instruments = {}, input = null) {
             head.scale(scaleFactor)
             controls.update()
             renderer.render(scene, camera)
+        },
+
+        renderView(view, { scene: targetScene = scene, renderTarget, clear = true } = {}) {
+            if (disposed) return false
+            return renderViewPass(renderer, targetScene, view, {
+                camera: passCamera,
+                materials,
+                surface,
+                renderTarget,
+                clear,
+            })
         },
 
         get hatching() { return caps.hatching },

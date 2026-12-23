@@ -1,39 +1,47 @@
 import { boundParticipants, boundReferences, indexByIdentities, pointQuery } from "./authored.js"
 import { componentLookup, motionScope } from "./component.js"
-import { treeShape, treeFold, bondOf, nearestChild } from "./following.js"
+import { treeShape, treeFold, bondOf, nearestChild, preservedByOffsets } from "./following.js"
 import { canMove, lawContext, positionPose } from "./candidate.js"
 import { affineResponsePlan, heldFrame, lawViolation } from "./verdict.js"
 import { directionBetween, INVALID, finite3 } from "./vec3.js"
 import { freePoint } from "./batch.js"
 import { meetAll, nearest as meetNearest } from "./meet.js"
+import { SE3 } from "../se3.js"
 
 export function programFollowing(verdict, root, registry, laws, world, travel = false) {
     if (!laws || !world || !root || verdict.kind !== 'accept') return null
     if ((verdict.component?.length ?? 0) > 0) return null
     const scope = motionScope(laws.active(), [root.id])
-    const fixed = id => scope.pins.has(id)
-    const rows = scope.laws.filter(law => law.feature === 'affine')
-    const rest = scope.laws.filter(law => law.feature !== 'affine')
-    const direct = rows.length ? componentLookup(rest, fixed) : () => scope
-    const island = componentLookup(rows, fixed)
-
     const work = new Map([[root, verdict.pose]])
     const links = new Map()
+    for (const law of scope.laws) {
+        if (law.feature !== 'tilt' || law.frame !== root.id) continue
+        const [id] = law.endpoints
+        const frame = registry.get(id)
+        if (links.has(id) || !canMove(frame, scope.laws) ||
+            (frame.parent !== root.parent && frame.parent !== root)) continue
+        const offset = SE3.unapply(world.read(root, null), world.read(frame, null).position)
+        links.set(id, { parent: root.id, offset })
+        work.set(frame, positionPose(world, frame, SE3.apply(world.read(root, work), offset)))
+    }
+    const fixed = id => scope.pins.has(id)
+    const rows = scope.laws.filter(law => law.feature === 'affine')
+    const rest = scope.laws.filter(law => law.feature !== 'affine' && !preservedByOffsets(law, root.id, links))
+    const direct = rest.length === scope.laws.length ? () => scope : componentLookup(rest, fixed)
+    const island = componentLookup(rows, fixed)
     const joined = new Set()
-    let pull = false
     for (const frame of work.keys()) {
         const input = links.get(frame.id)
-        if (!input || input.plan) {
+        if (!input || input.plan || input.offset) {
             const branch = direct([frame.id])
             if (branch.laws.some(law => law.feature === 'distance')) {
                 const edges = pullResponse(frame, registry, scope.pins, world, branch, work)
                 if (!edges) return null
                 for (const edge of edges) links.set(edge.child, edge)
-                pull = true
             }
         }
         if (!rows.length || input?.plan || joined.has(frame.id)) continue
-        if (!pull && !travel && verdict.pose.position.every((x, i) => x === root.transform.deref().position[i])) return null
+        if (!links.size && !travel && verdict.pose.position.every((x, i) => x === root.transform.deref().position[i])) return null
         const group = island([frame.id])
         if (!group.laws.length) continue
         const sources = [...group.frames].filter(id => work.has(registry.get(id)))
@@ -50,7 +58,7 @@ export function programFollowing(verdict, root, registry, laws, world, travel = 
     }
     if (!links.size) return null
     work.delete(root)
-    return { ...verdict, pull, links, component: Array.from(work, ([frame, pose]) => ({ frame, pose })) }
+    return { ...verdict, links, component: Array.from(work, ([frame, pose]) => ({ frame, pose })) }
 }
 
 function pullResponse(root, registry, pins, world, scope, work) {

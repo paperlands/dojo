@@ -199,7 +199,7 @@ test('jumps do not draw, and a subsequent arc carries both position and bearing'
   end
   ${pace}
   jmp 20
-  arc 20 180
+  arc (20/pi) 180
 end`)
         w.advance(4500)
         const [trace] = w.point('wheel').children.get('nib').plots

@@ -23,7 +23,7 @@ let N
 let distance(M,N) = 30
 as B do
   speed 50
-  arc 50 180
+  arc (50/pi) 180
 end`
 
 for (const sibling of [false, true]) {
@@ -197,7 +197,7 @@ let distance(B,M) = 10
 ${pen ? 'let ink = trace M' : ''}
 as B do
   ${pace}
-  arc ${Math.PI * radius * angle / 180} ${angle}
+  arc ${radius} ${angle}
 end`
 
 test('the same rail domain governs an arc with or without a clock or a drawing', () => {
@@ -242,7 +242,7 @@ let M
 let M.position - A.position = B.position - M.position
 as B do
   speed 100
-  arc 100 8640
+  arc (100/(48*pi)) 8640
 end`)
     const m = w.point('M')
     const held = flowEpoch(m.inFlight, 0)
@@ -284,7 +284,7 @@ test('a short trace remains explicitly partial through capture and ghost storage
 })
 
 test('selection, repeated visits and picking refer to the same three circles', () => {
-    const result = evaluateCandidate('loop 3 do\n arc 100 360\n jmp 60\nend', { witness: true, focus: { line: 2 } })
+    const result = evaluateCandidate('loop 3 do\n arc (100/(2*pi)) 360\n jmp 60\nend', { witness: true, focus: { line: 2 } })
     const rows = sightingsAtLine(result.witness, 2)
     assert.equal(rows.length, 3)
     let i = 0
@@ -339,7 +339,7 @@ test('a fixed chart does not borrow a moving ancestor just because it is in the 
 })
 
 test('a detached trial restricts the original screw rather than interpolating its display grid', () => {
-    const result = evaluateCandidate('speed 100\narc 100 8640', { ageMs: 700 })
+    const result = evaluateCandidate('speed 100\narc (100/(48*pi)) 8640', { ageMs: 700 })
     assert.equal(result.extent, 'in-flight')
     const [{ epoch }] = result.epochs
     assert.equal(epoch.fidelity, 'direct')
@@ -355,7 +355,7 @@ let M
 let M.position - A.position = B.position - M.position
 as B do
   speed 73
-  arc 100 8640
+  arc (100/(48*pi)) 8640
 end`)
     for (const start of [0, 180.75, 410.99, 799.5]) {
         if (start) {
@@ -444,7 +444,7 @@ as B do
   ${pace}
   ${act}
 end`
-    for (const act of ['jmp 12', 'jmpto 6 0', 'arc 12 0']) {
+    for (const act of ['jmp 12', 'jmpto 6 0']) {
         const w = walk(source(act, 'speed 12'))
         assert.match(w.point('B').unresolved?.reason ?? '', /continuous/, act)
         w.advance(500)
@@ -513,7 +513,7 @@ let road = trace B
 let ink = trace M
 as B do
   speed 100
-  arc 100 360
+  arc (100/(2*pi)) 360
 end`
 
 test('a restriction spends only the grid of the original circle plus actual off-grid cuts', () => {

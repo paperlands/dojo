@@ -1,3 +1,19 @@
+import { snapshotValue } from './mafs/value.js'
+
+export function valueSource(key, value, binding) {
+    const token = binding?.token
+    return binding?.use
+        ? { kind: 'use', key, use: binding.use, token, value }
+        : { kind: 'constant', key, value: snapshotValue(value), token }
+}
+
+export function recordSource(reads, source) {
+    if (reads.node) {
+        reads.node.source = source
+        if (source.kind !== 'local') reads.sources.push(source)
+    }
+    if (source.token) (reads.tokens ??= new Set()).add(source.token)
+}
 export class Drawing {
     constructor(name, parameters, body) {
         this.name = name
@@ -58,15 +74,39 @@ export function usesIn(scope) {
     return scopeUses.get(scope) ?? null
 }
 
-export function bindParameter(scope, name, value, locals) {
+const AXIS_INDEX = Object.freeze(Object.assign(Object.create(null), { x: 0, y: 1, z: 2 }))
+const boundParams = new WeakMap()
+
+export function isBoundParameter(scope, name) {
+    return boundParams.get(scope)?.has(name) === true
+}
+
+export function parameterSlot(args, index, domain) {
+    return (domain?.select ? domain.select(args, index) : args[index]) ?? null
+}
+export function readParameterFacet(held, prop, domain) {
+    if (Array.isArray(held)) {
+        const axis = AXIS_INDEX[prop]
+        if (axis === undefined) return null
+        const part = domain?.select ? domain.select(held, axis) : held[axis]
+        return part ?? null
+    }
+    if (prop === 'path' && held && typeof held === 'object' && Array.isArray(held.runs)) return held
+    return null
+}
+
+
+export function bindParameter(scope, name, value) {
     scope[name] = value
     clearUse(scope, name)
+    let tracked = boundParams.get(scope)
+    if (!tracked) { tracked = new Set(); boundParams.set(scope, tracked) }
+    tracked.add(name)
     if (!Array.isArray(value)) return
     for (const [index, axis] of ['x', 'y', 'z'].entries()) {
         const key = name + '.' + axis
         clearUse(scope, key)
         scope[key] = value[index] ?? null
-        locals?.add(key)
     }
 }
 
@@ -83,6 +123,12 @@ export function extend(scope, shadow = []) {
         if (carried.size) {
             Object.defineProperty(child, LOCAL, { value: carried, enumerable: false, configurable: true })
         }
+    }
+    const params = boundParams.get(scope)
+    if (params?.size) {
+        const carried = new Set(params)
+        for (const name of shadow) carried.delete(name)
+        if (carried.size) boundParams.set(child, carried)
     }
     const useSource = scopeUses.get(scope)
     if (useSource?.size) {

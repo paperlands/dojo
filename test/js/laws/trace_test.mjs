@@ -124,7 +124,7 @@ test('a free arc contributes its polyline, not just the chord', () => {
     const { path, point } = play(`let P
 let ink = trace P
 as P do
-  arc 100 360
+  arc (100/(2*pi)) 360
 end`, { trace: true })
     assert.ok(path('ink').runs[0].length > 3)
     assert.deepEqual(path('ink').runs, point('P').actorState.traceBuilder.materializeRuns())
@@ -162,14 +162,14 @@ test('a closed walk through two bars becomes the road for a third, not a live wi
     const { path, move, point } = play(relay)
     const quarter = path('quarter'), folded = path('folded')
     for (const cut of [quarter, folded, path('half')]) {
-        assert.deepEqual(cut.runs.map(r => r.length), [49, 2])
+        assert.deepEqual(cut.runs.map(r => r.length), [97, 2])
         near(cut.runs[0][0], cut.runs[1][0])
     }
     quarter.runs[0].forEach(([x,y], i) => {
         near(path('half').runs[0][i], [2*x, 2*y, 0])
         near(folded.runs[0][i], [112-x, -y, 0])
     })
-    near(quarter.runs[0][24], [0,60/Math.PI,0])
+    near(quarter.runs[0][48], [0,60/Math.PI,0])
     assert.equal(move('Q', 40, 8), 'accept')
     near(worldOf(point('B')), [160,32,0])
     assert.equal(path('quarter').runs[1].length, 3)
@@ -180,7 +180,7 @@ test('a closed walk through two bars becomes the road for a third, not a live wi
 test('an actor and a supplied receiver keep the same circle and the same zero-length lift', () => {
     for (const paced of [false, true]) for (const supplied of [false, true]) {
         const body = `${paced ? 'speed 100' : ''}
-arc 100 360
+arc (100/(2*pi)) 360
 jmp 0
 fw 20
 fw 10`
@@ -205,7 +205,7 @@ test('a wall between the old quarter-turn probes refuses the entire excursion, w
         const { path, point } = play((pens ? bar : bar.split('let original')[0]) + `let M.y <= 1
 as B do
   ${pace}
-  arc 100 1440
+  arc (100/(8*pi)) 1440
   fw 10
 end`, { trace: true })
         near(worldOf(point('M')), [5,0,0])
@@ -227,7 +227,7 @@ let distance(B,M) = 10
 let line = trace M
 as B do
   speed 100
-  arc (2*pi*6*4) 1440
+  arc 6 1440
 end`)
     assert.match(point('B').unresolved.reason, /cannot follow/)
     assert.deepEqual(path('line').runs, [])
@@ -245,7 +245,7 @@ let distance(B,M)=10
 ${watch ? 'let ink=trace M' : ''}
 as B do
   speed 100
-  arc ${Math.PI * radius * degrees / 180} ${degrees}
+  arc ${radius} ${degrees}
 end`)
         assert.match(point('B').unresolved?.reason ?? '', /cannot follow|continuous/)
         near(worldOf(point('B')), [0,0,0])
@@ -455,7 +455,7 @@ test('an affine wall sees extrema between vertices, even when the mesh aliases e
             const { s, point } = play((observe ? bar : bar.split('let original')[0]) + `let M.y <= 5
 as B do
   ${speed}
-  arc ${Math.PI * radius * degrees / 180} ${degrees}
+  arc ${radius} ${degrees}
 end`)
             assert.equal(s.root._lastAttempt.verdict, 'refuse')
             assert.equal(point('B').unresolved, null)
@@ -507,7 +507,7 @@ test('an exact touch is allowed, including a wall on the driver alone', () => {
         const { path, s } = play(bar + `${wall}
 as B do
   speed 100
-  arc (10*pi) 360
+  arc 5 360
 end`)
         assert.equal(s.root._lastAttempt.verdict, 'accept')
         near(path('small').runs[0][24], [0,5,0])

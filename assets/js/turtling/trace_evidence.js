@@ -56,7 +56,8 @@ export function sourceAdmission(ast, basis) {
         const s = node.span
         spanTable.set(node, s ? Object.freeze({ line: s.line, endLine: s.endLine }) : null)
         const children = node.children ?? []
-        if (node.type === 'Call') sites.set(node, { statementSite, children, args: null })
+        if (node.type === 'Call' || node.type === 'Define')
+            sites.set(node, { statementSite, children: node.type === 'Define' ? node.meta.args : children, args: null })
         for (let i = children.length - 1; i >= 0; i--) pending.push(children[i])
     }
     return {

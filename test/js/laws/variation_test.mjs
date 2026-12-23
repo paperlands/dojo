@@ -85,6 +85,22 @@ test('a sum, a route, a doubled route and an extra fixed span give the same lati
     }
 })
 
+test('the thread and its osculating sphere agree on the bend but share only the starting point', () => {
+    const { ask, w, frame } = reading(equator + `
+let C=(0,-22.5,0)
+let length(F,A,G)=100
+let distance(A,C)=62.5
+let ink=trace A
+as A do
+  dive -90
+  fw 1
+end`)
+    near(ask([0,0,1]).acceleration, [0,-0.016,0])
+    assert.match(frame.unresolved.reason, /continuous path/)
+    near(worldOf(frame), [0,40,0])
+    assert.deepEqual(w.s.readScalar('ink').value.runs, [])
+})
+
 test('a full lap of the local osculating circle is not evidence for an ellipsoid meridian', () => {
     const w = walk(equator + `
 let length(F,A,G) = 100

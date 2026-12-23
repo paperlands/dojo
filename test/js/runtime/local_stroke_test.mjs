@@ -103,7 +103,7 @@ end`
 })
 
 test('non-loop paths and spatial arcs preserve all samples and tags', () => {
-    const [a, b] = compare('forward 5\n  pitch 45\n  arc 4 60 15 10\n  fd 2')
+    const [a, b] = compare('forward 5\n  pitch 45\n  arc (4/(sqrt(60*60+15*15+10*10)*pi/180)) 60 15 10\n  fd 2')
     assert.ok(a.stroke)
     assert.equal(b.stroke, a.stroke)
     assert.equal(b.copies, 0)

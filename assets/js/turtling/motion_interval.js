@@ -3,6 +3,7 @@ import { hasFlyingAncestor, worldTransform } from './frame_tree.js'
 import { identicalPose } from './se3.js'
 import { motionScope } from './laws/component.js'
 import { turnRatios } from './laws/turns.js'
+import { exactEquals } from './laws/exact.js'
 import { poseSource } from './flow.js'
 
 export function captureInterval(entries, { registry, laws }, turns = null) {
@@ -42,7 +43,7 @@ export function sameInterval({ interval, cohortCut }, { registry, laws }) {
     const driver = registry.get(ids[0])
     const current = turnRatios(driver)
     return !driver.parent?.turnLinks?.has(driver) && current.size === turns.length &&
-        turns.every(({ frame, ratio }) => current.get(frame) === ratio)
+        turns.every(({ frame, ratio }) => current.get(frame) === ratio || exactEquals(current.get(frame), ratio))
 }
 
 export function remainderRecord(remainder, pose, flow, cohortCut = null, focusId = null) {
@@ -58,6 +59,6 @@ export function remainderRecord(remainder, pose, flow, cohortCut = null, focusId
         coupled: Boolean(flow.group),
         projection: carried ? Object.freeze(members.map(m => Object.freeze({ id: m.target.id, flow: poseSource(m) }))) : null,
         cohortCut: cohortCut ?? (interval && Object.freeze({ [targetId]: Object.freeze(pose) })),
-        ...(kind === 'screw' ? { omegaBody, vBody, segments } : {}),
+        ...(kind === 'screw' ? { omegaBody, vBody, segments, axial: remainder.axial } : {}),
     })
 }

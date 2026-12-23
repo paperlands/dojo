@@ -1,4 +1,5 @@
 import { evaluateCandidate } from '../turtling/detached_eval.js'
+import { finiteScalar } from '../turtling/mafs/number.js'
 import { encounterIndex, loopVisits, matchesPlayback, sightingsAtLine } from '../turtling/witness.js'
 import { functionTrial, trialSite } from './function-trial.js'
 import { canKeepWatch, resolveSample } from './witness-field.js'
@@ -9,7 +10,7 @@ function atCaret(row, line, head) {
     if (!row || row.line !== line.number || row.termsTruncated) return null
     const samples = row.terms ?? []
     const name = row.nameRange
-    if (name && head >= name.from && head <= name.to && Number.isFinite(row.scalar)) return name
+    if (name && head >= name.from && head <= name.to && finiteScalar(row.scalar)) return name
     let part = null
     for (const t of samples) {
         if (head < t.from || head > t.to) continue
@@ -36,9 +37,10 @@ export function followPlay(field, play) {
     if (phase !== 'active' || (!watching && !following)) return
     if (!watching && play?.phase !== 'paused') return field.clear()
     if (!following && (!play || play.admittedSource !== witness.experiment?.source)) return
+    if (!following && field.state.glance && (!field.state.timed || !['paused', 'running'].includes(play.phase))) return
     if (play?.caughtUp === false && canKeepWatch(field.state, play)) return
     const index = canRead(play) && matchesPlayback(witness, play) ? encounterIndex(visits, play.tMs) : -1
-    if (!following || field.state.visitIndex !== index || (index >= 0 && field.state.followKey !== play.key))
+    if (field.state.family || !following || field.state.visitIndex !== index || (index >= 0 && field.state.followKey !== play.key))
         return field.follow(index, play)
 }
 
@@ -53,24 +55,44 @@ export function createTermFocus() {
         return entry
     }
 
-    return function focus(field, doc, selection, revision, play = null) {
+    focus.rest = (field, site, revision) => {
+        const { doc, head, context } = site
+        const witness = record(doc, revision).witness
+        if (!witness) return false
+        if (context.kind === 'statement' && site.form?.slots.length === 1) {
+            const row = sightingsAtLine(witness, context.line)[0]
+            const part = atCaret(row, doc.line(context.line), head)
+            if (!part || row.invocation) return false
+            const { from, to } = part
+            const term = Object.freeze({ from, to, text: doc.sliceString(from, to) })
+            return field.attend(witness, context.line, head, revision, term)
+        }
+        return field.attend(witness, context.line, head, revision)
+    }
+    return focus
+
+    function focus(field, doc, selection, revision, play = null) {
         const { from, to, head } = selection
         const line = doc.lineAt(head)
         const { phase, term: prior, witness, selectedSighting, visitIndex, caller, watching, following } = field.state
         if (watching) return
         const active = phase === 'active'
-        const inside = prior && field.state.docRevision === revision && phase !== 'stale' &&
+        const inside = prior && !field.state.glance && field.state.docRevision === revision && phase !== 'stale' &&
             from >= prior.from && to <= prior.to
         const paused = play?.phase === 'paused' && canRead(play) && typeof play.admittedSource === 'string'
         if (paused && from === to && !trialSite(line)) {
             if (!line.text.trim() || doc.toString() !== play.admittedSource) return field.clear()
             const w = record(doc, revision).witness
             if (!matchesPlayback(w, play)) return field.clear()
-            const rows = following && field.state.line === line.number && witness === w
+            const rows = following && !field.state.family && field.state.line === line.number && witness === w
                 ? field.state.visits : sightingsAtLine(w, line.number)
             const index = encounterIndex(rows, play.tMs)
             const part = atCaret(rows[index], line, head)
-            if (!part) return field.clear()
+            if (!part) {
+                field.clear()
+                if (rows[index]?.nodeType === 'Define') return field.attend(w, line.number, head, revision, null, play)
+                return
+            }
             if (following && prior?.from === part.from && prior.to === part.to) return field.follow(index, play)
             const term = Object.freeze({ from: part.from, to: part.to, text: doc.sliceString(part.from, part.to) })
             return field.inspectWitness(w, line.number, revision, term, rows[index], null, play)

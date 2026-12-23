@@ -1,43 +1,7 @@
 import { AUTHORED } from './laws/authored.js'
 import { finite3 } from './laws/vec3.js'
 import { SPACE, toSpace } from './space.js'
-import { asKind } from './mafs/tower.js'
-
-export function projectionDomain(parts = new WeakMap()) {
-    let cells = new Set()
-    const include = source => { if (source) for (const cell of source) cells.add(cell) }
-    const push = (...cell) => cells.add(cell)
-    function tuple(ast, evaluate) {
-        const outer = cells
-        const lanes = []
-        const value = asKind(ast.children.map(element => {
-            cells = new Set()
-            const result = evaluate(element)
-            lanes.push(cells)
-            return result
-        }), ast.type)
-        cells = outer
-        parts.set(value, lanes)
-        return value
-    }
-    function components(result, args, measure) {
-        const outer = cells
-        parts.set(result, result.map((_, i) => {
-            cells = new Set()
-            for (const arg of args) include(parts.get(arg)?.[i])
-            measure(i, { push })
-            return cells
-        }))
-        cells = outer
-    }
-    function consume(args, count = Infinity) {
-        for (const arg of args) {
-            const lanes = parts.get(arg)
-            if (lanes) for (let i = 0; i < Math.min(lanes.length, count); i++) include(lanes[i])
-        }
-    }
-    return { cells, include, push, tuple, components, consume }
-}
+import { numericDomain, projectedPosition } from './mafs/projection.js'
 
 export function readConfiguration(readings, supplied) {
     const poses = new Map(supplied)
@@ -55,17 +19,21 @@ export function readConfiguration(readings, supplied) {
             return null
         }
         for (const input of projection.inputs) if (get(input) == null) return null
-        const domain = projectionDomain(parts)
+        const domain = numericDomain(parts)
         const value = projection.project(input => {
             domain.include(regions.get(input))
             return get(input)
         }, domain)
-        if (!scalar) domain.consume([value], SPACE)
-        const { cells } = domain
-        if (cells.size) regions.set(target, cells)
-        if (scalar) return value
+        if (scalar) {
+            if (domain.cells.size) regions.set(target, domain.cells)
+            return value
+        }
         const at = toSpace(value)
         if (!at) return null
+        domain.require(value, SPACE)
+        if (domain.cells.size) regions.set(target, new Set(domain.cells))
+        domain.carry(value, at)
+        domain.consume([value], SPACE)
         for (const { law, driver } of guards) {
             const want = driver == null ? law.predicate : get(driver)
             const ok = law.feature === 'position'
@@ -76,7 +44,7 @@ export function readConfiguration(readings, supplied) {
                 return null
             }
         }
-        return { position: at, region: cells.size ? Array.from(cells).flat() : null }
+        return projectedPosition(domain, at)
     }
 
     for (const reading of readings) poses.set(reading.target, read(reading))

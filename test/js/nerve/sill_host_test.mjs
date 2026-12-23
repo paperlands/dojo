@@ -1133,6 +1133,48 @@ test('the watch rides time without a second ruler, future ink or a seek on relea
     assert.equal(values.getAttribute('d'), '')
     sill.destroy()
 })
+test('one rail carries a held binding from visits into time; the visit keys never seek the stage', () => {
+    const source = 'def arc len do\n fw len\n wait 0.1\nend\narc 80\narc 40'
+    const field = createWitnessField()
+    const { result } = field.inspectSource(source, 2, { evalOpts: termInspection })
+    field.clear()
+    field.attend(result.witness, 1, source.indexOf('len'), 1)
+    const play = {
+        key: 'arc', phase: 'paused', authorized: true, caughtUp: true, canScrub: true,
+        ms: 0, tMs: 0, endMs: 200, admittedSource: source, can: { resume: true },
+        scrubTo() { assert.fail('brushing a visit must not take the clock') },
+    }
+    const host = new Host()
+    const visits = { read: () => field.state, stepVisit: d => field.stepVisit(d), clear: () => field.clear() }
+    const sill = mountSill(host, { read: () => play, visits })
+    const rail = host.querySelector('.sill-rail')
+    const answer = () => host.querySelector('.sill-rail-now').textContent
+    sill.paint()
+    assert.equal(rail.getAttribute('aria-label'), 'Scrub time')
+    field.watch(field.state.term)
+    sill.paint()
+    assert.equal(rail.getAttribute('aria-label'), 'Inspect len')
+    assert.equal(answer(), '')
+    assert.equal(rail.getAttribute('aria-valuetext'), 'All 2 visits. Step to inspect one.')
+    assert.equal(field.state.selectedSighting, null)
+    rail.dispatch('keydown', { key: 'ArrowRight', preventDefault() {} })
+    sill.paint()
+    assert.equal(answer(), '80')
+    assert.equal(field.state.selectedSighting.line, 5)
+    rail.dispatch('keydown', { key: 'ArrowRight', preventDefault() {} })
+    sill.paint()
+    assert.equal(answer(), '40')
+    assert.equal(field.state.selectedSighting.line, 6)
+    Object.assign(play, { phase: 'running', canScrub: false, ms: 50, tMs: 50 })
+    field.follow(0, play)
+    sill.paint()
+    assert.equal(host.querySelector('.sill-rail'), rail)
+    assert.equal(rail.getAttribute('aria-label'), 'Scrub time')
+    assert.equal(answer(), '80')
+    rail.dispatch('keydown', { key: 'Escape', preventDefault() {} })
+    assert.equal(field.state.phase, 'idle')
+    sill.destroy()
+})
 function movingWatch() {
     const source = 'loop 4 do\n fw count*2\n wait 1/3\nend'
     const from = source.indexOf('count')

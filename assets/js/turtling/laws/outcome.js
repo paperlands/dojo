@@ -1,4 +1,24 @@
 import { VERDICT_DECAY_MS } from "./feel.js"
+import { sub } from "./vec3.js"
+import { movedEnough } from "./reveal.js"
+
+export function displacement(before, landed) {
+    return { before, landed, delta: sub(landed, before) }
+}
+
+function fulfillment(move, requested, native) {
+    if (!requested) return null
+    if (!movedEnough(requested, move.landed)) return 'admitted'
+    if (!native) return null
+    return movedEnough(move.before, move.landed) ? 'law_projected' : 'law_refused'
+}
+
+export function motionEffect([move, ...others], requested, native) {
+    const followed = others.filter(other => other.delta.some(x => x !== 0))
+    const refusal = requested && sub(requested, move.landed)
+    const classification = fulfillment(move, requested, native)
+    return { ...move, requested, followed, refusal, classification }
+}
 
 export const OUTCOME = {
     accepted: 'accepted',

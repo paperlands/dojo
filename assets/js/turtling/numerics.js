@@ -1,5 +1,9 @@
 import { notice } from "./report.js"
 import { isBeing } from "./frame.js"
+import { projected, represented } from "./mafs/number.js"
+import { tupleText } from "./mafs/value.js"
+export { finiteScalar, represented, compare, projected } from "./mafs/number.js"
+export { tagTuple, tupleKind, tupleText, valueKey } from "./mafs/value.js"
 
 export const NOTHING = "nothing"
 export const FINITE = "finite"
@@ -53,13 +57,14 @@ const say = (condition, { what, expr, value }) => {
 export function demand(value, { as = "walk", span = null, expr = null } = {}) {
 
     if (as === "condition" && (typeof value === "boolean" || isBeing(value))) value = value ? 1 : 0
+    const numeric = projected(value)
     const policy = POLICY[as] ?? POLICY.walk
-    const condition = conditionOf(value)
+    const condition = conditionOf(numeric)
     const answer = policy[condition] ?? TAKE
     return {
         condition,
         verdict: answer.verdict,
-        value: answer.identity ? undefined : value,
+        value: answer.identity ? undefined : as === "display" ? value : numeric,
         stops: answer.stops === true,
         notice: answer.told === true
             ? notice({ kind: condition, message: say(condition, { what: policy.what, expr, value }), span, expr })
@@ -81,8 +86,8 @@ const BUDGET = 12
 
 export function format(value) {
 
-    if (Array.isArray(value)) return `[${value.map(format).join(", ")}${value.length === 1 ? "," : ""}]`
-    if (typeof value !== "number") return String(value)
+    if (Array.isArray(value)) return tupleText(value, format)
+    if (typeof value !== "number" || Number.isInteger(value)) return String(represented(value))
     if (!Number.isFinite(value)) return Number.isNaN(value) ? "not a number" : value < 0 ? "-infinity" : "infinity"
     const text = String(value)
 

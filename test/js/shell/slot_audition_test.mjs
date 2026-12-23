@@ -686,11 +686,105 @@ describe('slot audition (Cut 3A + 3B)', () => {
         aud.dispose()
     })
 
-    test('unreached, blank, error, def, and as slots refuse spatial arming honestly without fabricating a pose', () => {
+    test('a reached primitive aims from its own entry pose regardless of nesting', () => {
+        for (const body of [
+            'fw 100\nrt ',
+            'when 1 do\n  fw 100\n  rt \nend',
+            'as B do\n  fw 100\n  rt \nend',
+            'def leg() do\n  fw 100\n  rt \nend\nleg()',
+            'def leg len do\n  fw len\n  rt \nend\nleg 100',
+            'def leg len do\n  fw len\n  rt \nend\ndef walk do\n  when 1 do\n    leg 100\n  end\nend\nas B do\n  walk\nend',
+        ]) {
+            const cursor = body.indexOf('rt ') + 3
+            const h = makeAuditionHarness(body, cursor, { admit: false })
+            h.clearing.faces.spatial.refresh()
+            const armed = h.clearing.faces.audition.read()
+            assert.equal(armed.armed, true, body)
+            assert.ok(near3(armed.entryPose.position, [100, 0, 0]), body)
+            const pt = h.clientForRightTurn(72)
+            h.canvas.emit('pointermove', { target: h.canvas, clientX: pt.x, clientY: pt.y, buttons: 0 })
+            h.flushFrames()
+            assert.equal(h.clearing.faces.audition.read().lastText, '72', body)
+            assert.equal(h.docChanges.length, 0)
+            assert.equal(h.pressKey('Tab'), true, body)
+            assert.equal(h.view.state.doc.toString(), body.replace('rt ', 'rt 72'), body)
+            assert.equal(h.docChanges.length, 1)
+            h.clearing.dispose()
+        }
+    })
+
+    test('one source edit varies every visit, not just the one used for aiming', () => {
+        const src = 'def leg len do\n  fw len\n  rt \nend\nloop 5 do\n  leg 100\nend'
+        const h = makeAuditionHarness(src, src.indexOf('rt ') + 3)
+        h.clearing.faces.spatial.refresh()
+        const pt = h.clientForRightTurn(72)
+        h.canvas.emit('pointermove', { target: h.canvas, clientX: pt.x, clientY: pt.y, buttons: 0 })
+        h.flushFrames()
+        const cue = h.cues.get('slot-audition')
+        assert.equal(cue.turns.length, 5)
+        assert.ok(near3(cue.anchors[0].position, [100, 0, 0]))
+        assert.ok(near3(cue.segments.at(-1).to, [0, 0, 0]))
+        assert.equal(h.docChanges.length, 0)
+        assert.equal(h.pressKey('Enter'), true)
+        assert.equal(h.view.state.doc.toString(), src.replace('rt ', 'rt 72'))
+        assert.equal(h.docChanges.length, 1)
+        h.clearing.dispose()
+    })
+
+    test('the same rule carries a distance through a rotated call in a different actor', () => {
+        const src = 'def leg do\n  fw \nend\nfw 100\nrt 90\nas B do\n  leg\nend'
+        const h = makeAuditionHarness(src, src.indexOf('fw ') + 3)
+        h.clearing.faces.spatial.refresh()
+        const { entryPose } = h.clearing.faces.audition.read()
+        assert.ok(near3(entryPose.position, [100, 0, 0]))
+        const pt = worldToClient(100, -35)
+        h.canvas.emit('pointermove', { target: h.canvas, clientX: pt.x, clientY: pt.y, buttons: 0 })
+        h.flushFrames()
+        assert.equal(h.clearing.faces.audition.read().lastText, '35')
+        assert.equal(h.pressKey('Tab'), true)
+        assert.equal(h.view.state.doc.toString(), src.replace('fw ', 'fw 35'))
+        h.clearing.dispose()
+    })
+
+    test('the chosen visit moves the pivot and invalidates the old sample, not the source', () => {
+        const src = 'def leg len do\n  fw len\n  rt \nend\nleg 100\nleg 40'
+        const h = makeAuditionHarness(src, src.indexOf('rt ') + 3)
+        const { spatial, audition, witness } = h.clearing.faces
+        const aim = (degrees, x) => {
+            const pt = h.clientForRightTurn(degrees, 80, [x, 0, 0])
+            h.canvas.emit('pointermove', { target: h.canvas, clientX: pt.x, clientY: pt.y, buttons: 0 })
+        }
+        spatial.refresh()
+        witness.inspectSource(src.replace('leg 40', 'leg 60'), 3)
+        witness.stepVisit(1)
+        assert.equal(audition.read().entryPose.position[0], 100, 'another recording cannot move this aim')
+        witness.inspectSource(src, 3)
+        assert.equal(audition.read().entryPose.position[0], 100)
+        aim(45, 100)
+        h.flushFrames()
+        assert.equal(audition.read().lastText, '45')
+        aim(25, 100)
+        assert.equal(witness.stepVisit(1), true)
+        h.flushFrames()
+        assert.equal(audition.read().entryPose.position[0], 140)
+        assert.equal(audition.read().visible, false)
+        assert.equal(audition.read().lastText, null)
+        assert.equal(h.cues.has('slot-audition'), false)
+        assert.equal(h.docChanges.length, 0)
+        aim(72, 140)
+        h.flushFrames()
+        assert.equal(audition.read().lastText, '72')
+        assert.equal(h.pressKey('Tab'), true)
+        assert.equal(h.view.state.doc.toString(), src.replace('rt ', 'rt 72'))
+        h.clearing.dispose()
+    })
+
+    test('no primitive visit means no aim, even when a surrounding block or a namesake definition ran', () => {
         for (const [doc, marker] of [
             ['loop 0 do\n  fw 100\n  rt \nend', 'rt '],
-            ['def leg() do\n  fw 100\n  rt \nend\nleg()', 'rt '],
-            ['as B do\n  fw 100\n  rt \nend', 'rt '],
+            ['when 0 do\n  fw 100\n  rt \nend', 'rt '],
+            ['def leg() do\n  fw 100\n  rt \nend', 'rt '],
+            ['def rt do\n  fw 100\nend\nrt ', '\nrt '],
             ['loop 5 do\n  fw 100\n  rt ', 'rt '],
         ]) {
             const h = makeAuditionHarness(doc, doc.indexOf(marker) + marker.length, { admit: false })

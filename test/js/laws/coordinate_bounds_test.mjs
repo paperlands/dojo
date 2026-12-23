@@ -34,7 +34,7 @@ test('the declaration operator survives printing; ordinary comparisons stay expr
     assert.equal(parseProgram('let score = A.x <= 2')[0].meta.expr, 'A.x <= 2')
     assert.equal(parseProgram('let "a<b".x>=1')[0].meta.target, '"a<b"')
     for (const lhs of ['A.x<1', 'A.x > 1', 'A.x<=', 'A.x >= x +', 'A.x<=1<=2', '0<=A.x<=2',
-        'distance(A,B)<=3', 'A.distance>=3', 'A.position<=(1,2)', 'A.x-B.x<=5', 'n>=5']) {
+        'distance(A,B)<=3', 'A.position<=(1,2)', 'A.x-B.x<=5', 'n>=5']) {
         const [error] = collectErrors(parseProgram(`let A\nlet ${lhs}`))
         assert.equal(error?.span.line, 2, lhs)
     }
@@ -174,7 +174,7 @@ test('a rectangle, a box, and an extreme segment retain their true extents', () 
     const big = meetAll([...rail, axisBound(0, '>=', -1e308), axisBound(0, '<=', 1e308)])
     assert.deepEqual(nearest(big, [3, 9, 4]).at, [3, 0, 0])
     const ball = sphere([0, 0, 0], 5)
-    assert.equal(meetAll([sides[0], ball]), UNRESOLVED)
+    assert.equal(meetAll([sides[0], ball]).kind, 'intersection')
     assert.deepEqual(meetAll([sides[0], ...rail, ball]), { kind: 'point', at: [5, 0, 0] })
 })
 

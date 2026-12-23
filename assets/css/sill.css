@@ -784,6 +784,11 @@
   opacity: 0.45;
 }
 
+.cm-editor button.cm-witness-lens[data-roll] {
+  cursor: ew-resize;
+  touch-action: pan-y;
+  user-select: none;
+}
 .cm-editor button.cm-witness-lens {
   appearance: none;
   position: relative;
@@ -828,6 +833,10 @@
 .cm-editor button.cm-witness-lens:focus-visible {
   outline: 1px solid var(--helios-sun);
 }
+.cm-editor .cm-witness-effect {
+  white-space: pre-wrap;
+  color: var(--ack-ink);
+}
 .cm-editor .cm-witness-input {
   color: var(--helios-caption);
   font-size: .93em;
@@ -838,6 +847,9 @@
   max-inline-size: 100%;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.cm-editor button.cm-witness-lens:has(.cm-witness-effect) .cm-witness-now {
+  min-inline-size: 0;
 }
 .cm-editor button.cm-witness-lens .cm-witness-join:not(:last-child) {
   white-space: normal;
@@ -909,6 +921,36 @@
 .nerve-sill [data-visits] :is(.sill-rail-cue, .sill-rail-limb, .sill-rail-halo, .sill-rail-graze) { display: none; }
 .nerve-sill [data-visits] .sill-rail-cut { opacity: .22; }
 .nerve-sill .sill-rail:not([data-visits]) .sill-rail-series { display: none; }
+.cm-editor .cm-family-read {
+  background: color-mix(in oklch, var(--helios-sun) 18%, transparent);
+  border-radius: .2em;
+}
+.cm-editor button.cm-witness-lens[data-reading]::before {
+  box-shadow: 0 0 .45em currentColor;
+}
+.cm-editor button.cm-witness-lens[aria-pressed=false] .cm-witness-now {
+  opacity: .82;
+}
+.cm-editor button.cm-witness-lens:is(:hover, :focus) .cm-witness-now {
+  opacity: 1;
+  text-shadow: 0 0 .5em color-mix(in srgb, currentColor 50%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cm-editor button.cm-witness-lens[aria-pressed=false]::before {
+    animation: witness-ember 1.6s ease-out;
+  }
+  .cm-editor button.cm-witness-lens[aria-pressed=false] .cm-witness-now {
+    animation: witness-reading 1.6s ease-out;
+  }
+  @keyframes witness-ember {
+    0% { opacity: 0; }
+    20%, 35% { opacity: 1; transform: translateY(-50%) scale(1.12); box-shadow: 0 0 .72em currentColor; }
+  }
+  @keyframes witness-reading {
+    0% { opacity: 0; }
+    20%, 35% { opacity: 1; text-shadow: 0 0 .55em currentColor; }
+  }
+}
 .cm-editor .cm-witness-term {
   text-decoration: underline var(--helios-sun);
   text-underline-offset: .22em;

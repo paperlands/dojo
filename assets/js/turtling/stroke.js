@@ -50,6 +50,7 @@ export function extend(stroke, point, style, tag = 0) {
     stroke.contour.color = style.color
     stroke.contour.thickness = style.thickness
     stroke.contour.points.push(point)
+    stroke.lastPos = point
     if (tag !== 0 || stroke.contour.tags) {
         if (!stroke.contour.tags) stroke.contour.tags = new Array(stroke.contour.points.length - 2).fill(0)
         stroke.contour.tags.push(tag)

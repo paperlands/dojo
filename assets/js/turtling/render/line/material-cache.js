@@ -72,6 +72,7 @@ export function createMaterialCache(opts = {}) {
             return cueMat
         },
 
+        baseOf(material) { return origins.get(material) ?? material },
         bindOpacity(mesh, opacity) {
             requireLive()
             const previous = bindings.get(mesh)

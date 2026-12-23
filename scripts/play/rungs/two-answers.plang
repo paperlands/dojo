@@ -4,10 +4,10 @@ let r = 100
 
 color steelblue
 jmpto A.x (-r)
-arc (2*pi*r) 360
+arc r 360
 color coral
 jmpto B.x (-r)
-arc (2*pi*r) 360
+arc r 360
 
 jmpto 0 0
 let P

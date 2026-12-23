@@ -129,6 +129,18 @@ describe('generic ambient beings', () => {
         assert.deepEqual(scheduler.ambients.read('beacon'), before)
     })
 
+    test('spawned ambient children inherit live recursion and command limits', () => {
+        const scheduler = makeScheduler()
+        scheduler.ambients.mount('beacon', { detail: 'fixed light' })
+        scheduler.ambients.update('beacon', { position: [1, 2, 3], rotation: yaw(0) })
+        const host = run(scheduler, 'limitRecurse 700\nlimitCommand 5000\nas beacon do\n  fw 20\nend', 'limitsHost')
+        const child = ambientChild(host, 'beacon')
+        assert.ok(child)
+        const state = child.batch ?? child.actorState
+        assert.equal(state.maxRecurseDepth, 701)
+        assert.equal(state.maxCommands, 5000)
+    })
+
     test('delegates to a live being, including paths and custom functions, without self-recursion', () => {
         const scheduler = makeScheduler()
         const hand = run(scheduler, 'fw 10', 'A')

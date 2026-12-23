@@ -1,4 +1,4 @@
-import { evaluateCandidate } from "./detached_eval.js"
+import { evaluateCandidate, observeCandidate } from "./detached_eval.js"
 import { canonicalNumber, captureAmbients, clonePose, cloneVars, hasOnlyDataProps, readOwnData } from "./trial_inputs.js"
 import { argumentRange, collectErrors, parseProgram } from "./parse.js"
 import { previewTails, diffTerminalPose, diffWalk } from "./walk_diff.js"
@@ -149,28 +149,7 @@ export function applyCheckedSplice(snapshot, splice) {
     })
 }
 
-function buildEvalOpts(conditions, witness) {
-    const opts = {
-        ageMs: conditions.ageMs,
-        ambients: conditions.ambients,
-        allowRandom: conditions.allowRandom,
-        allowSideEffects: conditions.allowSideEffects,
-        witness,
-    }
-    if (conditions.caps) opts.caps = conditions.caps
-    if (conditions.env) {
-        opts.env = {
-            pose: conditions.env.pose,
-            vars: conditions.env.vars,
-            penDown: conditions.env.penDown,
-            ...(conditions.env.loopCounter !== null ? { loopCounter: conditions.env.loopCounter } : {}),
-            ...(conditions.env.birthtime !== null ? { birthtime: conditions.env.birthtime } : {}),
-        }
-    }
-    return opts
-}
-
-export function runTrial(snapshot, conditions, { witness = false, maxSightings = null, terms = false } = {}) {
+function trialRequest(snapshot, conditions, { witness = false, maxSightings = null, terms = false, epochs = false } = {}) {
     if (!OWNED_SNAPSHOTS.has(snapshot)) {
         return Object.freeze({ status: "unavailable", reason: "invalid-snapshot", snapshot: null, conditions: null })
     }
@@ -181,37 +160,34 @@ export function runTrial(snapshot, conditions, { witness = false, maxSightings =
         terms: terms === true,
         ...(Number.isSafeInteger(maxSightings) && maxSightings > 0 ? { maxSightings } : {}),
     }
-    const evaluated = evaluateCandidate(snapshot.source, buildEvalOpts(conditions, witnessOpt))
-    if (evaluated.status !== "ready") {
-        return Object.freeze({
-            status: evaluated.status,
-            reason: evaluated.reason,
-            error: evaluated.error ?? null,
-            snapshot,
-            conditions,
-            basis: evaluated.basis ?? null,
-            extent: null,
-            cue: null,
-            terminalPose: null,
-            witness: null,
-            epochs: EMPTY_LIST,
-            witnessRequested: witness === true,
-        })
-    }
-    return Object.freeze({
-        status: "ready",
-        reason: null,
-        error: null,
-        snapshot,
-        conditions,
-        basis: evaluated.basis,
-        extent: evaluated.extent,
-        cue: evaluated.cue,
-        terminalPose: evaluated.terminalPose,
-        witness: evaluated.witness,
-        epochs: evaluated.epochs,
-        witnessRequested: witness === true,
+    const opts = { ...conditions, witness: witnessOpt, epochs }
+    const read = result => Object.freeze({
+        reason: null, error: null, basis: null, extent: null, cue: null,
+        terminalPose: null, witness: null, epochs: EMPTY_LIST,
+        ...result, snapshot, conditions, witnessRequested: witness === true,
     })
+    return { opts, read }
+}
+
+export function runTrial(snapshot, conditions, options) {
+    const request = trialRequest(snapshot, conditions, options)
+    if (!request.read) return request
+    return request.read(evaluateCandidate(snapshot.source, request.opts))
+}
+
+export function* observeTrial(snapshot, conditions, options, timing) {
+    const request = trialRequest(snapshot, conditions, options)
+    if (!request.read) return request
+    const run = observeCandidate(snapshot.source, request.opts, timing)
+    try {
+        while (true) {
+            const { value, done } = run.next()
+            if (done) return request.read(value)
+            yield request.read(value)
+        }
+    } finally {
+        run.return()
+    }
 }
 
 export const WHOLE_WALK_QUESTION = Object.freeze({ kind: "whole-walk" })

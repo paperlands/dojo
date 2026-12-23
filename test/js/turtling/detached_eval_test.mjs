@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { evaluateCandidate } from "../../../assets/js/turtling/detached_eval.js"
+import { evaluateCandidate, observeCandidate } from "../../../assets/js/turtling/detached_eval.js"
 import { nearestSighting, sightingsAtLine, summarizeLine } from "../../../assets/js/turtling/witness.js"
 import { createActorState } from "../../../assets/js/turtling/executor.js"
 import { parseProgram } from "../../../assets/js/turtling/parse.js"
@@ -111,6 +111,22 @@ test("contiguous walks, pen-up jumps, pure turns, and empty source map honestly 
     assert.ok(near3(empty.terminalPose.position, [0, 0, 0]))
 })
 
+test("inspecting terms preserves the active call and its argument identities", () => {
+    for (const [source, distance] of [
+        ["fn twice(x) x*2\nfw twice(3)", 6],
+        ["fn twice(n) n*2\nfn nested(t) twice(t)+t\nfw nested(3)", 9],
+        ["let M=(5,0)\nfn half(p) p.x/2\nfw half(M)", 2.5],
+    ]) {
+        const plain = evaluateCandidate(source)
+        const inspected = evaluateCandidate(source, { witness: { terms: true } })
+        assert.deepEqual(plain.terminalPose.position, [distance, 0, 0])
+        assert.equal(inspected.status, "ready", inspected.error)
+        assert.deepEqual(inspected.terminalPose, plain.terminalPose, source)
+        const move = inspected.witness.sightings.at(-1)
+        assert.equal(Number(move.terms.find(term => term.argument)?.value), distance)
+    }
+})
+
 test("nested as frames emit settled and in-flight epochs honestly in world coordinates", () => {
     const settled = evaluateCandidate("fw 10\nas 'wing' do\n  lt 90\n  fw 20\nend")
     assert.equal(settled.status, "ready")
@@ -153,7 +169,7 @@ test("focus never joins two owners or two lifts, but keeps one curved glide toge
     const siblings = focus("as A do\n fw 10\nend\nas B do\n jmpto 10 0\n fw 10\nend")
     assert.equal(siblings.epochs.length, 2)
     assert.equal(focus("jmp 10\njmp 0\njmp 10").epochs.length, 2)
-    const arc = evaluateCandidate("speed 100\narc 100 360", { focus: { line: 2 }, env: { penDown: false } })
+    const arc = evaluateCandidate("speed 100\narc (100/(2*pi)) 360", { focus: { line: 2 }, env: { penDown: false } })
     assert.equal(arc.cue.segments.length, 0)
     assert.equal(arc.epochs.length, 1)
     assert.equal(arc.epochs[0].epoch.knots.length, arc.cue.glides.length + 1)
@@ -539,6 +555,96 @@ test("witness sightings capture frozen world entry SE3 across loops and rotated 
     assert.ok(near3(forwardOf(childRt.rotation), [0, -1, 0]))
 })
 
+test("a sliced drawing resumes across breaths and waits without replaying or spending extra logical ticks", () => {
+    const source = "loop 800 do\n fw 1\n rt 3\nend\nfill\nwait 1\nrt 90\nfw 2"
+    const options = { caps: { maxTicks: 2 }, witness: true }
+    const whole = evaluateCandidate(source, options)
+    assert.equal(whole.status, "ready")
+    let time = 0
+    const run = observeCandidate(source, options, { clock: () => ++time, sliceMs: 0 })
+    const first = run.next().value
+    assert.equal(first.extent, "building")
+    const n = first.cue.segments.length
+    assert.ok(n > 0 && n < 800)
+    assert.equal(first.witness, undefined)
+    assert.equal(first.terminalPose, undefined)
+    let step
+    do { step = run.next() } while (!step.done)
+    assert.equal(first.cue.segments.length, n)
+    assert.deepEqual(step.value.cue, whole.cue)
+    assert.deepEqual(step.value.terminalPose, whole.terminalPose)
+    assert.equal(step.value.witness.sightings.length, whole.witness.sightings.length)
+    assert.deepEqual(step.value.epochs, [])
+})
+
+test("the work slice does not select evidence or certify a bounded result", () => {
+    const source = "fw 10\nwait 1\nrt 90\nfw 5"
+    const whole = evaluateCandidate(source)
+    const lean = evaluateCandidate(source, { epochs: false })
+    assert.deepEqual(lean.cue, whole.cue)
+    assert.deepEqual(lean.epochs, [])
+
+    let work = 0
+    const timing = { clock: () => ++work, sliceMs: 0 }
+    const animated = observeCandidate(source, { epochs: true }, timing)
+    assert.equal(animated.next().value.extent, "building")
+    const finished = animated.next().value
+    assert.deepEqual(finished.cue, whole.cue)
+    assert.deepEqual(finished.epochs.map(e => e.origin), whole.epochs.map(e => e.origin))
+    assert.ok(finished.epochs.length > 0)
+
+    const visits = observeCandidate(source, { witnessOnly: true, witness: true }, timing)
+    assert.equal(visits.next().value.cue, null)
+    const final = visits.next().value
+    assert.ok(final.witness.sightings.length)
+    assert.equal(final.cue, undefined)
+    assert.equal(final.epochs, undefined)
+
+    const caps = { maxCommands: 1 }
+    const observed = observeCandidate(source, { caps }, { sliceMs: null }).next().value
+    assert.equal(observed.status, "partial")
+    assert.equal(observed.cue.segments.length, 1)
+    const strict = evaluateCandidate(source, { caps })
+    assert.equal(strict.status, "unavailable")
+    assert.equal(strict.reason, observed.reason)
+    assert.equal(strict.cue, undefined)
+})
+
+test("a detached depth cap bounds both the caller and its descendants without losing the return strokes", () => {
+    const branch = "def branch n do\n fw n\n branch n+1\n fw 7\nend"
+    const nested = "as sky do\n branch 1\nend"
+    const caps = { maxRecurseDepth: 3, maxCommands: 30 }
+    for (const [limit, body, steps] of [
+        [700, "branch 1", [1, 2, 3, 7, 7, 7]],
+        [700, nested, [1, 2, 3, 7, 7, 7]],
+        [1, nested, [1, 2, 7, 7]],
+        [1, "let F = branch 1", [1, 2, 3, 7, 7, 7]],
+    ]) {
+        const src = `${branch}\nlimitRecurse ${limit}\n${body}`
+        const result = observeCandidate(src, { caps }, { clock: () => 0 }).next().value
+        assert.equal(result.reason, "execution-truncated", src)
+        assert.deepEqual(result.cue.segments.map(s => s.to[0] - s.from[0]), steps, src)
+    }
+})
+
+test("visual observation keeps bounded ink but never promotes it to a completed walk", () => {
+    const observe = (src, caps) => observeCandidate(src, { caps, witness: true }, { clock: () => 0 }).next().value
+    const recursive = "def branch n do\n fw n\n branch n+1\n fw 7\nend\nbranch 1"
+    const drawing = observe(recursive, { maxRecurseDepth: 3 })
+    assert.equal(drawing.status, "partial")
+    assert.equal(drawing.extent, "bounded")
+    assert.equal(drawing.reason, "execution-truncated")
+    assert.deepEqual(drawing.cue.segments.map(s => s.to[0] - s.from[0]), [1, 2, 3, 7, 7, 7])
+    assert.equal(drawing.terminalPose, undefined)
+    assert.equal(drawing.witness, undefined)
+    assert.equal(observe("loop forever do\n fw 2\nend", { maxCommands: 8 }).cue.segments.length, 8)
+    assert.equal(observe("loop 10 do\n fw 1\nend", { traceMax: 2 }).cue.segments.length, 10)
+    assert.equal(observe("fw 10\nwait 61\nfw 1").cue.segments.length, 1)
+    for (const src of ["fw 1\nshout 'test' 1", "fw 1\nfw random", "fw 1\nnoSuchThing 2"]) {
+        assert.equal(observe(src).cue, undefined)
+    }
+})
+
 test("a detached budget spans siblings, replacements and waits, but not separate trials", () => {
     const source = `as charge do
   loop 3 do
@@ -586,7 +692,7 @@ end`
     const upsized = evaluateCandidate("limit 99999\nloop 500 do\n  fw 1\nend", { caps: { maxCommands: 100 } })
     assert.equal(upsized.status, "refused")
 
-    for (const bad of [{ maxCommands: 0 }, { maxCommands: -1 }, { maxCommands: 1.5 }, { maxTicks: -1 }, { maxAgeMs: -1 }]) {
+    for (const bad of [{ maxCommands: 0 }, { maxCommands: -1 }, { maxCommands: 1.5 }, { maxRecurseDepth: 0 }, { maxTicks: -1 }, { maxAgeMs: -1 }]) {
         const res = evaluateCandidate("fw 10", { caps: bad })
         assert.equal(res.status, "unavailable")
         assert.equal(res.reason, "invalid-caps")

@@ -2199,6 +2199,37 @@ describe("mounted Outer draft playback", () => {
 describe("seatHand — device root occupancy handshake (keep-cut II)", () => {
     const seats = () => pushes.filter(([name]) => name === "seatHand").map(([, p]) => p)
 
+    test("HTTP uses a guest only when the journal has no root", async (t) => {
+        globalThis.isSecureContext = false
+        t.after(() => { delete globalThis.isSecureContext })
+        const { idb, KeyRange } = createMemoryIDB()
+        const dbName = "mount-guest"
+        const engine = createEngine({ idb, KeyRange, dbName, crypto: {} })
+        journalFactory = () => realJournalDoor({ engine })
+        t.after(() => { journalFactory = null })
+
+        const { hook } = await mount()
+        await until(() => seats().length === 1)
+        assert.deepEqual(seats(), [{ guest: true }])
+        assert.deepEqual(await engine.hand(), { root: null, signing: "unavailable" })
+
+        const birth = genesisBytes((bytes) => bytes.fill(9), { t: 1, n: 0 })
+        await seedSelf(idb, dbName, "genesis", birth)
+        hook.reconnected()
+        await until(() => seats().length === 2)
+        assert.deepEqual(seats()[1], { root: keepName(birth) })
+    })
+
+    test("a journal failure is not a guest request", async () => {
+        const gate = deferred()
+        await mount({ gate })
+        nerveSink = { push: (n) => notices.push(n) }
+        gate.reject(new Error("worker gone"))
+        await tick()
+        assert.deepEqual(seats(), [])
+        assert.match(notices[0].msg, /Could not join/)
+    })
+
     test("pushes seatHand on first room attachment and again on reconnected", async () => {
         const root = "a".repeat(64)
         const gate = deferred()

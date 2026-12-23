@@ -74,8 +74,8 @@ test('the pencil resolves its own bend even when the handle is a single straight
     assert.ok(gap < 0.051, `largest missed excursion: ${gap}`)
     near(original[0], loopAt(0), 'departure')
     near(original.at(-1), loopAt(1), 'return')
-    const straightArc = loop.replace('goto 0 0', 'lt 90\n  arc 192 0')
-    for (const source of [straightArc, straightArc.replace('speed 48', ''), loop.replace('speed 48', 'speed 192')]) {
+    const straightArc = loop.replace('goto 0 0', 'lt 90\n  fw 192')
+    for (const source of [straightArc, loop.replace('speed 48', 'speed 192')]) {
         const other = drawLoop(source)
         assert.equal(other.length, original.length)
         original.forEach((p, i) => near(other[i], p, 'same geometric response'))
@@ -319,11 +319,11 @@ let ink = trace U
 let shadow = trace V
 as X do
  speed 100
- arc 100 360
+ arc (100/(2*pi)) 360
 end
 as Y do
  speed 50
- arc 50 360
+ arc (50/(2*pi)) 360
 end`
 
 test('a shared pin is a dependency, not a reason to cut or defer the other handle', () => {

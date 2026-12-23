@@ -1,13 +1,13 @@
 import { SE3, SO3 } from "../se3.js"
 import { toLocalPose, toWorldPose, toLocalPoint, toWorldPoint } from "../localize.js"
-import { freePoint } from "./batch.js"
+import { freePoint, hasBody } from "./batch.js"
 import { pointQuery } from "./authored.js"
 import { lawContext } from "./candidate.js"
 import { meetAll, nearest } from "./meet.js"
 import { actionBetween, interpretAction, copyAction } from "./action.js"
 
 const identicalPosition = (a, b) => a.length === b.length && a.every((v, i) => v === b[i])
-const bodyless = frame => frame.isPlace === true && frame.generator == null && frame.actorState == null
+const bodyless = frame => frame.isPlace === true && !hasBody(frame)
 
 export function createHandState(registry, world) {
     const actions = new Map()

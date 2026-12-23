@@ -43,7 +43,7 @@ as A do
   ${move}
 end`
     const grounded = walk(page('fw 90'))
-    const steered = walk(page('arc 90 0 90'))
+    const steered = walk(page('arc (180/pi) 0 90'))
     grounded.advance(1000)
     steered.advance(1000)
     assert.ok(grounded.s.done)

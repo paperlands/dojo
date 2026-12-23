@@ -59,6 +59,30 @@ defmodule Dojo.Cluster.LanTest do
   end
 
   describe "application traffic" do
+    test "a guest joins and leaves across nodes" do
+      clan = "Guest#{System.unique_integer([:positive])}"
+      topic = "class:shell:" <> clan
+      assert {:ok, :ok} = Lan.call(2, LanNode, :subscribe, [topic])
+      {:ok, watcher} = Lan.call(1, :erlang, :self, [])
+      session = %DojoWeb.Session{id: Ecto.UUID.generate(), name: "wren"}
+
+      socket = %Phoenix.LiveView.Socket{
+        transport_pid: watcher,
+        assigns: %{__changed__: %{}, session: session, clan: clan, root: nil, lanterns: []}
+      }
+
+      args = ["seatHand", %{"guest" => true}, socket]
+      assert {:ok, {:noreply, seated}} = Lan.call(1, DojoWeb.ShellLive, :handle_event, args)
+      assert "guest-" <> _ = seated.assigns.root
+      key = topic <> ":" <> seated.assigns.root
+      await = fn event -> Lan.call(2, LanNode, :await_seat, [event, topic, key], 20_000) end
+
+      assert {:ok, %{name: "wren", phx_ref: ref}} = await.(:join)
+      table = Dojo.Table.via_tuple(key)
+      assert {:ok, :ok} = Lan.call(1, Dojo.Table, :remove_watcher, [table, watcher])
+      assert {:ok, %{phx_ref: ^ref}} = await.(:leave)
+    end
+
     test "PubSub carries a message between two live nodes" do
       topic = "lan:probe:#{System.unique_integer([:positive])}"
       # Not a ref: `ref_encoding' replaces references with routable aliases on

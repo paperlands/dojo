@@ -158,6 +158,16 @@ test('an unchanged context neither consumes nor restamps, and a repeated reason 
     assert.deepEqual(again.effects, [])
 })
 
+test('ghost text and completion previews carry no authority to edit', () => {
+    for (const extra of [{ replacement: undefined }, { replacement: null }, { kind: 'completion' }]) {
+        const live = stepProposal(initialProposalField(), { type: 'propose', proposal: made(extra) }).state
+        const reply = stepProposal(live, { type: 'kindle' })
+        assert.equal(reply.consumed, false)
+        assert.equal(reply.state, live)
+        assert.deepEqual(reply.effects, [])
+    }
+})
+
 test('kindle commits only from proposed, returning idle plus one-shot commitEdit', () => {
     const reply = stepProposal(proposed().state, { type: 'kindle', source: 'tab' })
     assert.equal(reply.consumed, true)

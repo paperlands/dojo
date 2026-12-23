@@ -114,6 +114,8 @@ local_network? =
   config_env() in [:dev, :local, :lan] or
     (config_env() == :test and System.get_env("DOJO_LOCAL_NETWORK") == "1")
 
+config :dojo, :guest_seats, local_network? or config_env() == :test
+
 if local_network? do
   # ── Dev/Local: mDNS multicast discovery ────────────────────────────
   # UUID identity survives WiFi roaming; mDNS TXT records carry the name.
@@ -294,13 +296,15 @@ if config_env() == :prod do
       You can generate one by calling: mix phx.gen.secret
       """
 
-  host = System.get_env("PHX_HOST") || "example.com"
+  host = System.get_env("PHX_HOST")
   port = String.to_integer(System.get_env("PORT") || "4000")
+  managed? = Enum.any?(~w(FLY_MACHINE_ID FLY_APP_NAME FLY_PRIVATE_IP POD_IP), &System.get_env/1)
+  bare_ip = unless managed?, do: System.get_env("PARTISAN_IP")
 
   config :dojo, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 
   config :dojo, DojoWeb.Endpoint,
-    url: [host: host, port: 443, scheme: "https"],
+    url: [host: host || "example.com", port: 443, scheme: "https"],
     http: [
       # Enable IPv6 and bind on all interfaces.
       # Set it to  {0, 0, 0, 0, 0, 0, 0, 1} for local network only access.
@@ -310,6 +314,26 @@ if config_env() == :prod do
       port: port
     ],
     secret_key_base: secret_key_base
+
+  private_lan? =
+    case bare_ip && :inet.parse_ipv4_address(String.to_charlist(bare_ip)) do
+      {:ok, {10, _, _, _}} -> true
+      {:ok, {172, n, _, _}} when n in 16..31 -> true
+      {:ok, {192, 168, _, _}} -> true
+      _ -> false
+    end
+
+  if bare_ip && host do
+    config :dojo, DojoWeb.Endpoint, check_origin: ["https://#{host}"]
+  end
+
+  if private_lan? and is_nil(host) do
+    config :dojo, :guest_seats, true
+
+    config :dojo, DojoWeb.Endpoint,
+      url: [host: bare_ip, port: port, scheme: "http"],
+      check_origin: ["http://#{bare_ip}:#{port}"]
+  end
 
   # ## SSL Support
   #

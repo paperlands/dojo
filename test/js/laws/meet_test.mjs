@@ -233,6 +233,30 @@ test("a cone: a fixed angle from an axis, and its conic section", () => {
     assert.ok(hits.at.every((p) => meet(c, point(p)).kind === "point"), "every hit is on the cone")
 })
 
+test("an axial sphere cuts both halves of a cone; neither half is chosen by the meet", () => {
+    const c = cone([0,0,0], [1,0,0], 60)
+    const s = sphere([-100,0,0], 200)
+    const pair = meet(s,c)
+    assert.deepEqual(pair, meet(c,s))
+    assert.equal(dofOf(pair), 1)
+    assert.equal(pair.cuts.length, 2)
+    for (const cut of pair.cuts) {
+        assert.equal(cut.kind, 'circle')
+        for (const p of circleSamples(cut)) {
+            assert.ok(Math.abs(Math.hypot(...p) - 2*Math.abs(p[0])) < 1e-8)
+            assert.ok(Math.abs(Math.hypot(p[0]+100,p[1],p[2]) - 200) < 1e-8)
+            assert.equal(meet(pair,point(p)).kind,'point')
+        }
+    }
+    assert.ok(nearest(pair,[100,0,0]).at[0] > 0)
+    assert.ok(nearest(pair,[-200,0,0]).at[0] < 0)
+    assert.equal(meet(pair,plane([0,0,0],[0,1,0])).at.length,4)
+    assert.equal(meet(sphere([0,1,0],200),c).kind,'unresolved')
+    assert.equal(meet(sphere([100,0,0],20),c).kind,'empty')
+    assert.equal(meet(sphere([0,0,0],0),c).kind,'point')
+    assert.equal(meet(sphere([0,0,0],20),cone([0,0,0],[1,0,0],90)).kind,'circle')
+    assert.equal(meet(sphere([0,0,0],20),cone([0,0,0],[1,0,0],0)).kind,'points')
+})
 test("a plane cuts the cone into the conic family", () => {
     const c = cone([0, 0, 0], [0, 1, 0], 45)
     const nrm = (v) => { const n = Math.hypot(...v); return v.map((x) => x / n) }
@@ -347,6 +371,17 @@ test("meet: separation is a length, and a scaled conic names the SAME roots", ()
         assert.ok(Math.abs(one.at[i][j] - tiny.at[i][j]) < 1e-9, "same root")
 })
 
+test("a point between conic samples belongs to the section, not to the cylinder above it", () => {
+    for (const k of [1e-7, 1, 1e7]) {
+        const section = conic("circle", [0,0,2], [1,0,0], [0,1,0], [0,0,1], [k,0,k,0,0,-k])
+        const p = [0.6,0.8,2]
+        assert.deepEqual(meet(section, point(p)), point(p))
+        assert.deepEqual(nearest(section, p).at, p)
+        assert.equal(meet(section, point([0.6,0.8,3])), EMPTY)
+        assert.equal(meet(section, point([0,0,2])), EMPTY)
+    }
+})
+
 function* permutations(items) {
     if (items.length < 2) { yield items; return }
     for (let i = 0; i < items.length; i++)
@@ -421,7 +456,9 @@ test("meetAll: a thin slot stays a box, never a collapsed plane", () => {
     assert.equal(slot.max[1], 1e-6)
     assert.notEqual(slot.min[1], slot.max[1])
     const withBall = meetAll([axisBound(1, ">=", 0), axisBound(1, "<=", 1e-6), sphere([0, 0, 0], 10)])
-    assert.equal(withBall.kind, "unresolved")
+    assert.equal(withBall.kind, "intersection")
+    assert.equal(withBall.boundary.length, 2)
+    assert.equal(dofOf(withBall), 2)
 })
 
 test("halfplane meets sphere using the halfplane origin, not the sphere center", () => {

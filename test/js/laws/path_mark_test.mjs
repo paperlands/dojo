@@ -281,6 +281,79 @@ ${CROSSING}`)
         'a path→path re-declaration is not a retraction')
 })
 
+test('a mark rewrites active segments in place and retires buffers only on growth or tag layout change', () => {
+    const { group, groups, context } = drawing()
+    const cache = context.materials = createMaterialCache()
+    const show = (runs, tag = 7, color = 'red') => materialize({
+        type: 'pathmark', key: 'w', runs, color, thickness: 2, tag, tagSpace: color,
+    }, groups, context)
+    const a = [0,0,0], b = [3,4,0], c = [3,4,12], d = [100,100,100]
+    show([[a,b,c,d]])
+    const [line] = group.children, geometry = line.geometry
+    const p = geometry.attributes.instanceStart.data, tags = geometry.attributes.instanceTag
+    const distances = geometry.attributes.instanceDistanceStart.data
+    const version = p.version
+    let disposed = 0
+    geometry.addEventListener('dispose', () => disposed++)
+    cache.bindOpacity(line,0.5)
+    show([[c,b,a]], 9, 'blue')
+    assert.equal(cache.variantCount,0)
+    assert.equal(group.children[0],line)
+    assert.equal(line.geometry,geometry)
+    assert.equal(line.material,cache.get('blue',2))
+    assert.equal(line._tagSpace,'blue')
+    assert.equal(geometry.instanceCount,2)
+    assert.equal(geometry.attributes.instanceStart.data,p)
+    assert.equal(geometry.attributes.instanceTag,tags)
+    assert.equal(geometry.attributes.instanceDistanceStart.data,distances)
+    assert.ok(p.version > version)
+    assert.deepEqual([...p.array.slice(0,12)],[...c,...b,...b,...a])
+    assert.deepEqual([...distances.array.slice(0,4)],[0,12,12,17])
+    assert.deepEqual([...tags.array.slice(0,2)],[9,9])
+    assert.deepEqual(geometry.boundingBox.max.toArray(),c)
+    show([[b],[c]])
+    assert.equal(line.geometry,geometry)
+    assert.deepEqual([...p.array.slice(0,12)],[...b,...b,...c,...c])
+    assert.deepEqual([...distances.array.slice(0,4)],[0,0,0,0])
+    assert.equal(disposed,0)
+    show([[a,b,c,d,a,b]])
+    assert.equal(disposed,1)
+    const grown = line.geometry
+    assert.equal(grown.instanceCount,5)
+    grown.addEventListener('dispose', () => disposed++)
+    show([[a,b]],0)
+    assert.equal(disposed,2)
+    assert.equal(line.geometry.attributes.instanceTag,undefined)
+    show([[b,c]])
+    assert.equal(line.geometry.attributes.instanceTag.array[0],7)
+    line.geometry.addEventListener('dispose', () => disposed++)
+    show([])
+    assert.equal(disposed,3)
+    assert.equal(group.children.length,0)
+    cache.dispose()
+})
+
+test('vectors update endpoints, distances, tags and arrow visibility without rebuilding the shaft', () => {
+    const { groups, context } = drawing()
+    const cache = context.materials = createMaterialCache()
+    const show = (to,tag,thickness) => materialize({
+        type: 'vector', name: 'v', from: [1,2,3], to, color: 'red', tag, tagSpace: tag, thickness,
+    },groups,context)
+    show([3,2,3],7,1)
+    const { line, head } = context.vectors.get('v'), geometry = line.geometry
+    show([1,2,3],8,2)
+    assert.equal(head.visible,false)
+    show([4,6,3],9,3)
+    assert.equal(head.visible,true)
+    assert.equal(line.geometry,geometry)
+    assert.equal(line.material,cache.get('red',3))
+    assert.equal(line._tagSpace,9)
+    assert.equal(geometry.attributes.instanceTag.array[0],9)
+    assert.equal(geometry.attributes.instanceDistanceEnd.getX(0),5)
+    assert.deepEqual(endsOf(line),[1,2,3,4,6,3])
+    cache.dispose()
+})
+
 test('isolated visits share one tagged dot batch without joining, leaking or becoming ink', () => {
     const { group, context, groups } = drawing()
     const materials = context.materials = createMaterialCache()

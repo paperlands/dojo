@@ -55,9 +55,9 @@ let trail = trace B`)
             qExact: lampFormatExact(q.exact), partExact: lampFormatExact(part.exact), wholeExact: lampFormatExact(whole.exact) })
     }
     assert.deepEqual(readings.map(r => [r.b, r.q, r.part, r.whole]), [
-        [30, 1/3, 1, 1/3],
-        [45, 1/2, 3/2, 3/4],
-        [60, 2/3, 2, 4/3],
+        [30, rational(1n,3n), 1, rational(1n,3n)],
+        [45, rational(1n,2n), rational(3n,2n), rational(3n,4n)],
+        [60, rational(2n,3n), 2, rational(4n,3n)],
     ])
     assert.deepEqual(readings.map(r => [r.qExact, r.partExact, r.wholeExact]), [
         ['1/3', '1', '1/3'],
@@ -89,9 +89,9 @@ let fig = rig A M B (B.x/90)`)
         parser.parse = () => { throw new Error('parser called during bound reading') }
     }
     const poseOf = w.poseOfFor({ B: [60] })
-    assert.equal(lampSelect(use, 'q', poseOf).reading.value, 2 / 3)
+    assert.deepEqual(lampSelect(use, 'q', poseOf).reading.value, rational(2n, 3n))
     assert.equal(lampSelect(use, 'b.x/30', poseOf).reading.value, 2)
-    assert.equal(lampSelect(use, 'q*(b.x/30)', poseOf).reading.value, 4 / 3)
+    assert.deepEqual(lampSelect(use, 'q*(b.x/30)', poseOf).reading.value, rational(4n, 3n))
     assert.equal(lampFormatExact(lampExact(use, 'q*(b.x/30)', poseOf)), '4/3')
     assert.ok(lampOccurrences(use, poseOf).some(entry => entry.text === 'b.x/30'))
 })
@@ -220,7 +220,7 @@ let trail=trace B`)
     const use = w.factorUse()
     assert.ok(use?.tree)
     assert.equal(use.print(), 'f[1]')
-    assert.deepEqual([...use.descriptors.keys()], ['B.x'], 'the function body leaf was bound at resolution, not reconstructed')
+    assert.deepEqual(use.facetTargets, [w.point('B')], 'the function body leaf was bound at resolution, not reconstructed')
     const parsers = new Set()
     for (const frame of w.s.registry.values()) if (frame.deps?.mathParser) parsers.add(frame.deps.mathParser)
     for (const parser of parsers) {
@@ -228,7 +228,7 @@ let trail=trace B`)
         parser.parse = () => { throw new Error('parser called') }
     }
     const b60 = w.poseOfFor({ B: [60] })
-    assert.equal(use.evaluate(b60).value, 2 / 3)
+    assert.deepEqual(use.evaluate(b60).value, rational(2n, 3n))
     assert.equal(lampFormatExact(use.exactAt(b60)), '2/3')
     assert.equal(w.s.requestMotion(w.point('B'), at(60, 0), w.s.motionRevision, 'world').kind, 'accept')
     assert.equal(worldOf(w.point('M'))[0], 40)

@@ -1,13 +1,19 @@
 export { ReadingParser } from './parse.js'
-import { Evaluator } from './evaluate.js'
+import { Evaluator, finiteScalar, represented } from './evaluate.js'
 
 const LIMIT = 64
 
 export class ReadingEvaluator extends Evaluator {
     parameters = new WeakMap()
+    declarations = new WeakMap()
+
+    declareParameters(names, node, admission) {
+        this.declarations.set(names, names.map((_, i) => admission?.argumentSite(node, i)?.range))
+    }
 
     bindParameters(scope, names, line) {
-        const writes = Object.freeze(names.map((name, slot) => Object.freeze({ name, line, slot })))
+        const sites = this.declarations.get(names)
+        const writes = Object.freeze(names.map((name, slot) => Object.freeze({ name, line, slot, site: sites?.[slot] })))
         this.parameters.set(scope, new Map(writes.map(write => [write.name, write])))
         return writes
     }
@@ -38,14 +44,15 @@ export class ReadingEvaluator extends Evaluator {
             this.entry.termsTruncated = true
             return
         }
-        samples.push(Object.freeze({ from, to, value, slot: this.slot, write }))
+        const argument = from === this.site.from && to === this.site.to
+        samples.push(Object.freeze({ from, to, value: represented(value), slot: this.slot, write, argument }))
     }
 
-    run(node, context) {
+    run(node, context, ...invocation) {
         const location = this.site && this.parser.positions.get(node)
         if (location && !this.tokens) this.tokens = location.tokens
-        const value = super.run(node, context)
-        if (location && location.tokens === this.tokens && Number.isFinite(value)) {
+        const value = super.run(node, context, ...invocation)
+        if (location && location.tokens === this.tokens && finiteScalar(value)) {
             const write = location.write ?? (node.type === 'operand' ? this.parameter(context, node.value) : undefined)
             for (const { from, to } of location.spans) {
                 this.sample(this.site.from + from, this.site.from + to, value, write)
@@ -56,7 +63,7 @@ export class ReadingEvaluator extends Evaluator {
 
     endArgument(scalar) {
         const { site, entry } = this
-        if (site && Number.isFinite(scalar)) {
+        if (site && finiteScalar(scalar)) {
             const samples = entry.terms
             let captured = false
             for (let i = this.start; i < (samples?.length ?? 0); i++) {

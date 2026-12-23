@@ -1,5 +1,6 @@
 import { at, buildWorld, deps, drive, fork, worldOf } from '../../../test/js/laws/harness.mjs'
 import { firstMeeting, makePath } from '../../../assets/js/turtling/geometry.js'
+import { projected } from '../../../assets/js/turtling/mafs/number.js'
 
 export const steps = 72
 const names = ['span','lift','area','reach']
@@ -8,36 +9,29 @@ const digits = x => Number(x.toFixed(6))
 function paper(source) {
     const s = buildWorld({ trace: true })
     s.sliceFor(100)
-    const spec = fork('host', source)
-    const host = s.hotSwapChild('host', spec)
+    const host = s.hotSwapChild('host', fork('host', source))
     drive(s, { maxTicks: 200 })
     function check() {
         if (!s.done || s.errors.length || host.error) throw Error(s.errors[0]?.message ?? 'The drawing did not settle')
     }
     check()
-    return { s, actors: Object.fromEntries(host.children), ast: spec.code.ast, check }
+    return { s, actors: Object.fromEntries(host.children), check }
 }
 
 export function* wheel(source) {
-    const { s, actors, ast, check } = paper(source)
+    const { s, actors, check } = paper(source)
     const { P, Q, R, K, gauge, tip } = actors
-    const { mathParser, mathEvaluator } = deps()
-    const readings = names.map(name => {
-        const row = ast.find(n => n.type === 'Declaration' && n.value === name)
-        return [name, mathParser.parse(row.meta.expr)]
-    })
     let time = 50000
     for (let step = 0; step <= steps; step++) {
         const angle = step * 2 * Math.PI / steps
         const x = 3 + 15 * Math.cos(angle), y = 24 + 15 * Math.sin(angle)
-        const motion = s.requestMotion(P, at(x,y), s.motionRevision, 'world')
-        if (motion.kind !== 'accept') throw Error('The handle did not move')
+        const reply = s.requestMotion(P, at(x,y), s.motionRevision, 'world')
+        if (reply.kind !== 'accept') throw Error('The handle did not move')
+        if (reply.motion.classification !== 'admitted') throw Error('The handle fell behind')
         for (let i = 0; i < 16 && !s.done; i++) s.tick(time++)
         check()
         const p = worldOf(P), q = worldOf(Q), r = worldOf(R), k = worldOf(K)
-        if (Math.hypot(p[0]-x, p[1]-y) > 1e-6) throw Error('The handle fell behind')
-        const values = { 'Q.x': q[0], 'Q.y': q[1], 'K.x': k[0], 'R.x': r[0], 'R.y': r[1] }
-        for (const [name, expr] of readings) values[name] = mathEvaluator.run(expr, values)
+        const values = Object.fromEntries(names.map(name => [name, s.readScalar(name).value]))
         yield { step, p, q, r, k, values, gauge: worldOf(gauge), tip: worldOf(tip) }
     }
 }
@@ -51,7 +45,7 @@ export function drawing(source, samples, rise) {
     const { mathParser, mathEvaluator } = deps()
     const expr = mathParser.parse(rise)
     const points = samples.map(({ values }) => {
-        const y = mathEvaluator.run(expr, values)
+        const y = projected(mathEvaluator.run(expr, values))
         if (!Number.isFinite(y) || Math.abs(y) > 20) throw Error('Keep every pen height between −20 and 20.')
         return [digits(values.span), digits(y), 0]
     })

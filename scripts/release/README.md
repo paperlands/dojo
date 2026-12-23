@@ -224,9 +224,14 @@ overflow, a mid-instant, or a value that is not a walk — those stay
 `null` is a real reading, such as a bearing at coincidence. Do not treat it as
 zero. Runtime frames, functions, and chart metadata do not cross this boundary.
 
-A proposal needs exactly three finite coordinates. Native laws may project it
-to an admissible position, so read the accepted value rather than echoing the
-request. Headed turtles are unsupported. Dependent points still obey their defining
+A proposal needs exactly three finite coordinates. On acceptance, `verdict.motion`
+reports world positions `before`, `requested`, `landed`, the displacement `delta`,
+and the unanswered vector `refusal` (requested minus landed). Native motion is
+`admitted`, `law_projected` (moved but missed), or `law_refused` (missed without
+moving), using a 1e-6 world-unit tolerance. This `classification` describes the
+position, not the transaction. `followed` lists changed members of this commit,
+not dependent readings that settle later. Headed turtles are unsupported.
+Dependent points still obey their defining
 relationships; a proposal cannot break a binding. An `accept` verdict does not
 promise that the canvas has already repainted.
 Other verdicts include `missing`, `unsupported`, `busy`, `stale`, `refuse`,

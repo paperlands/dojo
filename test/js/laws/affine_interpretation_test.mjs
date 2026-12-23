@@ -21,7 +21,7 @@ test('compare equations by subject, but keep every occurrence for inspection', (
 
 test('one affine traversal gives the same occurrence boundaries, factors and signs in both interpretations', () => {
     for (const expr of [
-        'M-A=k*(B-A)', 'M-B=(1-k)*(A-B)', 'M-A=-(B-A)/k',
+        'M-A=k*(B-A)', 'M-A=+(B-A)/2', 'M-B=(1-k)*(A-B)', 'M-A=-(B-A)/k',
         'M-A=(B-A)*k+(C-B)/k', 'M-A=(B-A)*(k-k)+[0,0]',
     ]) {
         const source = meta(expr)
@@ -37,6 +37,20 @@ test('one affine traversal gives the same occurrence boundaries, factors and sig
     }
 })
 
+test('a coefficient reaches the geometric solver only after its scalar operations', () => {
+    for (const [factor, value] of [
+        ['1/49*49', 1], ['1/10+2/10-3/10', 0], ['1e16+1-1e16', 1],
+        ['9007199254740993-9007199254740992', 1], ['0.1+0.2', 0.1+0.2],
+    ]) {
+        const inline = meta('M-A=(' + factor + ')*(B-A)')
+        const named = linearForm(meta('M-A=k*(B-A)').form, () => value)
+        assert.deepEqual(inline.weights, named.weights, factor)
+        assert.deepEqual(inline.sections.at(-1).vectors, named.sections.at(-1).vectors, factor)
+    }
+    const nested = meta('M-A=((B-A)/49)*49')
+    assert.deepEqual(nested.weights, [1,-1,-1,1])
+    assert.equal(nested.sections.at(-1).vectors.at(-1).factor, 1)
+})
 test('cancellation never erases an unavailable factor or a pole', () => {
     for (const expr of ['M-A=0*((B-A)/k)', 'M-A=(B-A)*(k/k)', 'M-A=(B-A)/(k-k)']) {
         assert.equal(row(expr), null)

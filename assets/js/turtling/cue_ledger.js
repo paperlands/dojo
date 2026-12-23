@@ -1,6 +1,6 @@
 import { cloneQuat, SE3 } from './se3.js'
 import { bindWorld, relationSpans } from './laws/authored.js'
-import { flowPolyline, flowPoseAt, turnSweepAt } from './flow.js'
+import { flowPolyline, flowPoseAt, turnSweepAt, axialCue } from './flow.js'
 import { frameAt, liveIn, ownedFrames } from './frame.js'
 import { allDone, hasFlyingAncestor, inkBasisOf, inkWorldTransform, worldTransform } from './frame_tree.js'
 import { readTerminalPose } from './walk_diff.js'
@@ -332,11 +332,11 @@ export function createCueLedger(provenance, opts = {}) {
             version++
         },
 
-        recordTurn(pos, omegaRad, fromRot, nextRot, tag, step = 0) {
+        recordTurn(pos, omegaRad, fromRot, nextRot, tag, step = 0, axial = null) {
             const t = tag & TAG_MASK
             const s = ++seq
             const entry = { seq: s, tag: t, position: [...pos], omegaRad: [...omegaRad],
-                fromRot: cloneQuat(fromRot), nextRot: cloneQuat(nextRot) }
+                fromRot: cloneQuat(fromRot), nextRot: cloneQuat(nextRot), ...(axial ? { axial } : {}) }
             pushSample(turnDetail, entry, MAX_TURN_DETAIL)
             pushReservoir(turnsByTag, t, entry, MAX_TURNS_PER_TAG)
             lastTurnByTag.set(t, { seq: s, pos: entry.position, qx: nextRot.x, qy: nextRot.y, qz: nextRot.z, qw: nextRot.w })
@@ -522,7 +522,8 @@ function liveCueAt(entry, mask, glideMask, t, worldTransformOf, includeSegments,
     const segments = []
     const omegaRad = turnSweepAt(flow, t)
     if (omegaRad) {
-        const turn = { seq: Infinity, position: flow.q0, omegaRad, fromRot: flow.r0, nextRot: rotation }
+        const axial = axialCue(flow, t)
+        const turn = { seq: Infinity, position: flow.q0, omegaRad, fromRot: flow.r0, nextRot: rotation, ...(axial ? { axial } : {}) }
         return { head, segments, draw: false, turn: { turn, wt, identity } }
     }
     if (!flow.draw || includeSegments) {
@@ -571,14 +572,18 @@ function runIndexByTag(provenance, runs) {
     }
     return out
 }
-
 function materializeTurn({ turn, wt, identity }) {
-    const { fromRot, nextRot, omegaRad } = turn
+    const { fromRot, nextRot, omegaRad, axial } = turn
     const [x, y, z] = omegaRad
-    const rollOnly = x !== 0 && y === 0 && z === 0
-    const angleRad = Math.hypot(x, y, z) * Math.sign(z || y || x || 1)
     const direction = (rot, v) => Object.freeze(applyDir(wt, identity, rot.rotateVec(...v)))
-    const axis = direction(fromRot, angleRad ? omegaRad.map(v => v / angleRad) : [0, 0, 1])
+    const rollOnly = axial ? axial.axis === 0 : x !== 0 && y === 0 && z === 0
+    const angleRad = axial
+        ? Number(axial.degrees) * (axial.ratio ?? 1) * (axial.fraction ?? 1) * (Math.PI / 180)
+        : Math.hypot(x, y, z) * Math.sign(z || y || x || 1)
+    const axisVec = axial
+        ? [axial.axis === 0 ? 1 : 0, axial.axis === 1 ? 1 : 0, axial.axis === 2 ? 1 : 0]
+        : angleRad ? omegaRad.map(v => v / angleRad) : [0, 0, 1]
+    const axis = direction(fromRot, axisVec)
     const start = direction(fromRot, rollOnly ? [0, 0, 1] : [1, 0, 0])
     const forward = direction(nextRot, [1, 0, 0])
     const up = direction(nextRot, [0, 0, 1])
@@ -586,6 +591,7 @@ function materializeTurn({ turn, wt, identity }) {
         seq: turn.seq,
         position: Object.freeze(applyPos(wt, identity, turn.position)),
         axis, angleRad, rollOnly, start, forward, up,
+        ...(axial ? { axial: Object.freeze({ ...axial }) } : {}),
         tangent: Object.freeze(normalize3(cross3(axis, start), 0) ?? direction(fromRot, [0, 1, 0])),
         end: rollOnly ? up : forward,
     })

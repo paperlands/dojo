@@ -8,6 +8,12 @@ const unitDirection = (dir) => {
     return len === 1 ? dir : dir.map((n) => n / len)
 }
 
+export function preservedByOffsets(law, root, links) {
+    const attached = id => links?.get(id)?.offset != null && links.get(id).parent === root
+    if (law.feature === 'tilt') return law.frame === root && attached(law.endpoints[0])
+    return law.feature === 'distance' && law.endpoints.length === 2 &&
+        law.endpoints.every(id => id === root || attached(id))
+}
 export function nearestChild({ centre, at, radius, bond }) {
     if (!finite3(centre) || !finite3(at) || !Number.isFinite(radius) || radius < 0) return null
     if (radius === 0) return [...centre]

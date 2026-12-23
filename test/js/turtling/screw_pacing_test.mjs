@@ -93,20 +93,16 @@ describe("Cut 2 pure core: arc, turnSpeed, turn metadata, and shortestArcTwist",
         }
     })
 
-    test("arc(d, 0, 0, 0) degenerates cleanly to straight fw(d)", () => {
+    test("arc with zero sweep is stationary", () => {
         const res = COMMANDS.get("arc")(makeCtx(), 100, 0, 0, 0)
-        assert.equal(res.travel, "screw")
-        assert.equal(res.stroke, "extend")
-        assert.equal(res.screw.segments, 1)
-        assert.equal(res.points.length, 1)
-        nearVec(res.transform.position, [100, 0, 0])
-        nearVec(res.point, [100, 0, 0])
+        assert.equal(res.travel, undefined)
+        assert.equal(res.transform.position[0], 0)
         sameSO3(res.transform.rotation, Versor.raw(1, 0, 0, 0))
     })
 
     test("arc planar semicircle and full circle follow exact radius R = d / theta", () => {
         const R = 50
-        const semi = COMMANDS.get("arc")(makeCtx(), Math.PI * R, 180)
+        const semi = COMMANDS.get("arc")(makeCtx(), R, 180)
         nearVec(semi.transform.position, [0, 2 * R, 0], 1e-9, "semicircle endpoint")
         sameSO3(semi.transform.rotation, Versor.fromAxisAngle(AXIS_Z, 180), 1e-9, "semicircle rotation")
         assert.ok(semi.points.length >= 24)
@@ -115,22 +111,19 @@ describe("Cut 2 pure core: arc, turnSpeed, turn metadata, and shortestArcTwist",
             near(p[2], 0, 1e-12, "planar z=0")
         }
 
-        const full = COMMANDS.get("arc")(makeCtx(), 2 * Math.PI * 40, 360)
+        const full = COMMANDS.get("arc")(makeCtx(), 40, 360)
         nearVec(full.transform.position, [0, 0, 0], 1e-9, "full circle closes at origin")
-        // Spinor double cover: 360 deg around Z yields w = -1, preserving SU(2) winding sign.
-        near(full.transform.rotation.w, -1, 1e-9, "360 deg spinor sign")
+        // The stored pose is canonical SO(3); the authored sweep belongs to turns/cues.
+        sameSO3(full.transform.rotation, Versor.raw(1, 0, 0, 0), 1e-9, "360 deg pose is identity")
+        near(full.transform.rotation.w, 1, 1e-9, "360 deg canonical sign")
 
-        const rev = COMMANDS.get("arc")(makeCtx(), -Math.PI * R, 180)
+        const rev = COMMANDS.get("arc")(makeCtx(), -R, 180)
         nearVec(rev.transform.position, [0, -2 * R, 0], 1e-9, "negative distance reverses arc")
     })
 
     test("arc with roll + yaw generates a true 3D helix with exact axial pitch", () => {
-        const d = 120
-        const res = COMMANDS.get("arc")(makeCtx(), d, 360, 0, 360)
-        // omegaRad = [2pi, 0, 2pi], |omega| = 2*sqrt(2)*pi, unit axis k = [1/sqrt(2), 0, 1/sqrt(2)]
-        // vDisp = [d, 0, 0]; after one full turn around k, displacement along k is (v.k)*k = [d/2, 0, d/2],
-        // and the perpendicular component returns to 0 after one full 2pi*sqrt(2) turn — here |theta| = 2*sqrt(2)*pi.
-        const qExact = screwPosition([0, 0, 0], Versor.raw(1, 0, 0, 0), res.screw.omegaRad, [d, 0, 0], 1)
+        const res = COMMANDS.get("arc")(makeCtx(), 50, 360, 0, 360)
+        const qExact = screwPosition([0, 0, 0], Versor.raw(1, 0, 0, 0), res.screw.omegaRad, res.screw.vDisp, 1)
         nearVec(res.transform.position, qExact, 1e-12, "helix endpoint matches exact screwPosition")
         assert.ok(Math.abs(res.transform.position[2]) > 1, "helix climbs out of XY plane in Z")
         assert.ok(res.points.some((p) => Math.abs(p[2]) > 1), "polyline samples leave XY plane")
@@ -423,8 +416,8 @@ describe("Cut 2 end-to-end: ScrewFlow pacing, epoch cuts, coupled arcs, and play
         const src = [
             "speed 100",
             "turnSpeed 90",
-            `arc ${arcLen} 180`,
-            "arc 120 360 0 180",
+            `arc ${R} 180`,
+            "arc (120/(pi*sqrt(5))) 360 0 180",
         ].join("\n")
         // First arc: tLinear = 1570.8ms, tAngular = 180/90*1000 = 2000ms -> angular rate governs (2000ms)
         const w = makeWorld()
@@ -451,7 +444,7 @@ describe("Cut 2 end-to-end: ScrewFlow pacing, epoch cuts, coupled arcs, and play
     test("mid-flight cutEpochAt on a paced arc resumes exact semigroup remainder without drift", () => {
         const R = 60
         const arcLen = Math.PI * R
-        const src = `speed ${arcLen / 2}\narc ${arcLen} 180\n`
+        const src = `speed ${arcLen / 2}\narc ${R} 180\n`
 
         const wUncut = makeWorld()
         const hUncut = wUncut.seat("Host", src)
@@ -496,7 +489,7 @@ describe("Cut 2 end-to-end: ScrewFlow pacing, epoch cuts, coupled arcs, and play
             "spine 4 40",
             'as "J0" do',
             "  speed 120",
-            "  arc 125.66370614359172 180",
+            "  arc 40 180",
             "end",
         ].join("\n")
         const w = makeWorld()
@@ -532,7 +525,7 @@ describe("Cut 2 end-to-end: ScrewFlow pacing, epoch cuts, coupled arcs, and play
     test("instant arc (infinite speed/turnSpeed) draws a curved polyline and records curved cues", () => {
         const R = 40
         const arcLen = Math.PI * R
-        const src = `arc ${arcLen} 180\n`
+        const src = `arc ${R} 180\n`
         const source = { docId: "cut2-instant-arc", sourceRev: 1 }
         const w = makeWorld()
         const host = w.seat("Host", src, { source })
@@ -568,7 +561,7 @@ describe("Cut 2 end-to-end: ScrewFlow pacing, epoch cuts, coupled arcs, and play
             "beColour gold",
             "fw 80",
             "lt 90",
-            `arc ${arcLen} 180`,
+            `arc ${R} 180`,
             "lt 90",
             "fw 80",
             "fill",

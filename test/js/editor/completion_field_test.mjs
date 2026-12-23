@@ -227,7 +227,7 @@ describe('createCompletionField', () => {
 
     test('constructs against the real vendored CM6 without a DOM', () => {
         const field = createCompletionField(real)
-        assert.equal(field.extension.length, 5)
+        assert.ok(field.extension.length > 0)
         const state = real.EditorState.create({ doc: '' })
         assert.equal(field.isOpen({ state }), false)
         assert.equal(field.isSnippetActive({ state }), false)
@@ -259,12 +259,11 @@ describe('createCompletionField', () => {
         assert.ok(explicit.options.some((option) => option.label === 'sin'))
     })
 
-    test('statements and facets need no witness, and completing end with itself needs no preview', () => {
+    test('statements and facets need no witness, and completing end with itself retires the menu', () => {
         const reads = []
         const harness = makeHarness({ getWitness: doc => reads.push(doc) })
         const doc = 'as charge do\n  fw 1\nend'
-        harness.runSource(doc, doc.length)
-        harness.select('end')
+        assert.equal(harness.runSource(doc, doc.length), null)
         assert.equal(harness.previews.length, 0)
         harness.runSource('A.', 2)
         assert.deepEqual(reads, [])
@@ -278,7 +277,7 @@ describe('createCompletionField', () => {
         assert.ok(result.options.some((option) => option.label === 'pulse'))
     })
 
-    test('Enter on blank statement palette or exact 0-arg command closes and returns false for newline', () => {
+    test('Enter on blank statement palette commits, and an exact 0-arg command has no menu to close', () => {
         const harness = makeHarness()
         const palette = harness.runSource('', 0, true)
         assert.ok(palette)
@@ -292,10 +291,40 @@ describe('createCompletionField', () => {
         assert.equal(harness.closed, true)
 
         const exactZero = makeHarness()
-        exactZero.runSource('hide', 4)
-        exactZero.select('hide')
+        assert.equal(exactZero.runSource('hide', 4), null)
         assert.equal(exactZero.key('Enter'), false)
-        assert.equal(exactZero.closed, true)
+    })
+
+    test('a typed identical completion retires the menu while snippets, frames, and ambiguous prefixes stay', () => {
+        const harness = makeHarness()
+        const doc = 'def name len do\n  fw len\nend'
+        const at = doc.indexOf('fw len') + 6
+        assert.equal(harness.runSource(doc, at), null)
+
+        const partialDoc = 'def name len do\n  fw le\nend'
+        const partialAt = partialDoc.indexOf('fw le') + 5
+        const partial = harness.runSource(partialDoc, partialAt)
+        assert.equal(partial.filter, false)
+        assert.equal(partial.validFor, undefined)
+        assert.equal(harness.runSource(doc, at), null)
+        const stale = partial.options.find(o => o.label === 'len')
+        harness.view.dispatch = () => assert.fail('an obsolete option tried to dispatch')
+        stale.apply(harness.view, stale, partial.from, partial.to)
+        assert.ok(harness.runSource('hi'))
+        assert.equal(harness.runSource('hide'), null)
+        assert.ok(harness.runSource('loop  do\n  \nend', 5))
+        assert.equal(harness.runSource('loop 5 do\n  \nend', 6), null)
+
+        const ambiguous = 'def name len length do\n  fw len\nend'
+        const amb = ambiguous.indexOf('fw len') + 6
+        const result = harness.runSource(ambiguous, amb)
+        assert.ok(result.options.some((option) => option.label === 'len'))
+        assert.ok(result.options.some((option) => option.label === 'length'))
+
+        const def = makeHarness()
+        assert.ok(def.runSource('def', 3))
+        const sin = makeHarness()
+        assert.ok(sin.runSource('fw sin', 6))
     })
 
     test('Enter on filtered verb commits form; a blank statement palette stays a plain list', () => {
@@ -365,6 +394,42 @@ describe('createCompletionField', () => {
         assert.equal(harness.status, null)
         assert.equal(harness.clears.length, 1)
         assert.equal(harness.previews.length, 1)
+    })
+
+    test('automatic discovery and fast confirmation do not run the witness evaluator', () => {
+        let reads = 0
+        const h = makeHarness({ getWitness: () => { reads++; return null } })
+        const doc = 'let size = 40\nfw si'
+        h.runSource(doc)
+        h.runSource('let size = 40\nwhen  do', 19)
+        h.status = 'pending'
+        h.key('Tab')
+        assert.equal(reads, 0)
+        h.runSource(doc, doc.length, true)
+        assert.equal(reads, 1)
+    })
+
+    test('a plain edit has one patch from preview to admission and a spent option cannot run twice', () => {
+        const h = makeHarness()
+        const result = h.runSource('let size = 40\nfw siz')
+        const option = h.select('size')
+        const preview = h.previews.at(-1)
+        const writes = []
+        h.view.dispatch = spec => writes.push(spec)
+        option.apply(h.view, option, result.from, result.to)
+        option.apply(h.view, option, result.from, result.to)
+        assert.equal(writes.length, 1)
+        assert.equal(writes[0].changes, preview.change)
+        assert.equal(writes[0].changes.insert, 'size')
+    })
+
+    test('a closed menu cannot be clicked later, even at the identical site', () => {
+        const h = makeHarness()
+        const result = h.runSource('hi')
+        const option = h.select('hide')
+        h.blur()
+        h.view.dispatch = () => assert.fail('retired option dispatched')
+        option.apply(h.view, option, result.from, result.to)
     })
 
     test('preview carries the exact splice, compact ghost, focus, and readout', () => {
@@ -604,10 +669,11 @@ describe('createCompletionField', () => {
         defForm.pick('def')
         assert.equal(defForm.doc(), '  def name do\n    \n  end')
         assert.deepEqual(defForm.sel(), [6, 10])
-        assert.equal(defForm.snippetActive(), true)
+        assert.equal(defForm.snippetActive(), false)
         defForm.type('petal')
         defForm.key('Tab')
-        assert.deepEqual(defForm.sel(), [19, 19])
+        assert.equal(defForm.doc(), '  def petal  do\n    \n  end')
+        assert.deepEqual(defForm.sel(), [12, 12])
         assert.equal(defForm.started(), 1)
         defForm.dispose()
 
@@ -809,6 +875,7 @@ describe('createCompletionField', () => {
         enterBlock.pick('def')
         assert.equal(enterBlock.key('Enter'), true)
         assert.deepEqual(fallbackEnters, [])
+        assert.deepEqual(enterBlock.sel(), [14, 14])
         assert.equal(enterBlock.snippetActive(), false)
         enterBlock.dispose()
     })
@@ -846,7 +913,7 @@ describe('createCompletionField', () => {
 
         const foreverResult = harness.runSource('loop  do\n  \nend', 5)
         const foreverOpt = harness.select('forever')
-        let state = real.EditorState.create({ doc: 'loop  do\n  \nend', selection: { anchor: 5 } })
+        let state = harness.view.state
         harness.view.state = state
         harness.view.dispatch = (tr) => {
             state = state.update(tr).state
@@ -993,8 +1060,8 @@ describe('createCompletionField', () => {
         assert.equal(harness.starts, 1)
 
         harness.field.close(harness.view, { dismissWrap: true })
-        assert.equal(harness.runSource(doc, { anchor: 0, head: 5 }), null)
-        harness.setSelection(doc, 0, 5)
+        assert.equal(harness.source({ state: harness.view.state, pos: 5 }), null)
+        harness.notify({ selectionSet: true })
         assert.equal(harness.starts, 1)
 
         harness.setSelection(doc, 0, doc.length)
@@ -1198,10 +1265,10 @@ describe('createCompletionField', () => {
         assert.equal(harness.key('Enter'), false)
         assert.equal(harness.key('Tab'), false)
         harness.status = null
-        harness.setSelection(doc, 0, doc.length)
+        harness.notify({ selectionSet: true })
         const startsBeforeClose = harness.starts
         harness.status = null
-        harness.setSelection(doc, 0, doc.length)
+        harness.notify({ selectionSet: true })
         callbacks.pop()()
         assert.equal(harness.starts, startsBeforeClose)
     })

@@ -83,6 +83,7 @@ function beforeImage(removed, envelope, frameId) {
 export function makeProposalCue({
     cue = null,
     stale = false,
+    partial = false,
     startedAt = 0,
     reducedMotion = false,
     immediate = false,
@@ -91,7 +92,7 @@ export function makeProposalCue({
     pivotPose = null,
     kind = 'proposal',
 } = {}) {
-    const tone = stale ? 'ghost' : 'continuation'
+    const tone = stale || partial ? 'ghost' : 'continuation'
     const layers = []
     if (exhaling) {
         const fadeEnv = exhaleEnvelope(startedAt, {
@@ -122,7 +123,7 @@ export function makeProposalCue({
     const anchors = pivotPose?.position
         ? Object.freeze([Object.freeze({ position: pivotPose.position, kind: 'from-here' })])
         : cue?.anchors ?? EMPTY_SEGS
-    const delta = !stale && diff?.status === 'ready' ? diff : null
+    const delta = !stale && !partial && diff?.status === 'ready' ? diff : null
     const removed = delta?.ink?.status === 'ready' ? delta.ink.removed : EMPTY_SEGS
     const actions = delta?.previewTails ?? { segments, turns, glides, heads }
     const hasTarget = removed.length || anchors.length || actions.segments.length || actions.turns.length ||
@@ -153,6 +154,7 @@ export function makeProposalCue({
         pose: delta?.pose ?? null,
         tone,
         stale: Boolean(stale),
+        partial,
         segments: Object.freeze([...segments]),
         turns: Object.freeze([...turns]),
         glides: Object.freeze([...glides]),

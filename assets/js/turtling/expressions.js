@@ -1,6 +1,7 @@
-import { isNumericLiteral } from './mafs/number.js'
+import { isNumericLiteral, readNumber } from './mafs/number.js'
 import { parseMemo } from './mafs/parse_memo.js'
 import { isNamedInk } from './color_ink.js'
+import { recordCalculation } from './mafs/calculation.js'
 
 const IDENT_HEAD_RE = /^[a-zA-Z]/
 
@@ -95,8 +96,8 @@ export function evaluateExpr(expr, scope, deps, domain = 'measure', term = null)
 
 function evaluateExprBody(expr, scope, { mathParser, mathEvaluator }, domain, term) {
     if (isNumericLiteral(expr)) {
-        const tree = { type: 'literal', value: parseFloat(expr), children: [], meta: {} }
-        if (mathEvaluator.reads) mathEvaluator.reads.tree = tree
+        const tree = { type: 'literal', value: readNumber(expr), children: [], meta: {} }
+        if (mathEvaluator.reads) mathEvaluator.reads.calc = mathEvaluator.reads.tree = tree
         return tree.value
     }
     if (scope[expr] !== undefined) {
@@ -107,23 +108,22 @@ function evaluateExprBody(expr, scope, { mathParser, mathEvaluator }, domain, te
     }
     const tree = domain === 'word' && /^[A-Za-z_]\w*-[\w-]*$/.test(expr)
         ? { type: 'operand', value: expr, children: [], meta: {}, span: null }
-        : parseMemo(mathParser, expr, term)
+        : parseMemo(mathParser, expr, term, scope)
     if (mathEvaluator.reads && tree) mathEvaluator.reads.tree = tree
 
     if (tree.type === 'string' || tree.type === 'literal') return mathEvaluator.run(tree, scope)
-    if (tree.type === 'function' || tree.children.length > 0 || mathEvaluator.namespace_check(tree.value)) {
+    if (tree.type === 'function' || tree.children.length > 0 || mathEvaluator.namespace_check(tree.value) ||
+        (domain !== 'word' && mathEvaluator.unary?.(tree.value))) {
         return mathEvaluator.run(tree, scope)
     }
     if (typeof tree.value === 'string' && IDENT_HEAD_RE.test(tree.value)) {
         if (scope && Object.hasOwn(scope, tree.value)) return mathEvaluator.run(tree, scope)
         if (mathEvaluator.resolveExternal) {
-            const previous = mathEvaluator._node
-            mathEvaluator._node = tree
-            let resolved
-            try {
-                resolved = mathEvaluator.readExternal
-                    ? mathEvaluator.readExternal(tree.value) : mathEvaluator.resolveExternal(tree.value)
-            } finally { mathEvaluator._node = previous }
+            const read = () => mathEvaluator.readExternal
+                ? mathEvaluator.readExternal(tree.value) : mathEvaluator.resolveExternal(tree.value)
+            const resolved = mathEvaluator.reads
+                ? recordCalculation(mathEvaluator.reads, tree, null, read)
+                : read()
             if (resolved !== undefined) return resolved
         }
         if (domain === 'word' || isNamedInk(tree.value)) return tree.value

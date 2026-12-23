@@ -7,13 +7,16 @@ import {
     directVisits,
     loopVisits,
     matchesPlayback,
+    encounterIndex,
     originOf,
     relatedVisit,
     visitMovements,
     sightingsAtLine,
     summarizeVisits,
 } from '../turtling/witness.js'
-import { seriesReading } from './series-reading.js'
+import { seriesReading, sameReading } from './series-reading.js'
+import { finiteScalar } from '../turtling/mafs/number.js'
+import { familyAt, projectFamily } from './parameter-passage.js'
 
 const NONE = Object.freeze([])
 
@@ -54,7 +57,7 @@ export function resolveSample(sighting, term) {
     const read = sighting.terms?.find(t => t.from === term.from && t.to === term.to)
     if (read) return { role: 'read', slot: read.slot, from: read.from, to: read.to, value: read.value, write: read.write ?? null }
     const target = sighting.nameRange
-    if (target && target.from === term.from && target.to === term.to && Number.isFinite(sighting.scalar)) {
+    if (target && target.from === term.from && target.to === term.to && finiteScalar(sighting.scalar)) {
         return {
             role: 'write',
             name: target.name,
@@ -74,19 +77,19 @@ export function readingsOf(visits, line, term) {
     return Object.freeze(visits.map(s => s.scalar ?? null))
 }
 
-const loaded = (base, witness, line, term = null) => {
-    const visits = loopVisits(witness, line) ?? sightingsAtLine(witness, line)
-    const selected = relatedVisit(visits, base.selectedSighting) ?? visits[0] ?? null
-    const values = readingsOf(visits, line, term)
+const loaded = (base, witness, line, term = null, series = null) => {
+    const visits = series?.visits ?? loopVisits(witness, line) ?? sightingsAtLine(witness, line)
+    const selected = series ? visits[series.visitIndex] ?? null : relatedVisit(visits, base.selectedSighting) ?? visits[0] ?? null
+    const values = series?.values ?? readingsOf(visits, line, term)
     return Object.freeze({
         ...base,
-        question: null,
+        question: null, family: series?.family ?? null, glance: false, overviewAt: null,
         phase: 'active',
         witness,
         basisDigest: witness.basisDigest,
         line,
         visits,
-        term, values,
+        term: series?.term ?? term, values,
         visitIndex: selected ? visits.indexOf(selected) : null,
         selectedSighting: selected,
         tieSeqs: NONE,
@@ -133,11 +136,39 @@ function inspect(state, event) {
     if (!validWitness(event.witness)) return REPLY(state, [], false)
     if (!validLine(event.line)) return REPLY(state, [], false)
     const docRevision = Number.isInteger(event.docRevision) ? event.docRevision : null
-    const next = loaded({ ...IDLE, docRevision, selectedSighting: event.anchor }, event.witness, event.line, event.term)
-    if (event.term && !next.values.some(Number.isFinite)) return REPLY(state, [], false)
+    const glance = event.type === 'attend'
+    if (glance && state.phase !== 'idle') return REPLY(state)
+    const { witness, line, term, play } = event
+    const series = glance && !term ? familyAt(witness, line, event.head) : null
+    if (glance && !term && !series) return REPLY(state)
+    const next = loaded({ ...IDLE, docRevision, selectedSighting: event.anchor }, witness, line, term, series)
+    if (term && !next.values.some(finiteScalar)) return REPLY(state)
+    if (glance) {
+        if (play && !matchesPlayback(witness, play)) return REPLY(state)
+        const timed = witness.sightings.some(row => row.atMs > 0)
+        const overview = next.visits.length > 1
+        const attention = Object.freeze({ ...next, glance, timed, watching: false, following: false,
+            overviewAt: overview ? event.head : null,
+            visitIndex: overview ? null : next.visitIndex, selectedSighting: overview ? null : next.selectedSighting })
+        if (!play || !timed) return REPLY(attention, [], true)
+        return follow(attention, encounterIndex(next.visits, play.tMs), play.key, play.tMs)
+    }
     return REPLY(Object.freeze({ ...next, question: event.question ?? null,
         watching: event.question?.watching ?? false, following: !!event.following,
         followKey: event.playKey ?? null }), [], true)
+}
+
+function follow(state, index, key, tMs) {
+    if (state.phase !== 'active' || !state.term) return REPLY(state)
+    if (!Number.isInteger(index) || index < -1 || index >= state.visits.length) return REPLY(state)
+    if (index < 0 && !state.watching) return clear(state)
+    const followKey = index >= 0 ? key ?? null : null
+    const moves = state.family?.members[index]?.moves
+    const reached = moves ? encounterIndex(moves, tMs) + 1 : null
+    if (state.following && state.visitIndex === index && state.followKey === followKey && state.reached === reached)
+        return REPLY(state)
+    return REPLY(Object.freeze({ ...state, following: true, followKey, reached, visitIndex: index,
+        selectedSighting: state.visits[index] ?? null, tieSeqs: NONE }), [], true)
 }
 
 export function canKeepWatch(state, play) {
@@ -149,10 +180,10 @@ export function canKeepWatch(state, play) {
 
 function focusLine(state, event) {
     if (state.phase !== 'active' || !validLine(event.line)) return REPLY(state, [], false)
-    if (event.line === state.line && state.term?.from === event.term?.from && state.term?.to === event.term?.to)
+    if (!state.glance && event.line === state.line && state.term?.from === event.term?.from && state.term?.to === event.term?.to)
         return REPLY(state, [], false)
     const next = loaded(state, state.witness, event.line, event.term)
-    if (event.term && !next.values.some(Number.isFinite)) return clear(state)
+    if (event.term && !next.values.some(finiteScalar)) return clear(state)
     return REPLY(next, [], true)
 }
 
@@ -168,12 +199,21 @@ function showSeries(state, { series, docRevision, visitIndex, question }) {
     }), [], true)
 }
 function stepVisit(state, event) {
-    if (!['active', 'trial', 'holding'].includes(state.phase)) return REPLY(state)
+    if (state.following || !['active', 'trial', 'holding'].includes(state.phase)) return REPLY(state)
     const count = state.phase === 'active' ? state.visits.length : state.values.length
     if (!count) return REPLY(state)
     const delta = Number.isInteger(event.delta) ? event.delta : 0
-    if (delta === 0) return REPLY(state, [], false)
-    const index = ((state.visitIndex ?? 0) + delta % count + count) % count
+    const grip = event.grip
+    if (grip && (grip.term !== state.term || !state.term || grip.visitCount !== count)) return REPLY(state)
+    const origin = grip ? grip.visitIndex : state.visitIndex
+    if (delta === 0) return grip ? chooseVisit(state, origin) : REPLY(state)
+    const start = origin ?? (delta > 0 ? -1 : 0)
+    const index = (start + delta % count + count) % count
+    return chooseVisit(state, index)
+}
+
+function chooseVisit(state, index) {
+    if (state.following) return REPLY(state)
     const next = Object.freeze({
         ...state,
         visitIndex: index,
@@ -186,6 +226,7 @@ function stepVisit(state, event) {
 function selectVisit(state, event) {
     if (state.phase !== 'active') return REPLY(state, [], false)
     if (!Number.isInteger(event.seq)) return REPLY(state, [], false)
+    if (state.family) return pickMatches(state, { witness: state.family.ink, seqs: [event.seq] })
     const all = state.witness?.sightings ?? NONE
     const sighting = all.find(entry => entry.seq === event.seq) ?? null
     if (sighting === null) return REPLY(state, [], false)
@@ -193,6 +234,13 @@ function selectVisit(state, event) {
 }
 
 function pickMatches(state, event) {
+    if (state.family) {
+        if (event.witness !== state.family.ink || !Array.isArray(event.seqs)) return REPLY(state)
+        const indices = [...new Set(event.seqs.map(state.family.indexOf))]
+        if (!indices.length || indices.includes(undefined)) return REPLY(state)
+        const next = indices[(indices.indexOf(state.visitIndex) + 1) % indices.length]
+        return chooseVisit(state, next)
+    }
     if (state.phase !== 'active') return REPLY(state, [], false)
     if (event.witness !== state.witness) return REPLY(state, [], false)
     if (!Array.isArray(event.seqs) || event.seqs.length === 0) return REPLY(state, [], false)
@@ -212,15 +260,17 @@ function pickMatches(state, event) {
 
 function pickPoint(state, event) {
     if (state.phase !== 'active') return REPLY(state, [], false)
+    const witness = state.family?.ink ?? state.witness
     const near = typeof event.project === 'function'
-        ? nearestSightingProjected(state.witness, event.screenPoint, event.project, {
+        ? nearestSightingProjected(witness, event.screenPoint, event.project, {
             ...(Number.isFinite(event.maxDistPx) ? { maxDistPx: event.maxDistPx } : {}),
             ...(Number.isFinite(event.tieEpsPx) ? { tieEpsPx: event.tieEpsPx } : {}),
         })
-        : nearestSighting(state.witness, event.worldPoint, {
+        : nearestSighting(witness, event.worldPoint, {
             ...(Number.isFinite(event.maxDist) ? { maxDist: event.maxDist } : {}),
         })
     if (near === null || near.matches.length === 0) return REPLY(state, [], false)
+    if (state.family) return pickMatches(state, { witness, seqs: near.matches.map(s => s.seq) })
     return cycleMatches(state, near.matches)
 }
 
@@ -234,6 +284,7 @@ function contextChange(state, event) {
         reason = 'basis-drifted'
     }
     if (reason === null) return REPLY(state, [], false)
+    if (state.glance) return clear(state)
     const next = Object.freeze({ ...state, phase: 'stale', staleReason: reason })
     return REPLY(next, [], true)
 }
@@ -249,7 +300,7 @@ function compositeInputOf(witness, selected, sample) {
     }
     let single = null
     for (const t of selected.terms) {
-        if (t.from < sample.from || t.to > sample.to || !t.write || !Number.isFinite(t.value)) continue
+        if (t.from < sample.from || t.to > sample.to || !t.write || !finiteScalar(t.value)) continue
         if (single === null) single = t
         else if (single.write !== t.write) return null
     }
@@ -262,7 +313,7 @@ function matchingInput(base, index, input) {
     if (!input || !base?.term) return null
     const row = base.visits[index]
     const prior = compositeInputOf(base.witness, row, resolveSample(row, base.term))
-    return prior?.name === input.name && prior.value === input.value ? input : null
+    return prior?.name === input.name && sameReading(prior.value, input.value) ? input : null
 }
 
 const constantWaitCache = new WeakMap()
@@ -279,18 +330,44 @@ function isConstantUnselectedWait(witness, row, focusedLine) {
     }
     if (byLine.has(row.line)) return byLine.get(row.line)
     const all = sightingsAtLine(witness, row.line)
-    const constant = all.length > 0 && all.every(v => v.scalar === row.scalar)
+    const constant = all.length > 0 && all.every(v => sameReading(v.scalar, row.scalar))
     byLine.set(row.line, constant)
     return constant
 }
 
+function effectReadings(state, highlight) {
+    if (!highlight) return NONE
+    const { family, visitIndex } = state
+    const overview = visitIndex === null
+    const member = family?.members[visitIndex]
+    const { term, following } = state
+    const results = new Map()
+    for (const row of family || overview ? highlight.moves : [state.selectedSighting]) {
+        if (row.nodeType !== 'Call' || (row.invocation && !family) || !row.terms || row.termsTruncated) continue
+        const slots = new Set()
+        for (const read of row.terms) {
+            if (!read.write) continue
+            const matches = family ? family.owns(read.write, member) : read.from === term.from && read.to === term.to
+            if (matches) slots.add(read.slot)
+        }
+        for (const arg of row.terms) {
+            if (!arg.argument || !slots.has(arg.slot) || (arg.from === term.from && arg.to === term.to)) continue
+            const result = results.get(arg.from)
+            if (!result || following) results.set(arg.from, { line: row.line, values: [arg.value] })
+            else if (overview || !sameReading(result.values.at(-1), arg.value)) result.values.push(arg.value)
+        }
+    }
+    return [...results.values()]
+}
+
 export function projectWitnessView(state, series = null) {
-    const view = projectRecording(state)
+    const view = state?.family ? projectFamily(state) : projectRecording(state)
     if (!view.lens?.term) return view
     const base = state.question?.base ?? state
     const remembered = series?.ghost === base.values
     const reading = state.following && !state.selectedSighting
         ? { number: '…', holding: true }
+        : view.lens.starts ? { number: `${view.lens.starts.length} starts` }
         : seriesReading(series ?? state, state.visitIndex)
     const sharedInput = remembered && !reading.preview
         ? matchingInput(base, state.visitIndex, view.lens.compositeInput) : null
@@ -298,6 +375,7 @@ export function projectWitnessView(state, series = null) {
     const swatches = swatch ? [{ ...swatch, name: state.term.text }] : view.lens.swatches
     return Object.freeze({
         lens: Object.freeze({ ...view.lens, reading, sharedInput, swatches,
+            effects: reading.preview || reading.old || view.lens.starts ? NONE : effectReadings(state, view.highlight),
             watching: state.watching, following: state.following }),
         highlight: reading.preview ? null : view.highlight,
         prior: view.highlight && remembered ? base.visits[state.visitIndex] : null,
@@ -308,7 +386,7 @@ function projectRecording(state) {
     const field = state ?? IDLE
     if (field.phase === 'trial' || field.phase === 'holding') {
         const { phase, term, line, caller, visitIndex, values } = field
-        const lens = Object.freeze({ phase, line, term, caller, visitIndex, value: values[visitIndex] })
+        const lens = Object.freeze({ phase, line, term, caller, visitIndex, visitCount: values.length, value: values[visitIndex] })
         return Object.freeze({ highlight: null, lens })
     }
     if (field.phase === 'idle' || !field.basisDigest) {
@@ -320,17 +398,19 @@ function projectRecording(state) {
     const rows = field.term ? NONE : turn ? directVisits(field.witness, turn) : selected ? [selected] : []
     const showTurn = turn && (field.line === turn.line || (!field.term && ['fn', 'func'].includes(selected.nodeValue)))
     const scope = showTurn ? turn : selected?.invocation
-    const moves = scope ? visitMovements(field.witness, scope) : NONE
-    const highlight = !stale && field.selectedSighting
+    const overview = field.glance && field.visitIndex === null
+    const moves = overview ? field.visits : scope ? visitMovements(field.witness, scope) : NONE
+    const highlight = !stale && (overview || field.selectedSighting)
         ? Object.freeze({
             sighting: field.selectedSighting,
             moves: Object.freeze(moves),
+            relatives: field.glance && selected && !field.following ? field.visits : null,
             basisDigest: field.basisDigest,
         })
         : null
     const sample = field.term ? resolveSample(selected, field.term) : null
     const compositeInput = stale ? null : compositeInputOf(field.witness, selected, sample)
-    const scalarRows = rows.filter(s => Number.isFinite(s.scalar))
+    const scalarRows = rows.filter(s => finiteScalar(s.scalar))
     const visibleReadings = scalarRows.length > 1
         ? scalarRows.filter(s => !isConstantUnselectedWait(field.witness, s, field.line))
         : scalarRows
@@ -369,21 +449,15 @@ export function stepWitness(state, event) {
     const type = event?.type
     if (type === 'watch') {
         if (!field.term || field.phase === 'stale' || event.term !== field.term) return REPLY(field)
-        if (field.watching) return clear(field)
+        if (field.watching) {
+            if (field.following || event.head == null || event.head !== field.overviewAt) return clear(field)
+            return REPLY(Object.freeze({ ...field, watching: false, visitIndex: null, selectedSighting: null, tieSeqs: NONE }), [], true)
+        }
         if (field.phase === 'holding') return REPLY(field)
         return REPLY(Object.freeze({ ...field, watching: true }), [], true)
     }
-    if (type === 'follow') {
-        if (field.phase !== 'active' || !field.term) return REPLY(field)
-        const index = event.index
-        if (!Number.isInteger(index) || index < -1 || index >= field.visits.length) return REPLY(field)
-        const followKey = index >= 0 ? event.playKey ?? null : null
-        if (field.following && field.visitIndex === index && field.followKey === followKey) return REPLY(field)
-        if (index < 0 && !field.watching) return clear(field)
-        return REPLY(Object.freeze({ ...field, following: true, followKey, visitIndex: index,
-            selectedSighting: field.visits[index] ?? null, tieSeqs: NONE }), [], true)
-    }
-    if (type === 'inspect') return inspect(field, event)
+    if (type === 'follow') return follow(field, event.index, event.playKey, event.tMs)
+    if (type === 'inspect' || type === 'attend') return inspect(field, event)
     if (type === 'series') return showSeries(field, event)
     if (type === 'focusLine') return focusLine(field, event)
     if (type === 'stepVisit') return stepVisit(field, event)

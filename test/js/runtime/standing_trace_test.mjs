@@ -46,7 +46,7 @@ let M.position - A.position = B.position - M.position
 let ink = trace M origin
 as B do
   speed 100
-  arc 100 360
+  arc (100/(2*pi)) 360
   fw 100
 end`
 

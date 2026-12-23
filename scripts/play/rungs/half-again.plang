@@ -14,5 +14,5 @@ let quarter = trace Q world
 
 as B do
   speed 80
-  arc 560 360
+  arc (280/pi) 360
 end

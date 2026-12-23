@@ -31,6 +31,21 @@ function makeHarness(tracks = []) {
 }
 
 describe('Cue Pick — ordered canvas hit-test stack (witness > potential > past)', () => {
+    test('only a traceable hit takes the drag, and movement keeps the initiating hit', () => {
+        const { pick } = makeHarness()
+        const seen = []
+        pick.setHandler('witness', {
+            pick: ([x]) => ({ x }), onDown() {},
+            onMove(hit, event, start) { seen.push([start.x, hit.x]) },
+        }, { drag: hit => hit.x > 0 })
+        const event = { pointerId: 1, button: 0 }
+        pick.pointerDown([0, 0], event)
+        assert.equal(pick.pointerMove([2, 0], event), false)
+        pick.pointerDown([1, 0], event)
+        assert.equal(pick.pointerMove([2, 0], event), true)
+        pick.pointerUp(1, event)
+        assert.deepEqual(seen, [[1, 2]])
+    })
     test('a coincident peer mark cannot steal a canvas gesture', () => {
         assert.deepEqual(PICK_ORDER, ['witness', 'potential', 'past'])
         const peer = { ghostId: 2, tMs: 200, voice: 'peer', pick: 'inspect' }

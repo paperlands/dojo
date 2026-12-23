@@ -90,8 +90,10 @@ export function createReadouts({ permits = () => true } = {}) {
         let value, blocked = null
         try {
             if (node.capture) {
-                const question = node.capture(active.snapshot)
-                if (active.probe || !coherent(state) || (state.hasRequested && same(state.requested, question))) {
+                const renewal = active.collect && !active.probe && node.projection?.current?.() === false ? {} : null
+                const question = node.capture(active.snapshot, renewal)
+                const ready = !active.probe && coherent(state)
+                if (!ready || (state.hasRequested && same(state.requested, question))) {
                     value = state.answer
                 } else {
 
@@ -105,6 +107,7 @@ export function createReadouts({ permits = () => true } = {}) {
                     state.answer = answer.value
                     value = state.answer
                 }
+                if (ready && renewal?.projection !== undefined) state.projection = renewal.projection
             } else {
                 value = (active.probe ? (node.compute.capture ?? node.compute) : node.compute)(active.snapshot)
                 if (!coherent(state)) value = state.value

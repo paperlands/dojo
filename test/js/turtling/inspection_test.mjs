@@ -24,7 +24,7 @@ test('a visit retains each part of a path, including the approach with the pen l
 })
 
 test('a projected pick follows retained bends, never the chord across a missing projection', () => {
-    const w = capture('arc 100 180')
+    const w = capture('arc (100/pi) 180')
     const project = ([x,y]) => ({ x, y })
     const radius = 100 / Math.PI
     const pick = (p, view = project) => nearestSightingProjected(w, p, view, { maxDistPx: 0.001 })

@@ -227,8 +227,6 @@ export function flowEpoch(member, tCutMs, tEndMs) {
     return flowHistoryEpoch([captureInterval(member.target, member, lo, hi)])
 }
 
-const FLOW_KNOT_FALLBACK = 24
-
 export function sampledPoseEpoch(rawSamples, { shiftMs = 0 } = {}) {
     if (!Array.isArray(rawSamples)) return null
     const samples = []
@@ -271,10 +269,8 @@ function projectSample(tMs, pose, basis) {
 }
 
 export function bakeFlowSamples(flow, loMs, hiMs, basisOf = null) {
-    const steps = Math.max(2, Math.min(256, flow.segments ?? FLOW_KNOT_FALLBACK))
     const samples = []
-    for (let i = 0; i <= steps; i++) {
-        const tMs = loMs + ((hiMs - loMs) * i) / steps
+    for (const tMs of flowKnots(flow, loMs, hiMs)) {
         const pose = flowPoseAt(flow, tMs)
         samples.push(basisOf ? projectSample(tMs, pose, basisOf(tMs)) : localSample(tMs, pose, borrowed(flow)))
     }

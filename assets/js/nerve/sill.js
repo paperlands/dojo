@@ -582,7 +582,7 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
                 rail.removeAttribute('aria-keyshortcuts')
                 rail.removeAttribute('aria-description')
             }
-            rail.setAttribute('aria-valuemin', String(axis?.first ?? 0))
+            rail.setAttribute('aria-valuemin', String(axis?.at === -1 ? 0 : axis?.first ?? 0))
             if (axis) {
                 rail.removeAttribute('data-beyond-end')
                 rail.setAttribute('aria-valuenow', String(axis.at + axis.first))

@@ -4,6 +4,7 @@ import { OPERATOR_ROWS, OPERATOR_LEXEMES, getOperator } from '../../../assets/js
 import { Lexer, OPERATORS } from '../../../assets/js/turtling/mafs/lexer.js'
 import { Parser } from '../../../assets/js/turtling/mafs/parse.js'
 import { Evaluator } from '../../../assets/js/turtling/mafs/evaluate.js'
+import { rational } from '../../../assets/js/turtling/mafs/rational.js'
 import { parseProgram } from '../../../assets/js/turtling/parse.js'
 
 const parser = new Parser()
@@ -22,7 +23,7 @@ const examples = [
     ['>=', '2 >= 3', 0], ['>', '3 > 2', 1],
     ['<=', '2 <= 2', 1], ['<', '2 < 3', 1],
     ['+', '2 + 3', 5], ['-', '2 - 3', -1],
-    ['*', '2 * 3', 6], ['/', '3 / 2', 1.5],
+    ['*', '2 * 3', 6], ['/', '3 / 2', rational(3n, 2n)],
     ['//', '7 // 3', 2], ['^', '2 ^ 3', 8],
 ]
 

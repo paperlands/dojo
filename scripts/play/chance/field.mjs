@@ -1,4 +1,4 @@
-import { at, buildWorld, fork, worldOf } from '../../../test/js/laws/harness.mjs'
+import { at, buildWorld, fork, worldOf, worldPaths } from '../../../test/js/laws/harness.mjs'
 
 export function field(source) {
     const scheduler = buildWorld({ clock: () => 0, capacity: 512, breathEvery: 128, strokeMax: 64 })
@@ -9,8 +9,8 @@ export function field(source) {
         for (let i = 0; i < 512; i++) {
             scheduler.tick(now += 1000)
             for (const frame of scheduler.registry.values()) {
-                for (const e of frame.channel.drain()) {
-                    if (e.type === 'path') next.push({ points: e.points, color: e.color, width: e.thickness })
+                for (const e of worldPaths(frame, frame.channel.drain(), scheduler.lastTickTime)) {
+                    next.push({ points: e.points, color: e.color, width: e.thickness })
                 }
             }
             if (scheduler.errors.length) throw new Error(scheduler.errors[0].message)

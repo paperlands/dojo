@@ -3,6 +3,7 @@ const hidden = 1n << 52n
 
 // A finite binary64 value in units of 2^-1074, kept factored for squaring.
 export function dyadicParts(value) {
+    if (typeof value === 'bigint') return { significand: value, shift: 1074n }
     view.setFloat64(0, value)
     const bits = view.getBigUint64(0)
     const exponent = Number((bits >> 52n) & 0x7ffn)

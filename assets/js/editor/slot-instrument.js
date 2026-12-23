@@ -1,3 +1,5 @@
+import { changedRoleRows } from '../turtling/line_span.js'
+
 const NOOP_HOST = Object.freeze({
     extension: [],
     isOpen: () => false,
@@ -130,7 +132,9 @@ export function createInstrumentSession() {
 
 export function createSlotInstrumentHost(cm6, {
     instruments = [],
+    caretOf = null,
     getWitness = null,
+    scheduleWorld = queueMicrotask,
     onOpen = null,
     onClose = null,
     onCommit = null,
@@ -140,7 +144,7 @@ export function createSlotInstrumentHost(cm6, {
         return NOOP_HOST
     }
 
-    const { StateEffect, StateField, showTooltip, EditorView, Transaction, Decoration, RangeSetBuilder, keymap } = cm6
+    const { StateEffect, StateField, showTooltip, EditorView, Transaction, Decoration, keymap } = cm6
     const setTooltipEffect = StateEffect.define()
     const refreshDecorEffect = StateEffect.define()
 
@@ -302,53 +306,88 @@ export function createSlotInstrumentHost(cm6, {
         provide: (f) => showTooltip.from(f),
     })
 
-    const buildDecorations = (state) => {
-        if (!Decoration || !RangeSetBuilder || !instruments.length) return Decoration?.none
-        const docText = state.doc.toString()
+    const showReadings = StateEffect.define()
+    const buildDecorations = (state, previous, tr) => {
+        const doc = state.doc
+        let fixed = previous ? previous.fixed.map(tr.changes) : Decoration.none
+        let queries = previous ? previous.queries.map(tr.changes) : Decoration.none
         const { auditioning, baseline } = session.state
         const provisionalFrom = internalDispatch && auditioning && baseline && baseline.from === baseline.to ? baseline.from : null
-        let witness
-        const items = []
-        for (const inst of instruments) {
-            if (typeof inst.decorations !== 'function') continue
-            const decs = inst.decorations(docText, {
-                cm6,
-                get witness() {
-                    if (witness === undefined) witness = getWitness?.(docText, state) ?? null
-                    return witness
-                },
-                openSite: (view, site) => openSite(view, inst, site),
-            })
-            if (Array.isArray(decs)) {
-                for (const d of decs) {
-                    if (inst !== activeInstrument || d.pos !== provisionalFrom) items.push(d)
+        const ranges = previous ? changedRoleRows(tr) : [{ first: 1, last: doc.lines }]
+        for (const range of ranges) {
+            const literals = [], computed = []
+            for (const inst of instruments) {
+                const marks = inst.decorations?.(doc, {
+                    cm6, range, openSite: (view, site) => openSite(view, inst, site),
+                })
+                for (const { pos, decoration } of marks ?? []) {
+                    if (inst === activeInstrument && pos === provisionalFrom) continue
+                    const dest = decoration.spec.read ? computed : literals
+                    dest.push(decoration.range(pos))
                 }
             }
+            const from = doc.line(range.first).from
+            const to = doc.line(range.last).to
+            const patch = (set, add) => set.update({
+                filterFrom: from, filterTo: to, filter: (a, b) => b < from || a > to, add, sort: true,
+            })
+            fixed = patch(fixed, literals)
+            queries = patch(queries, computed)
         }
-        items.sort((a, b) => a.pos - b.pos)
-        const builder = new RangeSetBuilder()
-        for (const item of items) {
-            if (item.pos >= 0 && item.pos <= state.doc.length) {
-                builder.add(item.pos, item.pos, item.decoration)
-            }
-        }
-        return builder.finish()
+        return { fixed, queries, visible: queries }
     }
 
-    const decorField = Decoration && RangeSetBuilder
+    const decorField = Decoration?.none?.update && instruments.length
         ? StateField.define({
-            create(state) { return buildDecorations(state) },
+            create: state => buildDecorations(state),
             update(value, tr) {
-                let force = false
+                if (tr.docChanged) return buildDecorations(tr.state, value, tr)
                 for (const e of tr.effects) {
-                    if (e.is(refreshDecorEffect)) force = true
+                    if (e.is(refreshDecorEffect)) return { ...value, visible: value.queries }
+                    if (e.is(showReadings) && e.value.base === value) return { ...value, visible: e.value.visible }
                 }
-                if (tr.docChanged || force) return buildDecorations(tr.state)
                 return value
             },
-            provide: (f) => EditorView.decorations.from(f),
+            provide: f => [
+                EditorView.decorations.from(f, value => value.fixed),
+                EditorView.decorations.from(f, value => value.visible),
+            ],
         })
         : null
+
+    const readings = decorField && getWitness && cm6.ViewPlugin?.define(view => {
+        let cancel, destroyed = false
+        const refresh = () => {
+            cancel?.()
+            const state = view.state
+            const base = state.field(decorField)
+            if (!base.queries.size) return
+            const current = () => alive && !destroyed && !view.destroyed && view.state.field(decorField, false) === base
+            const stop = scheduleWorld(() => {
+                if (!current()) return
+                const witness = getWitness(state.doc.toString(), state)
+                if (!current()) return
+                if (!witness && base.visible === base.queries) return
+                const marks = []
+                if (witness) base.queries.between(0, state.doc.length, (pos, _, mark) => {
+                    marks.push(mark.spec.read(witness, state.doc.lineAt(pos).number).range(pos))
+                })
+                const visible = witness ? Decoration.set(marks, true) : base.queries
+                view.dispatch({ effects: showReadings.of({ base, visible }) })
+            })
+            cancel = typeof stop === 'function' ? stop : null
+        }
+        refresh()
+        return {
+            update(update) {
+                if (update.docChanged || update.transactions.some(t => t.effects.some(e => e.is(refreshDecorEffect)))) refresh()
+            },
+            destroy() {
+                destroyed = true
+                cancel?.()
+            },
+        }
+    })
 
     const syncAuto = (view, { forceOpen = false } = {}) => {
         if (!alive || !view || view.destroyed || view.state.readOnly) return false
@@ -357,9 +396,9 @@ export function createSlotInstrumentHost(cm6, {
             if (session.active) close(view, { revert: true })
             return false
         }
-        const docText = view.state.doc.toString()
         const head = main.head
-        const matched = findMatch(docText, head, { explicit: false })
+        const caret = caretOf?.(view.state)
+        const matched = findMatch(caret?.doc ?? view.state.doc.toString(), head, { explicit: false, caret })
         if (!matched) {
             if (session.active) close(view, { revert: true })
             if (dismissedAt != null && Math.abs(head - dismissedAt) > 1) dismissedAt = null
@@ -442,6 +481,7 @@ export function createSlotInstrumentHost(cm6, {
         tooltipField,
         ...(tooltipPortal ? [tooltipPortal] : []),
         ...(decorField ? [decorField] : []),
+        ...(readings ? [readings] : []),
         ...(bindings ? [bindings] : []),
         ...(updateListener ? [updateListener] : []),
         ...(domHandlers ? [domHandlers] : []),
@@ -454,9 +494,9 @@ export function createSlotInstrumentHost(cm6, {
             if (!view?.state) return true
             return view.state.field(tooltipField, false) != null
         },
-        claimsCursor(docText, pos) {
+        claimsCursor(docText, pos, caret) {
             if (session.active) return true
-            return findMatch(docText, pos, { explicit: false }) != null
+            return findMatch(docText, pos, { explicit: false, caret }) != null
         },
         openAt(view, pos = null, opts = {}) {
             if (!alive || !view || view.destroyed || view.state.readOnly) return false
@@ -470,7 +510,7 @@ export function createSlotInstrumentHost(cm6, {
             return close(view, opts)
         },
         refreshDecorations(view) {
-            if (!alive || !view || view.destroyed || !decorField) return
+            if (!alive || !view || view.destroyed || !decorField || !view.state.field(decorField, false)?.queries.size) return
             internalDispatch = true
             try {
                 view.dispatch({ effects: refreshDecorEffect.of(null) })

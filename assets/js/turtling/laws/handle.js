@@ -3,6 +3,7 @@ import { finite3 } from "./vec3.js"
 import { exposed } from "./batch.js"
 import { OUTCOME } from "./outcome.js"
 import { HIT_RADIUS } from "./feel.js"
+import { projectPoint, unprojectRay } from "../view_snapshot.js"
 
 export function facingPlane(point, facing) {
     return { origin: [...point], normal: [...facing] }
@@ -78,6 +79,40 @@ export function viewMapping(reframe, stage) {
             const c = [p.x, p.y, p.z]
             return toWorld ? SE3.apply(toWorld, c) : c
         },
+    }
+}
+
+export function snapshotViewMapping(view, stage) {
+    let cachedRect
+    const readRect = () => {
+        if (cachedRect === undefined && stage?.contentRect) cachedRect = stage.contentRect()
+        return cachedRect
+    }
+    const offset = () => {
+        const rect = readRect()
+        return {
+            left: Number.isFinite(rect?.left) ? rect.left : 0,
+            top: Number.isFinite(rect?.top) ? rect.top : 0,
+        }
+    }
+    const centerRay = () => view?.status === 'ready'
+        ? unprojectRay(view, view.width / 2, view.height / 2)
+        : null
+    return {
+        project: (world) => {
+            if (view?.status !== 'ready') return null
+            const pt = projectPoint(view, world)
+            if (!pt) return null
+            const { left, top } = offset()
+            return { x: pt.x + left, y: pt.y + top }
+        },
+        rayAt: (x, y) => {
+            if (view?.status !== 'ready') return null
+            const { left, top } = offset()
+            return unprojectRay(view, x - left, y - top)
+        },
+        facing: () => centerRay()?.direction ?? [0, 0, -1],
+        eye: () => centerRay()?.origin ?? [0, 0, 0],
     }
 }
 

@@ -1,4 +1,4 @@
-import { createCompletionField } from "../../editor/completion-field.js"
+import { createCompletionField, jumpIntoBlockBody } from "../../editor/completion-field.js"
 import { createNumberScrubExtension } from "../../editor/number-scrub-extension.js"
 import { createSlotInstrumentHost } from "../../editor/slot-instrument.js"
 import { createInkTrayInstrument } from "../../editor/ink-tray.js"
@@ -6,21 +6,21 @@ import { createProposalGhostText } from "../../editor/proposal-ghost-text.js"
 import { buildPeerProposal } from "../../editor/proposal-splice.js"
 import { createWitnessLens } from "../../editor/witness-lens.js"
 import { createTermFocus, followPlay, termInspection } from "../../editor/term-focus.js"
+import { scopeBefore } from "../../turtling/scope.js"
 import { functionTrial } from "../../editor/function-trial.js"
 import { evaluateCandidate } from "../../turtling/detached_eval.js"
 import { captureAmbients } from "../../turtling/trial_inputs.js"
-import { captureConditions, runTrial } from "../../turtling/trial_reading.js"
 import { makeProposalCue } from "../../turtling/play_cue_paint.js"
 import { nearestSightingProjected } from "../../turtling/witness.js"
-import { classifyCursor, collectDocScope } from "../../turtling/vocabulary.js"
-import { blockDelta, classify, ROLE, splitLines } from "../../turtling/parse.js"
-import { bareCommandSlotAt, requiredSlotsOf, openSlotAt, blockHeaderJumpAt, blockOpenAt, POINT_COMMANDS } from "../../turtling/forms.js"
-import { extractRhythm, solveSlotGhost, supportsPointer, supportsRayOccurrence } from "../../turtling/pointer_field.js"
+import { classify, ROLE, splitLines } from "../../turtling/parse.js"
+import { requiredSlotsOf, POINT_COMMANDS } from "../../turtling/forms.js"
+import { solveSlotGhost, supportsPointer } from "../../turtling/pointer_field.js"
 import { HIT_RADIUS } from "../../turtling/laws/feel.js"
 import { isTextTarget } from "../../utils/focus.js"
 import { createProposalField } from "./proposal-field-bind.js"
 import { createOccurrenceWatch } from "./occurrence-watch.js"
-import { createSlotAudition, walkReference } from "./slot-audition.js"
+import { canAim, createSlotAudition } from "./slot-audition.js"
+import { createWalkPreview, PREVIEW_CAPS } from "./walk-preview.js"
 import { createWitnessField } from "./witness-field-bind.js"
 
 export function resolveClearingEscapeOwner({
@@ -64,56 +64,11 @@ const blankLine = (docText, line) => {
     return lines.join("\n")
 }
 
-const localVars = (docText, line) => {
-    if (!/\blet\b/.test(docText)) return {}
-    const scope = collectDocScope(blankLine(docText, line), line)
-    const vars = {}
-    for (const local of scope.locals) {
-        const source = typeof local.source === "string" ? local.source.trim() : ""
-        if (!source) continue
-        if (/^-?\d+(?:\.\d+)?$/.test(source)) vars[local.name] = Number(source)
-        else if (/^'.*'$/.test(source) || /^".*"$/.test(source)) vars[local.name] = source.slice(1, -1)
-    }
-    return vars
-}
-
-const augmentWitness = (witness, docText, line) => {
-    const vars = localVars(docText, line)
-    const missing = {}
-    for (const [name, value] of Object.entries(vars)) {
-        const known = witness?.sightings?.some(s => s.line <= line && s.vars && Object.hasOwn(s.vars, name)) === true
-        if (!known) missing[name] = value
-    }
-    if (Object.keys(missing).length === 0) return witness
-    const base = witness && Array.isArray(witness.sightings) ? witness : { sightings: [] }
-    return Object.freeze({
-        ...base,
-        sightings: Object.freeze([
-            ...base.sightings,
-            Object.freeze({
-                seq: Number.MAX_SAFE_INTEGER,
-                line,
-                endLine: line,
-                vars: Object.freeze(missing),
-                position: null,
-                endPosition: null,
-                displaced: false,
-                penDown: false,
-                callDepth: 0,
-                callStack: Object.freeze([]),
-                loopPath: Object.freeze([]),
-                stmtTag: null,
-                drew: false,
-                omittedVars: 0,
-            }),
-        ]),
-    })
-}
 
 function createWitnessCache(getAmbients) {
     const entries = new Map()
     let basis
-    function read(primary, fallback) {
+    function read(primary, fallback = primary) {
         const inputs = getAmbients()
         const ambients = captureAmbients(inputs)
         const key = ambients && JSON.stringify(ambients)
@@ -121,7 +76,7 @@ function createWitnessCache(getAmbients) {
         basis = key
         const witness = source => {
             if (entries.has(source)) return entries.get(source)
-            const result = evaluateCandidate(source, { ambients: ambients ?? inputs, witness: true, witnessOnly: true, caps: EVAL_CAPS })
+            const result = evaluateCandidate(source, { ambients: ambients ?? inputs, witness: true, witnessOnly: true, caps: PREVIEW_CAPS })
             const value = result.status === "ready" ? result.witness : null
             if (key) {
                 if (entries.size === 2) entries.delete(entries.keys().next().value)
@@ -136,24 +91,14 @@ function createWitnessCache(getAmbients) {
 
 const isLiterateDoc = (source) => classify(splitLines(source)).some(row => row.role !== ROLE.code)
 
-const enclosingBeingAt = (docText, line) => {
-    const lines = splitLines(docText)
-    const limit = Math.min(Number.isInteger(line) ? line - 1 : lines.length, lines.length)
-    const stack = []
-    for (let i = 0; i < limit; i++) {
-        const text = lines[i] ?? ""
-        const delta = blockDelta(text)
-        if (delta > 0) {
-            const m = /^\s*as\s+([A-Za-z_][\w-]*)\s+do\b/.exec(text)
-            stack.push(m ? m[1] : null)
-        } else if (delta < 0 && stack.length > 0) {
-            stack.pop()
-        }
+function projectWhenIdle(run) {
+    if (typeof requestIdleCallback === "function") {
+        const id = requestIdleCallback(run, { timeout: 120 })
+        return () => cancelIdleCallback(id)
     }
-    for (let i = stack.length - 1; i >= 0; i--) {
-        if (stack[i]) return stack[i]
-    }
-    return null
+    if (typeof window === "undefined") return run()
+    const id = setTimeout(run, 32)
+    return () => clearTimeout(id)
 }
 
 const remainingSlotSeeds = (form, argIndex) => {
@@ -178,7 +123,6 @@ const showInlineReadout = (docText, context) => {
 }
 
 
-const EVAL_CAPS = Object.freeze({ maxCommands: 2048 })
 
 export function createClearing({
     cm6,
@@ -190,8 +134,10 @@ export function createClearing({
     onAuditionVisibilityChange = null,
     onVisitChange = null,
     visitComparison = null,
+    nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
     requestFrame = null,
     cancelFrame = null,
+    scheduleWorld = projectWhenIdle,
 }) {
     let alive = true
     let docRevision = 0
@@ -203,38 +149,23 @@ export function createClearing({
     let completionField = null
     let slotInstrument = null
     let numberScrub = null
-    let scrubCue = null
-    let scrubReference = null
-    let scrubPending = null
-    let scrubFrame = null
-    let scrubToken = 0
+    let scrubVisible = false
     let inspectionTimer = null
+    let restTimer = null
     let moonChanging = false
-    let lastSpatialSig = null
     let exhaledAt = null
     let pointerArmed = false
     let offAmbientChange = null
 
     const isHandGrabbing = () => Boolean(turtle?.moonState?.grabbing)
     const isMoonlightHeld = () => Boolean(turtle?.moonState?.comparing || turtle?.moonState?.grabbing)
-    const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now())
     const isReducedMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true
 
+    const instrumentActive = () => isMoonlightHeld() || numberScrub?.isScrubbing() === true ||
+        slotInstrument?.isOpen(viewOf?.()) === true
     const getAmbients = () => turtle?.refreshAmbients?.() ?? turtle?.ambientsSnapshot?.() ?? []
     const witnesses = createWitnessCache(getAmbients)
 
-    const scheduleScrubFrame = (fn) => {
-        if (typeof requestFrame === "function") return requestFrame(fn)
-        if (typeof requestAnimationFrame === "function") return requestAnimationFrame(fn)
-        fn()
-        return null
-    }
-
-    const cancelScrubFrame = (id) => {
-        if (id == null) return
-        if (typeof cancelFrame === "function") cancelFrame(id)
-        else if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(id)
-    }
 
     const previewSeries = (candidate, change, witness) => {
         if (!visitComparison?.active) return
@@ -246,89 +177,30 @@ export function createClearing({
             onVisitChange?.()
         }
     }
-    const paintScrub = (cue = null, change = null, stale = false) => {
-        const next = cue && makeProposalCue({
-            cue, ...change, stale, startedAt: nowMs(), reducedMotion: isReducedMotion(), immediate: true,
-        })
-        const visible = Boolean(scrubCue)
-        scrubCue = next?.layers.length ? next : null
-        if (visible || scrubCue) turtle?.setCue?.("number-scrub", scrubCue)
-        if (visible !== Boolean(scrubCue)) onAuditionVisibilityChange?.({ visible: !!scrubCue, bufferId })
-    }
-    const clearScrubPreview = () => {
-        previewSeries(null)
-        scrubToken += 1
-        scrubPending = null
-        cancelScrubFrame(scrubFrame)
-        scrubFrame = null
-        scrubReference = null
-        paintScrub()
-    }
 
-    const evaluateScrubCandidate = ({ edit, target }) => {
-        const candidateDoc = edit.toSnapshot.source
-        if (!scrubReference) {
-            const ambient = getAmbients()
-            const { conditions } = captureConditions({ ambients: ambient, caps: EVAL_CAPS })
-            const command = target?.kind === "literal" ? target.commandName : null
-            const reference = conditions && walkReference(edit.fromSnapshot, conditions, { command, line: target?.line })
-            scrubReference = { reference, conditions, ambients: conditions?.ambients ?? ambient }
-        }
-        const { reference, conditions, ambients } = scrubReference
-        const compare = visitComparison?.active === true
-        const witness = compare && ambients.length === 0 ? termInspection.witness : null
-        let res = conditions
-            ? runTrial(edit.toSnapshot, conditions, { witness: !!witness, ...witness })
-            : evaluateCandidate(candidateDoc, { ambients, caps: EVAL_CAPS, witness })
-        if (!conditions) return { res, comparisonWitness: null, change: null }
-        if (res.status === "unavailable" && res.reason === "nondeterministic-random") {
-            res = evaluateCandidate(candidateDoc, { ambients, caps: EVAL_CAPS, allowRandom: true })
-        }
-        if (res.status === "unavailable" && (res.reason === "unsettled-trial" || res.reason === "age-outside-trial")) {
-            const playhead = turtle?.compositor?.playhead
-            const lastTick = turtle?.scheduler?.lastTickTime
-            const ageMs = Number.isFinite(playhead)
-                ? Math.max(0, playhead)
-                : (Number.isFinite(lastTick) ? Math.max(0, lastTick) : 1000)
-            res = evaluateCandidate(candidateDoc, { ambients, caps: EVAL_CAPS, ageMs })
-            if (res.status === "unavailable" && res.reason === "nondeterministic-random") {
-                res = evaluateCandidate(candidateDoc, { ambients, caps: EVAL_CAPS, ageMs, allowRandom: true })
+    const scrubPreview = createWalkPreview({
+        getAmbients, clock: nowMs, requestFrame, cancelFrame,
+        canPreview() {
+            if (alive && numberScrub.canPreview()) return true
+            numberScrub.cancel()
+            return false
+        },
+        publish(result, edit) {
+            const cue = result?.cue && makeProposalCue({
+                cue: result.cue, diff: result.diff, pivotPose: result.pivotPose, partial: result.status === "partial",
+                startedAt: nowMs(), reducedMotion: isReducedMotion(), immediate: true,
+            })
+            const visible = Boolean(cue?.layers.length)
+            if (visible || scrubVisible) turtle?.setCue?.("number-scrub", visible ? cue : null)
+            if (visible !== scrubVisible) {
+                scrubVisible = visible
+                onAuditionVisibilityChange?.({ visible, bufferId })
             }
-        }
-        const comparisonWitness = witness ? (res.status === "ready" ? res.witness : null) : undefined
-        return { res, comparisonWitness, change: reference?.compare(res) }
-    }
-
-    const publishScrubPreview = (payload) => {
-        if (!alive || !payload || typeof payload.candidateDoc !== "string") {
-            clearScrubPreview()
-            return
-        }
-        if (payload.changed === false) {
-            previewSeries(null)
-            paintScrub()
-            return
-        }
-        const { res, change, comparisonWitness } = evaluateScrubCandidate(payload)
-        previewSeries(payload.edit.toSnapshot.source, payload.edit.change, comparisonWitness)
-        if (res.status === "ready") paintScrub(res.cue, change)
-        else if (scrubCue) paintScrub(scrubCue.snapshotForExhale(), null, true)
-    }
-
-    const queueScrubPreview = (payload) => {
-        if (!alive) return
-        scrubPending = payload
-        if (scrubFrame != null) return
-        const token = scrubToken
-        scrubFrame = scheduleScrubFrame(() => {
-            if (!alive || token !== scrubToken) return
-            scrubFrame = null
-            if (!numberScrub.canPreview()) return numberScrub.cancel()
-            const next = scrubPending
-            scrubPending = null
-            if (next) publishScrubPreview(next)
-        })
-    }
+            if (result?.status === "ready" && result.conditions?.comparable) {
+                previewSeries(edit.toSnapshot.source, edit.change, result.witness ?? undefined)
+            } else previewSeries(null)
+        },
+    })
 
     const setAmbientWatch = (active) => {
         if (active) {
@@ -342,11 +214,9 @@ export function createClearing({
     }
 
     const documentWitness = (docText, state) => witnesses.read(docText, blankLine(docText, lineOf(state)))
-    const getWitness = (docText, state) => {
-        const line = lineOf(state)
-        const witness = witnesses.read(blankLine(docText, line), docText)
-        return witness && augmentWitness(witness, docText, line)
-    }
+    const getWitness = (docText, state, basis) => basis === 'condition'
+        ? witnesses.read(docText)
+        : witnesses.read(blankLine(docText, lineOf(state)), docText)
 
     const escapeOwner = (target = null, { inEditor = false } = {}) => {
         const view = viewOf?.()
@@ -368,25 +238,55 @@ export function createClearing({
     const focusTerm = onVisitChange ? createTermFocus() : null
     let pausedAt = null
     let released = false
-    function watch(term) {
+    function watch(term, dismiss = false) {
         const held = witnessField.state.watching
-        if (!witnessField.watch(term)) return false
-        if (held) {
+        const main = viewOf?.()?.state?.selection?.main
+        const head = !dismiss && main?.empty ? main.head : null
+        if (!witnessField.watch(term, head)) return false
+        if (held && witnessField.state.phase === "idle") {
             released = true
             witnessLens.exhale?.(viewOf?.(), term)
         }
         return true
     }
+    function cancelInspection() {
+        clearTimeout(inspectionTimer)
+        clearTimeout(restTimer)
+    }
+
+    function restOnTerm(view) {
+        const site = completionField.siteOf(view.state)
+        const command = site.context.kind === "statement" && site.form?.slots.length === 1
+        const header = site.form?.id === "def"
+        if (site.phase !== "word" || (!command && !header && site.context.kind !== "expression")) return
+        restTimer = setTimeout(() => {
+            if (!alive || view.destroyed || view !== viewOf() || view.composing || !view.hasFocus ||
+                site !== completionField.siteOf(view.state) || witnessField.state.phase !== "idle" ||
+                completionField.isOpen(view) || completionField.isSnippetActive(view) || instrumentActive() ||
+                proposalField.state.phase !== "idle" || isWitnessSuppressed?.()) return
+            const play = readPlay?.()
+            if (play?.phase === "running" || play?.phase === "paused") return
+            if (!command && !header) {
+                const scope = scopeBefore(site.doc, site.context.line, site.surroundings)
+                if (!scope.enclosingParams.length && !scope.defs.some(def => def.name === site.context.command)) return
+            }
+            focusTerm.rest(witnessField, site, docRevision)
+        }, 160)
+    }
+
     function onPlay() {
         if (!alive || !focusTerm || !witnessField) return
         const play = readPlay?.()
         const now = play?.phase === 'paused' && play.authorized && play.canScrub &&
             play.caughtUp !== false ? play.tMs : null
         const moved = now !== null && now !== pausedAt
+        const justPaused = moved && pausedAt === null
         pausedAt = now
+        if (justPaused) slotInstrument?.refreshDecorations(viewOf?.())
         if (play?.phase !== "paused") released = false
         const state = witnessField.state
         if (state.watching || state.following) return followPlay(witnessField, play)
+        if (state.glance && play?.phase === "running") return witnessField.clear()
         if (released || !moved || state.question || state.caller || (state.phase !== "idle" && !state.term)) return
         const view = viewOf?.()
         if (view && !view.destroyed) focusTerm(witnessField, view.state.doc, view.state.selection.main, docRevision, play)
@@ -401,6 +301,7 @@ export function createClearing({
     }
 
     const handleEscape = (target = null, opts = {}) => {
+        clearTimeout(restTimer)
         if (!alive) return false
         const owner = escapeOwner(target, opts)
         const view = viewOf?.()
@@ -423,12 +324,45 @@ export function createClearing({
         if (occurrenceWatch?.state?.lever) return occurrenceWatch.cancelLever() === true
         if (owner === "proposal") return proposalField?.exhale() === true
         if (owner === "witness") {
-            if (witnessField.state.watching) return watch(witnessField.state.term)
+            if (witnessField.state.watching) return watch(witnessField.state.term, true)
             released = true
-            return witnessField.clear()
+            const term = witnessField.state.glance && witnessField.state.term
+            const cleared = witnessField.clear()
+            if (cleared && term) witnessLens.exhale(view, term)
+            return cleared
         }
         if (slotAudition?.state?.armed) slotAudition.retire()
         return false
+    }
+
+    let pendingTrial = null
+
+    function cancelTrial() {
+        const job = pendingTrial
+        pendingTrial = null
+        job?.cancel?.()
+    }
+
+    function publishTrial(view, proposal, project) {
+        cancelTrial()
+        if (proposal.ghostText != null) {
+            if (!proposalField.propose(proposal)) return false
+        } else if (proposalField.state.proposal?.kind === "completion") proposalField.clear()
+        const job = { kind: proposal.kind }
+        pendingTrial = job
+        const current = () => pendingTrial === job && alive && viewOf?.() === view && !view.destroyed &&
+            proposal.context.site === completionField.siteOf(view.state)
+        const cancel = scheduleWorld(() => {
+            if (!current()) return
+            const trial = project()
+            if (!current()) return
+            pendingTrial = null
+            proposalField.proposeCandidate(trial.source, {
+                caps: PREVIEW_CAPS, ambients: getAmbients(), ...trial.options,
+            }, proposal)
+        })
+        if (typeof cancel === "function") job.cancel = cancel
+        return true
     }
 
     const proposeCompletion = (spliced) => {
@@ -437,11 +371,12 @@ export function createClearing({
         if (!alive || !view || view.destroyed) return
         const main = view.state.selection?.main
         const selectionSignature = main ? `${main.from}-${main.to}` : `${spliced.ghostAnchor.from}-${spliced.ghostAnchor.to}`
-        const context = { docRevision, selectionSignature, bufferId }
+        const context = { site: completionField.siteOf(view.state), docRevision, selectionSignature, bufferId }
         const id = `completion:${spliced.item.label}:${docRevision}`
         const source = view.state.doc.toString()
         const inlineReadout = showInlineReadout(source, spliced.context) ? spliced.readout : null
-        const meta = { readout: inlineReadout, completionLabel: spliced.item.label, change: spliced.change }
+        const meta = { readout: inlineReadout, witnessLabel: inlineReadout ?? undefined,
+            completionLabel: spliced.item.label, change: spliced.change }
         const proposal = {
             id,
             kind: "completion",
@@ -451,25 +386,10 @@ export function createClearing({
             context,
             meta,
         }
-        const evalOpts = {
-            witness: isLiterateDoc(source),
-            ambients: getAmbients(),
-            focus: spliced.focus,
-            allowRandom: spliced.mentionsRandom,
-            caps: EVAL_CAPS,
-        }
-        const reply = proposalField?.proposeCandidate(spliced.candidateDoc, evalOpts, proposal)
-        if (reply?.ok === true) return
-        proposalField?.propose({
-            id,
-            kind: "completion",
-            anchor: spliced.ghostAnchor,
-            ghostText: spliced.ghostText,
-            replacement: null,
-            epochs: [],
-            context,
-            meta: inlineReadout ? { witnessLabel: inlineReadout } : null,
-        })
+        publishTrial(view, proposal, () => ({
+            source: spliced.candidateDoc,
+            options: { witness: isLiterateDoc(source), focus: spliced.focus, allowRandom: spliced.mentionsRandom },
+        }))
     }
 
     const liveCanvasPointer = () => {
@@ -506,7 +426,6 @@ export function createClearing({
             pointerArmed = false
             slotAudition?.retire()
             if (proposalField?.state?.proposal?.kind === "spatial") proposalField.clear()
-            lastSpatialSig = null
         }
         if (!alive) return false
         const view = viewOf?.()
@@ -515,19 +434,18 @@ export function createClearing({
             slotAudition?.retire()
             return false
         }
-        if (numberScrub?.isScrubbing() === true || completionField?.isSnippetActive(view) === true) {
+        if (instrumentActive() || completionField?.isSnippetActive(view) === true) {
             clear()
             return false
         }
-        const main = view.state.selection?.main
-        if (!main || main.from !== main.to) {
+        if (!view.state.selection?.main || !view.state.doc.lineAt) return false
+        const site = completionField.siteOf(view.state)
+        const { head, inline: open, bare, block: blockOpen } = site
+        if ((!open && !blockOpen) || site.dismissed) {
             clear()
             return false
         }
-        const head = main.head
-        const docText = view.state.doc.toString()
-        const open = openSlotAt(docText, head, { allowBareCommand: true })
-        const bare = open?.needsLeadingSpace && !open.optional
+        if (!allowAfterExhale && exhaledAt === site) return false
         if (!bare && !forceAfterAccept && completionField?.isOpen(view) === true) {
             clear()
             return false
@@ -542,25 +460,12 @@ export function createClearing({
             return false
         }
 
-        const context = classifyCursor(docText, head)
-        if (context.kind === "inert") {
-            clear()
-            return false
-        }
         if (!open) {
-            const blockOpen = blockOpenAt(docText, head)
             if (blockOpen?.kind === "pair-end") {
-                if (!allowAfterExhale && exhaledAt === `${docRevision}:${head}`) {
-                    setAmbientWatch(false)
-                    slotAudition?.retire()
-                    return false
-                }
                 setAmbientWatch(false)
                 pointerArmed = false
                 slotAudition?.retire()
-                const sig = `${docRevision}|${head}|block-pair|${blockOpen.insert}`
-                if (sig === lastSpatialSig && proposalField?.state?.proposal?.kind === "spatial") return false
-                lastSpatialSig = sig
+                if (curState.proposal?.context?.site === site) return false
                 proposalField?.propose({
                     id: `spatial:block-pair:${docRevision}:${head}`,
                     kind: "spatial",
@@ -568,7 +473,7 @@ export function createClearing({
                     ghostText: blockOpen.ghostText,
                     replacement: blockOpen.insert,
                     context: {
-                        docRevision,
+                        site, docRevision,
                         selectionSignature: `${head}-${head}`,
                         bufferId,
                     },
@@ -585,36 +490,18 @@ export function createClearing({
             clear()
             return false
         }
-        if (!allowAfterExhale && exhaledAt === `${docRevision}:${head}`) {
-            setAmbientWatch(false)
-            slotAudition?.retire()
-            return false
-        }
 
-        const supportsRayView = typeof turtle?.rayAtClient === "function"
-        const raySlot = supportsRayView && open.argIndex === 0 && supportsRayOccurrence(open.command)
-        let armedAudition = null
-        if (raySlot) {
-            if (
-                slotAudition?.state?.visible === true &&
-                slotAudition.state.bufferId === bufferId &&
-                slotAudition.state.head === head &&
-                slotAudition.state.docRevision === docRevision
-            ) {
-                return false
-            }
-            armedAudition = slotAudition?.arm({ bufferId, docRevision, head, docText, open }) ?? null
-        } else {
-            slotAudition?.retire()
-        }
+        const raySlot = typeof turtle?.rayAtClient === "function" && canAim(open)
+        if (!raySlot) slotAudition.retire()
+        else if (slotAudition.state.visible && curState.proposal?.context?.site === site) return false
 
         const canUsePointerSlot = !bare && !raySlot && slotSupportsPointer(open)
         setAmbientWatch(canUsePointerSlot)
-        const scope = collectDocScope(blankLine(docText, open.line), open.line)
+        const { scope, rhythm } = site.prefix
         const beings = turtle?.liveBeings?.() ?? []
-        const activeBeing = enclosingBeingAt(docText, open.line)
+        const activeBeing = scope.being
         const scopedPose = activeBeing ? beings.find(b => b.name === activeBeing)?.pose ?? null : null
-        const anchorPose = armedAudition?.ok ? armedAudition.entryPose : (scopedPose ?? turtle?.activeAnchorPose?.() ?? null)
+        const anchorPose = scopedPose ?? turtle?.activeAnchorPose?.() ?? null
         const ghost = solveSlotGhost({
             form: open.form,
             argIndex: open.argIndex,
@@ -622,9 +509,8 @@ export function createClearing({
             anchorPose,
             pointerPose: canUsePointerSlot && pointerArmed ? liveCanvasPointer() : null,
             beings,
-            docBeings: scope.beings,
-            rhythm: extractRhythm(docText, open.line),
-            params: scope.enclosingParams,
+            rhythm,
+            params: scope.params,
             optional: open.optional === true,
             needsLeadingSpace: open.needsLeadingSpace === true,
             slot: open.slot,
@@ -635,7 +521,6 @@ export function createClearing({
         }
         const text = bare ? ` ${ghost.text}` : ghost.text
         const optional = ghost.optional === true
-        const variadic = Array.isArray(open.slot?.variadic)
         const fillsAll = ghost.fillsAll === true || open.isLastSlot
         const advance = !optional && !fillsAll
             ? "next-slot"
@@ -643,18 +528,17 @@ export function createClearing({
         const isPointerDriven = ghost.mode === "pointer" || ghost.mode === "engaged"
         const showArmed = pointerArmed && isPointerDriven
         const canArmPointer = canUsePointerSlot && ghost.mode !== "param" && !isPointerDriven
-        const pos = anchorPose?.position
-        const rot = anchorPose?.rotation
-        const posKey = pos ? `${Math.round(pos[0] * 10)},${Math.round(pos[1] * 10)},${Math.round(pos[2] * 10)}` : ""
-        const rotKey = rot ? `${Math.round(rot.w * 1000)},${Math.round(rot.x * 1000)},${Math.round(rot.y * 1000)},${Math.round(rot.z * 1000)}` : ""
-        const sig = `${docRevision}|${head}|${open.command}|${open.argIndex}|${advance}|${optional ? 1 : 0}|${showArmed ? 1 : 0}|${canArmPointer ? 1 : 0}|${ghost.mode}|${ghost.text}|${ghost.readout ?? ""}|${ghost.engagedName ?? ""}|${posKey}|${rotKey}`
-        if (sig === lastSpatialSig && proposalField?.state?.proposal?.kind === "spatial") return false
-        lastSpatialSig = sig
+        const prior = curState.proposal
+        const replacement = advance === "next-slot" ? text + " " : text
+        if (prior?.context?.site === site && prior.replacement === replacement &&
+            prior.meta.mode === ghost.mode && prior.meta.canArmPointer === canArmPointer &&
+            Boolean(prior.meta.pointerArmed) === showArmed && prior.meta.sample === ghost.readout &&
+            (!raySlot || slotAudition.state.armed || pendingTrial?.kind === "spatial")) return false
         const baseMeta = {
+            sample: ghost.readout,
             mode: ghost.mode,
             advance,
             optional,
-            variadic,
             canArmPointer,
             ...(showArmed ? { pointerArmed: true } : {}),
         }
@@ -666,86 +550,46 @@ export function createClearing({
             kind: "spatial",
             anchor: { from: head, to: head },
             ghostText: text,
-            replacement: text,
+            replacement,
             context: {
-                docRevision,
+                site, docRevision,
                 selectionSignature: `${head}-${head}`,
                 bufferId,
             },
             meta,
         }
-        const extraTail = fillsAll ? "" : remainingSlotSeeds(open.form, open.argIndex)
-        const evalInsert = extraTail ? `${text} ${extraTail}` : text
-        const candidateDoc = `${docText.slice(0, head)}${evalInsert}${docText.slice(head)}`
-        if (!extraTail) meta.change = { from: head, to: head, insert: text }
-        const reply = proposalField?.proposeCandidate(
-            candidateDoc,
-            {
-                ambients: getAmbients(),
-                focus: { line: open.line, endLine: open.line },
-                caps: EVAL_CAPS,
-            },
-            proposal,
-        )
-        if (reply?.ok === true) return true
-        proposalField?.propose({ ...proposal, cue: null, epochs: [] })
-        return true
+        return publishTrial(view, proposal, () => {
+            const docText = site.doc.toString()
+            if (raySlot) slotAudition.arm({ site, bufferId, docRevision, docText })
+            const extraTail = fillsAll ? "" : remainingSlotSeeds(open.form, open.argIndex)
+            const evalInsert = extraTail ? text + " " + extraTail : text
+            const candidateDoc = docText.slice(0, head) + evalInsert + docText.slice(head)
+            return { source: candidateDoc, options: { focus: { line: open.line, endLine: open.line } } }
+        })
     }
 
-    const jumpIntoBlockBody = (view, jump) => {
-        if (!jump) return false
-        if (jump.kind === "jump") {
-            if (jump.trim) {
-                view.dispatch({
-                    changes: { from: jump.trim.from, to: jump.trim.to, insert: "" },
-                    selection: { anchor: jump.targetOffset },
-                    scrollIntoView: true,
-                })
-            } else {
-                view.dispatch({ selection: { anchor: jump.targetOffset }, scrollIntoView: true })
-            }
-        } else {
-            const changes = jump.trim
-                ? [
-                    { from: jump.trim.from, to: jump.trim.to, insert: "" },
-                    { from: jump.at, to: jump.at, insert: jump.insert },
-                ]
-                : { from: jump.at, to: jump.at, insert: jump.insert }
-            view.dispatch({
-                changes,
-                selection: { anchor: jump.targetOffset },
-                scrollIntoView: true,
-            })
-        }
-        if (jump.bodyEmpty) completionField?.open(view)
-        return true
-    }
 
     const handleBlockOpenOrJump = (view) => {
-        const main = view.state.selection?.main
-        if (!main || main.from !== main.to) return false
-        const docText = view.state.doc.toString()
-        const blockOpen = blockOpenAt(docText, main.head)
+        const site = completionField.siteOf(view.state)
+        const blockOpen = site.block
         if (blockOpen) {
             if (blockOpen.kind === "pair-end") {
-                if (exhaledAt === `${docRevision}:${main.head}`) return false
+                if (exhaledAt === site) return false
                 return pairBlockOpen(view, blockOpen)
             }
-            return jumpIntoBlockBody(view, blockOpen)
+            return jumpIntoBlockBody(view, blockOpen, completionField?.open)
         }
-        const jump = blockHeaderJumpAt(docText, main.head)
-        return jumpIntoBlockBody(view, jump)
+        return false
     }
 
     const handleFallbackEnter = (view) => {
         if (!alive || !view || view.destroyed || view.state.readOnly) return false
-        if (bareCommandSlotAt(view.state.doc.toString(), view.state.selection.main.head)) refreshSpatialGhost()
+        if (completionField.siteOf(view.state).bare) refreshSpatialGhost()
         const state = proposalField?.state
         if (state?.phase === "proposed" && state.proposal?.kind === "spatial") {
             if (state.proposal.meta?.optional === true) {
                 setAmbientWatch(false)
                 proposalField.clear()
-                lastSpatialSig = null
             } else {
                 return proposalField.handleEnter() === true
             }
@@ -756,7 +600,7 @@ export function createClearing({
     const fallbackTab = (view) => {
         const activeView = view ?? viewOf?.()
         if (!alive || !activeView || activeView.destroyed || activeView.state.readOnly) return false
-        if (bareCommandSlotAt(activeView.state.doc.toString(), activeView.state.selection.main.head)) refreshSpatialGhost()
+        if (completionField.siteOf(activeView.state).bare) refreshSpatialGhost()
         const state = proposalField?.state
         if (
             state?.phase === "proposed" &&
@@ -777,7 +621,9 @@ export function createClearing({
 
     slotInstrument = createSlotInstrumentHost(cm6, {
         instruments: [createInkTrayInstrument()],
+        caretOf: state => completionField.siteOf(state),
         getWitness: documentWitness,
+        scheduleWorld,
         onOpen: () => {
             slotAudition?.retire()
             completionField?.close(viewOf?.())
@@ -788,13 +634,13 @@ export function createClearing({
 
     numberScrub = createNumberScrubExtension(cm6, {
         shouldYield: () => (
-            isHandGrabbing() ||
             isMoonlightHeld() ||
             slotInstrument?.isOpen(viewOf?.()) === true
         ),
         inspectedTerm: () => witnessField?.state.term,
         onScrubStart: (payload) => {
             const view = payload?.view ?? payload
+            if (witnessField.state.family || (witnessField.state.glance && !witnessField.state.watching)) witnessField.clear()
             slotAudition?.retire()
             slotInstrument?.close(view, { revert: true })
             completionField?.close(view)
@@ -805,27 +651,26 @@ export function createClearing({
                 proposalField.clear()
             }
         },
-        onScrubChange: (payload) => {
-            queueScrubPreview(payload)
+        onScrubChange: ({ edit, target, changed }) => {
+            const command = target.kind === "literal" ? target.commandName : null
+            scrubPreview.replace(changed ? edit : null, { command, line: target.line },
+                visitComparison?.active ? termInspection.witness : null)
         },
-        onScrubEnd: () => {
-            clearScrubPreview()
-        },
+        onScrubEnd: scrubPreview.clear,
     })
 
     completionField = createCompletionField(cm6, {
         getWitness,
         getAmbients,
+        getBeings: () => turtle?.liveBeings?.() ?? [],
         shouldYield: (docText, pos, opts) => (
             (opts?.selection && !!witnessField?.state.term) ||
-            isHandGrabbing() ||
-            isMoonlightHeld() ||
-            numberScrub?.isScrubbing() === true ||
-            slotInstrument?.isOpen(viewOf?.()) === true ||
-            (!opts?.selection && slotInstrument?.claimsCursor(docText, pos) === true)
+            instrumentActive() ||
+            (!opts?.selection && slotInstrument?.claimsCursor(docText, pos, opts?.caret) === true)
         ),
         onPreview: proposeCompletion,
         onPreviewClear: () => {
+            if (pendingTrial?.kind === "completion") cancelTrial()
             if (proposalField?.state?.proposal?.kind === "completion") proposalField.clear()
             refreshSpatialGhost()
         },
@@ -850,7 +695,9 @@ export function createClearing({
         onTab: unifiedKeys ? null : () => proposalField?.handleTab() === true,
         onEscape: unifiedKeys ? null : (view) => handleEscape(view?.contentDOM ?? view?.dom ?? null, { inEditor: true }),
     })
-    const witnessLens = createWitnessLens(cm6, onVisitChange ? { watch } : undefined)
+    const witnessLens = createWitnessLens(cm6, onVisitChange ? {
+        watch, roll: (delta, grip) => witnessField.stepVisit(delta, grip),
+    } : undefined)
     let inspecting = false
     let stopFollowing = null
 
@@ -859,6 +706,7 @@ export function createClearing({
         viewOf,
         ghostText: proposalGhost,
         onStateChange: (next) => {
+            cancelTrial()
             const candidate = next.phase === "proposed" ? next.proposal : null
             if (!numberScrub?.isScrubbing()) previewSeries(candidate?.candidateDoc, candidate?.change)
             const aud = slotAudition?.state
@@ -877,13 +725,13 @@ export function createClearing({
         },
         onExhaled: (proposal) => {
             if (proposal?.kind === "spatial") {
-                exhaledAt = `${docRevision}:${proposal.anchor?.from ?? ""}`
+                exhaledAt = proposal.context?.site ?? null
                 pointerArmed = false
                 setAmbientWatch(false)
                 slotAudition?.retire()
             }
         },
-        onCommitEdit: ({ anchor, replacement, proposal, source }) => {
+        onCommitEdit: ({ anchor, replacement, proposal }) => {
             setAmbientWatch(false)
             pointerArmed = false
             const view = viewOf?.()
@@ -891,8 +739,8 @@ export function createClearing({
                 slotAudition?.retire()
                 return
             }
-            const docText = view.state.doc.toString()
-            const len = docText.length
+            if (view.state.readOnly || (proposal.context?.site && proposal.context.site !== completionField.siteOf(view.state))) return
+            const len = view.state.doc.length
             const from = Math.max(0, Math.min(len, anchor.from))
             const to = Math.max(from, Math.min(len, anchor.to ?? from))
             if (proposal?.meta?.mode === "audition") {
@@ -906,7 +754,7 @@ export function createClearing({
                     docRevision,
                     from,
                     to,
-                    docText,
+                    docText: view.state.doc.toString(),
                     generation: proposal.meta.auditionGeneration,
                     expectedText: proposal.meta.expectedText ?? "",
                     replacement,
@@ -923,14 +771,14 @@ export function createClearing({
             }
 
             const nextSlot = proposal?.kind === "spatial" && proposal?.meta?.advance === "next-slot"
-            const insert = nextSlot ? `${replacement} ` : replacement
-
+            const patch = proposal.patch
+            if (!patch || patch.from !== from || patch.to !== to) return
             view.dispatch({
-                changes: { from, to, insert },
-                selection: { anchor: from + insert.length },
+                changes: patch,
+                selection: { anchor: from + patch.insert.length },
                 scrollIntoView: true,
             })
-            if (nextSlot || (source === "tab" && proposal?.kind === "spatial" && proposal.meta?.variadic === true)) {
+            if (nextSlot) {
                 refreshSpatialGhost({ allowAfterExhale: true })
             }
         },
@@ -938,38 +786,27 @@ export function createClearing({
 
     slotAudition = createSlotAudition({
         getAmbients,
+        getVisit: () => witnessField?.state,
         turtle,
         proposalField,
-        caps: EVAL_CAPS,
         onVisibilityChange: onAuditionVisibilityChange,
         shouldYield: () => (
-            isHandGrabbing() ||
-            isMoonlightHeld() ||
-            numberScrub?.isScrubbing() === true ||
-            slotInstrument?.isOpen(viewOf?.()) === true ||
+            instrumentActive() ||
             completionField?.isOpen(viewOf?.()) === true
         ),
         canPropose: (audSession) => {
             const view = viewOf?.()
             if (!view || view.destroyed || view.state.readOnly) return false
-            const main = view.state.selection?.main
-            return Boolean(
-                main &&
-                main.from === audSession.head &&
-                main.to === audSession.head &&
-                bufferId === audSession.bufferId &&
-                docRevision === audSession.docRevision &&
-                view.state.doc.toString() === audSession.snapshot.source
-            )
+            return bufferId === audSession.bufferId && docRevision === audSession.docRevision &&
+                completionField.siteOf(view.state) === audSession.site
         },
-        ...(requestFrame ? { requestFrame } : {}),
-        ...(cancelFrame ? { cancelFrame } : {}),
+        requestFrame, cancelFrame,
     })
 
     occurrenceWatch = createOccurrenceWatch({
         getAmbients,
         turtle,
-        caps: EVAL_CAPS,
+        caps: PREVIEW_CAPS,
     })
 
     const holdWatchWorldPoint = (worldPoint, { maxDist = 20, reveal = true } = {}) => {
@@ -1036,8 +873,9 @@ export function createClearing({
                 stopFollowing()
                 stopFollowing = null
             }
+            slotAudition.refreshVisit()
             onVisitChange?.(next)
-            const active = next.phase === "active" && !!next.selectedSighting
+            const active = !!(next.following || (next.phase === "active" && (next.glance || next.selectedSighting)))
             if (active !== inspecting) {
                 inspecting = active
                 onAuditionVisibilityChange?.()
@@ -1056,7 +894,7 @@ export function createClearing({
     const offWitnessPick = turtle?.setGhostPickHandler?.("witness", {
         pick: (pt, radius, event) => {
             if (event?.type === "pointerdown" && event.button != null && event.button !== 0) return null
-            const witness = witnessField.state.witness
+            const witness = witnessField.state.family?.ink ?? witnessField.state.witness
             const lastView = turtle?.lastView?.()
             if (!witness || typeof lastView?.project !== "function") return null
             const found = nearestSightingProjected(
@@ -1076,9 +914,18 @@ export function createClearing({
             if (!alive || isWitnessSuppressed?.()) return
             witnessField.selectMatches(hit.witness, hit.seqs)
         },
+        onMove(hit, _event, origin) {
+            const { family, visitIndex, following } = witnessField.state
+            if (!alive || following || isWitnessSuppressed?.() || hit.witness !== origin.witness ||
+                hit.witness !== family?.ink || hit.seqs.some(seq => family.indexOf(seq) === visitIndex)) return
+            witnessField.selectMatches(hit.witness, hit.seqs)
+        },
     }, {
+        drag: hit => hit.witness === witnessField.state.family?.ink,
+        dragRadiusPx: HIT_RADIUS,
         canPick: () => alive && !isWitnessSuppressed?.() && witnessField.state.phase === "active" &&
-            !witnessField.state.following && !witnessField.state.watching && Boolean(witnessField.state.basisDigest),
+            !witnessField.state.following && (!witnessField.state.watching || !!witnessField.state.family) &&
+            Boolean(witnessField.state.basisDigest),
         hitRadiusPx: HIT_RADIUS,
     }) ?? null
 
@@ -1122,7 +969,7 @@ export function createClearing({
             exhaledAt = null
             pointerArmed = false
             slotAudition.retire()
-            clearScrubPreview()
+            scrubPreview.clear()
             const view = viewOf?.()
             const docText = typeof meta?.text === "string"
                 ? meta.text
@@ -1134,13 +981,14 @@ export function createClearing({
                 changes: meta?.changes ?? null,
             })
             proposalField.onContextChange({ docRevision })
-            clearTimeout(inspectionTimer)
+            cancelInspection()
             const continued = visitComparison?.edit(witnessField, meta?.before, view?.state?.doc, docRevision,
                 meta?.local === false ? null : meta?.changes, run => { inspectionTimer = setTimeout(run, 75) })
             if (!continued) witnessField.clear()
             refreshSpatialGhost()
         },
         onSelection(sel, docChanged = false) {
+            clearTimeout(restTimer)
             if (!alive) return
             const main = sel?.main
             if (!main) return
@@ -1148,10 +996,7 @@ export function createClearing({
             if (slotAudition.state.armed && (slotAudition.state.head !== main.head || main.from !== main.to)) {
                 slotAudition.retire()
             }
-            if (exhaledAt !== null) {
-                const heldHead = exhaledAt.slice(exhaledAt.lastIndexOf(":") + 1)
-                if (heldHead !== String(main.head)) exhaledAt = null
-            }
+            if (exhaledAt && (main.head !== exhaledAt.head || main.anchor !== exhaledAt.anchor)) exhaledAt = null
             proposalField.onContextChange({ selectionSignature: `${main.from}-${main.to}` })
             refreshSpatialGhost()
             const view = viewOf?.()
@@ -1162,6 +1007,8 @@ export function createClearing({
                 const play = readPlay?.()
                 if (play?.phase === "paused") pausedAt = play.tMs
                 focusTerm(witnessField, view.state.doc, main, docRevision, play)
+                if (!docChanged && main.from === main.to && witnessField.state.phase === "idle")
+                    restOnTerm(view)
             }
             else if (witnessField.state.phase === "active") witnessField.focusLine(view.state.doc.lineAt(main.head).number)
         },
@@ -1184,9 +1031,9 @@ export function createClearing({
             occurrenceWatch.clear()
             const view = viewOf?.()
             numberScrub?.cancel(view)
-            clearTimeout(inspectionTimer)
+            cancelInspection()
             witnessField.clear()
-            clearScrubPreview()
+            scrubPreview.clear()
             slotInstrument?.close(view, { revert: true })
             completionField?.close(view)
             completionField?.clearSnippet(view)
@@ -1197,13 +1044,12 @@ export function createClearing({
             setAmbientWatch(false)
             slotAudition.retire()
             occurrenceWatch.clear()
-            clearTimeout(inspectionTimer)
-            clearScrubPreview()
+            cancelInspection()
+            scrubPreview.clear()
             numberScrub?.cancel(null, true)
             bufferId = nextBufferId ?? bufferIdOf?.() ?? null
             docRevision += 1
             witnesses.clear()
-            lastSpatialSig = null
             exhaledAt = null
             pointerArmed = false
             proposalField?.onContextChange({ bufferId })
@@ -1221,14 +1067,13 @@ export function createClearing({
             occurrenceWatch.clear()
             const view = viewOf?.()
             numberScrub?.cancel(view)
-            clearTimeout(inspectionTimer)
-            clearScrubPreview()
+            cancelInspection()
+            scrubPreview.clear()
             slotInstrument?.close(view, { revert: true })
             completionField?.close(view)
             proposalField.clear()
             witnessField.clear()
             witnesses.clear()
-            lastSpatialSig = null
             exhaledAt = null
             pointerArmed = false
         },
@@ -1263,7 +1108,7 @@ export function createClearing({
                 read: () => slotAudition.state,
                 suppressesLamp: addr => {
                     const slot = slotAudition.state
-                    return (scrubCue !== null && bufferId === addr) || (slot.visible && slot.bufferId === addr)
+                    return (scrubVisible && bufferId === addr) || (slot.visible && slot.bufferId === addr)
                 },
                 sampleRay: (ray) => slotAudition.sampleRay(ray),
                 sampleClient: (x, y) => slotAudition.sampleClient(x, y),
@@ -1294,19 +1139,21 @@ export function createClearing({
                 pickScreenPoint: (pt, project, opts) => witnessField.pickScreenPoint(pt, project, opts),
                 refresh: () => witnessField.refresh(),
                 clear: () => witnessField.clear(),
+                suppressesLamp: () => inspecting,
                 read: () => witnessField.state,
             },
         },
         dispose() {
             if (!alive) return
             alive = false
-            clearTimeout(inspectionTimer)
+            cancelTrial()
+            cancelInspection()
             setAmbientWatch(false)
             slotAudition.dispose()
             occurrenceWatch.dispose()
             offWitnessPick?.()
             numberScrub?.dispose()
-            clearScrubPreview()
+            scrubPreview.clear()
             slotInstrument?.dispose()
             completionField?.dispose()
             proposalField.dispose()

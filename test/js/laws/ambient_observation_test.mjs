@@ -1,6 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { readExpr } from '../../../assets/js/turtling/expressions.js'
+import { makeUse } from '../../../assets/js/turtling/laws/use.js'
+import { readingPlan } from '../../../assets/js/turtling/laws/reading_plan.js'
+import { readConfiguration } from '../../../assets/js/turtling/passage_reading.js'
 import { at, buildWorld, fork, worldOf } from './harness.mjs'
 
 function world(source, start = at(2, 3)) {
@@ -22,6 +26,20 @@ function world(source, start = at(2, 3)) {
     return { s, host, frame, input, events, settle, update(pose) { input.update(pose); settle() },
         point: name => worldOf(frame(name)), runs: name => s.readScalar(name).value.runs }
 }
+
+test('an absent input withdraws a swept call without recasting it as another operation', () => {
+    const w = world(`fn id(u) u
+fn a(t) (t,sin(pointer.x+t))
+fn b(t) (t,id(pointer.x+t))
+let left=path(a,0..1)
+let right=path(b,0..1)`, at(30,0))
+    for (const name of ['left','right']) assert.ok(w.runs(name).length)
+    w.update(false)
+    for (const name of ['left','right']) assert.deepEqual(w.runs(name),[])
+    w.update(at(60,0))
+    assert.equal(w.runs('right')[0][0][1],60)
+    assert.ok(w.runs('left').length)
+})
 
 test('a hand-grown bloom starts on the first visit and keeps its last center during absence', () => {
     const w = world(readFileSync(new URL('../../../scripts/play/rungs/hand-bloom.plang', import.meta.url), 'utf8'), false)
@@ -140,7 +158,7 @@ test('trace eye subscribes before its first authored use without introducing a c
         const w = world(`let ink = trace eye
 as eye do
   ${pace}
-  arc 120 360
+  arc (120/(2*pi)) 360
 end`)
         const [r] = w.runs('ink')
         assert.equal(r.length, 49)
@@ -163,4 +181,80 @@ end`)
         assert.deepEqual(w.runs('ink').map(r => r.map(p => Math.round(p[2]))), [[0,-6],[-12,-18]])
         assert.equal(w.events.some(([name, type]) => name === 'eye' && type === 'path'), false)
     }
+})
+
+test('Use and readingPlan reflect temporary ambient absence and permanent unmount while keeping historical configuration reads', () => {
+    const w = world('let Q = (pointer.x * 2, pointer.y, 0)', at(4, 3))
+    const pointerFrame = w.input.frame
+    const q = w.frame('Q')
+    const reading = readExpr('pointer.x * 2', {}, w.host.deps)
+    assert.ifError(reading.error)
+    const use = makeUse('pointer.x * 2', reading, w.host.deps)
+    const plan = readingPlan([pointerFrame], [q], w.s)
+    assert.equal(plan.length, 1)
+
+    const seen = new Map()
+    assert.equal(use.current(), true)
+    assert.equal(use.evaluate(() => at(4, 3), seen).value, 8)
+    assert.equal(plan[0].current(), true)
+
+    w.update(false)
+    assert.equal(use.current(), false)
+    assert.equal(use.evaluate(() => at(4, 3), seen).kind, 'stale')
+    assert.equal(plan[0].current(), false)
+    assert.deepEqual(readConfiguration(plan, new Map([[pointerFrame, at(5, 3)]])).poses.get(q).position, [10, 3, 0])
+
+    w.update(at(6, 3))
+    assert.equal(use.current(), true)
+    assert.equal(use.evaluate(() => at(6, 3)).value, 12)
+    assert.equal(plan[0].current(), true)
+
+    w.input.unmount()
+    w.settle()
+    const remounted = w.s.ambients.mount('pointer', { spatial: true })
+    remounted.update(at(7, 3))
+    w.settle()
+    assert.notEqual(remounted.frame, pointerFrame)
+    assert.equal(use.current(), false)
+    assert.equal(use.evaluate(() => at(7, 3)).kind, 'stale')
+    assert.equal(plan[0].current(), false)
+    assert.deepEqual(readConfiguration(plan, new Map([[pointerFrame, at(7, 3)]])).poses.get(q).position, [14, 3, 0])
+})
+
+test('named intermediate readingPlan agrees with direct form across temporary ambient absence plus unrelated revision, and rejects real replacement', () => {
+    for (const source of [
+        'let Q = (pointer.x / 2, 1, 0)',
+        'let h = pointer.x / 2\nlet Q = (h, 1, 0)',
+    ]) {
+        const w = world(source, at(4, 0))
+        const plan = readingPlan([w.input.frame], [w.frame('Q')], w.s)
+        assert.ok(plan.every(r => r.current()))
+
+        w.update(false)
+        w.s.hotSwapChild('other', fork('other', 'let X = (4, 5, 6)'))
+        w.settle()
+        assert.ok(plan.every(r => r.current() === false))
+
+        w.update(at(6, 0))
+        assert.ok(plan.every(r => r.current() === true))
+    }
+
+    const replaced = world('let h = pointer.x / 2\nlet Q = (h, 1, 0)', at(4, 0))
+    const plan = readingPlan([replaced.input.frame], [replaced.frame('Q')], replaced.s)
+    replaced.update(false)
+    replaced.s.hotSwapChild('host', fork('host', 'let h = pointer.x * 3\nlet Q = (h, 1, 0)'))
+    replaced.settle()
+    assert.ok(plan.every(r => r.current() === false))
+    replaced.update(at(6, 0))
+    assert.equal(plan.at(-1).current(), false)
+
+    const fixedWorld = world('let F = (2, 0, 0)\nlet Q = (pointer.x + F.x, 0, 0)', at(4, 0))
+    const fixedFrame = fixedWorld.frame('F')
+    const fixedPlan = readingPlan([fixedWorld.input.frame], [fixedWorld.frame('Q')], fixedWorld.s)
+    const fixedEntry = fixedPlan.find(r => r.target === fixedFrame)
+    assert.ok(fixedEntry)
+    assert.equal(fixedEntry.current(), true)
+    fixedWorld.s.hotSwapChild('host', fork('host', 'let Q = (pointer.x, 0, 0)'))
+    fixedWorld.settle()
+    assert.equal(fixedEntry.current(), false)
 })

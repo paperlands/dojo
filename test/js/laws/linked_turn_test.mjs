@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { parseProgram, printAST } from '../../../assets/js/turtling/parse.js'
+import { rational } from '../../../assets/js/turtling/mafs/rational.js'
 import { frameWorldTransform, localPoseAt } from '../../../assets/js/turtling/frame_tree.js'
 import { buildWorld, fork } from './harness.mjs'
 import { near, walk } from './walk.mjs'
@@ -15,7 +16,7 @@ const unit = a => [Math.cos(a), Math.sin(a), 0]
 const R = 180 / Math.PI
 
 test('a turn relates actions: a signed constant ratio, not a heading or an offset', () => {
-    for (const [expr, ratio] of [['a.turn',1], ['-a.turn',-1], ['a.turn/2',0.5], ['(-2/3)*a.turn',-2/3]]) {
+    for (const [expr, ratio] of [['a.turn',1], ['-a.turn',-1], ['a.turn/2',rational(1n,2n)], ['(-2/3)*a.turn',rational(-2n,3n)]]) {
         const source = 'let b.turn = ' + expr
         const ast = parseProgram(source)
         assert.deepEqual(ast[0].meta.weights, [ratio])
@@ -113,6 +114,76 @@ const rotate = body => `as wheel do
   ${body}
 end`
 
+test('a linked half-turn reads the full integer before either wheel reduces its phase', () => {
+    for (const pace of ['', 'turnSpeed 14472334024676581\n  ']) {
+        const w = walk(rotate(pace + 'rt 14472334024676581'))
+        w.advance(1100)
+        const wheel = w.point('wheel')
+        near(direction(wheel), unit(-301 / R))
+        near(direction(wheel.children.get('hand')), unit(330.5 / R))
+    }
+})
+test('a fractional hold spends the original sweep exactly once', () => {
+    for (const cut of [123.456, 1000 / 3]) {
+        const w = walk(rotate('turnSpeed 360000000000000000001\n  rt 1080000000000000000003'))
+        const wheel = w.point('wheel')
+        w.advance(cut)
+        w.cut('wheel', cut)({ armed: true })
+        w.advance(3000)
+        near(direction(wheel), unit(-3 / R))
+        near(direction(wheel.children.get('hand')), unit(1.5 / R))
+    }
+})
+
+test('naming a gear ratio cannot change the turn', () => {
+    for (const definition of ['let third = 1/3', 'fn third 1/3']) {
+        const w = walk(`as wheel do
+  as hand do
+  end
+  ${definition}
+  let hand.turn = third*wheel.turn
+  rt 1080000000000000000003
+end`)
+        near(direction(w.point('wheel').children.get('hand')), unit(-1 / R))
+    }
+})
+test('a turn factor uses the same decimal arithmetic before and after binding', () => {
+    const heading = factor => {
+        const w = walk(`as wheel do
+  as hand do
+  end
+  let k = 0.1+0.2
+  let hand.turn = (${factor})*wheel.turn
+  rt 1080000000000000000003
+end`)
+        return direction(w.point('wheel').children.get('hand'))
+    }
+    near(heading('0.1+0.2'), heading('k'))
+})
+test('authored thirds survive gearing, cancellation and a second wheel', () => {
+    for (const pace of ['', 'turnSpeed 1080000000000000000001']) {
+        const w = walk(`as wheel do
+  as hand do
+  end
+  as tip do
+  end
+  let hand.turn = (-2/3)*wheel.turn
+  let tip.turn = wheel.turn+hand.turn
+  ${pace}
+  rt 3240000000000000000003
+end`)
+        const wheel = w.point('wheel')
+        const hand = wheel.children.get('hand'), tip = wheel.children.get('tip')
+        if (pace) {
+            w.advance(1000)
+            near(direction(hand, 1000), unit((2 / 3) / R))
+            near(direction(tip, 1000), unit((-1 / 3) / R))
+        }
+        w.advance(3000)
+        near(direction(hand), unit(2 / R))
+        near(direction(tip), unit(-1 / R))
+    }
+})
 test('one full turn can give half a turn even though the driver ends where it started', () => {
     for (const action of ['rt 360', 'arc 0 -360', 'turnSpeed 90\n  rt 360']) {
         const w = walk(rotate(action))
@@ -124,7 +195,7 @@ test('one full turn can give half a turn even though the driver ends where it st
 })
 
 test('a later law replaces the ratio for future turns only; pitch and a travelling arc are not yaw in place', () => {
-    const w = walk(rotate('rt 90\n  let hand.turn = wheel.turn\n  pitch 30\n  arc 20 60\n  lt 45'))
+    const w = walk(rotate('rt 90\n  let hand.turn = wheel.turn\n  pitch 30\n  arc (60/pi) 60\n  lt 45'))
     near(direction(w.point('wheel').children.get('hand')), [0,1,0])
 })
 

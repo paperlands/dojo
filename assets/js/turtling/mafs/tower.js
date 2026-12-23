@@ -1,32 +1,24 @@
 import { dyadicParts } from './dyadic.js'
+import { isRatio, ratioSquares, ratioCompare } from './rational.js'
+import { asKind, kindOf, snapshotValue, tupleKind } from './value.js'
+import { Rule } from './rule.js'
 import { formatRgb, formatRgba, formatHsl, formatHsla, formatOklch, formatOklcha, mixOklab } from '../color_ink.js'
 
-const toRadians = (degrees) => degrees * (Math.PI / 180)
-const toDegrees = (radians) => radians * (180 / Math.PI)
+import {
+    scalarOperations, multiply, power, integerDiv, integerMod,
+    nearestIndex, degreePhase, isWide, finiteScalar, compare, negate,
+} from './number.js'
 
-function integerMod(a, b) {
-    if (Number.isSafeInteger(a) && Number.isSafeInteger(b) && b !== 0) {
-        const m = a % b
-        if (m !== 0 && (m < 0) !== (b < 0)) return m + b
-        return m === 0 ? 0 : m
-    }
-    return ((a % b) + b) % b
-}
-function integerDiv(a, b) {
-    if (Number.isSafeInteger(a) && Number.isSafeInteger(b) && b !== 0) {
-        const m = a % b
-        const qt = (a - m) / b
-        const q = (m !== 0 && (m < 0) !== (b < 0)) ? qt - 1 : qt
-        return q === 0 ? 0 : q
-    }
-    return Math.floor(a / b)
-}
+export { KIND, asKind, kindOf, sameValue } from './value.js'
 
-const divisor = (cells, a, b) => cells.push('side', Math.sign(b))
-const quotient = (cells, a, b) => cells.push('side', Math.sign(b), 'choice', integerDiv(+a, +b))
-const nearest = (cells, x, step = 1) => cells.push('side', Math.sign(step), 'choice', Math.round(x / step))
-const phase = (cells, x) => cells.push('phase', +x)
-const tangent = (cells, x) => cells.push('side', Math.floor((+x + 90) / 180))
+const toRadians = degrees => degreePhase(degrees) * (Math.PI / 180)
+const toDegrees = radians => radians * (180 / Math.PI)
+const sideOf = value => Math.sign(Number(value)) || null
+const divisor = (cells, a, b) => cells.push('side', sideOf(b))
+const quotient = (cells, a, b) => cells.push('side', sideOf(b), 'choice', integerDiv(asNum(a), asNum(b)))
+const nearest = (cells, x, step = 1) => cells.push('side', sideOf(step), 'choice', nearestIndex(asNum(x), asNum(step)))
+const phase = (cells, x) => cells.push('phase', Number(x))
+const tangent = (cells, x) => cells.push('side', Math.floor((Number(x) + 90) / 180))
 
 export function boundaryBetween(a, b) {
     if (a === b) return null
@@ -45,26 +37,12 @@ export function boundaryBetween(a, b) {
     return cut
 }
 
-function baseTypeOf(value) {
-    if (typeof value === 'number') return 'number'
-    if (typeof value === 'string') return 'string'
-    if (typeof value === 'boolean') return 'boolean'
-    if (Array.isArray(value)) return 'vector'
-    return 'unknown'
+const equalNumbers = (a, b) => {
+    if (isRatio(a) || isRatio(b)) return finiteScalar(a) && finiteScalar(b) && compare(a, b) === 0
+    return (isWide(a) && typeof b === 'number' || isWide(b) && typeof a === 'number') && a == b
 }
-
-export const KIND = 'kind'
-export const asKind = (components, kind) =>
-    Object.defineProperty([...components], KIND, { value: kind, enumerable: false })
-export const kindOf = (value) => Array.isArray(value) ? (value[KIND] ?? 'vector') : baseTypeOf(value)
-
-export function sameValue(a, b) {
-    if (Object.is(a,b)) return true
-    if (a?.kind === 'span' && b?.kind === 'span') return Object.is(a.start,b.start) && Object.is(a.end,b.end)
-    if (a?.kind === 'stops' && b?.kind === 'stops') return sameValue(a.values,b.values)
-    return Array.isArray(a) && Array.isArray(b) && kindOf(a) === kindOf(b) &&
-        a.length === b.length && a.every((v, i) => sameValue(v,b[i]))
-}
+const equivalent = (a, b) => isRatio(a) || isRatio(b) ? equalNumbers(a, b) : a == b
+const equal = (a, b) => a === b || equalNumbers(a, b)
 
 export class TowerRefusal extends Error {
     constructor(op, types, detail) {
@@ -103,7 +81,6 @@ export class RegistrySealed extends Error {
 export function createTower() {
 
     const table = new Map()
-    const domains = new Map()
     const unary = new Map()
     const binary = new Map()
     const names = new Set()
@@ -133,25 +110,23 @@ export function createTower() {
                     found = kinds[i][0]
                 }
             }
-            return found ?? baseTypeOf(value)
+            return found ?? (Array.isArray(value) ? 'vector' : kindOf(value))
         },
 
         define(op, types, fn, domain) {
             if (sealed) throw new RegistrySealed('define')
-            const key = `${op}:${types.join(':')}`
-            table.set(key, fn)
-            if (domain) domains.set(key, domain)
-            else domains.delete(key)
+            const row = { fn, domain }
+            table.set(`${op}:${types.join(':')}`, row)
             if (types.length === 1) {
                 let byT0 = unary.get(op)
                 if (!byT0) unary.set(op, byT0 = new Map())
-                byT0.set(types[0], fn)
+                byT0.set(types[0], row)
             } else if (types.length === 2) {
                 let byT0 = binary.get(op)
                 if (!byT0) binary.set(op, byT0 = new Map())
                 let byT1 = byT0.get(types[0])
                 if (!byT1) byT0.set(types[0], byT1 = new Map())
-                byT1.set(types[1], fn)
+                byT1.set(types[1], row)
             }
             names.add(op)
             return api
@@ -160,45 +135,38 @@ export function createTower() {
         known(op) { return names.has(op) },
 
         keys() { return [...table.keys()] },
-        get(op, types) { return table.get(`${op}:${types.join(':')}`) },
+        get(op, types) { return table.get(`${op}:${types.join(':')}`)?.fn },
 
-        applyIn(cells, op, ...args) {
-            const types = args.map(api.typeOf)
-            const key = `${op}:${types.join(':')}`
-            const handler = table.get(key)
-            if (!handler) throw new TowerRefusal(op, types)
-            const result = handler(...args)
-            if (cells) {
-                const domain = domains.get(key)
-                if (domain?.perComponent) {
-                    const at = (i, sink) => domain.measure?.(sink, ...args.map(a => Array.isArray(a) ? a[i] : a))
-                    if (cells.components) cells.components(result, args, at)
-                    else for (let i = 0; i < result.length; i++) at(i, cells)
-                } else {
-                    cells.consume?.(args)
-                    domain?.(cells, ...args)
-                }
-            }
-            return result
-        },
-        apply(op, a, b) {
-            if (arguments.length === 2) {
-                const t0 = api.typeOf(a)
-                const fn = unary.get(op)?.get(t0)
-                if (fn) return fn(a)
-                throw new TowerRefusal(op, [t0])
-            }
-            if (arguments.length === 3) {
-                const t0 = api.typeOf(a)
-                const t1 = api.typeOf(b)
-                const fn = binary.get(op)?.get(t0)?.get(t1)
-                if (fn) return fn(a, b)
-                throw new TowerRefusal(op, [t0, t1])
-            }
-            return api.applyIn(null, ...arguments)
-        },
+        applyIn(cells, op, ...args) { return dispatch(cells, op, args) },
+        apply(op, ...args) { return dispatch(null, op, args) },
     }
 
+    function dispatch(cells, op, args) {
+        let row, types
+        if (args.length === 1) {
+            const a = api.typeOf(args[0])
+            row = unary.get(op)?.get(a)
+            if (!row) types = [a]
+        } else if (args.length === 2) {
+            const a = api.typeOf(args[0]), b = api.typeOf(args[1])
+            row = binary.get(op)?.get(a)?.get(b)
+            if (!row) types = [a, b]
+        } else {
+            types = args.map(api.typeOf)
+            row = table.get(`${op}:${types.join(':')}`)
+        }
+        if (!row) {
+            if (names.has(op) && pointwise.has(op) && types.includes('rule')) return Rule.lift(op, snapshotValue(args))
+            throw new TowerRefusal(op, types)
+        }
+        const { fn, domain } = row
+        if (cells) {
+            if (domain?.perComponent) return domain.perComponent(args, cells)
+            cells.consume?.(args)
+            domain?.(cells, ...args)
+        }
+        return fn(...args)
+    }
     return api
 }
 
@@ -214,15 +182,15 @@ export const SCALAR_BUILTINS = Object.freeze([
     builtin('sin', 1, (x) => Math.sin(toRadians(x)), false, phase),
     builtin('cos', 1, (x) => Math.cos(toRadians(x)), false, phase),
     builtin('tan', 1, (x) => Math.tan(toRadians(x)), false, tangent),
-    builtin('asin', 1, (x) => toDegrees(Math.asin(x))),
-    builtin('acos', 1, (x) => toDegrees(Math.acos(x))),
-    builtin('atan', 1, (x) => toDegrees(Math.atan(x))),
-    builtin('sqrt', 1, (x) => Math.sqrt(x)),
-    builtin('log', 1, (x) => Math.log(x)),
-    builtin('exp', 1, (x) => Math.exp(x)),
-    builtin('abs', 1, (x) => Math.abs(x)),
-    builtin('atan2', 2, (y, x) => toDegrees(Math.atan2(y, x))),
-    builtin('round', [1, 2], (x, to = 1) => Math.round(x / to) * to, true, nearest),
+    builtin('asin', 1, (x) => toDegrees(Math.asin(Number(x)))),
+    builtin('acos', 1, (x) => toDegrees(Math.acos(Number(x)))),
+    builtin('atan', 1, (x) => toDegrees(Math.atan(Number(x)))),
+    builtin('sqrt', 1, (x) => Math.sqrt(Number(x))),
+    builtin('log', 1, (x) => Math.log(Number(x))),
+    builtin('exp', 1, (x) => Math.exp(Number(x))),
+    builtin('abs', 1, x => typeof x === 'number' ? Math.abs(x) : x < 0 ? negate(x) : x),
+    builtin('atan2', 2, (y, x) => toDegrees(Math.atan2(Number(y), Number(x)))),
+    builtin('round', [1, 2], (x, to = 1) => multiply(nearestIndex(x, to), to), true, nearest),
     builtin('mod', 2, integerMod, true, quotient),
 ])
 
@@ -243,6 +211,8 @@ export const TOWER_BUILTINS = Object.freeze([
     ...COLOR_BUILTIN_SPECS,
 ])
 
+const pointwise = new Set([...Object.keys(scalarOperations), '^', '//', ...TOWER_BUILTINS.map(b => b.name)])
+
 export const SHADOWABLE_BUILTINS = Object.freeze(
     TOWER_BUILTINS.filter((b) => b.shadowable).map((b) => b.name)
 )
@@ -252,8 +222,8 @@ const VALUE_KINDS = ['number', 'boolean', 'string']
 const TEXT_KINDS = ['string']
 const asNum = (value) => typeof value === 'boolean' ? (value ? 1 : 0) : value
 
-const plus = (a, b) => a + b
-const minus = (a, b) => a - b
+const arithmetic = operation => (a, b) => operation(asNum(a), asNum(b))
+const bits = x => isWide(x) ? Number(BigInt.asIntN(32, x)) : x
 
 const tuplesOf = (kinds, arity) => {
     let tuples = [[]]
@@ -268,47 +238,47 @@ const acrossUnary = (tower, op, kinds, fn) => {
 }
 
 export function installScalarFloor(tower) {
-    tower.define('..', ['number','number'], (start, end) => {
+    tower.define('..', ['number','number'], (a, b) => {
+        const start = Number(a), end = Number(b)
         if (!Number.isFinite(start) || !Number.isFinite(end)) throw new DomainRefusal('span', 'two finite bounds', 'an unbounded interval')
         return Object.freeze({ kind: 'span', start, end })
     })
-    across(tower, '+', SCALAR_KINDS, (a, b) => plus(asNum(a), asNum(b)))
-    across(tower, '-', SCALAR_KINDS, (a, b) => minus(asNum(a), asNum(b)))
-    across(tower, '*', SCALAR_KINDS, (a, b) => asNum(a) * asNum(b))
-    across(tower, '/', SCALAR_KINDS, (a, b) => asNum(a) / asNum(b), divisor)
-    across(tower, '^', SCALAR_KINDS, (a, b) =>
-        Number.isNaN(a) || Number.isNaN(b) ? NaN : Math.pow(asNum(a), asNum(b)))
-    across(tower, '//', SCALAR_KINDS, (a, b) => integerDiv(asNum(a), asNum(b)), quotient)
+    for (const [op, fn] of Object.entries(scalarOperations)) {
+        across(tower, op, SCALAR_KINDS, arithmetic(fn), op === '/' ? divisor : undefined)
+    }
+    across(tower, '^', SCALAR_KINDS, arithmetic(power), (cells, base, exponent) => {
+        if (exponent < 0 && !Number(base)) cells.push('side', null)
+    })
+    across(tower, '//', SCALAR_KINDS, arithmetic(integerDiv), quotient)
 
     across(tower, '&&', VALUE_KINDS, (a, b) => Number.isNaN(a) ? a : a && b)
     across(tower, '||', VALUE_KINDS, (a, b) => Number.isNaN(a) ? a : a || b)
     across(tower, '&', SCALAR_KINDS, (a, b) =>
-        Number.isNaN(a) || Number.isNaN(b) ? NaN : a & b)
+        Number.isNaN(a) || Number.isNaN(b) ? NaN : bits(a) & bits(b))
     across(tower, '|', SCALAR_KINDS, (a, b) =>
-        Number.isNaN(a) || Number.isNaN(b) ? NaN : a | b)
+        Number.isNaN(a) || Number.isNaN(b) ? NaN : bits(a) | bits(b))
 
     const nanEither = (a, b) => Number.isNaN(a) || Number.isNaN(b)
-    const nanOrder = (a, b, holds) => {
-        const x = asNum(a), y = asNum(b)
-        if (Number.isNaN(x) || Number.isNaN(y)) return NaN
-        return holds(x, y) ? 1 : 0
+    const order = holds => (a, b) => {
+        if (nanEither(a, b)) return NaN
+        return holds(compare(asNum(a), asNum(b))) ? 1 : 0
     }
-    across(tower, '===', VALUE_KINDS, (a, b) => nanEither(a, b) ? NaN : a === b ? 1 : 0)
-    across(tower, '!==', VALUE_KINDS, (a, b) => nanEither(a, b) ? NaN : a !== b ? 1 : 0)
-    across(tower, '==', VALUE_KINDS, (a, b) => nanEither(a, b) ? NaN : a == b ? 1 : 0)
-    across(tower, '!=', VALUE_KINDS, (a, b) => nanEither(a, b) ? NaN : a != b ? 1 : 0)
-    across(tower, '>=', SCALAR_KINDS, (a, b) => nanOrder(a, b, (x, y) => x >= y))
-    across(tower, '>', SCALAR_KINDS, (a, b) => nanOrder(a, b, (x, y) => x > y))
-    across(tower, '<=', SCALAR_KINDS, (a, b) => nanOrder(a, b, (x, y) => x <= y))
-    across(tower, '<', SCALAR_KINDS, (a, b) => nanOrder(a, b, (x, y) => x < y))
+    across(tower, '===', VALUE_KINDS, (a, b) => nanEither(a, b) ? NaN : equal(a, b) ? 1 : 0)
+    across(tower, '!==', VALUE_KINDS, (a, b) => nanEither(a, b) ? NaN : !equal(a, b) ? 1 : 0)
+    across(tower, '==', VALUE_KINDS, (a, b) => nanEither(a, b) ? NaN : equivalent(a, b) ? 1 : 0)
+    across(tower, '!=', VALUE_KINDS, (a, b) => nanEither(a, b) ? NaN : !equivalent(a, b) ? 1 : 0)
+    across(tower, '>=', SCALAR_KINDS, order(s => s >= 0))
+    across(tower, '>', SCALAR_KINDS, order(s => s > 0))
+    across(tower, '<=', SCALAR_KINDS, order(s => s <= 0))
+    across(tower, '<', SCALAR_KINDS, order(s => s < 0))
 
     across(tower, '>=', TEXT_KINDS, (a, b) => a >= b ? 1 : 0)
     across(tower, '>', TEXT_KINDS, (a, b) => a > b ? 1 : 0)
     across(tower, '<=', TEXT_KINDS, (a, b) => a <= b ? 1 : 0)
     across(tower, '<', TEXT_KINDS, (a, b) => a < b ? 1 : 0)
 
-    acrossUnary(tower, '+', SCALAR_KINDS, (x) => +asNum(x))
-    acrossUnary(tower, '-', SCALAR_KINDS, (x) => -asNum(x))
+    acrossUnary(tower, '+', SCALAR_KINDS, asNum)
+    acrossUnary(tower, '-', SCALAR_KINDS, (x) => negate(asNum(x)))
 
     acrossUnary(tower, '!', VALUE_KINDS, (x) =>
         typeof x === 'number' && Number.isNaN(x) ? x : !x)
@@ -334,7 +304,7 @@ const squareUnits = (x) => {
     return (significand * significand) << (2n * shift)
 }
 
-export const affineOperators = [
+export const affineOperators = Object.freeze([
     ['*', 'number', 'vector', 'vector'],
     ['*', 'vector', 'number', 'vector'],
     ['/', 'vector', 'number', 'vector'],
@@ -344,51 +314,71 @@ export const affineOperators = [
     ['-', 'vector', 'vector', 'vector'],
     ['-', 'point', 'point', 'vector'],
     ['-', 'point', 'vector', 'point'],
-]
+    ['+', 'vector', undefined, 'vector'],
+    ['-', 'vector', undefined, 'vector'],
+].map(Object.freeze))
 
-export function installVectorFloor(tower) {
-    tower.kind('point', (value) => Array.isArray(value) && value[KIND] === 'point')
-    const rankOne = (op, v) => {
-        if (!Array.isArray(v)) throw new DomainRefusal(op, 'a vector', tower.typeOf(v))
-        if (v.length === 0) throw new DomainRefusal(op, 'a nonempty vector', 'an empty vector')
-        if (v.some(Array.isArray)) throw new DomainRefusal(op, 'rank-one vectors', 'a vector element')
-    }
-
-    const pervade = (op, args, kind = 'vector') => {
-        for (const arg of args) if (Array.isArray(arg)) rankOne(op, arg)
-        const shape = args.find(Array.isArray)
-        for (const arg of args) {
-            if (Array.isArray(arg) && arg.length !== shape.length) {
-                throw new DomainRefusal(op, 'equal lengths', `${shape.length} and ${arg.length}`)
-            }
+export function liftComponents(tower, op, types, kind = 'vector') {
+    const tuples = types.map(type => type === 'vector' || type === 'point')
+    if (!tuples.includes(true)) throw new TypeError('a component operation needs a point or vector')
+    function apply(args, cells) {
+        let size
+        for (let i = 0; i < args.length; i++) {
+            if (!tuples[i]) continue
+            const arg = args[i]
+            if (!Array.isArray(arg)) throw new DomainRefusal(op, 'a vector', tower.typeOf(arg))
+            if (!arg.length) throw new DomainRefusal(op, 'a nonempty vector', 'an empty vector')
+            if (size && arg.length !== size) throw new DomainRefusal(op, 'equal lengths', `${size} and ${arg.length}`)
+            size = arg.length
         }
-        const result = shape.map((_, i) =>
-            tower.apply(op, ...args.map((arg) => Array.isArray(arg) ? arg[i] : arg)))
-
-        return kind === 'vector' ? result : asKind(result, kind)
+        function component(i) {
+            const lane = args.map((arg, j) => {
+                if (!tuples[j]) return arg
+                const value = cells?.select ? cells.select(arg, i) : arg[i]
+                if (Array.isArray(value)) throw new DomainRefusal(op, 'rank-one vectors', 'a vector element')
+                return value
+            })
+            return cells?.operation ? cells.operation(op, ...lane) : tower.applyIn(cells, op, ...lane)
+        }
+        if (cells?.lanes) return cells.lanes(size, component, kind === 'vector' ? undefined : kind)
+        const values = Array.from({ length: size }, (_, i) => component(i))
+        return kind === 'vector' ? values : asKind(values, kind)
     }
+    tower.define(op, types, (...args) => apply(args), { perComponent: apply })
+}
 
-    const lift = (op, types, kind, measure) =>
-        tower.define(op, types, (...args) => pervade(op, args, kind), { perComponent: true, measure })
-
+export function installAffineFloor(tower, scalars = ['number']) {
+    tower.kind('point', value => Array.isArray(value) && tupleKind(value) === 'point')
     for (const [op, a, b, kind] of affineOperators) {
-        lift(op, [a, b], kind, op === '/' ? divisor : undefined)
+        const types = b === undefined ? [a] : [a, b]
+        const slot = types.indexOf('number')
+        if (slot < 0) liftComponents(tower, op, types, kind)
+        else for (const scalar of scalars) liftComponents(tower, op, types.with(slot, scalar), kind)
     }
+    return tower
+}
 
-    for (const { name, arity, domain } of SCALAR_BUILTINS) {
+export function liftBuiltins(tower, scalars, defineScalar) {
+    for (const { name, arity } of SCALAR_BUILTINS) {
         for (const n of (Array.isArray(arity) ? arity : [arity])) {
-            for (const types of tuplesOf([...SCALAR_KINDS, 'vector'], n)) {
-                if (types.includes('vector')) lift(name, types, 'vector', domain)
+            for (const types of tuplesOf([...scalars, 'vector'], n)) {
+                if (types.includes('vector')) liftComponents(tower, name, types)
+                else defineScalar?.(name, types)
             }
         }
     }
+}
+
+export function installVectorFloor(tower, scalars) {
+    installAffineFloor(tower, scalars)
+    liftBuiltins(tower, SCALAR_KINDS)
 
     const captureFiniteVector = (op, v) => {
         const stable = new Array(v.length)
         for (let i = 0; i < v.length; i++) {
             const component = v[i]
             if (Array.isArray(component)) throw new DomainRefusal(op, 'rank-one vectors', 'a vector element')
-            if (typeof component !== 'number' || !Number.isFinite(component)) {
+            if (!finiteScalar(component)) {
                 const got = component === null ? 'null'
                     : typeof component !== 'number' ? typeof component : 'a non-finite number'
                 throw new DomainRefusal(op, 'primitive finite numbers', got)
@@ -398,9 +388,12 @@ export function installVectorFloor(tower) {
         return stable
     }
     const compareMagnitude = (a, b) => {
+        if (a.some(isRatio) || b.some(isRatio)) {
+            return ratioCompare(ratioSquares(a), ratioSquares(b))
+        }
         let greater = false, less = false
         for (let i = 0; i < a.length; i++) {
-            const left = Math.abs(a[i]), right = Math.abs(b[i])
+            const left = a[i] < 0 ? -a[i] : a[i], right = b[i] < 0 ? -b[i] : b[i]
             if (left > right) greater = true
             else if (left < right) less = true
             if (greater && less) break
@@ -425,7 +418,7 @@ export function installVectorFloor(tower) {
         })
     }
 
-    const sameCoordinates = (a, b) => a.length === b.length && a.every((x, i) => x === b[i])
+    const sameCoordinates = (a, b) => a.length === b.length && a.every((x, i) => equal(x, b[i]))
     for (const [op, want] of [['==', true], ['===', true], ['!=', false], ['!==', false]]) {
         tower.define(op, ['vector', 'vector'], (a, b) => {
             vectorShape(op, a)
@@ -443,7 +436,7 @@ const COLOR_INPUT_KINDS = ['string', 'vector', 'number']
 export function installColorFloor(tower) {
     const defScalar = (name, arity, fn) => {
         for (const types of tuplesOf(SCALAR_KINDS, arity)) {
-            tower.define(name, types, (...args) => fn(...args.map(asNum)))
+            tower.define(name, types, (...args) => fn(...args.map(Number)))
         }
     }
 
@@ -455,7 +448,7 @@ export function installColorFloor(tower) {
     defScalar('oklcha', 4, (l, c, h, a) => formatOklcha(l, c, h, a))
 
     const mixPair = (a, b, t) => {
-        const out = mixOklab(a, b, asNum(t))
+        const out = mixOklab(a, b, Number(t))
         if (out == null) throw new DomainRefusal('mix', 'valid colors', `${a} and ${b}`)
         return out
     }

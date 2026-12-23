@@ -57,6 +57,7 @@ export function copyAction(action) {
 }
 
 function localLocus(locus, frame) {
+    if (locus?.kind === 'intersection') return localLocus(locus.support, frame)
     if (locus?.kind === "sphere") return { ...locus, center: toLocalPoint(frame, locus.center) }
     if (locus?.kind === "circle") return { ...locus, center: toLocalPoint(frame, locus.center), normal: toLocalVector(frame, locus.normal) }
     if (locus?.kind === "cone") return { ...locus, apex: toLocalPoint(frame, locus.apex), axis: toLocalVector(frame, locus.axis) }

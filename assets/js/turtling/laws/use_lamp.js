@@ -1,4 +1,5 @@
 import { printTree } from '../mafs/print.js'
+import { finiteScalar } from '../mafs/number.js'
 import { exactLinearForm, exactToString, isExact, rational, exactAdd, exactMul, exactNeg } from './exact.js'
 
 const normalize = text => String(text).replace(/\s+/g, '')
@@ -38,12 +39,12 @@ function configuration(poseOf) {
 }
 
 function inspection(use, poseOf) {
-    const pose = configuration(poseOf), numeric = new Map(), rationals = new Map()
+    const pose = configuration(poseOf), seen = new Map()
     return item => {
-        const reading = use.readNodeAt(item.node, pose, numeric)
-        const exact = use.exactAt(pose, item.node, rationals)
+        const reading = use.readNodeAt(item.node, pose, seen)
+        const exact = use.exactAt(pose, item.node, seen)
         const v = reading.value
-        const magnitude = Array.isArray(v) && v.every(Number.isFinite) ? Math.hypot(...v) : null
+        const magnitude = Array.isArray(v) && v.every(finiteScalar) ? Math.hypot(...v.map(Number)) : null
         return { ...item, ok: reading.ok, reading, exact, magnitude }
     }
 }

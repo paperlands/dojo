@@ -8,7 +8,7 @@ let straight = gap*cos(tilt)
 def circle r do
   jmp r
   lt 90
-  arc (2*pi*r) 360
+  arc r 360
   rt 90
   jmp -r
 end
@@ -33,9 +33,9 @@ as belt do
   jmp r
   rt 90
   fw straight
-  arc (R*pi*(180+2*tilt)/180) (-180-2*tilt)
+  arc R (-180-2*tilt)
   fw straight
-  arc (r*pi*(180-2*tilt)/180) (-180+2*tilt)
+  arc r (-180+2*tilt)
 end
 as small do
   as rim do

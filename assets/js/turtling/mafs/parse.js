@@ -2,8 +2,10 @@ import { ASTNode } from "../ast.js"
 import { Lexer } from "./lexer.js"
 import { getOperator } from "./operators.js"
 import { isOpenType, isCloseType, closerTypeFor, openerTypeFor, glyphOf } from "./delimiters.js"
-import { isNumericLiteral } from "./number.js"
+import { finiteScalar, isNumericLiteral, readNumber } from "./number.js"
 import { TOWER_BUILTINS, SHADOWABLE_BUILTINS } from "./tower.js"
+import { mapTuple } from "./value.js"
+import { ruleIn } from "./rule.js"
 
 import { CALLABLE_ARITY } from "../geometry.js"
 
@@ -17,7 +19,7 @@ const nothingToClose = (token) =>
     new Error(`Nothing to close: '${token.value}' has no opening '${glyphOf(openerTypeFor(token.type))}'`)
 
 export function heldValue(value) {
-    if (Array.isArray(value)) return value.map(heldValue)
+    if (Array.isArray(value)) return mapTuple(value, heldValue)
     if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
         return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, heldValue(v)]))
     }
@@ -31,6 +33,10 @@ const operandNames = (ast, names = new Set()) => {
 }
 
 function bindOperands(ast, values, ctx, params) {
+    if (ast.type === 'function' && ast.children.length === 1 && !params.includes(ast.value)) {
+        const rule = ruleIn(ctx, ast.value)
+        if (rule) ast.meta.rule = rule
+    }
     if (ast.type === 'operand' && values.has(ast.value)) {
         ast.type = 'literal'
         ast.value = heldValue(values.get(ast.value))
@@ -129,7 +135,7 @@ export class Parser {
         if (token.type === 'NUMBER') {
             this.advance();
 
-            return new ASTNode('literal', parseFloat(token.value));
+            return new ASTNode('literal', readNumber(token.value));
         }
 
         if (token.type === 'IDENTIFIER') {
@@ -165,7 +171,7 @@ export class Parser {
             return this.parseFunctionCall(name, options);
         }
 
-        const entry = !options.skipValidation && this.userspace.get(this.makeKey(name, 0))
+        const entry = !options.skipValidation && !options.params?.includes(name) && this.userspace.get(this.makeKey(name, 0))
         if (entry) {
             const body = this.cloneAST(entry[0])
             if (!options.capture) body.meta.expansion = { name, entry }
@@ -190,12 +196,11 @@ export class Parser {
         }
         this.advance();
 
-        if (!options.skipValidation && !name.includes('.')) {
-            if (!this.functionExists(name, args.length)) {
-                throw new Error(`Unknown function: ${name} with ${args.length} arguments`);
-            }
+        if (!options.skipValidation && !name.includes('.') && !this.functionExists(name, args.length)) {
+            if (args.length !== 1 || !(options.params?.includes(name) || this.callableValue(name, options.scope)))
+                throw new Error(`Unknown function: ${name} with ${args.length} arguments`)
+            options.required?.push(name)
         }
-
         return new ASTNode('function', name, args);
     }
 
@@ -274,7 +279,8 @@ export class Parser {
             throw new Error(`Cannot override built-in function ${name}`);
         }
 
-        const body = this.parse(expression, { capture: true })
+        const body = finiteScalar(expression) ? new ASTNode('literal', expression)
+            : this.parse(expression, { capture: true, params, scope: ctx })
         const referenced = operandNames(body)
         const values = new Map()
         for (const key of Object.keys(ctx)) {
@@ -326,6 +332,9 @@ export class Parser {
         return `${name}:${arity}`;
     }
 
+    callableValue(name, scope) {
+        return ruleIn(scope, name) || (!this.builtins.has(name) && this.hasValue?.(name))
+    }
     functionExists(name, arity) {
         if (this.builtins.has(name)) {
             const arities = this.builtins.get(name)

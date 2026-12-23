@@ -154,9 +154,9 @@ end`
 
     it("discovery 3 (arc): holds walked length near 100 while displacement shrinks to zero", () => {
         const cond = defaultCond()
-        const w0 = readWholeWalk(run("arc 100 0", cond))
-        const w180 = readWholeWalk(run("arc 100 180", cond))
-        const w360 = readWholeWalk(run("arc 100 360", cond))
+        const w0 = readWholeWalk(run("fw 100", cond))
+        const w180 = readWholeWalk(run("arc (100/pi) 180", cond))
+        const w360 = readWholeWalk(run("arc (100/(2*pi)) 360", cond))
 
         approx(w0.walkLength, 100, 0.2)
         approx(w0.displacement, 100, 1e-3)

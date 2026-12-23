@@ -579,6 +579,9 @@
                 {Session.t(@locale, "to %{clan}'s shell", clan: to_titlecase(@clan))}
               </span>
               <.connection_dot />
+              <span :if={match?("guest-" <> _, @root)} class="ms-1 whitespace-nowrap">
+                live only
+              </span>
             </span>
           </div>
 

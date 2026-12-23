@@ -42,7 +42,9 @@ function normalizeProposal(proposal) {
     if (ghostText === null && cue === null && epochs.length === 0) return undefined
     const anchor = ghostText === null ? null : normalizeAnchor(proposal.anchor ?? null)
     if (anchor === undefined) return undefined
-    const replacement = proposal.replacement ?? proposal.ghostText ?? null
+    const replacement = proposal.replacement
+    const patch = anchor && typeof replacement === 'string'
+        ? Object.freeze({ ...anchor, insert: replacement }) : null
     return Object.freeze({
         id: proposal.id,
         kind: proposal.kind ?? null,
@@ -54,8 +56,8 @@ function normalizeProposal(proposal) {
         basis: proposal.basis ?? null,
         context: proposal.context ?? null,
         candidateDoc: proposal.candidateDoc ?? null,
-        change: proposal.meta?.change ?? (anchor && typeof proposal.replacement === 'string'
-            ? Object.freeze({ from: anchor.from, to: anchor.to, insert: proposal.replacement }) : null),
+        patch: proposal.kind === 'completion' ? null : patch,
+        change: proposal.meta?.change ?? patch,
         meta: proposal.meta ?? null,
     })
 }
@@ -131,6 +133,7 @@ function kindle(state, event) {
     if (state.phase !== 'proposed') return REPLY(state, [], false)
     if (event.expectedId != null && event.expectedId !== state.proposal.id) return REPLY(state, [], false)
     const proposal = state.proposal
+    if (!proposal.patch) return REPLY(state)
     return REPLY(idleState(), [
         Object.freeze({ type: 'commitEdit', anchor: proposal.anchor, replacement: proposal.replacement, proposal, source: event.source ?? null }),
     ], true)

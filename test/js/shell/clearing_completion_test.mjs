@@ -5,7 +5,7 @@ import * as real from '../../../priv/static/vendor/cm6.js'
 import { createClearing, resolveClearingEscapeOwner } from '../../../assets/js/hooks/shell/clearing.js'
 import { buildWorld } from '../laws/harness.mjs'
 
-const makeHarness = (docText = 'fw', cursor = docText.length) => {
+const makeHarness = (docText = 'fw', cursor = docText.length, scheduleWorld) => {
     const listeners = []
     const keymaps = []
     const fields = []
@@ -248,6 +248,7 @@ const makeHarness = (docText = 'fw', cursor = docText.length) => {
         turtle,
         viewOf: () => view,
         bufferIdOf: () => bufferId,
+        scheduleWorld,
     })
 
     harness.cm6 = cm6
@@ -341,6 +342,56 @@ describe('clearing completion arbitration', () => {
         assert.equal(resolveClearingEscapeOwner({ witnessPhase: 'active' }), 'witness')
     })
 
+    test('editing publishes text first; only the current trial may add a canvas reading', () => {
+        const jobs = []
+        const enqueue = run => {
+            const job = { run, cancelled: false }
+            jobs.push(job)
+            return () => { job.cancelled = true }
+        }
+        const h = makeHarness('rt', 2, enqueue)
+        h.onDoc()
+        assert.equal(h.widgetText(), ' 30')
+        assert.equal(h.clearing.faces.proposal.read().proposal.candidateDoc, null)
+        assert.equal(h.pressKey('Tab'), true)
+        assert.equal(h.view.state.doc.toString(), 'rt 30')
+        assert.equal(jobs[0].cancelled, true)
+        jobs[0].run()
+        assert.equal(h.clearing.faces.proposal.read().phase, 'idle')
+
+        h.runSource('f')
+        h.select('fw')
+        const before = jobs.at(-1)
+        assert.ok(h.widgetText().includes('w 50'))
+        assert.equal(h.clearing.faces.proposal.handleTab(), false)
+        h.runSource('r')
+        h.select('rt')
+        assert.equal(before.cancelled, true)
+        before.run()
+        const read = () => h.clearing.faces.proposal.read().proposal
+        assert.equal(read().meta.completionLabel, 'rt')
+        assert.equal(read().candidateDoc, null)
+        jobs.at(-1).run()
+        assert.equal(read().candidateDoc, 'rt 30')
+        h.runSource('f')
+        h.select('fw')
+        h.clearing.onBeforeBufferSwitch()
+        jobs.at(-1).run()
+        assert.equal(read(), null)
+        h.clearing.dispose()
+    })
+
+    test('Space and Tab open exactly the same optional slot in one edit', () => {
+        for (const key of ['Space', 'Tab']) {
+            const h = makeHarness('def petal do', 9)
+            assert.equal(h.pressKey(key), true)
+            assert.equal(h.view.state.doc.toString(), 'def petal  do')
+            assert.equal(h.view.state.selection.main.head, 10)
+            assert.equal(h.dispatches.filter(tr => tr.changes).length, 1)
+            h.clearing.dispose()
+        }
+    })
+
     test('fw preview publishes a completion proposal, ghost text, and moonlight', () => {
         const harness = makeHarness('f', 1)
         const result = harness.runSource('f', 1)
@@ -364,7 +415,10 @@ describe('clearing completion arbitration', () => {
                 const partial = harness.runSource(`${prefix}r`)
                 harness.select('rt')
                 assert.equal(harness.runSource(doc), null)
-                assert.equal(partial.validFor('rt', prefix.length, doc.length, harness.view.state), false)
+                assert.equal(partial.filter, false)
+                const obsolete = partial.options.find(o => o.label === 'rt')
+                obsolete.apply(harness.view, obsolete, partial.from, partial.to)
+                assert.equal(harness.dispatches.filter(tr => tr.changes).length, 0)
                 harness.status = status
                 harness.onDoc()
                 assert.equal(harness.widgetText(), ' 30')
@@ -417,7 +471,7 @@ describe('clearing completion arbitration', () => {
     test('half-typed active line falls back to a blanked baseline witness', () => {
         const doc = 'let size = 48\nfw s'
         const harness = makeHarness(doc, doc.length)
-        const result = harness.runSource(doc, doc.length)
+        const result = harness.runSource(doc, doc.length, true)
         const size = result.options.find(option => option.label === 'size')
         assert.ok(size)
         assert.ok(size.detail.includes('= 48'))
@@ -512,11 +566,8 @@ describe('clearing completion arbitration', () => {
     test('loop header slot offers 5 and Enter confirms before a second Enter opens the body', () => {
         const harness = makeHarness('loop  do\n  \nend', 5)
         harness.onDoc()
-        const proposal = harness.clearing.faces.proposal.read().proposal
-        assert.equal(proposal.kind, 'spatial')
-        assert.equal(proposal.ghostText, '5')
-        assert.equal(proposal.meta.advance, 'stay')
-        assert.equal(harness.clearing.faces.proposal.handleEnter(), true)
+        assert.equal(harness.clearing.faces.proposal.read().proposal, null)
+        assert.equal(harness.pressKey('Enter'), true)
         const dispatch = harness.dispatches.at(-1)
         assert.deepEqual(dispatch.changes, { from: 5, to: 5, insert: '5' })
         assert.deepEqual(dispatch.selection, { anchor: 6 })
@@ -701,7 +752,7 @@ describe('clearing completion arbitration', () => {
         const h = makeHarness(doc, pos)
         for (const x of [1.01, 1.04, 1.01]) {
             h.setPointer({ present: true, position: [x,0,0], rotation: { w:1, x:0, y:0, z:0 } })
-            const step = h.runSource(doc, pos).options.find(opt => opt.label === 'step')
+            const step = h.runSource(doc, pos, true).options.find(opt => opt.label === 'step')
             assert.ok(step.detail.includes('= ' + x * 1000), step.detail)
         }
         h.clearing.dispose()
@@ -711,49 +762,251 @@ describe('clearing completion arbitration', () => {
         const cursor = doc.lastIndexOf('fw st') + 5
         const harness = makeHarness(doc, cursor)
         harness.setPointer({ present: true, position: [10, 0, 0], rotation: { w: 1, x: 0, y: 0, z: 0 }, engaged: null })
-        const first = harness.runSource(doc, cursor)
+        const first = harness.runSource(doc, cursor, true)
         const s1 = first.options.find(option => option.label === 'step')
         assert.ok(s1)
         assert.ok(s1.detail.includes('= 10'))
 
         harness.setPointer({ present: true, position: [42, 0, 0], rotation: { w: 1, x: 0, y: 0, z: 0 }, engaged: null })
-        const second = harness.runSource(doc, cursor)
+        const second = harness.runSource(doc, cursor, true)
         const s2 = second.options.find(option => option.label === 'step')
         assert.ok(s2)
         assert.ok(s2.detail.includes('= 42'))
         harness.clearing.dispose()
     })
 
-    test('def optional invitation paints softly, Tab chains variadic params, and Enter declines while trimming excess header space', () => {
-        const harness = makeHarness('def petal do\n  \nend', 9)
-        harness.onDoc()
-        const p1 = harness.clearing.faces.proposal.read().proposal
-        assert.equal(p1.kind, 'spatial')
-        assert.equal(p1.ghostText, ' size')
-        assert.equal(p1.meta.optional, true)
-        const dom1 = harness.view.decorations().items.find(entry => entry.kind === 'widget')?.widget?.toDOM?.(harness.view)
-        assert.equal(dom1?.dataset?.optional, 'true')
+    test('a fast key before the branch menu paints keeps the first choice without splitting do', () => {
+        for (const [command, first] of [['when', 'pointer.present'], ['loop', '5']]) {
+            for (const key of ['Tab', 'Enter']) {
+                const harness = makeHarness(command + '  do\n  \nend', command.length + 1)
+                harness.status = 'pending'
+                harness.onDoc()
+                assert.equal(harness.widgetText(), null, 'a branch must not also offer its unrelated form seed')
+                assert.equal(harness.pressKey(key), true)
+                assert.equal(harness.view.state.doc.toString(), command + ' ' + first + ' do\n  \nend')
+                harness.clearing.dispose()
+            }
+        }
+    })
 
-        assert.equal(harness.pressKey('Tab'), true)
-        assert.equal(harness.view.state.doc.toString(), 'def petal size do\n  \nend')
-        const p2 = harness.clearing.faces.proposal.read().proposal
-        assert.equal(p2.ghostText, ' angle')
-        assert.equal(p2.meta.optional, true)
-
+    test('Space opens a branching control; a comparison selects only the editable threshold', () => {
+        for (const command of ['loop', 'when']) {
+            const harness = makeHarness(command)
+            assert.equal(harness.pressKey('Space'), true)
+            assert.equal(harness.view.state.doc.toString(), command + '  do\n  \nend')
+            assert.equal(harness.view.state.selection.main.head, command.length + 1)
+            assert.equal(harness.status, 'active')
+            harness.clearing.dispose()
+        }
+        const doc = 'let size = 40\nwhen  do\n  \nend'
+        const at = doc.indexOf('when ') + 5
+        const harness = makeHarness(doc, at)
+        const result = harness.runSource(doc, at, true)
+        const option = harness.select('size > 10')
+        assert.equal(option.detail, '= true')
+        option.apply(harness.view, option, result.from, result.to)
+        harness.clearSelection()
+        const text = harness.view.state.doc.toString()
+        const { from, to } = harness.view.state.selection.main
+        assert.equal(text.slice(from, to), '10')
         assert.equal(harness.pressKey('Enter'), true)
-        assert.equal(harness.view.state.doc.toString(), 'def petal size do\n  \nend')
-        assert.equal(harness.view.state.selection.main.head, 20)
-        assert.equal(harness.clearing.faces.proposal.read().phase, 'idle')
+        assert.equal(harness.view.state.selection.main.head, text.indexOf('\nend'))
+        harness.clearing.dispose()
+    })
+
+    test('Space after a named control opens its frame immediately, with the name selected', () => {
+        for (const command of ['def', 'as']) {
+            for (const status of [null, 'pending', 'active']) {
+                const harness = makeHarness(command)
+                if (status === 'active') {
+                    harness.runSource(command)
+                    harness.select(command)
+                } else harness.status = status
+                assert.equal(harness.pressKey('Space'), true)
+                const doc = harness.view.state.doc.toString()
+                assert.equal(doc, command + ' name do\n  \nend')
+                const { from, to } = harness.view.state.selection.main
+                assert.equal(doc.slice(from, to), 'name')
+                assert.equal(harness.pressKey('Enter'), true)
+                assert.equal(harness.view.state.selection.main.head, doc.indexOf('\nend'))
+                harness.clearing.dispose()
+            }
+        }
+    })
+
+    test('Space after a freehand name opens the same property gap, preserving nesting and existing ends', () => {
+        for (const [doc, expected] of [
+            ['def spiral', 'def spiral  do\n  \nend'],
+            ['def spiral\n  fw 50\nend', 'def spiral  do\n  fw 50\nend'],
+            ['loop 3 do\n  def spiral\nend', 'loop 3 do\n  def spiral  do\n    \n  end\nend'],
+        ]) {
+            const head = doc.indexOf('spiral') + 6
+            const harness = makeHarness(doc, head)
+            assert.equal(harness.pressKey('Space'), true)
+            assert.equal(harness.view.state.doc.toString(), expected)
+            assert.equal(harness.view.state.selection.main.head, head + 1)
+            const menu = harness.runSource(expected, head + 1)
+            assert.deepEqual(menu.options.slice(0, 3).map(o => o.label), ['len', 'angle', 'step'])
+            harness.clearing.dispose()
+        }
+    })
+
+    test('Space is ordinary in prose, after a complete header, and outside a frame', () => {
+        for (const line of ['###\ndef|', '# def|', 'def spiral do|', 'as moon sky|', 'fw|']) {
+            const harness = makeHarness(line.replace('|', ''), line.indexOf('|'))
+            assert.equal(harness.pressKey('Space'), false)
+            harness.clearing.dispose()
+        }
+    })
+    test('Tab on an invitation opens the property gap like Space, Enter declines, and rapid Space Tab keeps just one', () => {
+        const doc = 'def petal do\n  \nend'
+        const harness = makeHarness(doc, 9)
+        harness.runSource(doc, 9)
+        assert.equal(harness.options.length, 0)
+        assert.equal(harness.widgetText(), null)
+        assert.equal(harness.pressKey('Tab'), true)
+        const gap = 'def petal  do\n  \nend'
+        assert.equal(harness.view.state.doc.toString(), gap)
+        assert.equal(harness.view.state.selection.main.head, 10)
         assert.equal(harness.status, 'active')
+        const menu = harness.runSource(gap, 10)
+        assert.deepEqual(menu.options.slice(0, 3).map(o => o.label), ['len', 'angle', 'step'])
         harness.clearing.dispose()
 
-        const spaced = makeHarness('def petal  do\n  \nend', 10)
-        spaced.onDoc()
-        assert.equal(spaced.clearing.faces.proposal.read().proposal.ghostText, 'size')
-        assert.equal(spaced.pressKey('Enter'), true)
-        assert.equal(spaced.view.state.doc.toString(), 'def petal do\n  \nend')
-        assert.equal(spaced.view.state.selection.main.head, 15)
-        spaced.clearing.dispose()
+        const decline = makeHarness(doc, 9)
+        assert.equal(decline.runSource(doc, 9), null)
+        assert.equal(decline.pressKey('Enter'), true)
+        assert.equal(decline.view.state.doc.toString(), doc)
+        assert.equal(decline.view.state.selection.main.head, 15)
+        decline.clearing.dispose()
+
+        const fast = makeHarness('def petal  do\n  \nend', 10)
+        fast.status = 'pending'
+        assert.equal(fast.pressKey('Tab'), true)
+        assert.equal(fast.view.state.doc.toString(), 'def petal len do\n  \nend')
+        assert.equal(fast.view.state.selection.main.head, 13)
+        assert.equal(fast.widgetText(), null)
+        fast.clearing.dispose()
+
+        const fastInvite = makeHarness('def petal do\n  \nend', 9)
+        fastInvite.status = 'pending'
+        assert.equal(fastInvite.pressKey('Tab'), true)
+        assert.equal(fastInvite.view.state.doc.toString(), 'def petal  do\n  \nend')
+        assert.equal(fastInvite.view.state.selection.main.head, 10)
+        assert.equal(fastInvite.status, 'active')
+        fastInvite.clearing.dispose()
+    })
+
+    test('Enter and Tab select the highlighted def variable in the opened gap', () => {
+        for (const key of ['Enter', 'Tab']) {
+            for (const snippet of [true, false]) {
+                const doc = 'def petal  do\n  \nend'
+                const harness = makeHarness(doc, 10)
+                if (snippet) harness.snippet = { next: true }
+                const result = harness.runSource(doc, 10)
+                const len = harness.select('len')
+                harness.cm6.acceptCompletion = () => {
+                    len.apply(harness.view, len, result.from, result.to)
+                    harness.status = null
+                    harness.selected = null
+                    harness.view.notify()
+                    return true
+                }
+                assert.equal(harness.pressKey(key), true)
+                assert.equal(harness.view.state.doc.toString(), 'def petal len do\n  \nend')
+                assert.equal(harness.view.state.selection.main.head, 13)
+                harness.clearing.dispose()
+            }
+            const fast = makeHarness('def petal  do\n  \nend', 10)
+            fast.status = 'pending'
+            assert.equal(fast.pressKey(key), true)
+            assert.equal(fast.view.state.doc.toString(), 'def petal len do\n  \nend')
+            assert.equal(fast.view.state.selection.main.head, 13)
+            fast.clearing.dispose()
+        }
+    })
+
+    test('typing inside a def, as, or when gap filters its choices instead of dropping them', () => {
+        const def = makeHarness('def petal l do\n  \nend', 11)
+        assert.deepEqual(def.runSource('def petal l do\n  \nend', 11).options.map(o => o.label), ['len'])
+        def.clearing.dispose()
+
+        const asGap = makeHarness('as moon s do\n  \nend', 9)
+        asGap.setBeings([{ name: 'moon' }, { name: 'sky' }])
+        assert.deepEqual(asGap.runSource('as moon s do\n  \nend', 9).options.map(o => o.label), ['sky'])
+        asGap.clearing.dispose()
+
+        const whenGap = makeHarness('when "ping" m do\n  \nend', 13)
+        assert.deepEqual(whenGap.runSource('when "ping" m do\n  \nend', 13).options.map(o => o.label), ['msg'])
+        whenGap.clearing.dispose()
+    })
+
+    test('sheet choices use canvas preview without ghost text; Enter selects the highlighted sheet', () => {
+        const doc = 'as moon  do\n  fw 50\nend'
+        const harness = makeHarness(doc, 8)
+        const result = harness.runSource(doc, 8)
+        const world = harness.select('world')
+        const proposal = harness.clearing.faces.proposal.read().proposal
+        assert.equal(proposal.kind, 'completion')
+        assert.equal(proposal.meta.completionLabel, 'world')
+        assert.equal(proposal.cue.segments.length, 1)
+        assert.equal(harness.widgetText(), null)
+        assert.equal(harness.view.state.doc.toString(), doc)
+        harness.cm6.acceptCompletion = () => {
+            world.apply(harness.view, world, result.from, result.to)
+            harness.status = null
+            harness.selected = null
+            harness.view.notify()
+            return true
+        }
+        assert.equal(harness.pressKey('Enter'), true)
+        assert.equal(harness.view.state.doc.toString(), 'as moon world do\n  fw 50\nend')
+        assert.equal(harness.view.state.selection.main.head, 13)
+        harness.clearing.dispose()
+    })
+
+    test('a typed sheet or message name does not compete with expression completions', () => {
+        const harness = makeHarness()
+        for (const prefix of ['as moon si', 'when "ping" si']) {
+            assert.equal(harness.runSource(prefix + ' do\n  \nend', prefix.length), null)
+        }
+        harness.clearing.dispose()
+    })
+    test('an invitation never inserts a value, a matching gap confirms, and an unmatched header crosses', () => {
+        for (const [before, tab, enter] of [
+            ['def petal', 'def petal ', null],
+            ['as moon', 'as moon ', null],
+            ['when "hello"', 'when "hello" ', null],
+            ['def petal ', 'def petal len', 'def petal len'],
+            ['def petal siz', 'def petal size', 'def petal size'],
+            ['def petal size s', 'def petal size step', 'def petal size step'],
+            ['def petal size', null, null],
+            ['def petal anything', null, null],
+        ]) {
+            for (const [key, edit] of [['Tab', tab], ['Enter', enter]]) {
+                for (const status of [null, 'pending', 'active']) {
+                    const suffix = ' do\n  \nend'
+                    const doc = before + suffix
+                    const h = makeHarness(doc, before.length)
+                    h.snippet = { next: true }
+                    if (status === 'active') {
+                        const result = h.runSource(doc, before.length)
+                        if (result) h.select(result.options[0].label)
+                        h.cm6.acceptCompletion = () => {
+                            h.selected.apply(h.view, h.selected, result.from, result.to)
+                            return true
+                        }
+                    }
+                    h.status = status
+                    h.onDoc()
+                    assert.equal(h.widgetText(), null)
+                    assert.equal(h.pressKey(key), true)
+                    assert.equal(h.view.state.doc.toString(), edit ? edit + suffix : doc, [key, before, status].join(':'))
+                    assert.equal(h.view.state.selection.main.head, edit?.length ?? doc.indexOf('\nend'))
+                    h.clearing.dispose()
+                }
+            }
+        }
     })
 
     test('inside def body, spatial ghosts elevate matching enclosing def parameters over rhythm and defaults', () => {
@@ -974,10 +1227,7 @@ describe('clearing completion arbitration', () => {
         assert.equal(freehand.pressKey('Tab'), true)
         assert.equal(freehand.view.state.doc.toString(), 'def name do\n  \nend')
         freehand.onDoc()
-        const second = freehand.clearing.faces.proposal.read().proposal
-        assert.equal(second.ghostText, ' size')
-        assert.equal(second.meta.pointerArmed, undefined)
-        assert.equal(freehand.widgetNode().dataset.armed, 'false')
+        assert.equal(freehand.clearing.faces.proposal.read().proposal, null)
         freehand.clearing.dispose()
     })
 

@@ -1,13 +1,16 @@
-import { classify, ROLE, blockDelta, splitLines, parseProgram, reparseProgram } from './parse.js'
+import { classify, ROLE, blockDelta, splitLines } from './parse.js'
+import { scopeAtSlot, scopeBefore } from './scope.js'
 import { SCALAR_BUILTINS, COLOR_BUILTINS } from './mafs/tower.js'
 import { Evaluator } from './mafs/evaluate.js'
+import { finiteScalar } from './mafs/number.js'
+import { tupleText } from './mafs/value.js'
 import { Parser } from './mafs/parse.js'
 import { elevationOf, headingOf } from './laws/relations.js'
 import { FORM_LIST, previewTextOf, insertionOf, branchSlotAt, pickMatchingParam, requiredSlotsOf } from './forms.js'
 import { ALL_TRAY_INKS } from './color_ink.js'
 import { colorSwatchOf } from './witness.js'
 
-const BLOCK_TYPES = new Set(['Loop', 'When', 'Define', 'Ambient'])
+export { collectDocScope } from './scope.js'
 const COLOR_COMMANDS = new Set(['color', 'colour', 'becolour'])
 const STRUCTURAL_IDS = new Set(['loop', 'def', 'as', 'when', 'for', 'let', 'fn', 'end'])
 const SECTION_BOOST = Object.freeze({ Move: 100, Turn: 40, Control: 20, Style: 0 })
@@ -121,14 +124,6 @@ const scanString = (text, col) => {
     return { quote, interp, comment }
 }
 
-const depthAbove = (rows, line, text, col, role) => {
-    let depth = 0
-    for (let i = 0; i < line - 1; i++) {
-        if (rows[i]?.role === ROLE.code) depth += blockDelta(rows[i].text)
-    }
-    if (role === ROLE.code) depth += blockDelta(text.slice(0, col))
-    return Math.max(0, depth)
-}
 
 const indentOf = (text) => {
     const match = /^[ \t]*/.exec(text)
@@ -149,12 +144,21 @@ export function classifyCursor(docText, offset) {
     const lineText = lines[at.line - 1] ?? ''
     const rows = classify(lines, at.line)
     const role = rows[at.line - 1]?.role ?? ROLE.code
+    let depth = 0
+    for (let i = 0; i < at.line - 1; i++) {
+        if (rows[i]?.role === ROLE.code) depth += blockDelta(rows[i].text)
+    }
+    return classifyLineCursor(lineText, at, role, depth)
+}
+
+export function classifyLineCursor(lineText, at, role, depthAbove) {
     const scanned = scanString(lineText, at.col)
     const indent = indentOf(lineText)
     const command = commandOf(lineText)
     const doTailDepth = role === ROLE.code && !scanned.comment && scanned.quote === null &&
         /\bdo\s+\S/.test(lineText.slice(0, at.col)) ? 1 : 0
-    const depth = depthAbove(rows, at.line, lineText, at.col, role) + doTailDepth
+    const delta = role === ROLE.code ? blockDelta(lineText.slice(0, at.col)) : 0
+    const depth = Math.max(0, depthAbove + delta) + doTailDepth
     const base = {
         line: at.line,
         col: at.col,
@@ -255,101 +259,6 @@ export function classifyCursor(docText, offset) {
     })
 }
 
-const spansLine = (span, line) => Boolean(span) && span.line <= line && line <= span.endLine
-
-const hasErrorAt = (nodes, line) => {
-    if (!Array.isArray(nodes)) return false
-    for (const node of nodes) {
-        if (!node || typeof node !== 'object') continue
-        if (node.type === 'Error' && spansLine(node.span, line)) return true
-        if (hasErrorAt(node.children, line)) return true
-    }
-    return false
-}
-
-const SCOPE_CACHE = new Map()
-const SCOPE_RESULTS = new Map()
-let lastParseText = null
-let lastParseAst = null
-
-const parseMemo = (text) => {
-    if (lastParseText === text) return lastParseAst
-    let ast
-    if (lastParseText != null && lastParseAst != null) {
-        try {
-            ast = reparseProgram(text, lastParseText, lastParseAst)
-        } catch {
-            ast = parseProgram(text)
-        }
-    } else {
-        ast = parseProgram(text)
-    }
-    lastParseText = text
-    lastParseAst = ast
-    return ast
-}
-
-const rememberScope = (key, ast) => {
-    SCOPE_CACHE.delete(key)
-    SCOPE_CACHE.set(key, ast)
-    if (SCOPE_CACHE.size > 4) SCOPE_CACHE.delete(SCOPE_CACHE.keys().next().value)
-    return ast
-}
-
-const blankAt = (docText, line) => {
-    const lines = splitLines(docText)
-    if (!Number.isInteger(line) || line < 1 || line > lines.length) return docText
-    lines[line - 1] = ''
-    return lines.join('\n')
-}
-
-const parseScopeAst = (docText, line) => {
-    const key = docText + '\u0000' + line
-    const cached = SCOPE_CACHE.get(key)
-    if (cached) return rememberScope(key, cached)
-    const lines = splitLines(docText)
-    try {
-        const ast = parseMemo(docText)
-        if (!hasErrorAt(ast, line)) return rememberScope(key, ast)
-    } catch {}
-    if (line >= 1 && line <= lines.length) {
-        const blanked = lines.slice()
-        blanked[line - 1] = ''
-        try {
-            return rememberScope(key, parseMemo(blanked.join('\n')))
-        } catch {}
-    }
-    return rememberScope(key, [])
-}
-
-const paramsOfDefine = (node) => (node.meta?.args ?? [])
-    .map((arg) => typeof arg === 'string' ? arg : arg?.value)
-    .filter((name) => typeof name === 'string' && name.length > 0)
-
-const scopeFunction = (node, parser) => {
-    const signature = node.children?.[0]?.value
-    const body = node.children?.[1]?.value ?? '0'
-    if (typeof signature !== 'string') return null
-    let name = signature
-    let params = []
-    try {
-        const parsed = parser.extractSignature(parser.parseSignature(signature))
-        name = parsed.name
-        params = parsed.params
-    } catch {
-        const match = /^([A-Za-z_][\w-]*)(?:[\(\[]([^\)\]]*)[\)\]])?$/.exec(signature.trim())
-        if (!match) return null
-        name = match[1]
-        params = match[2] ? match[2].split(',').map((part) => part.trim()).filter(Boolean) : []
-    }
-    return { name, params, signature, body: String(body) }
-}
-
-const isPointSource = (source) => {
-    if (typeof source !== 'string') return false
-    const text = source.trim()
-    return text === 'origin' || text.startsWith('(') || text.startsWith('[') || /\.position\b/.test(text)
-}
 
 const pointNamesOf = (scope) => {
     const names = (scope.points ?? []).map((row) => row.name)
@@ -363,118 +272,6 @@ const pointTargetOf = (scope, ambientEntries = []) => {
     return null
 }
 
-const scanScope = (docText, line) => {
-    const cacheKey = docText + '\u0000' + line
-    const cached = SCOPE_RESULTS.get(cacheKey)
-    if (cached) return cached
-    const ast = parseScopeAst(docText, line)
-    const parser = new Parser()
-    const defs = []
-    const fns = []
-    const fnDefs = []
-    const locals = []
-    const beings = []
-    const points = []
-    const paramFrames = []
-
-    const visit = (nodes, active) => {
-        if (!Array.isArray(nodes)) return
-        for (const node of nodes) {
-            if (!node || typeof node !== 'object') continue
-            const span = node.span
-            const before = !span || span.line <= line
-            const insideBlock = !BLOCK_TYPES.has(node.type) || (span && span.line <= line && line <= span.endLine)
-            const usable = active && before && insideBlock
-            const definition = active && before
-
-            if (usable && node.type === 'Loop' && node.meta?.visit) {
-                locals.push({ name: node.meta.visit, line: span.line, source: 'visit' })
-            }
-            if (definition && node.type === 'Define') {
-                const params = paramsOfDefine(node)
-                defs.push({ name: String(node.value ?? ''), params, line: span?.line ?? 0 })
-                if (usable) {
-                    if (params.length > 0) paramFrames.push(params)
-                    for (const param of params) locals.push({ name: param, line: span?.line ?? 0, source: 'param' })
-                }
-            } else if (usable && (node.type === 'Declaration' || node.type === 'Existence' || node.type === 'Law')) {
-                const name = node.type === 'Law'
-                    ? (node.meta?.target ?? node.value)
-                    : node.value
-                const expr = node.meta?.expr ?? null
-                if (typeof name === 'string' && name.length > 0) {
-                    locals.push({ name, line: span?.line ?? 0, source: expr })
-                    const isPoint = node.type === 'Existence'
-                        ? /^[A-Za-z_][\w-]*$/.test(name)
-                        : node.type === 'Declaration' && isPointSource(expr)
-                    if (isPoint) points.push({ name, line: span?.line ?? 0 })
-                }
-            }
-
-            if (usable && node.type === 'Ambient' && typeof node.value === 'string') beings.push(node.value)
-            if (usable && node.type === 'Existence' && /^[A-Za-z_][\w-]*$/.test(String(node.value ?? ''))) beings.push(node.value)
-
-            if (usable && node.type === 'Call' && (node.value === 'fn' || node.value === 'func')) {
-                const found = scopeFunction(node, parser)
-                if (found) {
-                    fns.push({ name: found.name, params: found.params, line: span?.line ?? 0 })
-                    fnDefs.push({ ...found, line: span?.line ?? 0 })
-                }
-            }
-
-            if (BLOCK_TYPES.has(node.type)) visit(node.children, active && insideBlock)
-        }
-    }
-
-    visit(ast, true)
-
-    const uniq = (rows) => {
-        const seen = new Set()
-        const out = []
-        for (const row of rows) {
-            const key = `${row.line}:${row.name}`
-            if (seen.has(key)) continue
-            seen.add(key)
-            out.push(row)
-        }
-        return out.sort((a, b) => a.line - b.line || a.name.localeCompare(b.name))
-    }
-
-    const enclosingParams = []
-    const seenParams = new Set()
-    for (let i = paramFrames.length - 1; i >= 0; i--) {
-        for (const name of paramFrames[i]) {
-            if (seenParams.has(name)) continue
-            seenParams.add(name)
-            enclosingParams.push(name)
-        }
-    }
-
-    const result = {
-        defs: uniq(defs),
-        fns: uniq(fns),
-        fnDefs: uniq(fnDefs),
-        locals: uniq(locals),
-        beings: [...new Set(beings)],
-        points: uniq(points),
-        enclosingParams,
-    }
-    SCOPE_RESULTS.delete(cacheKey)
-    SCOPE_RESULTS.set(cacheKey, result)
-    if (SCOPE_RESULTS.size > 4) SCOPE_RESULTS.delete(SCOPE_RESULTS.keys().next().value)
-    return result
-}
-
-export function collectDocScope(docText, line) {
-    const scope = scanScope(docText, line)
-    return Object.freeze({
-        defs: Object.freeze(scope.defs.map((row) => Object.freeze(row))),
-        fns: Object.freeze(scope.fns.map((row) => Object.freeze(row))),
-        locals: Object.freeze(scope.locals.map((row) => Object.freeze(row))),
-        beings: Object.freeze(scope.beings.slice()),
-        enclosingParams: Object.freeze(scope.enclosingParams.slice()),
-    })
-}
 
 const formatNumber = (value) => {
     if (!Number.isFinite(value)) return String(value)
@@ -487,10 +284,10 @@ const formatNumber = (value) => {
 }
 
 const formatValue = (value) => {
-    if (typeof value === 'number') return formatNumber(value)
+    if (typeof value === 'number' || finiteScalar(value)) return formatNumber(value)
     if (typeof value === 'string') return `'${value}'`
     if (typeof value === 'boolean' || value == null) return String(value)
-    if (Array.isArray(value)) return `[${value.map(formatValue).join(', ')}]`
+    if (Array.isArray(value)) return tupleText(value, formatValue)
     return JSON.stringify(value)
 }
 
@@ -529,18 +326,22 @@ const ambientFacetReadout = (entry, label) => {
     return null
 }
 
-const witnessVars = (witness, line, name = null) => {
+const witnessVars = (witness, line, scope) => {
     const sightings = Array.isArray(witness?.sightings) ? witness.sightings : []
     let best = null
     for (const sighting of sightings) {
-        if (!Number.isInteger(sighting.line) || sighting.line > line) continue
+        if (!Number.isInteger(sighting.line) || sighting.line < scope.start || sighting.line > line) continue
         if (!sighting.vars || typeof sighting.vars !== 'object') continue
-        if (name !== null && !(name in sighting.vars)) continue
         if (!best || sighting.line > best.line || (sighting.line === best.line && (sighting.seq ?? 0) > (best.seq ?? 0))) {
             best = sighting
         }
     }
-    return best ? best.vars : null
+    if (!best) return null
+    const vars = { ...best.vars }
+    for (const local of scope.locals) {
+        if (local.kind !== 'local' && best.line <= local.line) delete vars[local.name]
+    }
+    return vars
 }
 
 const makeItem = (item) => Object.freeze({
@@ -549,6 +350,7 @@ const makeItem = (item) => Object.freeze({
     role: item.role ?? null,
     section: item.section,
     detail: item.detail ?? '',
+    param: item.param ?? null,
     snippet: item.snippet,
     previewText: item.previewText ?? stripSnippet(item.snippet),
     readout: item.readout ?? null,
@@ -619,13 +421,6 @@ const balanceLine = (docText, from, context = null) => {
     return text.slice(0, lineEnd) + suffix + text.slice(lineEnd)
 }
 
-const inlineFnParams = (docText, line, col) => {
-    const lines = splitLines(String(docText ?? ''))
-    const before = (lines[line - 1] ?? '').slice(0, col)
-    const match = /^[ \t]*(?:fn|func)[ \t]+[A-Za-z_][\w-]*[\(\[]([^\)\]]*)[\)\]][ \t]+/.exec(before)
-    if (!match) return []
-    return match[1].split(',').map((part) => part.trim()).filter((part) => /^[A-Za-z_][\w-]*$/.test(part))
-}
 
 const escapeSnippet = (value) => String(value).replace(/[\\$}]/g, '\\$&')
 
@@ -639,17 +434,30 @@ const paramSeedOf = (name) => {
     return '50'
 }
 
-export function buildCompletions(docText, offset, { witness = null, context = null, ambients = undefined } = {}) {
+export function previewReadout(item) {
+    if (item.readout != null || item.kind !== 'function' || item.section !== 'Math') return item.readout ?? null
+    try {
+        const value = new Evaluator().run(new Parser().parse(item.previewText), {})
+        return finiteScalar(value) ? '→ ' + formatNumber(value) : null
+    } catch { return null }
+}
+
+
+export function buildCompletions(docText, offset, {
+    witness = null, context = null, ambients, readouts = true, site = null,
+} = {}) {
     context = context ?? classifyCursor(docText, offset)
     if (context.kind === 'inert' || context.kind === 'block-open') return Object.freeze([])
 
-    const scope = scanScope(blankAt(docText, context.line), context.line)
+    const lineBefore = site ? site.line.lineText.slice(0, context.col) : docText.slice(offset - context.col, offset)
+    const scope = scopeAtSlot(docText, context, lineBefore, site?.surroundings)
     const parser = new Parser()
     const evaluator = new Evaluator()
-    const liveVars = witnessVars(witness, context.line) ?? {}
+    const liveVars = witnessVars(witness, context.line, scope) ?? {}
     const items = []
 
     const evaluateAny = (expression) => {
+        if (!readouts) return undefined
         try {
             return evaluator.run(parser.parse(expression), liveVars)
         } catch {
@@ -659,10 +467,10 @@ export function buildCompletions(docText, offset, { witness = null, context = nu
 
     const evaluate = (expression) => {
         const value = evaluateAny(expression)
-        return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+        return finiteScalar(value) ? value : undefined
     }
 
-    for (const fn of scope.fnDefs) {
+    for (const fn of readouts ? scope.fnDefs : []) {
         try {
             parser.defineFunction(fn.signature, fn.body, liveVars)
         } catch {}
@@ -677,7 +485,7 @@ export function buildCompletions(docText, offset, { witness = null, context = nu
         ? ambientEntriesFor.find(entry => entry.name === context.subject) ?? null
         : null
     if (context.kind === 'facet') {
-        const visit = scope.locals.findLast(row => row.name === context.subject)?.source === 'visit'
+        const visit = scope.locals.some(row => row.name === context.subject && row.kind === 'visit')
         for (const [label, detail, boost] of visit ? VISIT_FACETS : FACETS) {
             add({
                 label,
@@ -710,13 +518,14 @@ export function buildCompletions(docText, offset, { witness = null, context = nu
             if (form.id === 'for') continue
             const isStructural = STRUCTURAL_IDS.has(form.id)
             const required = requiredSlotsOf(form)
-            const pointAt = required.findIndex((slot) => slot.kind === 'point')
-            const values = pointAt >= 0 && pointTarget
+            const pointAt = pointTarget ? required.findIndex(slot => slot.kind === 'point') : -1
+            const param = !form.branching && required.length === 1
+                ? pickMatchingParam(required[0].kind, scope.enclosingParams) : null
+            const values = pointAt >= 0
                 ? required.map((slot, i) => i === pointAt ? pointTarget : slot.seed)
-                : null
-            const applySpec = values
-                ? insertionOf(form, context.indent, { values, prelude: false })
-                : insertionOf(form, context.indent)
+                : param ? [param] : null
+            const options = { values, prelude: pointAt < 0 }
+            const applySpec = insertionOf(form, context.indent, options)
             const boost = form.id === 'end'
                 ? (context.inBlock ? 35 : -30)
                 : (form.core === true ? 15
@@ -728,8 +537,9 @@ export function buildCompletions(docText, offset, { witness = null, context = nu
                 role: form.role ?? null,
                 section: form.section,
                 detail: form.detail ?? form.gloss,
+                param,
                 snippet: applySpec.snippet ?? applySpec.text,
-                previewText: previewTextOf(form, values, values ? { prelude: false } : undefined),
+                previewText: previewTextOf(form, values, options),
                 icon: form.icon ?? null,
                 core: form.core === true,
                 opensSlot: applySpec.opensSlot,
@@ -757,7 +567,7 @@ export function buildCompletions(docText, offset, { witness = null, context = nu
                 label: def.name,
                 kind: 'def',
                 section: 'Defined',
-                detail: 'defined walk',
+                detail: 'your own command',
                 snippet: snippet ?? previewText,
                 previewText,
                 opensSlot: false,
@@ -768,7 +578,7 @@ export function buildCompletions(docText, offset, { witness = null, context = nu
     }
 
     if (context.kind === 'expression') {
-        const before = docText.slice(offset - context.col, context.from)
+        const before = lineBefore.slice(0, lineBefore.length - context.prefix.length)
         const call = /^\s*(?:let\s+[\w-]+\s*=\s*)?([A-Za-z_][\w-]*)\s+(?:[\w.-]+\s+)*$/.exec(before)
         if (!context.inInterpolation && call && scope.defs.some(def => def.name === call[1])) {
             for (const { name } of scope.defs) {
@@ -791,14 +601,13 @@ export function buildCompletions(docText, offset, { witness = null, context = nu
         }
         const inColorCommand = COLOR_COMMANDS.has(context.command)
         for (const local of scope.locals) {
-            const vars = witnessVars(witness, context.line, local.name)
-            const value = vars ? vars[local.name] : undefined
+            const value = Object.hasOwn(liveVars, local.name) ? liveVars[local.name] : undefined
             const swatch = colorSwatchOf(value)
             add({
                 label: local.name,
                 kind: 'local',
                 section: 'Here now',
-                detail: local.source === 'param' ? 'parameter' : 'local',
+                detail: local.kind === 'parameter' ? 'parameter' : 'local',
                 snippet: local.name,
                 readout: value === undefined ? null : `= ${formatValue(value)}`,
                 swatch,
@@ -820,19 +629,6 @@ export function buildCompletions(docText, offset, { witness = null, context = nu
             })
         }
 
-        if (context.command === 'fn' || context.command === 'func') {
-            for (const param of inlineFnParams(docText, context.line, context.col)) {
-                add({
-                    label: param,
-                    kind: 'local',
-                    section: 'Here now',
-                    detail: 'parameter',
-                    snippet: param,
-                    readout: null,
-                    boost: 40,
-                })
-            }
-        }
 
         if (inColorCommand) {
             for (const word of COLOR_WORDS) {
@@ -840,7 +636,6 @@ export function buildCompletions(docText, offset, { witness = null, context = nu
             }
         }
 
-        const lineBefore = String(docText ?? '').slice(Math.max(0, offset - context.col), offset)
         const pointCommands = FORM_LIST.filter((form) =>
             form.role === 'command' && requiredSlotsOf(form).some((slot) => slot.kind === 'point'))
         if (!context.inInterpolation && /^[ \t]*let[ \t]+[A-Za-z_][\w-]*[ \t]*=[ \t]*[A-Za-z_]*$/.test(lineBefore)) {
@@ -920,7 +715,7 @@ export function buildCompletions(docText, offset, { witness = null, context = nu
 
         for (const name of Object.keys(evaluator.constants)) {
             let readout = null
-            if (name !== 'random') {
+            if (readouts && name !== 'random') {
                 try {
                     const value = evaluator.constants[name]()
                     if (Number.isFinite(value)) readout = `→ ${formatNumber(value)}`
@@ -952,6 +747,12 @@ export function buildCompletions(docText, offset, { witness = null, context = nu
                 readout: value === undefined ? null : `→ ${formatNumber(value)}`,
                 boost: 30,
             })
+        }
+    }
+
+    for (const { name, type } of scope.inherited) {
+        if (type === 'def' ? context.kind === 'statement' : context.kind === 'expression') {
+            add({ label: name, kind: type, role: 'spelling', section: 'Defined', detail: 'from above', snippet: name, boost: 5 })
         }
     }
 
@@ -1001,14 +802,89 @@ const nextFreshBeing = (beings) => {
     return 'A1'
 }
 
-export function buildBranchCompletions(docText, offset, { ambients = undefined } = {}) {
-    const branch = branchSlotAt(docText, offset)
-    if (!branch) return null
-    const scope = scanScope(blankAt(docText, branch.line), branch.line)
-    const items = []
-    const add = (item) => items.push(makeItem(item))
+const isPredicate = source => {
+    if (!/[<>=!&|]/.test(source)) return false
+    try {
+        const expr = new Parser().parse(source)
+        return expr.type === 'operator' && /^(?:[<>]=?|[!=]=|[&|])$/.test(expr.value)
+    } catch { return false }
+}
 
-    if (branch.command === 'loop') {
+const liveNames = getBeings => (getBeings?.() ?? [])
+    .map(being => being.name ?? being)
+    .filter(name => typeof name === 'string' && /^[A-Za-z_][\w-]*$/.test(name))
+
+const addConditions = (add, scope, { ambients, getBeings, readVars }) => {
+    let rank = 50
+    const offer = (label, detail, extra) => add({
+        label, detail, kind: 'branch', section: 'Branch', snippet: label, boost: rank--, ...extra,
+    })
+    const truth = value => value == null ? null : `= ${Boolean(value)}`
+    const compare = (left, threshold, readout) => {
+        const text = left + threshold
+        offer(text, 'if true', { readout, applySpec: { text, cursorOffset: text.length, selectFrom: left.length } })
+    }
+    const pointer = ambients.find(entry => entry?.name === 'pointer')
+    if (pointer) offer('pointer.present', 'on canvas', { readout: truth(pointer.present) })
+    const nearby = new Set([...scope.points.map(point => point.name).reverse(), ...liveNames(getBeings)])
+    nearby.delete(scope.self)
+    for (const name of [...nearby].slice(0, 2)) compare(`${name}.distance < `, 50)
+
+    const vars = scope.locals.length ? readVars() : null
+    let comparisons = 0
+    for (const { name, source, kind } of [...scope.locals].reverse()) {
+        if (!source || !/^[A-Za-z_][\w-]*$/.test(name)) continue
+        const value = vars?.[name]
+        if (typeof value === 'boolean' || isPredicate(source)) {
+            offer(name, 'if true', { readout: truth(value) })
+        } else if (Number.isFinite(value) || Number.isFinite(Number(source)) || kind === 'parameter') {
+            compare(`${name} > `, 10, Number.isFinite(value) ? truth(value > 10) : null)
+        } else continue
+        if (++comparisons === 2) break
+    }
+    if (!pointer && !nearby.size && !comparisons && !scope.shouts.length) compare('2 > ', 1)
+    for (const topic of scope.shouts.length ? scope.shouts : ["'hello'"]) {
+        offer(topic, 'on shout', { branching: true })
+    }
+}
+
+export function propertyChoices({ slot, filled, prefix }) {
+    const used = new Set(filled.slice(1))
+    const query = prefix.toLowerCase()
+    return slot.variadic.filter(name => !used.has(name) && name.toLowerCase().startsWith(query))
+}
+
+const slotChoices = (branch, scope, getBeings) => {
+    const { slot, filled } = branch
+    if (slot.variadic) return propertyChoices(branch)
+    const used = new Set(filled.slice(1))
+    if (slot.kind === 'target') {
+        const names = new Set([...scope.beings, ...liveNames(getBeings), 'world'])
+        names.delete(filled[0])
+        for (const name of used) names.delete(name)
+        return [...names].filter(name => /^[A-Za-z_][\w-]*$/.test(name))
+    }
+    return [slot.seed].filter(name => !used.has(name))
+}
+
+export function buildBranchCompletions(docText, offset, {
+    branch = branchSlotAt(docText, offset), ambients, getBeings, getWitness, site = null,
+} = {}) {
+    if (!branch || branch.needsLeadingSpace) return null
+    const condition = branch.command === 'when' && !branch.optional
+    const local = branch.optional && branch.slot.kind !== 'target'
+    const scope = local ? null : scopeBefore(docText, branch.line, site?.surroundings)
+    const items = []
+    const prefix = branch.prefix.toLowerCase()
+    const add = item => {
+        if (item.label.toLowerCase().startsWith(prefix)) items.push(makeItem(item))
+    }
+
+    if (branch.optional) {
+        for (const label of slotChoices(branch, scope, getBeings)) {
+            add({ label, kind: 'local', previewText: label })
+        }
+    } else if (branch.command === 'loop') {
         const param = pickMatchingParam('count', scope.enclosingParams)
         if (param) {
             add({
@@ -1068,7 +944,8 @@ export function buildBranchCompletions(docText, offset, { ambients = undefined }
         const known = pointNamesOf(scope)
         const fresh = nextFreshBeing(known)
         const first = scope.points?.at(-1)?.name ?? scope.beings[0] ?? fresh
-        const second = scope.beings.find((name) => name !== first) ?? (first === 'A' ? 'B' : 'A')
+        const other = scope.beings.find(name => name !== first)
+        const second = other ?? (first === 'A' ? 'B' : 'A')
         const lawText = `${first}.distance = 50`
         const lawSnippet = `${escapeSnippet(first)}.\${1:distance} = \${2:50}\${}`
         const relText = `distance(${first}, ${second}) = 50`
@@ -1117,6 +994,25 @@ export function buildBranchCompletions(docText, offset, { ambients = undefined }
             }),
             boost: 15,
         })
+        if (other) {
+            const text = `${first}.facing = ${other}`
+            const snippet = `${escapeSnippet(first)}.facing = \${1:${escapeSnippet(other)}}\${}`
+            add({
+                label: `${first}.facing =`, kind: 'branch', section: 'Branch',
+                detail: 'keep facing a place', previewText: text, snippet,
+                applySpec: Object.freeze({ text, cursorOffset: text.length, opensSlot: false, snippet }),
+                boost: 12,
+            })
+            const tilt = `tilt(${first}, ${other})`
+            const angle = `${tilt} = 60`
+            const edit = `tilt(${escapeSnippet(first)}, ${escapeSnippet(other)}) = \${1:60}\${}`
+            add({
+                label: `${tilt} =`, kind: 'branch', section: 'Branch',
+                detail: 'angle to a moving axis', previewText: angle, snippet: edit,
+                applySpec: Object.freeze({ text: angle, cursorOffset: angle.length, opensSlot: false, snippet: edit }),
+                boost: 11,
+            })
+        }
         add({
             label: `distance(${first}, ${second}) =`,
             kind: 'branch',
@@ -1127,48 +1023,16 @@ export function buildBranchCompletions(docText, offset, { ambients = undefined }
             applySpec: Object.freeze({ text: relText, cursorOffset: relText.length, opensSlot: false, snippet: relSnippet }),
             boost: 10,
         })
-    } else if (branch.command === 'when') {
-        add({
-            label: '2 > 1',
-            kind: 'branch',
-            section: 'Branch',
-            detail: 'if true',
-            snippet: '2 > 1',
-            previewText: '2 > 1',
-            boost: 40,
+    } else if (condition) {
+        addConditions(add, scope, {
+            ambients: ambientEntries(ambients), getBeings,
+            readVars: () => {
+                if (!getWitness) return null
+                const text = docText.toString()
+                const trial = text.slice(0, branch.from) + '0' + text.slice(branch.to)
+                return witnessVars(getWitness(trial), branch.line, scope)
+            },
         })
-        add({
-            label: "'hello'",
-            kind: 'branch',
-            section: 'Branch',
-            detail: 'on shout',
-            snippet: "'hello'",
-            previewText: "'hello'",
-            boost: 30,
-        })
-        if (scope.beings.length > 0) {
-            const expr = `${scope.beings[0]}.distance < 50`
-            add({
-                label: expr,
-                kind: 'local',
-                section: 'Branch',
-                detail: 'when near',
-                snippet: expr,
-                previewText: expr,
-                boost: 25,
-            })
-        }
-        if (ambientEntries(ambients).some((entry) => entry?.name === 'pointer')) {
-            add({
-                label: 'pointer.present',
-                kind: 'local',
-                section: 'Branch',
-                detail: 'on canvas',
-                snippet: 'pointer.present',
-                previewText: 'pointer.present',
-                boost: 20,
-            })
-        }
     } else if (branch.command === 'color') {
         for (const word of COLOR_WORDS) {
             add({

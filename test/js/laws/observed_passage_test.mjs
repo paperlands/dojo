@@ -34,9 +34,9 @@ function compare(w, n) {
     assert.ok(travel(reading[0]) > 59.9)
 }
 
-for (const [move, n] of [['arc 120 360', 49], ['speed 120\n  arc 120 360', 49],
-    ['loop 4 do\n    arc 30 90\n  end', 97],
-    ['loop 4 do\n    arc 30 90\n    wait 0.1\n  end', 97]]) {
+for (const [move, n] of [['arc (120/(2*pi)) 360', 49], ['speed 120\n  arc (120/(2*pi)) 360', 49],
+    ['loop 4 do\n    arc (60/pi) 90\n  end', 97],
+    ['loop 4 do\n    arc (60/pi) 90\n    wait 0.1\n  end', 97]]) {
     test(`a coordinate and a mechanical midpoint see the same trip: ${move.replaceAll(/\s+/g, ' ')}`, () => {
         const w = walk(circle(move))
         w.advance(1000)
@@ -46,7 +46,7 @@ for (const [move, n] of [['arc 120 360', 49], ['speed 120\n  arc 120 360', 49],
 }
 
 test('a cut through the linkage records both readings once and restricts the original grid', () => {
-    const w = walk(circle('speed 120\n  arc 120 360'))
+    const w = walk(circle('speed 120\n  arc (120/(2*pi)) 360'))
     w.advance(377)
     assert.deepEqual(runs(w), [])
     const release = w.cut('H', 377)
@@ -58,13 +58,16 @@ test('a cut through the linkage records both readings once and restricts the ori
 })
 
 test('the same larger image calls for the same extra inspection regardless of its definition', () => {
-    for (const move of ['arc 480 360', 'speed 480\n  arc 480 360']) {
-        const w = walk(circle(move))
+    for (const move of ['arc (120/(2*pi)) 360', 'speed 120\n  arc (120/(2*pi)) 360']) {
+        const w = walk(circle(move)
+            .replace('H.position - A.position = M.position - H.position', 'M.position - A.position = H.position - M.position')
+            .replace('M.x/2,M.y/2', 'M.x*2,M.y*2')
+            .replace('let half', 'let twice'))
         w.advance(1000)
-        const [half] = runs(w, 'half'), [reading] = runs(w)
-        assert.ok(half.length > runs(w, 'original')[0].length)
-        assert.equal(reading.length, half.length)
-        half.forEach((p, i) => near(reading[i], p, 'same large circle'))
+        const [twice] = runs(w, 'twice'), [reading] = runs(w)
+        assert.ok(twice.length > runs(w, 'original')[0].length)
+        assert.equal(reading.length, twice.length)
+        twice.forEach((p, i) => near(reading[i], p, 'same large circle'))
     }
 })
 test('the receiving chart comes from the trace argument or its enclosing as route', () => {
@@ -83,7 +86,7 @@ ${route}
   ${pencil}
 end
 as M do
-  arc 120 360
+  arc (120/(2*pi)) 360
 end`)
         const [trace] = w.point('Q').plots
         assert.equal(trace.paper.name, name)
@@ -95,7 +98,7 @@ end`)
     }
 })
 test('factoring through named scalars and a coordinate does not change the observation', () => {
-    for (const move of ['arc 120 360', 'speed 120\n  arc 120 360']) {
+    for (const move of ['arc (120/(2*pi)) 360', 'speed 120\n  arc (120/(2*pi)) 360']) {
         const w = walk(circle(move).replace('let Q = (M.x/2,M.y/2,0)', `let scaleBy = 2
 let horizontal = M.x/scaleBy
 let foot = (horizontal,0,0)
@@ -112,7 +115,7 @@ let Q = (M.x/2,M.y/2,0)
 let reading = trace Q
 as M do
   ${speed}
-  arc 120 360
+  arc (120/(2*pi)) 360
 end`)
         w.advance(1000)
         assert.equal(runs(w)[0].length, 49)
@@ -141,6 +144,72 @@ test('a fixed center stops the hand response, regardless of spelling, neighborin
                 path[0].forEach((p, i) => near(p, reference[0][i]))
             }
         }
+    }
+})
+
+test('a drag lends its departure frame to the graph, with or without a pencil on the hand', () => {
+    for (const pencil of ['', 'let ink=trace P']) {
+        const w = walk(`jmpto 3 0
+lt 90
+let P
+home
+let P.z=0
+${pencil}
+let Q=(P.x,P.x*P.x/10,0)
+let reading=trace Q`)
+        for (const x of [13,23]) {
+            assert.equal(w.s.requestMotion(w.point('P'), at(x), w.s.motionRevision, 'world', { drag: true }).kind, 'accept')
+            w.advance(0)
+        }
+        const graph = runs(w)
+        assert.equal(graph.length, 1)
+        near(graph[0][0], [3,0.9,0])
+        near(graph[0].at(-1), [23,52.9,0])
+        for (const x of [8,18]) assert.ok(incidence(w.s.readScalar('reading').value, [x,x*x/10,0]))
+        for (const [x,y] of graph[0]) assert.ok(Math.abs(y-x*x/10) < 1e-9)
+    }
+})
+
+test('a drag and a walk through the same half turn trace the same outer circle of a torus', () => {
+    const source = `let P
+let P.z=0
+let u=P.x
+let v=P.y
+let Q=((3+cos(v))*cos(u),(3+cos(v))*sin(u),sin(v))
+let reading=trace Q`
+    const hand = walk(source)
+    const step = walk(source + '\nas P do\n  fw 180\nend')
+    assert.equal(hand.s.requestMotion(hand.point('P'), at(180), hand.s.motionRevision, 'world', { drag: true }).kind, 'accept')
+    hand.advance(0)
+    const expected = runs(step), actual = runs(hand)
+    assert.equal(expected.length, 1)
+    assert.equal(actual.length, 1)
+    assert.equal(actual[0].length, expected[0].length)
+    expected[0].forEach((p,i) => near(actual[0][i], p))
+    const ink = hand.s.readScalar('reading').value
+    assert.ok(incidence(ink, [0,4,0]))
+    assert.equal(incidence(ink, [0,0,0]), false)
+})
+
+test('reset visits home without lending a return arc to either pencil', () => {
+    for (const cut of ['', 'let M.z=0']) {
+        const w = walk(`let O=(0,0)
+jmpto 5 0
+let M
+home
+let distance(M,O)=5
+${cut}
+let Q=(M.x,M.y,M.z)
+let ink=trace M
+let reading=trace Q`)
+        const { s } = w, m = w.point('M')
+        assert.equal(s.requestMotion(m, at(-5,5), s.motionRevision, null, { drag: true }).kind, 'accept')
+        w.advance(0)
+        const outward = ['ink','reading'].map(name => [name, runs(w, name)])
+        for (const [, prefix] of outward) assert.equal(prefix.length, cut ? 1 : 2)
+        assert.equal(s.requestMotion(m, s.handHome(m), s.motionRevision, null, { reset: true }).kind, 'accept')
+        w.advance(0)
+        for (const [name, prefix] of outward) assert.deepEqual(runs(w, name), [...prefix, [[5,0,0]]])
     }
 })
 
@@ -237,7 +306,7 @@ as M do
 end`
 
 test('a straight drawing step supplies the same graph with or without a clock', () => {
-    const expected = runs(walk(graph('M.x^2', 'arc 12 0')))
+    const expected = runs(walk(graph('M.x^2', 'fw 12')))
     for (const move of ['fw 12', 'goto 12 0', 'speed 12\n  fw 12', 'speed 12\n  goto 12 0']) {
         const source = graph('M.x^2', move)
         const w = walk(source), bare = walk(source.replace('let reading = trace Q', ''))
@@ -278,7 +347,7 @@ test('a missing reading survives factoring and a second step without an intermed
     }
 })
 test('a function replacement withdraws a borrowed view through a named intermediate', () => {
-    const w = walk('fn half(t) t/2\n' + circle('speed 120\n  arc 120 360')
+    const w = walk('fn half(t) t/2\n' + circle('speed 120\n  arc (120/(2*pi)) 360')
         .replace('let Q = (M.x/2,M.y/2,0)', 'let h = half(M.x)\nlet Q = (h,M.y/2,0)') +
         '\nwait 0.25\nfn half(t) t/3')
     const [trace] = w.point('Q').plots
@@ -290,7 +359,7 @@ test('a function replacement withdraws a borrowed view through a named intermedi
     assert.deepEqual(runs(w), [])
 })
 test('a literal pin and a pure function are substitutable in a coordinate, including inside a closed passage', () => {
-    for (const move of ['arc 120 360', 'speed 120\n  arc 120 360']) {
+    for (const move of ['arc (120/(2*pi)) 360', 'speed 120\n  arc (120/(2*pi)) 360']) {
         const w = walk('fn half(t) t/2\n' + circle(move).replace('(M.x/2,M.y/2,0)', '(half(A.x+M.x),half(A.y+M.y),0)'))
         w.advance(1000)
         compare(w, 49)
@@ -308,7 +377,7 @@ test('a cut just before or after a step does not split the same tread twice', ()
     }
 })
 test('a staircase has horizontal treads, not short ramps, regardless of the height of a step', () => {
-    for (const move of ['fw 12', 'speed 12\n  fw 12', 'arc 12 0']) {
+    for (const move of ['fw 12', 'speed 12\n  fw 12', 'fw 12']) {
         for (const expr of ['round(M.x)', 'round(M.x)/1000', 'round(M.x,2)']) {
             const w = walk(graph(expr, move))
             w.advance(1000)
@@ -349,8 +418,8 @@ test('the quotient chooses the branch for mod and integer division in either dir
 
 test('a named vector lends the same curve, guard and hole as its inline components', () => {
     for (const [y, guard, move, counts] of [
-        ['M.y', '', 'arc 120 180', [49]],
-        ['M.y', 'let A.x<=1', 'arc 120 180', [1,1]],
+        ['M.y', '', 'arc (120/pi) 180', [49]],
+        ['M.y', 'let A.x<=1', 'arc (120/pi) 180', [1,1]],
         ['1/(M.x-6)', '', 'fw 12', null],
     ]) {
         const w = walk(`let M
@@ -513,7 +582,7 @@ test('gaps cost no places and cannot hide a truncated tail', () => {
     assert.throws(() => s.readScalar('reading').value.runs, /trace exceeded/)
 })
 test('a pole separates two observed branches; another pencil keeps its own continuous reading', () => {
-    for (const pole of [6, 6.1]) for (const move of ['fw 12', 'speed 12\n  fw 12', 'arc 12 0']) {
+    for (const pole of [6, 6.1]) for (const move of ['fw 12', 'speed 12\n  fw 12', 'fw 12']) {
         const source = graph(`1/(M.x-${pole})`, move)
             .replace('as M do', 'let R = (M.x,M.x^2,0)\nlet other = trace R\nas M do')
         const w = walk(source)
@@ -577,7 +646,7 @@ test('two inputs on a common passage and an intermediate coordinate compose on t
     const w = walk(`jmpto 10 0
 let paper
 jmpto 0 0
-` + circle('speed 120\n  arc 120 360')
+` + circle('speed 120\n  arc (120/(2*pi)) 360')
         .replace('let reading = trace Q', 'let R = (Q.x,H.y,0)\nlet reading = trace R paper'))
     w.advance(1000)
     compare(w, 49)
@@ -588,7 +657,7 @@ jmpto 0 0
 
 test('a replacement or a new restriction revokes the borrowed view before landing', () => {
     for (const edit of ['let Q = (9,3,0)', 'let Q.x <= 1']) {
-        const w = walk(circle('speed 120\n  arc 120 360') + '\nwait 0.25\n' + edit)
+        const w = walk(circle('speed 120\n  arc (120/(2*pi)) 360') + '\nwait 0.25\n' + edit)
         const [trace] = w.point('Q').plots
         w.advance(100)
         assert.ok(trace.preview(100).length > 1)
@@ -600,7 +669,7 @@ test('a replacement or a new restriction revokes the borrowed view before landin
     }
 })
 test('a scalar keeps its name but not an old right to speak for the passage', () => {
-    const source = circle('speed 120\n  arc 120 360')
+    const source = circle('speed 120\n  arc (120/(2*pi)) 360')
         .replace('let Q = (M.x/2,M.y/2,0)', 'let k = 2\nlet Q = (M.x/k,M.y/k,0)')
     const w = walk(source + '\nwait 0.25\nlet k = 4')
     const [trace] = w.point('Q').plots
@@ -619,7 +688,7 @@ let Q=(A.x,A.y,0)
 let reading=trace Q
 as M do
   speed 120
-  arc 120 180
+  arc (120/pi) 180
 end
 ${edit}`)
 
@@ -795,7 +864,7 @@ let ink=trace A
 wait 0.2
 as M do
   speed 120
-  arc 120 180
+  arc (120/pi) 180
 end`)
         const ceiling = w.s.laws.active().find(law => law.feature === 'coordinate')
         assert.ok(w.s.readouts.retire(w.host.id, ceiling.address))
@@ -805,7 +874,7 @@ end`)
 })
 
 test('an obstructed coordinate cannot borrow the input’s excursion as permission', () => {
-    const w = walk(circle('speed 120\n  arc 120 360').replace('let reading', 'let Q.x <= 1\nlet reading'))
+    const w = walk(circle('speed 120\n  arc (120/(2*pi)) 360').replace('let reading', 'let Q.x <= 1\nlet reading'))
     w.advance(500)
     assert.equal([...w.point('Q').plots][0].preview(500), null)
     w.advance(1000)

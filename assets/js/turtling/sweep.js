@@ -1,46 +1,20 @@
 import { geometryCall, isPath, makePath, recordPlace } from './geometry.js'
+import { Rule } from './mafs/rule.js'
+import { captureRule } from './mafs/capture.js'
+import { openRule } from './inquiry.js'
 import { DomainRefusal, sameValue } from './mafs/tower.js'
-import { projectionDomain } from './passage_reading.js'
+import { numericDomain, projectedPosition } from './mafs/projection.js'
 import { DEFAULT_CURVE_SEGMENTS, pencilGrid } from './pencil.js'
 import { SPACE, toSpace } from './space.js'
 import { finiteVisits, interpolate } from './traversal.js'
 
-function capture(evaluator, name, place, context) {
-    const outer = evaluator.reads
-    const reads = outer ?? evaluator.beginReads()
-    const before = reads.inputs.length, sample = reads.sample
-    reads.sample = () => { throw new DomainRefusal('path', 'a deterministic rule', 'random; give the draw a name first') }
-    try {
-        evaluator.applyFunction(name, [place], context)
-        return reads.inputs.slice(before)
-    } finally {
-        reads.sample = sample
-        evaluator.reads = outer
-    }
-}
 
-function sampler(evaluator, name, context, inputs) {
-    const values = new Map()
-    for (const [origin, key, args, value] of inputs) {
-        if (origin !== 'external') continue
-        if (args) throw new DomainRefusal('path', 'a named external reading', key)
-        values.set(key, value)
-    }
-    const local = Object.create(evaluator)
-    local.reads = null
-    local.owns = null
-    local.resolveExternal = key => values.get(key)
-    local.resolveSubjectFacet = (subject, property) => values.get(`@${subject.id}.${property}`)
-    return (input, domain) => {
-        local.domain = domain
-        return local.applyFunction(name, [input], context)
-    }
-}
-
-export function constructPath(evaluator, ast, context) {
+export function constructPath(evaluator, ast, context, frame = null) {
     const [rule, traversal] = ast.children
     const { paths, traceMax } = evaluator
     if (evaluator.reads) evaluator.reads.constructedPath = true
+    const term = evaluator.reads?.captured && evaluator.reads.node
+    if (term) term.construct = args => geometryCall('path', args.length === 2 ? [args[1], args[0]] : args)
     function answer(question, build) {
         const prior = paths.get(ast)
         if (prior && sameValue(question, prior.question)) return prior.answer
@@ -48,24 +22,33 @@ export function constructPath(evaluator, ast, context) {
         paths.set(ast, { question, answer: value })
         return value
     }
-    if (ast.children.length === 2 && rule.type === 'operand') {
-        const source = evaluator.run(traversal, context)
-        const unary = evaluator.userEntry(rule.value, 1)
-        if (isPath(source) || source?.kind === 'span' || source?.kind === 'stops') {
-            if (!unary) throw new DomainRefusal('path', 'a unary function', rule.value)
+    if (ast.children.length === 2) {
+        const source = evaluator.run(traversal, context, false, frame)
+        const itinerary = isPath(source) || source?.kind === 'span' || source?.kind === 'stops'
+        let value
+        try { value = evaluator.run(rule, context, false, frame) }
+        catch (error) {
+            if (itinerary && rule.type === 'operand' && error instanceof ReferenceError)
+                throw new DomainRefusal('path', 'a unary function', rule.value)
+            throw error
+        }
+        if (itinerary) {
+            if (!(value instanceof Rule)) throw new DomainRefusal('path', 'a unary function', rule.value)
             const first = isPath(source) ? source.runs.find(run => run.length)?.[0]
                 : source.kind === 'span' ? source.start : source.values[0]
-            const inputs = first == null ? [] : capture(evaluator, rule.value, first, context)
-            return answer([source, traceMax, ...inputs], () =>
-                sweepPathOf(source, sampler(evaluator, rule.value, context, inputs), traceMax))
+            const capture = first == null ? null : captureRule(evaluator, value, first, context)
+            if (term) term.construct = ([route, fn]) => {
+                if (fn.entry !== value.entry) throw new DomainRefusal('path', 'the captured rule', rule.value)
+                return sweepPathOf(route, capture, traceMax)
+            }
+            return answer([value, source, traceMax, ...(capture?.inputs ?? [])], () =>
+                sweepPathOf(source, capture, traceMax))
         }
-        if (unary && !Object.hasOwn(context, rule.value) && !evaluator.owns?.(rule.value)) {
-            throw new DomainRefusal('path', 'a traversal (span, stops or path)', typeof source)
-        }
-        const places = [evaluator.run(rule,context), source]
+        if (value instanceof Rule) throw new DomainRefusal('path', 'a traversal (span, stops or path)', typeof source)
+        const places = [value, source]
         return answer(places, () => geometryCall('path', places))
     }
-    const places = ast.children.map(child => evaluator.run(child, context))
+    const places = ast.children.map(child => evaluator.run(child, context, false, frame))
     return answer(places, () => geometryCall('path', places))
 }
 function sweepPath(sample, limit) {
@@ -94,27 +77,31 @@ function project(value) {
     return toSpace(value)
 }
 
-function sweepPathOf(source, evaluate, limit) {
+function sweepPathOf(source, capture, limit) {
+    function sample(input, partitionAt) {
+        const domain = numericDomain()
+        const result = capture.apply(input, { domain })
+        if (!result.ok) throw new DomainRefusal('path', 'a readable rule', result.message ?? result.kind)
+        domain.consume([result.value], SPACE)
+        if (partitionAt) domain.push('side', partitionAt(input))
+        return projectedPosition(domain, project(result.value)) ?? { position: null }
+    }
     if (source?.kind !== 'span') {
         const runs = []
         let extend = false, count = 0
         for (const { place, start } of finiteVisits(source, 'path')) {
             if (++count > limit) throw new DomainRefusal('path', 'at most ' + limit + ' visits', count)
-            const point = project(evaluate(place))
+            const point = sample(place).position
             if (point) recordPlace(runs, point, extend && !start)
             extend = !!point
         }
         return makePath(runs)
     }
     if (source.start === source.end) {
-        const point = project(evaluate(source.start))
+        const point = sample(source.start).position
         if (point && limit < 1) throw new DomainRefusal('path', 'a place budget', limit)
         return makePath(point ? [[point]] : [])
     }
-    return sweepPath(u => {
-        const domain = projectionDomain()
-        const value = evaluate(interpolate(source,u), domain)
-        domain.consume([value], SPACE)
-        return { position: project(value), region: domain.cells.size ? Array.from(domain.cells).flat() : null }
-    }, limit)
+    const partitionAt = openRule(capture, SPACE).restriction.onSpan(source.start, source.end)
+    return sweepPath(u => sample(interpolate(source,u), partitionAt), limit)
 }

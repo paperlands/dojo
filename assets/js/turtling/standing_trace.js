@@ -2,7 +2,7 @@ import { identicalPose, SE3 } from './se3.js'
 import { frameWorldTransform, metaRootFrame, placementHeads, relativeTransform, worldTransform } from './frame_tree.js'
 import { TraceBuilder } from './trace_builder.js'
 import { makePath, pathFromTrace } from './geometry.js'
-import { flowPolyline, pencilParameter, turnsInPlace } from './flow.js'
+import { connectedPassage, flowPolyline, pencilParameter, turnsInPlace } from './flow.js'
 import { flightGrid, observedGrid } from './reading_grid.js'
 import { TracePassage, previewLine, samePlace, unavailable } from './trace_passage.js'
 import { readingPlan } from './laws/reading_plan.js'
@@ -129,7 +129,7 @@ export function projectRoads(entries, { destination, jump, road, passage, readin
     }
     if (!passage.sampleAtU) return roads
     const world = passage.space !== 'local'
-    const columns = !road && !world ? [] : entries.filter(({ frame }) => frame.plots?.size && !roads.has(frame.id))
+    const columns = !road && !world && !passage.plotPath ? [] : entries.filter(({ frame }) => frame.plots?.size && !roads.has(frame.id))
         .map(({ frame }) => ({ frame, fixedGrid: world && !passage.adaptive }))
     const grid = observedGrid(frames, columns, readings, {
         ...passage, segments: Math.max(1, passage.segments ?? 1), world, instant,
@@ -144,12 +144,13 @@ export function projectRoads(entries, { destination, jump, road, passage, readin
     return roads
 }
 
-export function observeSample(frame, from, { readouts, laws }) {
+export function observeSample(frame, from, { readouts, laws, registry }) {
     const to = frame.present ? frame.transform.deref().position : null
     if (from && from.every((x, i) => x === to[i])) return
     if (frame.plots?.size) recordTravel(frame.plots, from, to, !!from)
-    const readings = passageReadings([frame], { readouts, laws })
-    if (!readings.length || !to) return
+    if (!to) return
+    const readings = passageReadings([frame], { readouts, laws, registry })
+    if (!readings.length) return
     if (!from) {
         const { poses } = readConfiguration(readings, new Map([[frame, { position: to }]]))
         for (const { target, moving, writers } of readings) {
@@ -165,12 +166,11 @@ export function observeSample(frame, from, { readouts, laws }) {
 }
 const flying = new WeakMap()
 
-export function observeFlight({ readouts, laws }, members) {
+export function observeFlight({ readouts, laws, registry }, members) {
     const driver = members[0]
-    const connected = driver.draw || driver.pass
     const frames = members.map(m => m.target)
-    const readings = passageReadings(frames, { readouts, laws })
-    const columns = members.filter(m => connected && m.plotPath && m.target.plots?.size)
+    const readings = passageReadings(frames, { readouts, laws, registry })
+    const columns = members.filter(m => m.plotPath && m.target.plots?.size && connectedPassage(m))
         .map(m => ({ frame: m.target }))
     if (!readings.length && !columns.length) return
     if (driver.segments > 1) columns.push({ frame: driver.target, fixedGrid: true })
@@ -327,7 +327,7 @@ export class StandingTrace {
         const driver = flow?.group?.members[0] ?? flow ?? this.flight
         if (!driver || !Number.isFinite(t) || t <= driver.t0) return null
         const column = flying.get(driver)?.().get(this.target)
-        if (!driver.draw && !driver.pass && !column?.spec) return null
+        if (!connectedPassage(flow ?? driver) && !column?.spec) return null
         if (column?.current && !column.current()) return null
         const path = column?.through(pencilParameter(driver, t))
         if (path === unavailable) return null

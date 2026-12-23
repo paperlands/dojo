@@ -64,6 +64,29 @@ as guide do
   path A B
 end
 ${consumer}`
+test('prepared bounds preserve left-major errors, inclusive contact and empty-path identity', () => {
+    const rail = [[0,0,0],[4,0,0]], invalid = [[NaN,0,0]]
+    const against = makePath([rail])
+    assert.deepEqual(intersectPaths(makePath([invalid]),makePath([])).points,[])
+    assert.throws(() => intersectPaths(makePath([rail,invalid]),against),/overlap/)
+    assert.throws(() => intersectPaths(makePath([invalid,rail]),against),/not a finite place/)
+    assert.throws(() => intersectPaths(against,makePath([rail,invalid])),/overlap/)
+    const contacts = makePath([[[4,0,0]],[[0,1,0],[0,0,0]],[[4,0,0]]])
+    assert.deepEqual(intersectPaths(against,contacts).points,[[4,0,0],[0,0,0]])
+})
+
+test('a crossing reads each path once regardless of how many spans the other supplies', () => {
+    const rail = makePath([[[0.5,-1,0],[0.5,1,0]]])
+    let reads = 0
+    const observed = new Proxy(rail, { get(target, key) {
+        if (key === 'runs') reads++
+        return target[key]
+    } })
+    const path = makePath([Array.from({ length: 98 }, (_,i) => [i,0,0])])
+    assert.deepEqual([...intersectPaths(path,observed)],[0.5,0,0])
+    assert.equal(reads,1)
+})
+
 test('two makers, one consumer: the declared guide and the turtle twin cross the same rail', () => {
     const a = play(declared)
     const b = play(walked)
@@ -329,6 +352,15 @@ end`, { traceMax: 3 })
     assert.deepEqual(traceOf(bounded.host.children.get('pen')), [[[0, 0, 0], [1, 0, 0], [1, 0, 0]]])
     assert.deepEqual(bounded.scheduler.errors.map((e) => e.message),
         ['No path: pen walked past its trace bound of 3 places'])
+})
+test('a path shares sealed runs but not a frozen container around a mutable point', () => {
+    const point = [1, 2, 3]
+    const runs = Object.freeze([Object.freeze([point])])
+    const snapshot = snapshotPath(runs)
+    point[0] = 4
+    assert.deepEqual(snapshot.runs, [[[1, 2, 3]]])
+    Object.freeze(point)
+    assert.equal(snapshotPath(runs).runs, runs)
 })
 test('a retained path is a snapshot: a later step cannot rewrite the read', () => {
     const runs = [[[0, 0, 0], [1, 0, 0]]]

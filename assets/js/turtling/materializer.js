@@ -47,7 +47,8 @@ export function materialize(event, groups, ctx, frame = null) {
     MATERIALIZERS[event.type]?.(event, groups, ctx, frame)
 }
 
-function polyline(points, material, tags = null, tagSpace = null, geometry = new LineGeometry()) {
+function polyline(points, material, tags = null, tagSpace = null) {
+    const geometry = new LineGeometry()
     const positions = new Float32Array(points.length * 3)
     for (let i = 0; i < points.length; i++) {
         positions[i * 3] = points[i][0]
@@ -265,6 +266,56 @@ function placeArrow(head, from, to) {
     head.quaternion.setFromUnitVectors(_up, _dir.set(dx / len, dy / len, dz / len))
 }
 
+function markLine(mesh, points, dots, event, material, materials) {
+    const count = dots ? points.length / 2 : points.length - 1
+    let geometry = mesh?.geometry
+    if (!geometry || geometry.attributes.instanceStart.count < count ||
+        !!geometry.attributes.instanceTag !== !!event.tag) {
+        const capacity = 2 ** Math.ceil(Math.log2(count))
+        geometry = new LineSegmentsGeometry().setPositions(new Float32Array(capacity * 6))
+        geometry.attributes.instanceStart.data.setUsage(DynamicDrawUsage)
+        if (event.tag) geometry.setAttribute('instanceTag',
+            new InstancedBufferAttribute(new Float32Array(capacity), 1).setUsage(DynamicDrawUsage))
+        if (mesh) {
+            mesh.geometry.dispose()
+            mesh.geometry = geometry
+        } else mesh = new Line2(geometry, material)
+        mesh.computeLineDistances()
+        geometry.attributes.instanceDistanceStart.data.setUsage(DynamicDrawUsage)
+    }
+    if (material && mesh.material !== material && materials?.baseOf?.(mesh.material) !== material) {
+        materials?.release?.(mesh)
+        mesh.material = material
+    }
+    mesh._tagSpace = event.tagSpace
+    geometry.instanceCount = count
+    const { instanceStart, instanceEnd, instanceTag, instanceDistanceStart } = geometry.attributes
+    const positions = instanceStart.data, distances = instanceDistanceStart.data
+    const box = geometry.boundingBox.makeEmpty()
+    let length = 0
+    for (let i = 0; i < count; i++) {
+        const j = dots ? i*2 : i
+        const a = points[j], b = points[j+1]
+        instanceStart.setXYZ(i, a[0], a[1], a[2] ?? 0)
+        instanceEnd.setXYZ(i, b[0], b[1], b[2] ?? 0)
+        _start.fromBufferAttribute(instanceStart, i)
+        _end.fromBufferAttribute(instanceEnd, i)
+        box.expandByPoint(_start).expandByPoint(_end)
+        distances.array[i*2] = length
+        length = Math.fround(length + _start.distanceTo(_end))
+        distances.array[i*2+1] = length
+    }
+    box.getBoundingSphere(geometry.boundingSphere)
+    if (instanceTag) {
+        instanceTag.array.fill(event.tag, 0, count)
+        instanceTag.needsUpdate = true
+    }
+    positions.needsUpdate = true
+    distances.needsUpdate = true
+    return mesh
+}
+
+const _start = new Vector3(), _end = new Vector3()
 function materializePathMark(event, groups, ctx) {
     const store = ctx.paths
     if (!store || !event.key) return
@@ -283,19 +334,11 @@ function materializePathMark(event, groups, ctx) {
     }
     const material = ctx.materials?.get(event.color, event.thickness)
     for (let i = 0; i < runs.length; i++) {
-        const fresh = polyline(runs[i], material, event.tag ? [event.tag] : null, event.tagSpace,
-            runs[i] === dots ? new LineSegmentsGeometry() : new LineGeometry())
         const prior = entry.lines[i]
-        if (prior) {
-
-            const stale = prior.geometry
-            prior.geometry = fresh.geometry
-            prior.material = fresh.material ?? prior.material
-            prior._tagSpace = fresh._tagSpace
-            stale?.dispose?.()
-        } else {
-            groups.pathGroup?.add?.(fresh)
-            entry.lines.push(fresh)
+        const line = markLine(prior, runs[i], runs[i] === dots, event, material, ctx.materials)
+        if (!prior) {
+            groups.pathGroup?.add?.(line)
+            entry.lines.push(line)
         }
     }
     for (const stale of entry.lines.slice(runs.length)) {
@@ -315,13 +358,10 @@ function disposeMarkMesh(object) {
 function materializeVector(event, groups, ctx) {
     const store = ctx.vectors
     if (!store || !event.from || !event.to) return
-    const geometry = new LineGeometry()
-    geometry.setPositions(new Float32Array([...event.from, ...event.to]))
-    if (event.tag) geometry.setAttribute('instanceTag', new InstancedBufferAttribute(new Float32Array([event.tag]), 1))
+    const material = ctx.materials?.get(event.color, event.thickness)
     let entry = store.get(event.name)
+    const line = markLine(entry?.line, [event.from, event.to], false, event, material, ctx.materials)
     if (!entry) {
-        const line = new Line2(geometry, ctx.materials?.get(event.color, event.thickness))
-        line.computeLineDistances()
         groups.pathGroup?.add?.(line)
         const head = new Group()
         const cone = new Mesh(arrowGeometry(), new MeshBasicMaterial({ color: event.color }))
@@ -331,16 +371,9 @@ function materializeVector(event, groups, ctx) {
         entry = { line, head, cone, event }
         store.set(event.name, entry)
     } else {
-        const stale = entry.line.geometry
-        entry.line.geometry = geometry
-        entry.line.computeLineDistances()
-        stale?.dispose?.()
-
-        entry.line.material = ctx.materials?.get(event.color, event.thickness) ?? entry.line.material
         entry.cone?.material?.color?.set?.(event.color)
         entry.event = event
     }
-    entry.line._tagSpace = event.tagSpace
     placeArrow(entry.head, event.from, event.to)
 
     ctx.requestRender?.()

@@ -1,14 +1,13 @@
-import { snapshotFact } from './observation.js'
-import { SE3 } from './se3.js'
-import { lawWorld, frameWorldTransform, worldTransform } from './scheduler.js'
-import { lawContext } from './laws/candidate.js'
-import { boundTerm, inputPosition } from './laws/authored.js'
+import { frameLabel, snapshotFact } from './observation.js'
+import { frameWorldTransform, worldTransform } from './frame_tree.js'
+import { bindWorld, boundTerm, inputPosition } from './laws/authored.js'
+import { displacement } from './laws/outcome.js'
 import { startFrameTrace } from './profile/trace_spans.js'
 
 const LAW_FIELDS = ['address', 'feature', 'relation', 'endpoints', 'scope', 'frame', 'predicate',
     'owner', 'axis', 'expression', 'kind', 'guards', 'bounds', 'sourceIds']
 
-const lawFact = (law, ctx) => {
+const lawFact = (law, ctx, named) => {
     const fact = {}
     for (const key of LAW_FIELDS) if (key in law) fact[key] = law[key]
     const term = boundTerm(law)
@@ -16,7 +15,39 @@ const lawFact = (law, ctx) => {
         fact.radius = term.radius
         fact.observedInputs = term.references.map((input) => inputPosition(input, ctx))
     }
+    if (fact.expression?.live || fact.expression?.use) {
+        const { live, use, ...expression } = fact.expression
+        fact.expression = expression
+    }
+    if (named) fact.participants = law.endpoints.map(id => frameLabel(ctx.frameOf(id), id))
     return snapshotFact(fact)
+}
+
+function lawFacts(scheduler, named) {
+    if (!scheduler?.registry) return []
+    const t = scheduler.lastTickTime
+    const ctx = bindWorld(id => scheduler.registry.get(id), {
+        live: frame => frameWorldTransform(frame, t),
+        placement: frame => worldTransform(frame, t),
+    })
+    return (scheduler.laws?.active?.() ?? []).map(law => lawFact(law, ctx, named))
+}
+
+export const namedLaws = scheduler => lawFacts(scheduler, true)
+
+export function pinDeltas(before, after) {
+    const sameRun = (a, b) => a.frameId === b.frameId && a.runIncarnation === b.runIncarnation
+    if (before?.coverage !== 'settled' || after?.coverage !== 'settled' ||
+        !sameRun(before.scope, after.scope)) return null
+    const prior = new Map(before.entries.map(entry => [entry.key, entry]))
+    const changes = []
+    for (const { key, subject, name, position } of after.entries) {
+        const start = prior.get(key)
+        if (!start || !sameRun(start.subject, subject)) continue
+        const move = displacement(start.position, position)
+        if (move.delta.some(x => x !== 0)) changes.push({ id: key, name, ...move })
+    }
+    return snapshotFact(changes)
 }
 
 export function attachProbe(turtle, law, { authoredOf } = {}) {
@@ -55,26 +86,17 @@ export function attachProbe(turtle, law, { authoredOf } = {}) {
                 renderer: info ? { ...info.memory, programs: info.programs?.length ?? null } : null,
             }
         },
-        read: () => {
+        read: ({ named = false } = {}) => {
             const sch = turtle.scheduler
             const focus = turtle.focus
             const compositor = turtle.compositor
             const ambients = []
-            const t = Number.isFinite(sch?.lastTickTime) ? sch.lastTickTime : undefined
-            const liveWorld = t === undefined ? lawWorld : {
-                read: (frame, overrides) => overrides?.has(frame)
-                    ? SE3.compose(worldTransform(frame, t), overrides.get(frame))
-                    : frameWorldTransform(frame, t),
-                transform: (frame) => worldTransform(frame, t),
-            }
-            const lawCtx = sch?.registry ? lawContext(sch.registry, null, liveWorld) : null
             if (sch?.registry) {
                 for (const [id, ambient] of sch.registry) {
                     if (ambient === sch.root) continue
                     ambients.push({
-                        id,
-                        address: ambient.address ?? null,
-                        name: ambient.name ?? null,
+                        ...frameLabel(ambient, id),
+                        world: snapSE3(frameWorldTransform(ambient, sch.lastTickTime)),
                         isLens: !!ambient.isLens,
                         done: !!ambient.done,
                         transform: snapSE3(ambient.transform?.deref?.() ?? ambient.transform),
@@ -104,6 +126,7 @@ export function attachProbe(turtle, law, { authoredOf } = {}) {
                 held:       turtle._handle?.grabbed?.name ?? null,
                 reveal:     turtle.reveal ? { condition: turtle.reveal, revealed: turtle.hintsRevealed === true, hints: turtle._hintsVisible?.() ?? null } : null,
                 handMoves:  turtle.handMoves ?? null,
+                lastReadout: snapshotFact(turtle.lastReadout ?? null),
                 revision:   turtle.scheduler?.motionRevision ?? null,
                 simMs:      turtle.scheduler?.lastTickTime ?? null,
                 done:       !!turtle.scheduler?.done,
@@ -123,7 +146,7 @@ export function attachProbe(turtle, law, { authoredOf } = {}) {
 
                 controlsEnabled: turtle.stage?.controls?.enabled ?? null,
 
-                laws: (sch?.laws?.active?.() ?? []).map((law) => lawFact(law, lawCtx)),
+                laws: lawFacts(sch, named),
 
                 attempt: sch?.root?._lastAttempt ?? null,
             }

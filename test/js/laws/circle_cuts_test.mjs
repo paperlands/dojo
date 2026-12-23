@@ -70,6 +70,76 @@ test('only travel within a single interval admits interpolation', () => {
     near(to,[0,-5,0])
 })
 
+test('cuts shorten the walk, not the camera’s view of its supporting circle', () => {
+    const ring = circle(zero,z,50), anchor = [0,50,0]
+    const cap = meet(ring, axisBound(1,'>=',49))
+    const shores = meetAll([ring, axisBound(0,'>=',-10), axisBound(0,'<=',10)])
+    for (const locus of [ring, cap, shores]) {
+        for (const scale of [0, 0.03, 0.05, 1]) {
+            const project = ([x,y]) => ({x, y:y*scale})
+            const grip = circleHand.freeze({ locus, anchor, project })
+            assert.ok(grip, 'a flattened ring must not fall back to the camera plane')
+            const move = p => circleHand.place(grip, { anchor, project, pointer:project(p) })
+            const target = [8, Math.sqrt(2500-64), 0]
+            if (50*scale < 2) {
+                assert.deepEqual(move(target), anchor)
+                assert.deepEqual(move([8,-50,0]), anchor)
+                continue
+            }
+            const here = move(target)
+            assert.ok(member(locus, here))
+            assert.ok(Math.hypot(here[0]-target[0], here[1]-target[1]) < 0.01)
+            if (locus === cap) assert.ok(move([50,0,0])[1] >= 49)
+            if (locus === shores) {
+                const there = move([8,-target[1],0])
+                assert.ok(there[1] < -49 && member(locus, there))
+                assert.equal(handPassage({locus}, [{frame:{id:1}}], [anchor], there).kind, 'visits')
+            }
+        }
+    }
+})
+
+test('a visible grip can turn inward even when the closest sample lies outside the viewport', () => {
+    const ring = circle(zero,z,50), cap = meet(ring,axisBound(1,'>=',49))
+    const shores = meetAll([ring, axisBound(0,'>=',-40), axisBound(0,'<=',40)])
+    for (const [locus, edge] of [[ring,2.9], [cap,0.2], [shores,0.8]]) {
+        const x = 0.99 * edge, anchor = [x, Math.sqrt(2500-x*x), 0]
+        const project = ([x,y]) => x > edge ? null : { x:5000+x, y:5000+y }
+        const grip = circleHand.freeze({ locus, anchor, project })
+        const move = p => circleHand.place(grip, { anchor, project, pointer:project(p) })
+        assert.deepEqual(move(zero), anchor)
+        const inward = move([-9,49,0])
+        assert.ok(inward[0] < -8 && member(locus, inward))
+    }
+})
+
+test('both ends of a long arc compete; its normal cannot break a tie', () => {
+    const anchor = [50,0,0], project = ([x,y]) => ({ x:5000+x, y:5000+y })
+    for (const sign of [-1,1]) {
+        const locus = meet(circle(zero,[0,0,sign],50), axisBound(0,'>=',-40))
+        const grip = circleHand.freeze({ locus, anchor, project })
+        const move = y => circleHand.place(grip, { anchor, project, pointer:project([-40,y]) })
+        assert.deepEqual(move(0), anchor)
+        for (const side of [-1,1]) {
+            const at = move(side)
+            assert.ok(member(locus, at))
+            assert.ok(at[0] < -39.99 && side*at[1] >= 30)
+        }
+    }
+})
+
+test('a refused proposal cannot choose the next branch on the other shore', () => {
+    const locus = meetAll([circle(zero,z,50),axisBound(0,'>=',-48),axisBound(0,'<=',48)])
+    const anchor = [0,50,0], project = ([x,y]) => ({x:x*4, y:y*10})
+    const grab = () => circleHand.freeze({ locus, anchor, project })
+    const move = (grip,x,y) => circleHand.place(grip, { anchor, project, pointer:project([x,y]) })
+    const grip = grab()
+    move(grip,5,-20)
+    const next = move(grip,-5,-10)
+    assert.deepEqual(next, move(grab(),-5,-10))
+    assert.ok(next[0] < -47 && next[1] < 0)
+})
+
 test('a pointer at the centre cannot decide which disconnected arc to visit', () => {
     const project = ([x,y]) => ({ x: 100*x, y: 100*y })
     for (const width of [10,30,60,90]) {
@@ -180,6 +250,20 @@ test('a surviving contact beside an arc remains a choice, not a zero-length stro
         assert.equal(handPassage({locus},[{frame:{id:1}}],ghosts,[3,4,0]).kind,'visits')
     }
 })
+test('coordinate stops cannot erase a signed cut before it sees the support', () => {
+    const rightHalf = halfplane(zero,z,[1,0,0])
+    const horizontal = [axisBound(1,'>=',0),axisBound(1,'<=',0)]
+    for (const cuts of [[rightHalf,...horizontal],[...horizontal,rightHalf]]) {
+        const rail = meetAll(cuts)
+        assert.equal(rail.kind,'ray')
+        assert.ok(member(rail,[3,0,0]))
+        assert.ok(!member(rail,[-3,0,0]))
+        assert.ok(!member(rail,[3,0,1]))
+    }
+    const wall = axisBound(1,'<=',3)
+    assert.deepEqual(meetAll([wall,rightHalf]), meet(wall,rightHalf))
+})
+
 test('a further half-plane can keep one arc or just its tips', () => {
     const keep = y => halfplane([0,y,0],z,[0,1,0])
     const cap = meet(strip(),keep(0))

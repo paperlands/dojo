@@ -5,7 +5,7 @@ import { cloneQuat, SE3 } from './se3.js'
 import { localPoseAt, placementHeads, worldTransform } from './frame_tree.js'
 import { motionScope } from './laws/component.js'
 import { preparePointRead } from './laws/point_state.js'
-import { hasBody } from './laws/constraints.js'
+import { hasBody } from './laws/batch.js'
 import { exposed } from './laws/batch.js'
 import { programFollowing } from './laws/program_following.js'
 import { coupledPath, screwDriver } from './laws/coupled_path.js'
@@ -92,8 +92,6 @@ const distance3 = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
 
 const quatDot = (a, b) => a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z
 
-const screwSteps = remainder => Math.max(8, Math.min(256, remainder.segments ?? 24))
-
 function previewWorld(nowMs, poses) {
     const bases = new Map()
     const local = frame => {
@@ -125,7 +123,8 @@ function walkTrajectory(scheduler, target, from, remainder, nowMs) {
     if (!valid(new Map([[target, pose]]))) return null
     const path = coupledPath(target, from, { pose, component: [] }, screw, registry, laws, world)
     if (path.status !== 'valid') return null
-    return { steps: screw ? screwSegments(screw.omegaRad) : 1, at: u => path.sampleAtU(u).get(target.id) }
+    const steps = screw ? screwSegments(screw.omegaRad, screw.vDisp) : 1
+    return steps && { steps, at: u => path.sampleAtU(u).get(target.id) }
 }
 function continuationTrajectory(remainder, curPose) {
     if (remainder.kind === 'screw') {
@@ -134,7 +133,8 @@ function continuationTrajectory(remainder, curPose) {
         const velocity = remainder.vBody
         if (!(durationSec > 1e-5) || !Array.isArray(omega) || !Array.isArray(velocity)) return null
         const screw = { omegaRad: omega.map(x => x * durationSec), vDisp: velocity.map(x => x * durationSec) }
-        return { steps: screwSteps(remainder), screw, at: screwDriver(curPose, screw) }
+        const steps = remainder.segments ?? screwSegments(screw.omegaRad, screw.vDisp)
+        return steps && { steps, screw, at: screwDriver(curPose, screw) }
     }
     const { position: nextTo, rotation } = linearContinuation(remainder, curPose)
     if (!(distance3(curPose.position, nextTo) > 1e-5)) return null
@@ -225,7 +225,8 @@ function coupledManifold(scheduler, remainder, driver, trajectory, cohort, nowMs
         }
     }
 
-    const steps = Math.max(MANIFOLD_MIN_STEPS, Math.min(MANIFOLD_MAX_STEPS, remainder.segments ?? 12))
+    const steps = trajectory.screw ? trajectory.steps
+        : Math.max(MANIFOLD_MIN_STEPS, Math.min(MANIFOLD_MAX_STEPS, remainder.segments ?? 12))
     const propose = u => programFollowing({ kind: 'accept', pose: trajectory.at(u) },
         driver, scheduler.registry, frozenLaws, frozenWorld, true)
     const valid = poses => lawViolation(activeLaws, poses, scheduler.registry, frozenWorld).status === 'valid'

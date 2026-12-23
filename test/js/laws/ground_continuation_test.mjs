@@ -106,7 +106,7 @@ function rebase(frame, position, rotation = frame.transform.deref().rotation) {
 }
 
 test('a preview after rebasing reads the remaining instruction, not just its old rotation', () => {
-    for (const move of ['fw (20*pi)', 'fw (-20*pi)', 'goto 40 0 30', 'arc (20*pi) -90']) {
+    for (const move of ['fw (20*pi)', 'fw (-20*pi)', 'goto 40 0 30', 'arc 40 -90']) {
         const w = latitude(move)
         const release = w.pause(500)
         assert.deepEqual(collectFlowContinuations(w.s,500), [])

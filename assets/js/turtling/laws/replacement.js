@@ -1,5 +1,6 @@
 import { kindOf, guardsOf, boundsOf } from "./expression.js"
 import { toSpace } from "../space.js"
+import { valueKey } from '../mafs/value.js'
 import { AUTHORED, addressShape, symmetricOf, normalizeExpression, isLiveInput, inputFrames, payloadOf, placementTerm, samePlacementFrame, indexByIdentities } from "./authored.js"
 const FEATURES = {
 
@@ -12,7 +13,7 @@ const tagged = (x) => {
     if (typeof x === 'string') return ["str", x]
     if (x.frame !== undefined) return [x.relative ? "relative" : "framed", tagged(x.frame), (x.value ?? []).map((c) => (Object.is(c, -0) ? 0 : c))]
     if (Array.isArray(x.value)) return ["point", x.value.map((c) => (Object.is(c, -0) ? 0 : c))]
-    return ["json", JSON.stringify(x)]
+    return ["json", JSON.stringify(x, valueKey)]
 }
 
 export function addressOf(law) {
@@ -22,12 +23,12 @@ export function addressOf(law) {
     if (!shape) throw new Error(`Unknown law feature: ${feature}`)
 
     const parts = shape(endpoints, law).map(tagged)
-    const key = JSON.stringify
+    const key = value => JSON.stringify(value, valueKey)
     const order = (a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0
     const canonical = AUTHORED[feature]?.spanSum
         ? parts.flatMap((a, i) => i % 2 ? [] : [[a, parts[i + 1]].sort(order)]).sort(order)
         : symmetricOf(feature) || FEATURES[feature]?.symmetric === true ? [...parts].sort(order) : parts
-    return JSON.stringify([feature, canonical, tagged(scope), tagged(frame)])
+    return key([feature, canonical, tagged(scope), tagged(frame)])
 }
 
 

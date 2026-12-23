@@ -1,24 +1,17 @@
-import { parseMemo } from '../mafs/parse_memo.js'
-import { asKind, kindOf } from '../mafs/tower.js'
-import { readoutUseOf } from '../value_bindings.js'
+import { snapshotValue as snapshot, sameValue } from '../mafs/value.js'
+import { isBeing } from '../frame.js'
+import { Rule } from '../mafs/rule.js'
+import { replay, stabilityOf } from '../mafs/calculation.js'
+import { finiteScalar } from '../mafs/number.js'
 import { finite3 } from './vec3.js'
 import { exactOperator, exactValue, isExact } from './exact.js'
 import { printTree } from '../mafs/print.js'
 
 export { printTree }
 
-const snapshot = value => Array.isArray(value)
-    ? Object.freeze(asKind(value.map(snapshot), kindOf(value))) : value
 
 const fail = (kind, message = null) => ({ ok: false, kind, message })
-
-function sameSnapshot(a, b) {
-    if (Object.is(a, b)) return true
-    if (!Array.isArray(a) || !Array.isArray(b) || kindOf(a) !== kindOf(b) || a.length !== b.length) return false
-    for (let i = 0; i < a.length; i++) if (!sameSnapshot(a[i], b[i])) return false
-    return true
-}
-
+const SUPPORT = Symbol('useSupport')
 
 export function walkTree(node, visit) {
     if (!node) return
@@ -27,55 +20,14 @@ export function walkTree(node, visit) {
 }
 
 
-function dynamicLeaves(tree, occurrences) {
-    let covered = true
-    walkTree(tree, node => {
-        if (node.type === 'operand' || node.type === 'access') {
-            if (!occurrences.has(node)) covered = false
-        }
-    })
-    return covered
-}
-
-function directFunctions(tree, occurrences, functions, evaluator, seen = new Set()) {
-    let ok = true
-    const check = node => {
-        if (!node || !ok) return
-        if (node.type === 'operand' || node.type === 'access') {
-            if (!occurrences.has(node)) ok = false
-            return
-        }
-        if (node.type !== 'function') return
-        const key = `${node.value}:${node.children.length}`
-        const entry = functions?.get(key) ?? null
-        const shadowable = evaluator?.shadowable?.has?.(node.value) || !evaluator?.tower?.known?.(node.value)
-        if (!entry && !evaluator?.tower?.known?.(node.value)) { ok = false; return }
-        if (entry && (shadowable || !evaluator?.tower?.known?.(node.value))) {
-            if (seen.has(entry)) return
-            seen.add(entry)
-            const body = entry[0]
-            walkTree(body, child => {
-                if (!ok) return
-                if (child.type === 'operand' || child.type === 'access') {
-                    if (!occurrences.has(child)) ok = false
-                } else if (child.type === 'function') check(child)
-            })
-            seen.delete(entry)
-        }
-    }
-    walkTree(tree, node => {
-        if (node?.type === 'function') check(node)
-    })
-    return ok
-}
 
 export function constantUse(value, expr = null, tree = null) {
     const frozen = snapshot(value)
     const initialReading = Object.freeze({ value: frozen, at: 'construction' })
     const empty = Object.freeze([])
-    const use = Object.freeze({
+    const use = {
         expr, tree, kind: 'constant', live: false, unprojectable: false,
-        initialReading, frames: empty, baseFrames: empty,
+        initialReading, frames: empty, baseFrames: empty, facetTargets: empty, dependencies: empty, wrappedUse: null,
         readIds: () => [],
         current: () => true,
         evaluate: () => ({ ok: true, value: frozen }),
@@ -87,21 +39,22 @@ export function constantUse(value, expr = null, tree = null) {
             catch { return fail('unsupported') }
         },
         tokens: empty,
-        sameSupport: other => !!other && other.kind === 'constant' && sameSnapshot(frozen, other.initialReading?.value),
-    })
-    return use
+        sameSupport: other => other?.[SUPPORT]?.kind === 'constant' && sameValue(frozen, other[SUPPORT].value),
+    }
+    Object.defineProperty(use, SUPPORT, { value: { kind: 'constant', value: frozen }, enumerable: false })
+    return Object.freeze(use)
 }
 
 export function unavailableUse(expr, reason = 'unavailable', tree = null, reads = null) {
     const empty = Object.freeze([])
     const support = new Set()
     for (const frame of reads?.frames ?? []) if (frame?.id != null) support.add(frame)
-    for (const occurrence of reads?.occurrences?.values() ?? []) useFrames(occurrence.binding?.use, support)
+    for (const source of reads?.sources ?? []) useFrames(source.use, support)
     const frames = Object.freeze([...support])
     const initialReading = Object.freeze({ value: undefined, at: 'construction', unavailable: reason })
     return Object.freeze({
         expr, tree, kind: 'unavailable', live: false, unprojectable: true, reason,
-        initialReading, frames, baseFrames: frames,
+        initialReading, frames, baseFrames: frames, facetTargets: empty, dependencies: empty, wrappedUse: null,
         readIds: () => frames.map(frame => frame.id),
         current: () => false,
         evaluate: () => fail(reason),
@@ -121,7 +74,7 @@ export function guardedUse(base, token, expr = null) {
         if (token.alive === false) return fail('stale')
         return node ? base.readNodeAt(node, poseOf, seen) : base.evaluate(poseOf, seen)
     }
-    return Object.freeze({
+    const wrapped = {
         ...base,
         expr: expr ?? base.expr,
         token,
@@ -131,7 +84,11 @@ export function guardedUse(base, token, expr = null) {
         evaluate: (poseOf, seen) => evaluate(poseOf, seen),
         readAt: (poseOf, node = null) => evaluate(poseOf, new Map(), node ?? null),
         readNodeAt: (node, poseOf, seen) => evaluate(poseOf, seen, node),
-        sameSupport: (other, seen) => token.alive !== false && other?.token === token && base.sameSupport?.(other, seen) === true,
+        sameSupport: (other, seen) => {
+            if (token.alive === false) return false
+            const peer = other?.[SUPPORT]
+            return peer?.kind === 'guard' && peer.token === token && base.sameSupport?.(peer.base, seen) === true
+        },
         exactAt: (poseOf, node, seen) => token.alive === false ? fail('stale')
             : base.exactAt(poseOf, node ?? undefined, seen),
         readIds: () => base.readIds(),
@@ -141,9 +98,11 @@ export function guardedUse(base, token, expr = null) {
                 const position = worldById(id)
                 return position ? { position } : null
             })
-            return res.ok && JSON.stringify(res.value) === JSON.stringify(base.initialReading.value)
+            return res.ok && sameValue(res.value, base.initialReading.value)
         },
-    })
+    }
+    Object.defineProperty(wrapped, SUPPORT, { value: { kind: 'guard', base, token }, enumerable: false })
+    return Object.freeze(wrapped)
 }
 
 export function componentUse(base, index, expr = null) {
@@ -161,19 +120,20 @@ export function componentUse(base, index, expr = null) {
         const res = base.evaluate(poseOf, seen)
         if (!res.ok) return res
         const value = derived(res.value)
-        return Number.isFinite(value) ? { ok: true, value } : fail('domain')
+        return finiteScalar(value) ? { ok: true, value } : fail('domain')
     }
-    return Object.freeze({
+    const use = {
         expr, kind: 'component', base, initialReading,
         get live() { return base.live === true },
         get unprojectable() { return isUnprojectable() },
-        frames, baseFrames: frames,
+        frames, baseFrames: frames, facetTargets: empty, dependencies: empty, wrappedUse: null,
         readIds: () => base.readIds?.() ?? [],
         current,
         evaluate: evaluateAt,
         readAt: evaluateAt,
         readNodeAt: (node, poseOf, seen) => evaluateAt(poseOf, seen),
-        sameSupport: other => other?.kind === 'component' && other.base === base && other.index === index,
+        sameSupport: other => other?.[SUPPORT]?.kind === 'component' &&
+            other[SUPPORT].base === base && other[SUPPORT].index === index,
         index,
         exactAt: (poseOf, node, seen) => {
             const res = base.exactAt?.(poseOf, undefined, seen)
@@ -181,120 +141,121 @@ export function componentUse(base, index, expr = null) {
             const part = Array.isArray(res.value) ? res.value[index] : null
             return part && isExact(part) ? { ok: true, value: part } : fail('unsupported')
         },
-    })
+    }
+    Object.defineProperty(use, SUPPORT, { value: { kind: 'component', base, index }, enumerable: false })
+    return Object.freeze(use)
 }
 
-export function makeUse(expr, reading, scope, deps, { domain = 'measure', term = null, kind = null, captured = false } = {}) {
-    if (!reading || reading.error) return unavailableUse(expr, reading?.error?.message ?? 'unavailable', reading?.reads?.tree ?? null)
+const exactInput = value => value instanceof Rule ? value : exactValue(value)
+
+export function projectionOfReading({ reads, error }, evaluator, interpret = value => value) {
+    const { calc, sources = [], samples, functions, tokens = [] } = reads
+    const inputs = new Set()
+    let supported = !error && !samples.length
+    for (const source of sources) {
+        if (source.target != null) inputs.add(source.target)
+        else if (source.kind === 'unavailable') supported = false
+    }
+    if (!supported && !inputs.size) return null
+    const held = sources.filter(({ use }) => use && (use.initialReading.value instanceof Rule || stabilityOf(use)))
+    const current = functions || tokens.size || held.length
+        ? (seen = new Set()) => definitionsCurrent(evaluator, functions, tokens) && held.every(({ use }) => use.current(seen))
+        : null
+    const project = supported ? (supplied, domain) => {
+        if (!calc) return undefined
+        const result = replay(calc, source => {
+            if (source.kind === 'facet') {
+                const pose = supplied(source.target)
+                return source.axis !== undefined && domain?.select
+                    ? domain.select(pose?.position, source.axis)
+                    : source.read(pose)
+            }
+            if (source.target != null) return supplied(source.target)
+            if (source.kind === 'constant' || source.kind === 'use') return source.value
+            throw fail('unsupported')
+        }, { evaluator, domain })
+        return result.ok ? interpret(result.value) : undefined
+    } : null
+    return { project, current, inputs }
+}
+
+function definitionsCurrent(evaluator, functions, tokens) {
+    for (const token of tokens) if (token.alive === false) return false
+    if (functions) for (const [key, entry] of functions) {
+        if (evaluator?.userFunctions?.get(key) !== entry) return false
+    }
+    return true
+}
+
+function sameParams(a, b) {
+    return a.length === b.length && a.every((param, i) => param === b[i])
+}
+
+function sameFunctions(a, b) {
+    const sizeA = a?.size ?? 0, sizeB = b?.size ?? 0
+    if (sizeA !== sizeB) return false
+    if (!sizeA) return true
+    for (const [key, entryA] of a) {
+        if (!b.has(key)) return false
+        const entryB = b.get(key)
+        if (entryA === entryB) continue
+        if (!entryA || !entryB) return false
+        if (!sameParams(entryA[1], entryB[1]) || !sameTree(entryA[0], entryB[0])) return false
+    }
+    return true
+}
+
+function sameSource(a, b, seen) {
+    if (a == null && b == null) return true
+    if (!a || !b || a.kind !== b.kind) return false
+    if ((a.token ?? null) !== (b.token ?? null)) return false
+    if (a.kind === 'local') return a.index === b.index && a.property === b.property
+    if (a.kind === 'constant') return sameValue(a.value, b.value)
+    if (a.kind === 'facet') return a.target === b.target && a.read === b.read && a.key === b.key && a.axis === b.axis
+    if (a.kind === 'use') return a.use.sameSupport?.(b.use, seen) === true
+    return false
+}
+
+
+export function makeUse(expr, reading, deps) {
+    if (!reading || reading.error) return unavailableUse(expr, reading?.error?.message ?? 'unavailable', reading?.reads?.tree, reading?.reads)
     const reads = reading.reads
-    if (!reads || reads.waiting) return unavailableUse(expr, 'waiting', reads?.tree ?? null)
+    if (!reads || reads.waiting) return unavailableUse(expr, 'waiting', reads?.tree, reads)
     if ((reads.samples?.length ?? 0) > 0) {
-        return deps.inFigure
+        return deps.inFigure || reads.live
             ? unavailableUse(expr, 'sampled', reads.tree ?? null, reads)
             : constantUse(reading.value, expr, reads.tree ?? null)
     }
 
-    const tree = reads.tree ?? parseMemo(deps.mathParser, expr, term)
-    const occurrences = reads.occurrences ?? new Map()
-    const functionSnapshot = reads.functions ? new Map(reads.functions) : null
+    const { tree, calc, functions } = reads
+    if (!tree || !calc) return unavailableUse(expr, 'unrecorded expression', tree, reads)
     const initialReading = Object.freeze({ value: snapshot(reading.value), at: 'construction' })
 
-    let unsupported = false
-    const tokens = []
-    const dependencies = []
+
+    const facetTargetSet = new Set()
+    const dependencies = new Set()
     const frameSet = new Set()
-    const descriptors = new Map()
-    const nodeDescriptors = new Map()
-    const projectionDescs = new Map()
-
-    const readoutDescriptor = (key, target) => {
-        const bound = readoutUseOf(deps.readouts, target)
-        if (bound?.use) {
-            if (bound.token) tokens.push(bound.token)
-            return { kind: 'use', use: bound.use, key }
-        }
-        const projection = deps.readouts?.projectionOf?.(target) ?? null
-        if (!projection || !projection.project) return null
-        return { kind: 'projection', id: target, projection, key }
-    }
-
-    const bindingToDescriptor = (name, binding, value) => {
-        if (binding.token) tokens.push(binding.token)
-        if (binding.use) return { kind: 'use', use: binding.use, key: name }
-        if ('value' in binding) return { kind: 'constant', value: snapshot(binding.value), key: name }
-        if (binding.kind === 'constant') return { kind: 'constant', value: snapshot(binding.value), key: name }
-        if (value !== undefined) return { kind: 'constant', value: snapshot(value), key: name }
-        return null
-    }
-
-    const direct = dynamicLeaves(tree, occurrences) &&
-        directFunctions(tree, occurrences, functionSnapshot, deps.mathEvaluator)
-    if (!direct) return unavailableUse(expr, 'unsupported expression', tree, reads)
-
-    for (const [node, occ] of occurrences) {
-        if (occ.kind === 'local') {
-            nodeDescriptors.set(node, { kind: 'local', name: occ.name })
-            continue
-        }
-        let desc = null
-        if (occ.kind === 'facet' && occ.facet) {
-            const facet = occ.facet
-            if (typeof facet.target === 'number') desc = readoutDescriptor(occ.name, facet.target)
-            else if (facet.target) desc = { kind: 'facet', target: facet.target, read: facet.read, key: occ.name }
-        } else if (occ.kind === 'reference') {
-            desc = occ.binding ? bindingToDescriptor(occ.name, occ.binding, occ.value)
-                : { kind: 'constant', value: snapshot(occ.value), key: occ.name }
-        } else if (occ.kind === 'value' || occ.kind === 'constant' || occ.kind === 'external') {
-            desc = { kind: 'constant', value: snapshot(occ.value), key: occ.name }
-        } else if (occ.kind === 'sample') {
-            unsupported = true
-        }
-        if (!desc) { unsupported = true; continue }
-        if (!descriptors.has(occ.name)) descriptors.set(occ.name, desc)
-        nodeDescriptors.set(node, desc)
-    }
-
-    const currentFunctions = () => {
-        if (!functionSnapshot) return true
-        for (const [key, entry] of functionSnapshot) {
-            if (deps.mathEvaluator?.userFunctions?.get(key) !== entry) return false
-        }
-        return true
-    }
-
-    const noteDescriptor = desc => {
-        if (!desc) return
-        if (desc.kind === 'use') {
-            dependencies.push(desc.use)
-            for (const frame of desc.use.frames ?? []) frameSet.add(frame)
-            if (desc.use.unprojectable) unsupported = true
-        } else if (desc.kind === 'projection') {
-            projectionDescs.set(desc.id, desc)
-            for (const input of desc.projection.inputs ?? []) {
-                if (typeof input === 'number') {
-                    if (!projectionDescs.has(input)) {
-                        const nested = readoutDescriptor(`#${input}`, input)
-                        if (!nested) unsupported = true
-                        else {
-                            projectionDescs.set(input, nested)
-                            noteDescriptor(nested)
-                        }
-                    }
-                } else if (input) frameSet.add(input)
-            }
-        } else if (desc.kind === 'facet') {
-            frameSet.add(desc.target)
+    let live = false, unsupported = false
+    for (const source of reads.sources) {
+        if (source.kind === 'use') {
+            dependencies.add(source.use)
+            for (const frame of source.use.frames ?? []) frameSet.add(frame)
+            if (source.use.unprojectable) unsupported = true
+            if (source.use.live) live = true
+        } else if (source.kind === 'facet') {
+            facetTargetSet.add(source.target)
+            frameSet.add(source.target)
+            live = true
+        } else if (source.kind !== 'constant') {
+            return unavailableUse(expr, 'unsupported input', tree, reads)
         }
     }
-    for (const desc of descriptors.values()) noteDescriptor(desc)
-
-    const live = [...descriptors.values()].some(d => d.kind === 'use' ? d.use.live === true
-        : d.kind === 'facet' || d.kind === 'projection')
-
     const baseFrames = Object.freeze([...frameSet])
-    const tokensFrozen = Object.freeze(tokens)
-    const dependenciesFrozen = Object.freeze(dependencies)
-    const descriptorsFrozen = Object.freeze(new Map(descriptors))
+    const facetTargets = Object.freeze([...facetTargetSet])
+    const tokensFrozen = Object.freeze([...(reads.tokens ?? [])])
+    const dependenciesFrozen = Object.freeze([...dependencies])
+    const rootSource = tree.type === 'operand' ? calc.source : null
+    const wrappedUse = rootSource?.kind === 'use' ? rootSource.use : null
 
     let cachedReadIds = null
     const readIds = () => {
@@ -310,43 +271,49 @@ export function makeUse(expr, reading, scope, deps, { domain = 'measure', term =
         return cachedReadIds
     }
 
-    const isUnprojectable = () => unsupported
+    const isFrameLive = typeof deps?.isFrameLive === 'function' ? deps.isFrameLive : null
+    const frameLive = frame => !isFrameLive || !frame || typeof frame !== 'object' || frame.id == null || isFrameLive(frame)
+
     const current = (seen = new Set()) => {
         if (seen.has(useObj)) return true
-        if (isUnprojectable()) return false
-        if (!currentFunctions()) return false
-        for (const token of tokensFrozen) if (token && token.alive === false) return false
+        if (unsupported) return false
+        if (!definitionsCurrent(deps.mathEvaluator, functions, tokensFrozen)) return false
         for (const use of dependenciesFrozen) if (!use.current(seen)) return false
-        for (const { projection } of projectionDescs.values()) {
-            if (projection?.current?.(seen) === false) return false
-        }
-        for (const frame of baseFrames) if (frame && typeof frame === 'object' && frame.id != null) {
-            if (frame.retired === true) return false
-        }
+        for (const frame of baseFrames) if (!frameLive(frame)) return false
         seen.add(useObj)
         return true
     }
 
+    let byNode
+    const calculation = node => {
+        if (node === tree) return calc
+        if (!byNode) {
+            byNode = new Map()
+            function index(ast, term) {
+                byNode.set(ast, term)
+                ast.children.forEach((child, i) => index(child, term.children[i]))
+            }
+            index(tree, calc)
+        }
+        return byNode.get(node)
+    }
     const read = (poseOf, root, seen, exact) => {
         if (unsupported) return fail('unprojectable')
-        if (!currentFunctions() || tokensFrozen.some(t => t.alive === false)) return fail('stale')
-        let memo = seen.get(useObj)
-        if (!memo) seen.set(useObj, memo = new Map())
+        if (!definitionsCurrent(deps.mathEvaluator, functions, tokensFrozen)) return fail('stale')
+        for (const frame of baseFrames) if (!frameLive(frame)) return fail('stale')
+        const query = exact ? exactAt : evaluate
+        let memo = seen.get(query)
+        if (!memo) seen.set(query, memo = new Map())
         const evaluator = deps.mathEvaluator
         const convert = exact ? exactValue : snapshot
         const pose = target => {
-            if (target.retired) throw fail('stale')
+            if (!frameLive(target)) throw fail('stale')
             const result = poseOf(target)
             if (!finite3(result?.position)) throw fail('invalid')
             return result
         }
-        const resolve = (desc, locals) => {
-            if (!desc) throw fail('unresolved')
-            if (desc.kind === 'local') {
-                if (!locals?.has(desc.name)) throw fail('unresolved')
-                return locals.get(desc.name)
-            }
-            if (desc.kind === 'constant') return convert(desc.value)
+        const resolve = desc => {
+            if (desc.kind === 'constant') return isBeing(desc.value) || desc.value instanceof Rule ? desc.value : convert(desc.value)
             if (desc.kind === 'use') {
                 const result = exact ? desc.use.exactAt(poseOf, undefined, seen) : desc.use.evaluate(poseOf, seen)
                 if (!result.ok) throw result
@@ -357,104 +324,39 @@ export function makeUse(expr, reading, scope, deps, { domain = 'measure', term =
                 if (value === undefined) throw fail('domain')
                 return convert(value)
             }
-            if (exact || desc.kind !== 'projection') throw fail('unsupported')
-            if (desc.projection.current?.() === false) throw fail('stale')
-            if (seen.has(desc)) throw fail('cycle')
-            seen.set(desc, true)
-            try {
-                const value = desc.projection.project(input => typeof input === 'number'
-                    ? resolve(projectionDescs.get(input), locals) : pose(input))
-                if (value === undefined) throw fail('domain')
-                return snapshot(value)
-            } finally { seen.delete(desc) }
+            throw fail('unsupported')
         }
-        const compute = (node, locals, depth) => {
-            if (depth > 256) throw fail('unresolved', 'function recursion limit')
-            const { type, value, children } = node
-            if (type === 'literal') return convert(value)
-            if (type === 'operand' || nodeDescriptors.has(node)) return resolve(nodeDescriptors.get(node), locals)
-            const args = children.map(child => visit(child, locals, depth))
-            if (type === 'point' || type === 'vector') return asKind(args, type)
-            if (type === 'unary_operator' || type === 'operator') {
-                if (exact) return exactOperator(value, ...args)
-                return type === 'operator' ? evaluator.applyOperator(value, ...args)
-                    : evaluator.applyUnaryOperator(value, ...args)
-            }
-            if (type === 'access' && args[0] && Object.hasOwn(args[0], value)) return args[0][value]
-            if (type !== 'function') throw fail('unsupported')
-            if (args.some(x => x == null)) return null
-            const entry = functionSnapshot?.get(`${value}:${args.length}`)
-            const builtin = evaluator.tower.known(value)
-            if (!entry || (builtin && !evaluator.shadowable?.has(value))) {
-                if (!builtin || exact) throw fail('unsupported')
-                return evaluator.tower.apply(value, ...args)
-            }
-            const [body, params] = entry
-            const child = new Map(locals)
-            params.forEach((name, i) => {
-                const arg = args[i] ?? convert(0)
-                child.set(name, arg)
-                if (Array.isArray(arg)) for (const [j, axis] of ['x', 'y', 'z'].entries())
-                    child.set(`${name}.${axis}`, arg[j] ?? null)
-            })
-            return visit(body, child, depth + 1)
-        }
-        const visit = (node, locals, depth) => {
-            if (locals) return compute(node, locals, depth)
-            const prior = memo.get(node)
-            if (prior?.ok) return prior.value
-            if (prior) throw prior
-            memo.set(node, fail('cycle'))
-            try {
-                const value = compute(node, null, depth)
-                memo.set(node, { ok: true, value })
-                return value
-            } catch (error) {
-                const failure = error?.ok === false ? error : fail('domain', error?.message)
-                memo.set(node, failure)
-                throw failure
-            }
-        }
-        try { return { ok: true, value: visit(root, null, 0) } }
-        catch (error) { return error }
+        const term = calculation(root)
+        const operation = (op, ...args) => args.some(x => x instanceof Rule)
+            ? evaluator.tower.apply(op, ...args) : exactOperator(op, ...args)
+        return term ? replay(term, resolve, exact ? { memo, convert: exactInput, operation } : { memo, evaluator })
+            : fail('unavailable')
     }
     const evaluate = (poseOf, seen = new Map()) => read(poseOf, tree, seen, false)
     const readNodeAt = (node, poseOf, seen = new Map()) => read(poseOf, node, seen, false)
     const exactAt = (poseOf, node = tree, seen = new Map()) => read(poseOf, node, seen, true)
-    const sameDescriptor = (a, b, seen) => {
-        if (a === b) return true
-        if (!a || !b || a.kind !== b.kind) return false
-        if (a.kind === 'constant') return sameSnapshot(a.value, b.value)
-        if (a.kind === 'use') return a.use.sameSupport?.(b.use, seen) === true
-        if (a.kind === 'facet') return a.target === b.target && a.read === b.read && a.key === b.key
-        if (a.kind === 'projection') return a.id === b.id && a.projection === b.projection
-        if (a.kind === 'local') return a.name === b.name
-        return false
-    }
     const sameSupport = (other, seen = new Map()) => {
         if (!other) return false
         if (useObj === other || seen.get(useObj)?.has(other)) return true
-        if (tokensFrozen.length !== (other.tokens?.length ?? 0)) return false
-        for (let i = 0; i < tokensFrozen.length; i++) if (tokensFrozen[i] !== other.tokens[i]) return false
-        if (descriptorsFrozen.size !== (other.descriptors?.size ?? 0)) return false
-        for (const [key, desc] of descriptorsFrozen) {
-            const peer = other.descriptors.get(key)
-            if (!sameDescriptor(desc, peer, seen)) return false
-        }
+        const peer = other?.[SUPPORT]
+        if (peer?.kind !== 'use') return false
+        if (tokensFrozen.length !== peer.tokens.length) return false
+        for (let i = 0; i < tokensFrozen.length; i++) if (tokensFrozen[i] !== peer.tokens[i]) return false
+        if (!sameFunctions(functions, peer.functions)) return false
+        if (!sameTree(calc, peer.calc, seen)) return false
         if (!seen.has(useObj)) seen.set(useObj, new Set())
         seen.get(useObj).add(other)
         return true
     }
-    const useObj = Object.freeze({
+    const useObj = {
         tokens: tokensFrozen,
         sameSupport,
-        expr, tree, kind: kind ?? (Array.isArray(reading.value) ? 'vector' : 'scalar'),
-        initialReading, live,
-        captured: !!reads.captured?.size || dependenciesFrozen.some(use => use.captured),
-        get unprojectable() { return isUnprojectable() },
-        get reason() { return isUnprojectable() ? 'unresolved support' : null },
-        frames: baseFrames, baseFrames,
-        descriptors: descriptorsFrozen,
+        expr, tree, kind: Array.isArray(reading.value) ? 'vector' : 'scalar',
+        initialReading, live, stability: calc.stability,
+        captured: !!reads.hasCapture || dependenciesFrozen.some(use => use.captured),
+        unprojectable: unsupported,
+        reason: unsupported ? 'unresolved support' : null,
+        frames: baseFrames, baseFrames, facetTargets, dependencies: dependenciesFrozen, wrappedUse,
         current,
         evaluate,
         readAt: evaluate,
@@ -468,24 +370,31 @@ export function makeUse(expr, reading, scope, deps, { domain = 'measure', term =
                 return position ? { position } : null
             }
             const res = evaluate(poseOf)
-            return res.ok && sameSnapshot(res.value, initialReading.value)
+            return res.ok && sameValue(res.value, initialReading.value)
         },
-        sameValue: other => sameSnapshot(useObj.initialReading.value, other.initialReading.value),
+        sameValue: other => sameValue(useObj.initialReading.value, other.initialReading.value),
         print: node => printTree(node ?? tree),
+    }
+    Object.defineProperty(useObj, SUPPORT, {
+        value: { kind: 'use', calc, tokens: tokensFrozen, functions },
+        enumerable: false,
     })
-    return useObj
+    return Object.freeze(useObj)
 }
 
 
-function sameTree(a, b) {
+function sameTree(a, b, seen) {
     if (a === b) return true
-    return !!a && !!b && a.type === b.type && sameSnapshot(a.value, b.value) &&
-        a.children.length === b.children.length && a.children.every((child, i) => sameTree(child, b.children[i]))
+    return !!a && !!b && a.type === b.type && sameValue(a.value, b.value) &&
+        sameSource(a.source, b.source, seen) && sameTree(a.body, b.body, seen) &&
+        a.children.length === b.children.length && a.children.every((child, i) => sameTree(child, b.children[i], seen))
 }
 
 export function sameUse(a, b) {
+    if (!a || !b) return a === b
+    if (!a.current() || !b.current()) return false
     if (a === b) return true
-    return !!a && !!b && sameTree(a.tree, b.tree) && a.current() && b.current() && a.sameSupport(b)
+    return (a[SUPPORT]?.kind === 'use' || sameTree(a.tree, b.tree)) && a.sameSupport(b) === true
 }
 
 export function useFrames(use, out = new Set(), seen = new Set()) {
@@ -493,8 +402,6 @@ export function useFrames(use, out = new Set(), seen = new Set()) {
     seen.add(use)
     for (const f of use.frames ?? []) if (f && typeof f === 'object') out.add(f)
     if (use.base) useFrames(use.base, out, seen)
-    for (const desc of use.descriptors?.values?.() ?? []) {
-        if (desc?.kind === 'use') useFrames(desc.use, out, seen)
-    }
+    for (const dep of use.dependencies ?? []) useFrames(dep, out, seen)
     return out
 }

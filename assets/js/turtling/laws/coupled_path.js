@@ -1,12 +1,14 @@
 import { committedLocal } from '../frame_tree.js'
 import { screwExtrema, screwPosition, screwRotation } from '../flow.js'
 import { SE3 } from '../se3.js'
-import { add, cross, len, sub } from './vec3.js'
+import { add, cross, finite3, len, sub } from './vec3.js'
 import { boundTerm, spanGeometry } from './authored.js'
 import { lawContext } from './candidate.js'
 import { ACCEPT_TOL } from './realize.js'
 import { lawViolation } from './verdict.js'
 import { pulledPath } from './pulled_path.js'
+import { preservedByOffsets } from './following.js'
+import { meet, ray, sphere } from './meet.js'
 
 const between = (a, b, u) => a.map((x, i) => x + (b[i] - x) * u)
 const unavailable = () => ({ status: 'cannot-measure', reason: 'the mechanism cannot follow a continuous path' })
@@ -19,27 +21,68 @@ export function screwDriver({ position, rotation }, screw) {
     })
 }
 
-function keepsSpan(law, pose, { omegaRad, vDisp }, ctx) {
-    if (len(omegaRad) < 1e-12 || boundTerm(law)?.references.some(ref => ref.frame === ctx.writerId)) return false
+const velocityAt = ({ vDisp, omegaRad }, offset) => add(vDisp, cross(omegaRad, offset))
+
+function keepsSpan(law, pose, screw, ctx) {
+    if (len(screw.omegaRad) < 1e-12 || boundTerm(law)?.references.some(ref => ref.frame === ctx.writerId)) return false
     const geometry = spanGeometry(law, ctx)
     if (!geometry) return false
     let total = 0, drift = 0
     for (const centre of geometry.arms) {
         const offset = SE3.unapply(pose, centre)
         total += len(offset)
-        drift += len(add(vDisp, cross(omegaRad, offset)))
+        drift += len(velocityAt(screw, offset))
     }
     return Math.abs(total - geometry.budget) + drift <= ACCEPT_TOL
 }
 
+function alongGenerator(root, start, end, bases, links, active, driverAt, ctx) {
+    if (active.length !== 2 || end.size !== 2) return null
+    const tilt = active.find(law => law.feature === 'tilt')
+    const distance = active.find(law => law.feature === 'distance')
+    if (!distance || !tilt || end.has(tilt.frame)) return null
+    const [child] = tilt.endpoints
+    const edge = links?.get(child)
+    if (edge?.parent !== root || edge.radius !== boundTerm(distance)?.radius ||
+        !distance.endpoints.includes(child) || !distance.endpoints.includes(root)) return null
+    const base = bases.get(root), basis = bases.get(child)
+    const apex = ctx.livePoseOf(tilt.frame)?.position
+    if (!apex) return null
+    const first = SE3.apply(basis, start.get(child).position)
+    const last = SE3.apply(basis, end.get(child).position)
+    if (!finite3(first) || !finite3(last) || !(len(sub(first, apex)) > ACCEPT_TOL)) return null
+    const generator = ray(apex, sub(first, apex))
+    const centre = driver => SE3.apply(base, driver.position)
+    const onRay = driver => meet(generator, sphere(centre(driver), edge.radius)).at
+    for (const [driver, point] of [[start.get(root), first], [end.get(root), last]]) {
+        if (!(len(sub(centre(driver), apex)) < edge.radius - ACCEPT_TOL)) return null
+        const hit = onRay(driver)
+        if (!finite3(hit) || len(sub(hit, point)) > ACCEPT_TOL) return null
+    }
+    return u => {
+        const driver = driverAt(u)
+        const position = SE3.unapply(basis, onRay(driver))
+        return new Map([[root, driver], [child, { position, rotation: start.get(child).rotation }]])
+    }
+}
 function response(rootId, start, end, bases, links, screw, laws, times, ctx) {
     const from = start.get(rootId), to = end.get(rootId)
+    const origin = SE3.compose(bases.get(rootId), from)
     const driverAt = screw ? screwDriver(from, screw)
         : u => ({ rotation: to.rotation, position: between(from.position, to.position, u) })
     const active = laws.filter(law => law.endpoints.some(id => end.has(id)))
     for (const law of active) {
+        if (preservedByOffsets(law, rootId, links)) continue
+        if (law.feature === 'tilt') {
+            if (!screw) return alongGenerator(rootId, start, end, bases, links, active, driverAt, ctx)
+            const [id] = law.endpoints
+            if (law.frame !== rootId || end.has(id)) return null
+            const point = ctx.worldOf(id)
+            if (!point || len(velocityAt(screw, SE3.unapply(origin, point))) !== 0) return null
+            continue
+        }
         if (law.feature === 'distance' || law.feature === 'length') {
-            if (screw && end.size === 1 && keepsSpan(law, SE3.compose(bases.get(rootId), from), screw, ctx)) continue
+            if (screw && end.size === 1 && keepsSpan(law, origin, screw, ctx)) continue
             if (law.feature !== 'distance') return null
             const [a, b] = law.endpoints
             const radius = boundTerm(law)?.radius
@@ -52,7 +95,16 @@ function response(rootId, start, end, bases, links, screw, laws, times, ctx) {
         else if (!['affine', 'coordinate', 'position'].includes(law.feature)) return null
     }
     if (links) {
-        const travel = len(screw ? screw.vDisp : sub(to.position, from.position))
+        let travel = len(screw ? screw.vDisp : sub(to.position, from.position))
+        if (screw) {
+            const { rotation } = origin
+            for (const { offset } of links.values()) {
+                if (!offset) continue
+                const vDisp = velocityAt(screw, offset)
+                travel = Math.max(travel, len(vDisp))
+                times.push(...screwExtrema(rotation, { omegaRad: screw.omegaRad, vDisp }))
+            }
+        }
         return pulledPath(rootId, links, active, driverAt, travel, bases, start, end, times)
     }
     if (end.size === 1) return u => new Map([[rootId, driverAt(u)]])
@@ -74,7 +126,7 @@ export function coupledPath(root, from, verdict, screw, registry, laws, world) {
         bases.set(frame.id, SE3.clone(world.transform(frame)))
     }
     const times = screw ? screwExtrema(bases.get(root.id).rotation.multiply(from.rotation), screw) : [0.25, 0.5, 0.75]
-    const ctx = screw && end.size === 1 ? lawContext(registry, null, world, { writerId: root.id }) : null
+    const ctx = lawContext(registry, null, world, { writerId: root.id })
     const interior = response(root.id, start, end, bases, verdict.links, screw, laws, times, ctx)
     if (!interior) return unavailable()
     for (const u of times) {
@@ -84,5 +136,6 @@ export function coupledPath(root, from, verdict, screw, registry, laws, world) {
         const check = lawViolation(laws, poses, registry, world)
         if (check.status !== 'valid') return check
     }
-    return { status: 'valid', sampleAtU: u => u <= 0 ? start : u >= 1 ? end : interior(u) }
+    return { status: 'valid', basis: frame => bases.get(frame.id),
+        sampleAtU: u => u <= 0 ? start : u >= 1 ? end : interior(u) }
 }

@@ -1,7 +1,9 @@
 import { Versor } from "./mafs/versors.js"
+import { degreePhase } from "./mafs/number.js"
+import { ratioNumber } from "./mafs/rational.js"
 import { cloneQuat, identicalPose, SE3 } from "./se3.js"
 import { finite3 } from "./laws/vec3.js"
-import { DEFAULT_CURVE_SEGMENTS, pencilGrid, pencilPrefix, sharedSample } from "./pencil.js"
+import { angularSegments, DEFAULT_CURVE_SEGMENTS, passageSegments, pencilGrid, pencilPrefix, requireSegments, sharedSample } from "./pencil.js"
 
 const IDENTITY_ROTATION = Object.freeze(Versor.raw(1, 0, 0, 0))
 const ZERO_VEC = Object.freeze([0, 0, 0])
@@ -39,6 +41,23 @@ const lerp3 = (a, b, u) => [
     a[2] + (b[2] - a[2]) * u,
 ]
 
+export function axialInterval(axial, end, start = 0) {
+    if (!axial) return null
+    const { axis, degrees, duration = end - start } = axial
+    return Object.freeze({ axis, degrees, start, end, duration, fraction: (end - start) / duration })
+}
+
+export function axialCue(flow, t) {
+    if (!flow.axial) return null
+    const span = axialInterval(flow.axial, clampTime(flow, t), flow.t0)
+    return Object.freeze({ ...span, ratio: ratioNumber(flow.ratio ?? 1) })
+}
+export function turnRotation(r0, omega, fraction, axial, ratio = 1) {
+    if (!axial) return screwRotation(r0, omega, fraction)
+    const phase = [0, 0, 0]
+    phase[axial.axis] = degreePhase(axial.degrees, fraction, ratio, axial) * (Math.PI / 180)
+    return screwRotation(r0, phase, 1)
+}
 export function screwRotation(r0, omega, tau) {
     const mag = Math.hypot(omega[0], omega[1], omega[2])
     if (tau === 0 || mag < 1e-12) return r0
@@ -69,16 +88,20 @@ export function screwPosition(q0, r0, omega, v, tau) {
     return [q0[0] + wx, q0[1] + wy, q0[2] + wz]
 }
 
-export function screwSegments(omegaRad) {
-    const degrees = Math.hypot(...omegaRad) / (Math.PI / 180)
-    return degrees > 1e-9 ? Math.max(24, Math.min(256, Math.ceil(degrees / 7.5))) : 1
+export function screwSegments(omegaRad, vDisp = ZERO_VEC) {
+    const angularRate = Math.hypot(...omegaRad)
+    if (angularRate < 1e-12) return 1
+    const acceleration = Math.hypot(...cross(omegaRad, vDisp))
+    return passageSegments({ angularRate, acceleration })
 }
 
-export function sweepGrid(sweeps) {
-    let segments = 1, angle = 0
-    for (const sweep of sweeps) {
-        segments = Math.max(segments, screwSegments(sweep))
-        angle = Math.max(angle, Math.hypot(...sweep))
+const MAX_SWEEP_SEEDS = 256
+
+export function sweepGrid(sweeps, segments = 1) {
+    let angle = 0
+    for (const sweep of sweeps) angle = Math.max(angle, Math.hypot(...sweep))
+    if (angle > 0) {
+        segments = Math.max(segments, Math.min(MAX_SWEEP_SEEDS, angularSegments(angle)))
     }
     return { segments, undersampled: angle >= Math.PI * segments }
 }
@@ -244,11 +267,17 @@ const KINDS = {
             const omegaBody = freezeVec3(spec.omegaBody ?? spec.omega)
             const vBody = freezeVec3(spec.vBody ?? spec.v)
             const dt = (spec.t1 - spec.t0) / 1000
-            const r1 = spec.r1 ?? screwRotation(r0, omegaBody, dt)
+            const { ratio } = spec
+            const axial = spec.axial && (spec.axial.duration ? spec.axial : axialInterval(spec.axial, spec.t1, spec.t0))
+            const r1 = spec.r1 ?? (axial
+                ? turnRotation(r0, omegaBody, 1, axial, ratio)
+                : screwRotation(r0, omegaBody, dt))
             const q1 = spec.q1 ?? screwPosition(q0, r0, omegaBody, vBody, dt)
             return timed(spec, {
                 kind: "screw", q0, q1: freezeVec3(q1), r0, r1, rotation: r1,
-                omegaBody, vBody, segments: spec.segments ?? DEFAULT_CURVE_SEGMENTS,
+                axial, ratio,
+                omegaBody, vBody, segments: spec.segments ?? requireSegments(screwSegments(
+                    omegaBody.map(x => x * dt), vBody.map(x => x * dt))),
             })
         },
 
@@ -271,7 +300,9 @@ const KINDS = {
                 v0: s0.velocity ? freezeVec3(s0.velocity) : null,
                 v1: s1.velocity ? freezeVec3(s1.velocity) : null,
                 omega: s0.angularVelocity ? freezeVec3(s0.angularVelocity) : ZERO_VEC,
-                segments: spec.segments ?? DEFAULT_CURVE_SEGMENTS,
+                segments: spec.bounds
+                    ? Math.max(spec.segments ?? 0, requireSegments(passageSegments(spec.bounds)))
+                    : spec.segments ?? DEFAULT_CURVE_SEGMENTS,
             })
         },
 
@@ -366,12 +397,12 @@ export function createEpochFlow({
 const parameter = (u0, fraction) => u0 + (1 - u0) * fraction
 
 
-export function turnPassage(destination, from, sweep, component) {
-    const turns = [[destination.id, from, sweep]]
+export function turnPassage(destination, from, sweep, component, axial) {
+    const turns = [[destination.id, from, sweep, 1]]
     for (const { frame, ratio } of component)
-        turns.push([frame.id, frame.transform.deref(), [0, 0, sweep[2] * ratio]])
-    const sampleAtU = u => new Map(turns.map(([id, pose, angle]) => [id, {
-        position: pose.position, rotation: screwRotation(pose.rotation, angle, u),
+        turns.push([frame.id, frame.transform.deref(), [0, 0, sweep[2] * ratioNumber(ratio)], ratio])
+    const sampleAtU = u => new Map(turns.map(([id, pose, angle, ratio]) => [id, {
+        position: pose.position, rotation: turnRotation(pose.rotation, angle, u, axial, ratio),
     }]))
     return { kind: 'path', space: 'local', sampleAtU, ...sweepGrid(turns.map(turn => turn[2])) }
 }
@@ -386,7 +417,8 @@ export function paceMotion(step, binding, styleOf) {
             const { position, rotation } = frame.transform.deref()
             members.push({
                 kind: 'screw', target: frame, q0: position, r0: rotation, vBody: ZERO_VEC,
-                omegaBody: [0, 0, step.omegaBody[2] * ratio], u0: driver.u0, draw: false,
+                axial: step.axial, ratio, segments: 1,
+                omegaBody: [0, 0, step.omegaBody[2] * ratioNumber(ratio)], u0: driver.u0, draw: false,
                 ...styleOf(frame, color),
             })
         }
@@ -440,7 +472,7 @@ export function flightPassage(members) {
     if (driver.kind !== 'screw' || driver.draw || driver.pass) return { sampleAtU, segments: driver.segments }
     const seconds = (driver.t1 - driver.t0) / (1000 * (driver.u1 - driver.u0))
     const sweeps = members.filter(m => m.kind === 'screw').map(m => m.omegaBody.map(x => x * seconds))
-    return { sampleAtU, ...sweepGrid(sweeps) }
+    return { sampleAtU, ...sweepGrid(sweeps, driver.segments) }
 }
 
 function flowPoseAtU(flow, u) {
@@ -449,7 +481,8 @@ function flowPoseAtU(flow, u) {
     const fraction = (u - flow.u0) / (flow.u1 - flow.u0)
     const t = flow.t0 + fraction * (flow.t1 - flow.t0)
     if (flow.sample) return flow.sample(t)
-    const rotation = flow.kind === 'linear' ? flow.rotation : screwRotation(flow.r0, flow.omegaBody, (t - flow.t0) / 1000)
+    const rotation = flow.axial ? turnRotation(flow.r0, flow.omegaBody, fraction, flow.axial, flow.ratio)
+        : flowRotationAt(flow, t)
     return { position: positionOnCurve(flow, t), rotation }
 }
 
@@ -465,6 +498,10 @@ function positionOnCurve(flow, t) {
     return screwPosition(flow.q0, flow.r0, flow.omegaBody, flow.vBody, (t - flow.t0) / 1000)
 }
 
+export function connectedPassage(flow) {
+    const driver = flow.group?.members[0] ?? flow
+    return driver.draw || driver.pass || (flow.plotPath && turnsInPlace(driver))
+}
 export function turnsInPlace(flow) {
     return flow.kind === 'screw' && flow.vBody.every(x => x === 0)
 }
@@ -479,14 +516,15 @@ export function flowRotationAt(flow, t) {
     if (t >= flow.t1) return flow.r1 ?? flow.rotation
     if (flow.sample) return flow.sample(t).rotation ?? flow.r0
     if (flow.kind === "linear") return flow.rotation
+    if (flow.axial) return turnRotation(flow.r0, flow.omegaBody, 1, axialInterval(flow.axial, t, flow.t0), flow.ratio)
     return screwRotation(flow.r0, flow.omegaBody, (t - flow.t0) / 1000)
 }
 
-export function poseSource({ kind, t0, t1, u0, u1, segments, q0, q1, r0, r1, vBody, omegaBody, sample, pureSampler }) {
+export function poseSource({ kind, t0, t1, u0, u1, segments, q0, q1, r0, r1, vBody, omegaBody, axial, ratio, sample, pureSampler }) {
     const rotation = Object.freeze(cloneQuat(r0))
     return Object.freeze({
         kind, t0, t1, u0, u1, segments, q0, q1, rotation, r0: rotation, r1: Object.freeze(cloneQuat(r1)),
-        vBody, omegaBody, sample, pureSampler,
+        vBody, omegaBody, axial, ratio, sample, pureSampler,
     })
 }
 
@@ -615,8 +653,10 @@ export function splitFlow(flow, tSplit) {
     })
     const create = KINDS[flow.kind].create
     const closed = create({ ...flow, group: null, q1: knot, r1: state.rotation,
+        axial: axialInterval(flow.axial, state.t, flow.t0),
         t1: state.t, u1: cut, ...part(fraction) })
     const remainder = create({ ...flow, group: null, q0: knot, r0: state.rotation,
+        axial: axialInterval(flow.axial, flow.t1, state.t),
         t0: state.t, u0: cut, ...part(1 - fraction) })
     return { knot, rotation: state.rotation, velocity: state.velocity, state, closed, remainder }
 }

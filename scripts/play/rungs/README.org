@@ -17,6 +17,10 @@ id:laws-ordered-replacement)
 | file                | rung | proves                                            |
 |---------------------+------+---------------------------------------------------|
 | =view.plang=          | 0    | head and ring coincide under an active eye        |
+| =two-needles.plang= | play | Drag sun below both needles. Which one still points to it? Swap the command and the relationship. [[id:journey-standing-facing]] |
+| =living-sky.plang= | play | Why does coral draw an arc while blue turns in place? Change 60 to 90. After the walk, move coral round the circle. [[id:journey-walking-sky]] |
+| =two-eyes.plang= | play | Two centres 120 steps apart. When does =view.span= read zero? Orbit the desk, then drag the blue bead. [[id:eye-two-observers]] |
+| =ride.plang= | play | Fly through the diamonds as bird. At four seconds watch from perch. Move the cut, not the flight. [[id:eye-inhabit]] |
 | =birth.plang=         | 1a   | ordered birth: A at 100, B at 200                 |
 | =distance.plang=      | 2b   | =let A.distance = 5= realizes A at [5,0,0]        |
 | =contradiction.plang= | 2c   | a pin over a distance faults, A keeps [5,0,0]     |
@@ -67,6 +71,10 @@ id:laws-ordered-replacement)
 | =epicycle.plang= | play | Give both arms the same length. Change the ratio from −2 to −3. [[id:journey-turn-network]] |
 | =the-lancers-return.plang= | play | Tilt. Will the gold spear point along the coral oath when the rider returns? Remove =lt turned=, then try =as spear world do=. [[id:journey-lancers-return]] |
 | =one-walk-two-grounds.plang= | play | Tilt. Which walker comes home after three right turns? Change =loop 3= to =loop 4=. Try =turnSpeed 30= and watch the first step. [[id:journey-stride]] |
+| =vanishing-cap.plang= | play | Slide K from −50 to 50. Where can A go when the last circle shrinks to a point? [[id:laws-retained-intersection]] |
+| =two-crowns.plang= | play | A sphere through a square window. Turn the view to see the two disconnected patches. |
+| =hollow-window.plang= | play | A planar annulus with a flat cut. Drag inside the hole, outside the rim, then between them. |
+| =borrowed-moon.plang= | play | One center fixes the distance, another clips it. Add =let A.z = 0= to take an arc. |
 | =the-latitude.plang= | play | Take out =let A.z = 30=, then restore it and take out the distance instead. Where do the same twenty π paces lead? [[id:journey-stride]] |
 | =the-thread.plang= | play | Tilt. The arms spend 68 and 32. Replace the thread by two bars. Which motions were their lengths hiding? [[id:journey-thread-variation]] |
 | =two-ends.plang= | play | one end slides sideways, one goes up · [[id:shared-response][where does their midpoint go?]] |
@@ -74,6 +82,7 @@ id:laws-ordered-replacement)
 | =trace-hand.plang= | play | drag M, press Enter, change 50 to 80 · [[id:journey-hand-perception][what can a pencil know?]] |
 | =looking-glass.plang= | play | move A or B, then move dial.x from 0 through 1 to 2: drawing, shadow, mirror · [[id:laws-looking-glass][reflect the image again]] |
 | =bounded-mix.plang= | play | slide hand from stop to stop: the gold tip stays between A and B; drag either end · [[id:laws-coordinate-bounds]] |
+| =between-rules.plang= | hand | slide hand from ring to knot. The gold curve and the coral point are two applications of [[id:journey-rule-values][one rule]]. |
 | =play-in-series.plang= | play | drag only the bottom hand and reverse: two slots of clearance 6 and 10 match one of 16; the silver link stays vertical at rest · [[id:laws-sliding-window]] |
 | =play-in-parallel.plang= | play | sweep the bottom hand to draw a loop above the beads; the right handle changes their blend · [[id:laws-parallel-play][can the pointer tell you what happens next?]] |
 | =midpoint-parallelogram.plang= | play | cross the corners; then freeze M and try the same drag |
@@ -81,6 +90,7 @@ id:laws-ordered-replacement)
 | =two-turns.plang= | play | two half-turns make a step; reverse the second step's pegs to come home |
 | =quarter-mark.plang= | play | drag the quarter-mark or the endpoint; two midpoints compose over an unseen handle |
 | =torus-knot.plang=    | play | p=2, q=3 trefoil on a torus of radii 3 and 1.2; closed parametric walk |
+| =two-beats.plang=     | play | Can you make the bell ring twice without moving it? Slide =k= from 4 to 8 (turnaround), or open =scripts/play/bell/= to hear exact pullback strikes and mute one visit with a hollow cut. |
 
 In =sliding-ellipse=, switch sliders at the ends to go all the way round. The
 pen =P= follows the bar; it isn't a third handle. In =string-ellipse=, grab the

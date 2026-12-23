@@ -6,6 +6,28 @@ import { TracePassage, unavailable } from './trace_passage.js'
 export const DEFAULT_CURVE_SEGMENTS = 24
 const CHORD_GAP = 0.05
 const MAX_DEPTH = 6
+const MAX_PASSAGE_SEGMENTS = 32_768
+const TURN_STEP = Math.PI / 24
+
+export function angularSegments(angularRate) {
+    const demand = angularRate / TURN_STEP
+    return Math.max(DEFAULT_CURVE_SEGMENTS, Math.ceil(demand * (1 - 32 * Number.EPSILON)))
+}
+
+export function passageSegments({ angularRate, acceleration }) {
+    if (!(angularRate >= 0 && acceleration >= 0)) return null
+    let steps = angularSegments(angularRate)
+    while (steps <= MAX_PASSAGE_SEGMENTS) {
+        if (acceleration <= 8 * CHORD_GAP * steps * steps) return steps
+        steps *= 2
+    }
+    return null
+}
+
+export function requireSegments(segments) {
+    if (segments == null) throw new RangeError(`passage needs more than ${MAX_PASSAGE_SEGMENTS} segments; split the journey`)
+    return segments
+}
 
 function chordResidual(chord, offset) {
     const t = dot(offset, chord) / (dot(chord, chord) || 1)

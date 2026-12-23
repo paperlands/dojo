@@ -82,9 +82,9 @@ describe('solveSpatialGhost', () => {
             pointerPose: { present: true, position: target, rotation: pose.rotation, engaged: null },
         })
         assert.ok(out)
-        assert.equal(out.text, '30 90')
-        assert.equal(out.readout, '→ 30 90')
-        assert.equal(out.source, 'arc 30 90')
+        assert.equal(out.text, '19.1 90')
+        assert.equal(out.readout, '→ 19.1 90')
+        assert.equal(out.source, 'arc 19.1 90')
         assert.equal(out.epochs, undefined)
 
         const evaluated = evaluateCandidate(out.source, { focus: { line: 1 } })
@@ -301,53 +301,13 @@ describe('solveSpatialGhost', () => {
         assert.equal(fwEngaged.mode, 'engaged')
     })
 
-    test('optional invitations cover variadic def params, as target, when event binding, and let continuations', () => {
-        const defVariadic = { name: 'param', kind: 'word', optional: true, variadic: ['size', 'angle', 'n', 'step'] }
-        const firstParam = solveSlotGhost({
-            form: 'def',
-            argIndex: 1,
-            filled: ['petal'],
-            optional: true,
-            needsLeadingSpace: true,
-            slot: defVariadic,
-        })
-        assert.equal(firstParam.text, ' size')
-        assert.equal(firstParam.mode, 'optional')
-        assert.equal(firstParam.optional, true)
-        assert.equal(firstParam.fillsAll, false)
-
-        const secondParam = solveSlotGhost({
-            form: 'def',
-            argIndex: 2,
-            filled: ['petal', 'size'],
-            optional: true,
-            needsLeadingSpace: true,
-            slot: defVariadic,
-        })
-        assert.equal(secondParam.text, ' angle')
-        assert.equal(secondParam.optional, true)
-
-        const exhausted = solveSlotGhost({
-            form: 'def',
-            argIndex: 5,
-            filled: ['petal', 'size', 'angle', 'n', 'step'],
-            optional: true,
-            needsLeadingSpace: true,
-            slot: defVariadic,
-        })
-        assert.equal(exhausted, null)
-
-        assert.equal(solveSlotGhost({ form: 'as', argIndex: 1, filled: ['sky'], optional: true, needsLeadingSpace: true }), null)
-        const asDocBeing = solveSlotGhost({
-            form: 'as',
-            argIndex: 1,
-            filled: ['sky'],
-            docBeings: ['A'],
-            optional: true,
-            needsLeadingSpace: true,
-        })
-        assert.equal(asDocBeing.text, ' A')
-        assert.equal(asDocBeing.optional, true)
+    test('optional block arguments never become spatial ghosts; let keeps its continuation', () => {
+        for (const form of ['def', 'as', 'when']) {
+            assert.equal(solveSlotGhost({
+                form, argIndex: 1, filled: ["'hi'"], optional: true, beings: ['world'],
+                slot: { seed: 'size', variadic: ['size'] },
+            }), null)
+        }
 
         assert.equal(solveSlotGhost({
             form: 'let',
@@ -369,26 +329,6 @@ describe('solveSpatialGhost', () => {
         assert.equal(solveSlotGhost({ form: 'rt', argIndex: 0, params: ['size'] }).mode, 'default')
         assert.equal(solveSlotGhost({ form: 'fw', argIndex: 0, params: ['x'] }).text, '50')
         assert.equal(solveSlotGhost({ form: 'fw', argIndex: 0, params: ['x'] }).mode, 'default')
-
-        const whenEvent = solveSlotGhost({
-            form: 'when',
-            argIndex: 1,
-            filled: ["'hi'"],
-            optional: true,
-            needsLeadingSpace: true,
-            slot: { name: 'data', seed: 'msg', optional: true, whenEvent: true },
-        })
-        assert.equal(whenEvent.text, ' msg')
-        assert.equal(whenEvent.optional, true)
-
-        assert.equal(solveSlotGhost({
-            form: 'when',
-            argIndex: 1,
-            filled: ['2 > 1'],
-            optional: true,
-            needsLeadingSpace: true,
-            slot: { name: 'data', seed: 'msg', optional: true, whenEvent: true },
-        }), null)
 
         assert.equal(solveSlotGhost({ form: 'let', argIndex: 0 }), null)
         const letBeing = solveSlotGhost({ form: 'let', argIndex: 1, filled: ['A'], optional: true })

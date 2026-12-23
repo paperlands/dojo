@@ -1,7 +1,7 @@
 import { facingPlane, touchPlane } from "./handle.js"
 import { coneFrame, isOpenCone } from "./cone.js"
 import { add, dot, len, scale, sub, unit, finite3 } from "./vec3.js"
-import { circleDomain, line, meet, memberOfArc, sphere } from "./meet.js"
+import { admitsSegment, circleDomain, line, meet, memberOfArc, sphere } from "./meet.js"
 import { meetPlaneSphere } from "./relationships.js"
 import { affineImage } from "./affine.js"
 import { CONE_RATE, CONE_EASE, DETENT_BAND, DETENT_HOLD } from "./feel.js"
@@ -65,7 +65,8 @@ function onBall({ center, radius, plane, far, anchor }, v, detents) {
 export const sphereHand = {
     rejects: true,
     freeze({ anchor, ray, facing, locus, detents }) {
-        const center = [...locus.center], radius = locus.radius
+        const { center: origin, radius } = locus.support ?? locus
+        const center = [...origin]
         const normal = unit(facing, 0)
         if (!normal) return null
         const faceOn = Math.hypot(normal[0], normal[1]) <= ROUND_OFF
@@ -103,19 +104,21 @@ export const sphereHand = {
 const RING = 96
 const GRAZE_PX = 2
 
-export function circleRig(locus, anchor, project) {
-    const domain = locus && circleDomain(locus)
-    if (!domain || !finite3(anchor)) return null
-    const { point, phaseOf, start, end, bounded } = domain
+function sampleArc({ point, phaseOf, start, end, bounded }, project) {
     const step = (end - start) / RING
     const index = bounded ? i => Math.max(0, Math.min(i, RING)) : i => ((i % RING) + RING) % RING
     const samples = []
     for (let i = 0; i < (bounded ? RING + 1 : RING); i++) {
         const phi = start + i * step
-        samples.push({ phi, screen: typeof project === 'function' ? project(point(phi)) : null })
+        const screen = project(point(phi))
+        samples.push({ phi, screen: Number.isFinite(screen?.x) && Number.isFinite(screen.y) ? screen : null })
     }
-    const seen = samples.filter((s) => s.screen && Number.isFinite(s.screen.x) && Number.isFinite(s.screen.y))
-    if (seen.length < RING / 2) return null
+    return { point, phaseOf, samples, index, start, end, step, bounded }
+}
+
+function ringObservable(samples) {
+    const seen = samples.filter(s => s.screen)
+    if (seen.length < 3) return false
 
     let mx = 0, my = 0
     for (const s of seen) { mx += s.screen.x; my += s.screen.y }
@@ -128,67 +131,87 @@ export function circleRig(locus, anchor, project) {
     sxx /= seen.length; sxy /= seen.length; syy /= seen.length
     const half = Math.sqrt(Math.max(0, ((sxx - syy) / 2) ** 2 + sxy * sxy))
     const minorEig = Math.max(0, (sxx + syy) / 2 - half)
-    return {
-        point, phaseOf, samples, index, start, end, step, bounded,
-        observable: Math.sqrt(2 * minorEig) >= GRAZE_PX,
-        phase: phaseOf(anchor),
-    }
+    return Math.sqrt(2 * minorEig) >= GRAZE_PX
 }
 
-const screenRoundoff = distance => 32 * Number.EPSILON * Math.max(1, distance)
+export function circleRig(locus, anchor, project) {
+    if (!locus || !finite3(anchor) || typeof project !== 'function') return null
+    const { center, normal, radius, parts } = locus
+    const support = circleDomain({ center, normal, radius })
+    if (!support) return null
+    const ring = sampleArc(support, project)
+    const observable = ringObservable(ring.samples)
+    if (parts) return { observable, parts: parts.map(part => ({
+        part, track: part.kind === 'point' ? null : sampleArc(circleDomain(part), project),
+    })) }
+    if (!locus.keep) return { ...ring, observable }
+    const arc = circleDomain(locus)
+    return arc && { ...sampleArc(arc, project), observable }
+}
+
+const screenRoundoff = (p, distance) => 32 * Number.EPSILON * Math.max(1, Math.abs(p.x), Math.abs(p.y), distance)
+const screenGap = (p, q) => Number.isFinite(q?.x) && Number.isFinite(q.y) ? Math.hypot(p.x - q.x, p.y - q.y) : Infinity
+
+function closestSample(rig, pointer, seed) {
+    const dist = i => screenGap(pointer, rig.samples[i].screen)
+    if (seed == null) {
+        let best = null, gap = Infinity
+        for (let i = 0; i < rig.samples.length; i++) {
+            const d = dist(i)
+            if (d < gap) { best = i; gap = d }
+        }
+        return best
+    }
+    const offset = (seed - rig.start) / rig.step
+    const nearest = Math.round(offset)
+    let start = rig.index(nearest)
+    if (!rig.samples[start].screen) start = rig.index(nearest + Math.sign(offset - nearest))
+    if (!rig.samples[start].screen) return null
+    const descend = dir => {
+        let at = start, gap = dist(start)
+        for (let n = 1; n <= RING; n++) {
+            const next = rig.index(at + dir)
+            const d = dist(next)
+            if (d >= gap) break
+            at = next
+            gap = d
+        }
+        return at
+    }
+    const left = descend(-1), right = descend(1)
+    if (left === right) return left
+    const a = dist(left), b = dist(right)
+    if (Math.abs(a - b) <= screenRoundoff(pointer, a)) return null
+    return a < b ? left : right
+}
 
 function circleTurn(rig, pointer, anchor, project) {
-    const seed = rig.phaseOf(finite3(anchor) ? anchor : rig.point(rig.phase))
-
-    const held = () => (finite3(anchor) ? [...anchor] : rig.point(rig.phase))
-
-    if (!rig.observable) return held()
-
-    const i0 = rig.index(Math.round((seed - rig.start) / rig.step))
-    if (!rig.samples[i0].screen) return held()
-    const dist = (i) => {
-        const s = rig.samples[i].screen
-        return s ? Math.hypot(pointer.x - s.x, pointer.y - s.y) : Infinity
-    }
-
-    let best = i0
-    let bestD = dist(i0)
-    for (const dir of [1, -1]) {
-        let at = i0
-        for (let n = 1; n < RING; n++) {
-            const j = rig.index(at + dir)
-            const d = dist(j)
-            if (d >= bestD) break
-            bestD = d
-            best = j
-            at = j
-        }
-    }
-
-    const live = (phi) => {
-        const s = typeof project === 'function' ? project(rig.point(phi)) : null
-        return s && Number.isFinite(s.x) ? Math.hypot(pointer.x - s.x, pointer.y - s.y) : Infinity
-    }
+    const seed = anchor && rig.phaseOf(anchor)
+    const best = closestSample(rig, pointer, seed)
+    if (best == null) return anchor && [...anchor]
+    const live = phi => screenGap(pointer, project(rig.point(phi)))
     let lo = rig.samples[best].phi - rig.step
     let hi = rig.samples[best].phi + rig.step
     if (rig.bounded) {
         lo = Math.max(lo, rig.start)
         hi = Math.min(hi, rig.end)
     }
-    if (typeof project === 'function') {
-        for (let n = 0; n < 14 && hi - lo > 1e-4; n++) {
-            const m1 = lo + (hi - lo) / 3
-            const m2 = hi - (hi - lo) / 3
-            if (live(m1) < live(m2)) hi = m2
-            else lo = m1
-        }
+    for (let n = 0; n < 14; n++) {
+        const m1 = lo + (hi - lo) / 3
+        const m2 = hi - (hi - lo) / 3
+        if (live(m1) < live(m2)) hi = m2
+        else lo = m1
     }
-    const phi = (lo + hi) / 2
+    const mid = (lo + hi) / 2
+    const sample = rig.samples[best].phi
+    const interior = !rig.bounded || (best > 0 && best < RING)
+    const gap = live(mid), sampleGap = interior ? live(sample) : Infinity
+    const phi = sampleGap < gap ? sample : mid
+    if (!anchor) return rig.point(phi)
     const prior = live(seed)
-    if (prior - live(phi) <= screenRoundoff(prior)) return held()
+    if (prior - Math.min(gap, sampleGap) <= screenRoundoff(pointer, prior)) return [...anchor]
     const distance = Math.abs(wrapPi(phi - seed))
-    if (distance <= (hi - lo) / 2 || (!rig.bounded && Math.PI - distance <= (hi - lo) / 2)) return held()
-    rig.phase = phi
+    if (distance <= (hi - lo) / 2 || (!rig.bounded && Math.PI - distance <= (hi - lo) / 2)) return [...anchor]
     return rig.point(phi)
 }
 
@@ -250,7 +273,11 @@ export function handPassage({ locus, affine }, members, before, to, intent) {
     const visits = () => ({ kind: 'visits', before })
     if (locus?.kind === 'points') return visits()
     let travel
-    if (locus?.kind === 'circle') travel = circleTravel(locus, from, to)
+    if (locus?.kind === 'intersection') {
+        if (!intent?.drag || !admitsSegment(locus, from, to)) return visits()
+        const delta = sub(to, from)
+        travel = { segments: 1, adaptive: true, point: u => add(from, scale(delta, u)) }
+    } else if (locus?.kind === 'circle') travel = circleTravel(locus, from, to)
     else if (locus?.kind === 'sphere' && intent?.[diskStep]) travel = sphereTravel(locus, from, to, intent[diskStep])
     else return null
     if (!travel) return visits()
@@ -277,27 +304,19 @@ export function handPassage({ locus, affine }, members, before, to, intent) {
 export const circleHand = {
     rejects: false,
     freeze({ anchor, project, locus }) {
-        if (locus.parts) {
-            const parts = locus.parts.map(part => {
-                if (part.kind === 'point') return { part }
-                const seed = memberOfArc(part, anchor) ? anchor : circleDomain(part).point(0)
-                return { part, rig: circleRig(part, seed, project) }
-            })
-            return parts.every(({ part, rig }) => part.kind === 'point' || rig?.observable) ? { parts } : null
-        }
         const rig = circleRig(locus, anchor, project)
         return rig ? { rig } : null
     },
-    place(state, { pointer, anchor, project }) {
-        if (state.rig) return circleTurn(state.rig, pointer, anchor, project)
+    place({ rig }, { pointer, anchor, project }) {
+        if (!rig.observable) return [...anchor]
+        if (!rig.parts) return circleTurn(rig, pointer, anchor, project)
         let best = anchor, distance = Infinity
-        for (const { part, rig } of state.parts) {
+        for (const { part, track } of rig.parts) {
             const held = memberOfArc(part, anchor)
-            const at = rig ? circleTurn(rig, pointer, held ? anchor : null, project) : part.at
-            const screen = project(at)
-            if (!screen) continue
-            const gap = Math.hypot(screen.x - pointer.x, screen.y - pointer.y)
-            const tolerance = screenRoundoff(gap)
+            const at = track ? circleTurn(track, pointer, held ? anchor : null, project) : part.at
+            const gap = at ? screenGap(pointer, project(at)) : Infinity
+            if (!Number.isFinite(gap)) continue
+            const tolerance = screenRoundoff(pointer, gap)
             if (gap < distance - tolerance || (held && gap <= distance + tolerance)) {
                 best = at
                 distance = gap
@@ -319,6 +338,7 @@ const coneHand = {
 }
 
 export function handFor(locus) {
+    if (locus?.kind === 'intersection' && locus.support.kind === 'sphere') return sphereHand
     if (locus?.kind === 'sphere' && locus.radius > 0 && Array.isArray(locus.center)) return sphereHand
     if (locus?.kind === 'cone' && Array.isArray(locus.apex) && isOpenCone(locus.halfAngle)) return coneHand
     if (locus?.kind === 'circle' && locus.radius > 0 && Array.isArray(locus.center) && Array.isArray(locus.normal)) return circleHand

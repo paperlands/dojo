@@ -205,9 +205,7 @@ function mountInner(hook, { term, cm6 }) {
         readLiveDoc: coreReader.read,
         isLampSuppressed: (admitted) => {
             if (!coreAttended()) return true
-            const witness = clearing.faces.witness.read()
-            if (witness.following || (witness.phase === "active" && witness.selectedSighting)) return true
-            return clearing.faces.audition.suppressesLamp(admitted.addr)
+            return clearing.faces.witness.suppressesLamp() || clearing.faces.audition.suppressesLamp(admitted.addr)
         },
     })
     arena.add(playCues.dispose)
@@ -554,17 +552,16 @@ function mountInner(hook, { term, cm6 }) {
     }
     const wire = createWire({ hook, door: wireDoor });
 
-    const seatHand = (knownRoot = null) => {
-        const read = typeof knownRoot === "string" && knownRoot
-            ? Promise.resolve(knownRoot)
-            : Promise.resolve().then(() => journal.root())
-        return read
-            .then((root) => {
-                if (arena.alive && typeof root === "string" && root) {
-                    safePush(hook, "seatHand", { root })
-                }
-            })
-            .catch(() => {})
+    const seatHand = async (knownRoot) => {
+        try {
+            const insecure = globalThis.isSecureContext === false
+            const root = knownRoot ?? (insecure ? (await journal.hand()).root : await journal.root())
+            if (!arena.alive) return
+            if (root) safePush(hook, "seatHand", { root })
+            else if (insecure && root === null) safePush(hook, "seatHand", { guest: true })
+        } catch {
+            if (arena.alive) nerve()?.push(S.system("Could not join the room — the journal did not answer."))
+        }
     }
 
     arena.add(registerKeeper(async (ask) => {

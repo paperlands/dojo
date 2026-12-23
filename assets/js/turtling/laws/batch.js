@@ -15,9 +15,12 @@ export function exposed(frame) {
     return frame?.parent?.declared?.has(frame.name) === true
 }
 
+export function hasBody(frame) {
+    return frame?.generator != null || (frame?.actorState != null && !frame.actorState.presentationOnly)
+}
 export function freePoint(frame) {
     return exposed(frame) && frame.isPlace === true && frame.done === true
-        && frame.generator == null && frame.actorState == null
+        && !hasBody(frame)
         && frame.error == null && frame.unresolved == null
 }
 

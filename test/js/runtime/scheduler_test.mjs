@@ -531,6 +531,20 @@ describe("tree scheduler: spawn handling", () => {
 // ---------------------------------------------------------------------------
 
 describe("integration: as keyword end-to-end", () => {
+    test("a direct executor passes authored limits, not its defaults or spent commands", () => {
+        for (const [requested, ceiling] of [[2, 9], [9, 2]]) {
+            const ast = parseProgram(`limitCommand ${requested}\nas sky do\n  fw 1\n  fw 1\n  fw 1\nend`)
+            const scheduler = createScheduler(execute(ast, mockDeps()), {
+                createDeps: mockDeps,
+                execOpts: { commandCeiling: ceiling, maxRecurseDepth: 3 },
+            })
+            scheduler.tick(0)
+            const sky = findChild(scheduler.root, "sky")
+            assert.match(sky.error?.message ?? "", /Maximum command limit of 2/)
+            assert.equal(sky.commandCount, 2)
+            assert.equal(sky.actorState.maxRecurseDepth, 3)
+        }
+    })
     test("as sky do fw 100 end spawns and completes", () => {
         const ast = parseProgram("as sky do\n  fw 100\nend")
         const deps = mockDeps()

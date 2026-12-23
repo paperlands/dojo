@@ -39,7 +39,8 @@ export function createVisitComparison() {
             return baseline !== previous
         },
         select(state, doc) {
-            const active = ['active', 'trial', 'holding'].includes(state.phase) && state.values.length
+            const active = !state.family && state.visitIndex != null && (!state.glance || state.watching) &&
+                ['active', 'trial', 'holding'].includes(state.phase) && state.values.length
             if (active && selected?.values === state.values) return
             if (!active || !state.question || state.question !== selected?.question) preview = null
             selected = active ? state : null

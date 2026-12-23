@@ -2,6 +2,8 @@ import { identicalPose, SE3 } from "./se3.js"
 import { flowPoseAt } from "./flow.js"
 import { prefixLength } from "./timeline.js"
 import { Versor } from "./mafs/versors.js"
+import { facingOf, facingRotation } from "./facing.js"
+import { toSpace } from "./space.js"
 
 export function visitPostOrder(ctx, fn) {
     for (const child of ctx.children.values()) {
@@ -129,8 +131,24 @@ export function findReferenceFrame(ctx, ref) {
 export const committedLocal = frame => frame.transform.deref()
 
 export function localPoseAt(frame, t) {
-    if (t === undefined || !frame.inFlight) return committedLocal(frame)
-    return flowPoseAt(frame.inFlight, t)
+    return t === undefined || !frame.inFlight ? committedLocal(frame) : flowPoseAt(frame.inFlight, t)
+}
+
+
+export function worldPositionAt(frame, t) {
+    return SE3.apply(worldTransform(frame, t), localPoseAt(frame, t).position)
+}
+export function headPoseAt(frame, t, local = localPoseAt(frame, t)) {
+    const reading = facingOf(frame)
+    if (!reading) return local
+    if (reading.frames.some(f => f.error || f.unresolved || f.present === false)) return null
+    const birth = worldTransform(frame, t)
+    const from = SE3.apply(birth, local.position)
+    const point = reading.readAt(f => ({ position: f === frame ? from : worldPositionAt(f, t) }))
+    const to = point.ok && toSpace(point.value, from[2])
+    if (!to) return null
+    const rotation = facingRotation(from, to)
+    return rotation ? { position: local.position, rotation: SE3.invert(birth).rotation.multiply(rotation) } : null
 }
 
 export function placementChain(frame, readLocalPose) {
@@ -212,10 +230,13 @@ export function inkWorldTransform(frame, t) {
     return worldTransform(inkBasisOf(frame), t)
 }
 
+export function worldHeadAt(frame, t) {
+    const local = headPoseAt(frame, t)
+    return local && SE3.compose(worldTransform(frame, t), local)
+}
+
 export function frameWorldTransform(frame, t) {
-    const world = worldTransform(frame, t)
-    const local = localPoseAt(frame, t)
-    return SE3.compose(world, local)
+    return worldHeadAt(frame, t) ?? SE3.compose(worldTransform(frame, t), localPoseAt(frame, t))
 }
 
 function blendQuat(a, b, u) {

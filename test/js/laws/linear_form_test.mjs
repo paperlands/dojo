@@ -42,6 +42,18 @@ test('the same third under translation, a change of hand and a paced turn', () =
     }
 })
 
+test('inline cancellation never nudges a distant point or changes an identity gain', () => {
+    for (const [factor, x] of [['1/10+2/10-3/10', 0], ['1/49*49', 1e15], ['1e16+1-1e16', 1e15]]) {
+        for (const spelling of [factor, 'k']) {
+            const w = walk(`let A=(0,0)
+let B=(1e15,0)
+let M
+let k = ${factor}
+let M.position-A.position=(${spelling})*(B.position-A.position)`)
+            assert.deepEqual(worldOf(w.point('M')), [x,0,0], spelling)
+        }
+    }
+})
 test('a recipe binds a signed ratio once; zero, reversal and extension need no new law', () => {
     for (const [ratio, x] of [['1/3',10], ['-0.5',-90], ['0',-30], ['1',90], ['1.5',150]]) {
         const w = walk(`def divide a m b k do

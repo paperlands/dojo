@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { walk } from './walk.mjs'
-import { at, worldOf } from './harness.mjs'
+import { at, fork, worldOf } from './harness.mjs'
 import { readingPlan } from '../../../assets/js/turtling/laws/reading_plan.js'
 import { readConfiguration } from '../../../assets/js/turtling/passage_reading.js'
 import { projectRoads } from '../../../assets/js/turtling/standing_trace.js'
@@ -39,6 +39,98 @@ let Q=(2*A.x,A.y,0)`)
     w.s.readouts.retire(guard.scope, guard.address)
     assert.equal(plan.at(-1).current(), false)
     assert.deepEqual(readConfiguration(plan, good), first)
+})
+
+test('a proposed pose answers through the same subject, scalar and function as the live world', () => {
+    for (const expr of ['M.x/2', 'pilot.x/2', 'half', 'halve(pilot.x)', 'halve(pilot.x)+M.x-pilot.x']) {
+        const w = walk(`let M
+let pilot=M
+let half=pilot.x/2
+fn halve(x) x/2
+let Q=(${expr},3,0)`)
+        const M = w.point('M'), Q = w.point('Q')
+        const plan = readingPlan([M], [Q], w.s)
+        const before = w.s.motionRevision
+        for (const x of [8, -4, 8]) {
+            const reading = readConfiguration(plan, new Map([[M, at(x, 1)]]))
+            assert.deepEqual(reading.poses.get(Q)?.position, [x/2, 3, 0], expr)
+        }
+        assert.deepEqual(worldOf(Q), [0, 3, 0])
+        assert.equal(w.s.motionRevision, before)
+        w.move('M', 8, 1)
+        w.advance(1)
+        assert.deepEqual(worldOf(Q), [4, 3, 0], expr)
+    }
+})
+
+test('equal answers do not conceal a change of subject, or rewrite an earlier question', () => {
+    for (const expr of ['pilot.x/2', 'half']) {
+        const w = walk(`let M
+let B
+let pilot=M
+let half=pilot.x/2
+let Q=(${expr},3,0)
+wait 1
+let pilot=B`)
+        const M = w.point('M'), B = w.point('B'), Q = w.point('Q')
+        const supplied = new Map([[M, at(8,0)], [B, at(-8,0)]])
+        const ask = plan => readConfiguration(plan, supplied).poses.get(Q)?.position
+        const old = readingPlan([M,B], [Q], w.s)
+        assert.equal(old.at(-1).current(), true)
+        w.advance(1000)
+        assert.equal(old.at(-1).current(), false)
+        const fresh = readingPlan([M,B], [Q], w.s)
+        assert.deepEqual(ask(fresh), [-4,3,0], expr)
+        assert.deepEqual(ask(old), [4,3,0], expr)
+        assert.deepEqual(worldOf(Q), [0,3,0])
+    }
+})
+
+test('a held sample can be reused; a hypothetical world cannot ask for a new draw', () => {
+    for (const term of ['offset', 'random']) {
+        const w = walk(`let M
+let pilot=M
+let offset=random
+let Q=(pilot.x+${term},0)
+wait 1
+let pilot=M`)
+        const M = w.point('M'), Q = w.point('Q')
+        const saved = w.s.readScalar('offset').value
+        let draws = 0
+        w.host.deps.mathEvaluator.constants.random = () => ++draws
+        for (const time of [0, 1000]) {
+            w.advance(time)
+            const plan = readingPlan([M], [Q], w.s)
+            for (const x of [3, 7]) {
+                const image = readConfiguration(plan, new Map([[M, at(x,0)]]))
+                assert.equal(image.poses.get(Q)?.position[0], term === 'offset' ? x + saved : undefined)
+            }
+        }
+        assert.equal(draws, 0)
+    }
+})
+
+test('factoring a parabola through a being and scalar preserves its interior, not just its endpoints', () => {
+    function draw(x) {
+        const w = walk(`let M
+let pilot=M
+let h=pilot.x
+let Q=(${x},(${x})^2,0)
+let ink=trace Q
+as M do
+  speed 4
+  fw 4
+end`)
+        const [trace] = w.point('Q').plots
+        w.advance(500)
+        const preview = trace.preview(500)
+        assert.deepEqual(preview?.at(-1), [2,4,0])
+        w.advance(1000)
+        return { preview, runs: w.s.readScalar('ink').value.runs }
+    }
+    const direct = draw('M.x')
+    assert.deepEqual(draw('pilot.x'), direct)
+    assert.deepEqual(draw('h'), direct)
 })
 
 const pinForms = [
@@ -134,6 +226,48 @@ let T=(2500*S.x/d,2500*S.y/d,0)`)
     assert.deepEqual(worldOf(A), [50,0,0])
     assert.equal(w.s.motionRevision, revision)
 })
+
+test('checking during a temporary guard cannot change what remains current afterwards', () => {
+    const w = walk('let M=(1,0)\nlet Q=(M.x*2,0)')
+    const plan = () => readingPlan([w.point('M')], [w.point('Q')], w.s).at(-1)
+    const observed = plan(), untouched = plan()
+    const guard = code => {
+        w.s.hotSwapChild('guard', fork('guard', code))
+        w.advance(0)
+    }
+    guard('let Q.x >= -100')
+    assert.equal(observed.current(), false)
+    guard('')
+    assert.equal(untouched.current(), true)
+    assert.equal(observed.current(), untouched.current())
+    w.s.hotSwapChild('host', fork('host', 'let M=(1,0)\nlet Q=(M.x*2,0)'))
+    w.advance(0)
+    assert.equal(observed.current(), false)
+})
+
+test('building and rechecking a diamond visit each projection once per question', () => {
+    const levels = Array.from({ length: 7 }, (_, i) =>
+        `let a${i+1}=a${i}+b${i}\nlet b${i+1}=a${i}-b${i}`)
+    const w = walk(['let M', 'let a0=M.x', 'let b0=M.y', ...levels, 'let Q=(a7,b7)'].join('\n'))
+    const { readouts, laws, registry } = w.s
+    let calls = 0
+    const counted = Object.create(readouts)
+    counted.projectionOf = id => {
+        const p = readouts.projectionOf(id)
+        return { ...p, current() { calls++; return p.current() } }
+    }
+    const plan = readingPlan([w.point('M')], [w.point('Q')], { laws, registry, readouts: counted })
+    assert.equal(plan.length, 17)
+    assert.equal(calls, plan.length)
+    w.s.hotSwapChild('other', fork('other', 'let X=(4,5,6)'))
+    w.advance(0)
+    for (let i = 0; i < 2; i++) {
+        calls = 0
+        assert.equal(plan.at(-1).current(), true)
+        assert.equal(calls, plan.length)
+    }
+})
+
 test('one incidence scan supplies many readers and a new scan follows an installation change', () => {
     const names = Array.from({ length: 32 }, (_, i) => 'P' + i)
     const w = walk(['let M', ...names.map(name => `let ${name}=(M.x,M.y,0)`)].join('\n'))

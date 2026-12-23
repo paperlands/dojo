@@ -23,7 +23,7 @@ export function localSample(tMs, pose, copyRotation = true) {
 
 function addKnots(times, flow, from, to) {
     const seconds = (flow.t1 - flow.t0) / (1000 * ((flow.u1 ?? 1) - (flow.u0 ?? 0)))
-    const grid = flow.kind === 'screw' ? sweepGrid([flow.omegaBody.map(x => x * seconds)]) : flow
+    const grid = flow.kind === 'screw' ? sweepGrid([flow.omegaBody.map(x => x * seconds)], flow.segments) : flow
     if (grid.undersampled) return false
     for (const t of flowKnots(flow, from, to, grid.segments)) times.add(t)
     return true

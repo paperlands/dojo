@@ -11,7 +11,7 @@ test('varying a source turn substitutes at all of its occurrences, not just at t
         ['fw 100\nrt ?\nfw 80\nrt 120\nfw 40', 1],
         ['loop 5 do\n fw 100\n right ?\nend', 5],
         ['loop 2 do\n loop 3 do\n fw count*15\n lt ?\n end\nend', 6],
-        ['dive 20\nloop 3 do\n yaw ?\n roll 40\n arc 70 45 20\nend', 3],
+        ['dive 20\nloop 3 do\n yaw ?\n roll 40\n arc (70/(sqrt(45*45+20*20)*pi/180)) 45 20\nend', 3],
         ['pitch ?\nfw 35\nrt 30\nfw 10', 1],
         ['roll ?\nlt 90\nfw 20', 1],
     ]

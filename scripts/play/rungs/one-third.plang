@@ -10,5 +10,5 @@ let small = trace M world
 as B do
   color coral
   speed 80
-  arc 480 360
+  arc (240/pi) 360
 end

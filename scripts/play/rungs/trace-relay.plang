@@ -9,7 +9,7 @@ def drive point drawing do
 end
 
 def ring do
-  arc 240 360
+  arc (120/pi) 360
   jmp 0
   fw 96
 end

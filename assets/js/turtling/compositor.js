@@ -6,6 +6,7 @@ import {
 import { Line2 } from '../utils/three-addons/lines/Line2.js'
 import { materialize, accumulateTrail, flushTrail, createLabels, syncLiveTip, hideLiveTip } from "./materializer.js"
 import { exposed } from "./laws/batch.js"
+import { facingOf } from './facing.js'
 import { inkBasisOf, inkWorldTransform, frameWorldTransform, visitPostOrder } from "./frame_tree.js"
 import { takeSync } from "./scheduler.js"
 import { flowPositionAt, flowPoseAt, flowPolyline } from "./flow.js"
@@ -419,16 +420,19 @@ export function createCompositor(scheduler, stage, opts = {}) {
     }
 
     function updateGroupPositions(t) {
-        const eyeInv = viewReframe(t)
         for (const [id, ambient] of scheduler.registry) {
-
             const layer = ambientLayers.get(id)
             if (!layer) continue
-
-            let wt = inkWorldTransform(ambient, t)
-            if (eyeInv && !ambient.isLens) wt = SE3.compose(eyeInv, wt)
+            const basis = inkWorldTransform(ambient, t)
+            const { position: pos, rotation: r } = basis
+            const head = layer.head?.turtleGroup
+            const directed = facingOf(ambient) != null
+            if (head && (directed || layer.directed)) {
+                const rotation = frameWorldTransform(ambient, t).rotation
+                head.quaternion.copy(SE3.invert(basis).rotation.multiply(rotation))
+                layer.directed = directed
+            }
             const p = layer.group.position, q = layer.group.quaternion
-            const pos = wt.position, r = wt.rotation
             if (p.x === pos[0] && p.y === pos[1] && p.z === pos[2]
                 && q.x === r.x && q.y === r.y && q.z === r.z && q.w === r.w) continue
             p.set(pos[0], pos[1], pos[2])
@@ -481,13 +485,30 @@ export function createCompositor(scheduler, stage, opts = {}) {
 
     const ARROW_ON_SCREEN = 8
     const _scratchHeadPos = new Vector3()
-    function scaleChildHeads() {
-        for (const [id, layer] of ambientLayers) {
-            const gp = layer.group.position
-
-            const headPos = layer.head?.position?.() ?? gp
-            _scratchHeadPos.set(gp.x + headPos.x, gp.y + headPos.y, gp.z + headPos.z)
-            const dist = stage.camera.position.distanceTo(_scratchHeadPos)
+    const _scratchEyePos = new Vector3()
+    function effectiveObserverWorld() {
+        const cam = stage.camera?.position
+        if (!cam) return null
+        const reframe = viewReframe(H)
+        if (!reframe) return _scratchEyePos.set(cam.x, cam.y, cam.z)
+        const [x, y, z] = SE3.apply(SE3.invert(reframe), [cam.x, cam.y, cam.z])
+        return _scratchEyePos.set(x, y, z)
+    }
+    function scaleChildHeads(observerWorld = null) {
+        const eye = observerWorld
+            ? _scratchEyePos.set(observerWorld[0], observerWorld[1], observerWorld[2])
+            : effectiveObserverWorld()
+        if (!eye) return
+        for (const [, layer] of ambientLayers) {
+            const headPos = layer.head?.position?.()
+            if (headPos) {
+                _scratchHeadPos.set(headPos.x, headPos.y, headPos.z)
+                    .applyQuaternion(layer.group.quaternion)
+                    .add(layer.group.position)
+            } else {
+                _scratchHeadPos.copy(layer.group.position)
+            }
+            const dist = eye.distanceTo(_scratchHeadPos)
             for (const entry of layer.vectors?.values?.() ?? []) {
                 entry.head?.scale?.setScalar(dist / 250 * ARROW_ON_SCREEN)
             }
@@ -762,6 +783,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
         },
 
         viewReframe,
+        scaleChildHeads,
         get playhead() { return H },
 
         probeLayerFor(id) {

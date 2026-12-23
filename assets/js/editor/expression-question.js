@@ -1,4 +1,5 @@
 import { sightingsAtLine } from '../turtling/witness.js'
+import { finiteScalar } from '../turtling/mafs/number.js'
 import { readingsOf, resolveSample } from './witness-field.js'
 import { functionTrial } from './function-trial.js'
 
@@ -60,7 +61,7 @@ function eligible(recording, source, term) {
 export function alignedReadings(state, source, other, witness, changes = null, mapped = state.term) {
     const { line, visits, term } = state
     if (!eligible(witness, other, term) || !eligible(state.witness, source, term)) return null
-    if (!state.values.length || !state.values.every(Number.isFinite) || (term && !mapped)) return null
+    if (!state.values.length || !state.values.every(finiteScalar) || (term && !mapped)) return null
     const map = correspondence(source, other, changes)
     const target = map(line)
     if (!target) return null
@@ -80,7 +81,7 @@ export function alignedReadings(state, source, other, witness, changes = null, m
         keys.add(key)
     }
     const values = readingsOf(rows, target, mapped)
-    return values.every(Number.isFinite) ? { rows, values } : null
+    return values.every(finiteScalar) ? { rows, values } : null
 }
 
 export function mapQuestion(state, source, other, changes, baseline) {

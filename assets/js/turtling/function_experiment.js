@@ -1,7 +1,8 @@
 import { parseProgram, argumentRange } from './parse.js'
 import { ReadingParser } from './mafs/term_readings.js'
 import { Evaluator } from './mafs/evaluate.js'
-import { asKind, kindOf, TowerRefusal, DomainRefusal } from './mafs/tower.js'
+import { TowerRefusal, DomainRefusal } from './mafs/tower.js'
+import { kindOf, mapTuple } from './mafs/value.js'
 import { isNamedInk } from './color_ink.js'
 
 const identifier = /^[a-zA-Z][a-zA-Z0-9_]*$/
@@ -70,8 +71,8 @@ export function observe(model, bindings, part = model.terms[0]) {
 }
 
 function held(value) {
-    if (Array.isArray(value)) return Object.freeze(asKind(value.map(held), kindOf(value)))
-    if (typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean') return value
+    if (Array.isArray(value)) return Object.freeze(mapTuple(value, held))
+    if (kindOf(value) === 'number' || typeof value === 'string' || typeof value === 'boolean') return value
     fail('A trial needs values, not live subjects.')
 }
 

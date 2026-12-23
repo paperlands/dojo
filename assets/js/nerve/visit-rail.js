@@ -2,6 +2,7 @@ import { RAIL_CENTER, RAIL_WIDTH, railEndMs, snapOrigin } from './sill-rail.js'
 import { encounterIndex, isTimeCompatible, matchesPlayback, visitIndexAtTime } from '../turtling/witness.js'
 import { canKeepWatch } from '../editor/witness-field.js'
 import { magnitude, formatReading as format, inputLabel, seriesReading } from '../editor/series-reading.js'
+import { finiteScalar } from '../turtling/mafs/number.js'
 
 const histories = new WeakMap()
 
@@ -9,7 +10,7 @@ function history(values, ghost, unit, peak, visits = null) {
     const cached = histories.get(values)
     if (cached && cached.visits === visits && cached.ghost === ghost && cached.unit === unit && cached.peak === peak) return cached
     const ends = visits ? [] : null
-    const level = v => !Number.isFinite(v) ? null : peak ? 12 - 8 * (v / peak) : 12
+    const level = v => !finiteScalar(v) ? null : peak ? 12 - 8 * (Number(v) / peak) : 12
     function curve(levels, stops = null) {
         let path = '', join = false
         for (let i = 0; i < levels.length; i++) {
@@ -33,8 +34,9 @@ export const isTimeLinked = (state, play) =>
     state?.phase === 'active' && Boolean(state.selectedSighting) && isTimeCompatible(state.witness, state.visits, play)
 
 export function seriesKey(state) {
+    if (state?.glance && !state.watching) return null
     if (state?.following) return state.watching ? state.visits : null
-    if (state?.phase === 'active' && state.selectedSighting) return state.visits
+    if (state?.phase === 'active' && (state.selectedSighting || state.glance)) return state.visits
     if (state?.phase === 'trial' || state?.phase === 'holding') return state.values
     return null
 }
@@ -75,7 +77,8 @@ export function visitAxis(field, play = null) {
     const state = field?.read()
     const key = seriesKey(state)
     if (!key) return null
-    const { visitIndex: at, term, caller, selectedSighting } = state
+    const { visitIndex, term, caller, selectedSighting } = state
+    const at = visitIndex ?? -1
     const series = field.comparison?.(state) ?? state
     const { values, ghost = null, preview } = series
     if (state.following || (state.watching && state.question?.onTime)) {
@@ -113,9 +116,10 @@ export function visitAxis(field, play = null) {
     const time = selectedSighting ? timeProjection(state, play, preview)
         : { timeLinked: false, pinAt: null, canSeekVisit: false, selectedAtMs: null }
     const isLoopPass = !!selectedSighting && state.line === selectedSighting.turn?.line
-    const label = term?.text || (isLoopPass ? 'loop' : selectedSighting?.nodeValue)
+    const label = term?.label || term?.text || (isLoopPass ? 'loop' : selectedSighting?.nodeValue)
     const length = selectedSighting ? state.visits.length : state.values.length
-    const count = caller ? inputLabel(caller, at) : `${at + 1}/${length}${state.witness?.truncated ? '+' : ''}`
+    const count = visitIndex === null ? `${length} visits`
+        : caller ? inputLabel(caller, at) : `${at + 1}/${length}${state.witness?.truncated ? '+' : ''}`
     const kind = preview ? 'Preview' : state.phase === 'holding' ? 'Editing' : caller ? 'Trial' : 'Detached'
     const end = length - 1
     const axis = seriesAxis({ key, at, end, values, ghost, first: caller ? 0 : 1, origin: time.pinAt, written: state.values })
@@ -127,12 +131,13 @@ export function visitAxis(field, play = null) {
         domain: caller?.domain,
         count, isLoopPass, hasWitness: !!selectedSighting,
         label: `Inspect ${label ?? 'visits'}`,
-        description: `${kind} ${caller ? 'input' : 'visit'} ${count}${reading.holding ? ', waiting for a reading' : number ? ', ' + (reading.refusal ?? 'value ' + number) : ''}${old ? ', previously ' + old : ''}`,
+        description: visitIndex === null ? `All ${count}. Step to inspect one.` :
+            `${kind} ${caller ? 'input' : 'visit'} ${count}${reading.holding ? ', waiting for a reading' : number ? ', ' + (reading.refusal ?? 'value ' + number) : ''}${old ? ', previously ' + old : ''}`,
         ...time,
         seek(index) {
             const current = field.read()
-            if (seriesKey(current) !== key || index < 0 || index > end) return false
-            return field.stepVisit(index - current.visitIndex)
+            if (seriesKey(current) !== key || current.following || !Number.isInteger(index) || index < 0 || index > end) return false
+            return field.stepVisit(index - (current.visitIndex ?? -1))
         },
     }
 }

@@ -28,11 +28,10 @@ test('all eight machines make ordinary walks that replay their vertices', () => 
         const { pens } = run(name)
         const ink = paperInk(pens)
         results.add(ink)
-        const { actors } = play(ink)
+        const { s, actors } = play(ink)
         assert.equal(Object.keys(actors).length,pens.length)
         pens.forEach((points,i) => {
-            const pen = actors['trail'+(i+1)]
-            const [trace] = (pen.batch ?? pen.actorState).traceBuilder.materializeRuns()
+            const [trace] = s.readPlace(['host', 'trail'+(i+1)], 'path').value.runs
             assert.equal(trace.length,steps+1)
             trace.forEach((p,j) => same(p,points[j%steps]))
         })

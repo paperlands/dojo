@@ -8,6 +8,10 @@ import { finite3, len, sub } from './vec3.js'
 const crossSection = (r, h) => Math.sqrt((r - h) * (r + h))
 
 function follow(edge, positions) {
+    if (edge.offset) {
+        const parent = positions.get(edge.parent)
+        return { position: SE3.apply(parent, edge.offset), reach: parent.reach }
+    }
     const { radius, at, fixed, terms } = edge
     if (terms) {
         const position = [...at]
@@ -51,6 +55,7 @@ function distanceRange({ fixed, radius, at }, input, axis, origin) {
 }
 
 function enclose(link, ranges) {
+    if (link.range) return link.range
     if (!link.terms) {
         const input = ranges.get(link.parent)
         return input.map((_, i) => distanceRange(link, input, i, link.origin))
@@ -73,22 +78,23 @@ function restrict(range, { position, reach }) {
     return range.map(([lo, hi], i) => [Math.max(lo, position[i] - reach), Math.min(hi, position[i] + reach)])
 }
 
-function capture(rootId, steps, laws, bases, start, rootRange) {
+function capture(rootId, steps, laws, bases, start, rootRange, rangeOf) {
     const ranges = new Map([[rootId, rootRange]])
     const initial = id => SE3.apply(bases.get(id), start.get(id).position)
     const images = new Map(), links = new Map()
-    for (const [child, { parent, plan, radius, sources }] of steps) {
+    for (const [child, { parent, plan, radius, sources, offset }] of steps) {
         const terms = sources?.map(source => {
             if (!images.has(source)) images.set(source, affineImage(plan, source, initial(source)))
             const { gain, at: delta } = images.get(source)(child, [0, 0, 0])
             return { source, gain, delta, scale: Math.max(...gain.map(x => Math.abs(x ?? 0))) }
         })
-        links.set(child, { parent, child, radius, at: initial(child), terms, base: bases.get(child), fixed: new Set(), bounds: [] })
+        links.set(child, { parent, child, radius, offset, range: offset && rangeOf(offset),
+            at: initial(child), terms, base: bases.get(child), fixed: new Set(), bounds: [] })
     }
     for (const law of laws) {
         if (law.feature !== 'coordinate') continue
         const link = links.get(law.endpoints[0])
-        if (!link || (link.terms?.length === 1 && link.terms[0].source === rootId)) continue
+        if (!link || link.offset || (link.terms?.length === 1 && link.terms[0].source === rootId)) continue
         const axis = 'xyz'.indexOf(law.axis)
         const cut = AUTHORED.coordinate.set(law)
         if (cut?.kind === 'plane') link.fixed.add(axis)
@@ -97,7 +103,7 @@ function capture(rootId, steps, laws, bases, start, rootRange) {
     }
     for (const link of links.values()) {
         const { parent, child, terms, radius, fixed, at } = link
-        if (!terms) {
+        if (!terms && !link.offset) {
             const input = ranges.get(parent)
             if (!input) return null
             link.origin = initial(parent)
@@ -115,16 +121,20 @@ function capture(rootId, steps, laws, bases, start, rootRange) {
 
 export function pulledPath(rootId, steps, laws, driverAt, travel, bases, start, end, times) {
     const rootBase = bases.get(rootId)
-    const extrema = [0, 1, ...times].map(u => SE3.apply(rootBase, driverAt(u).position))
-    const rootRange = [0, 1, 2].map(i => {
-        const xs = extrema.map(p => p[i])
-        return [Math.min(...xs), Math.max(...xs)]
-    })
-    const links = capture(rootId, steps, laws, bases, start, rootRange)
+    const extrema = [0, 1, ...times].map(u => SE3.compose(rootBase, driverAt(u)))
+    const rangeOf = offset => {
+        const points = extrema.map(pose => offset ? SE3.apply(pose, offset) : pose.position)
+        return [0, 1, 2].map(i => {
+            const xs = points.map(p => p[i])
+            return [Math.min(...xs), Math.max(...xs)]
+        })
+    }
+    const rootRange = rangeOf()
+    const links = capture(rootId, steps, laws, bases, start, rootRange, rangeOf)
     if (!links) return null
     const bounded = [...links.values()].some(link => link.bounds.length)
     const evaluate = (u, reach, driver = driverAt(u)) => {
-        const root = { position: SE3.apply(rootBase, driver.position), reach }
+        const root = { ...SE3.compose(rootBase, driver), reach }
         const positions = new Map([[rootId, root]])
         const ranges = bounded && reach ? new Map([[rootId, restrict(rootRange, root)]]) : null
         for (const link of links.values()) {

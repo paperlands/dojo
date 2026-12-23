@@ -83,9 +83,9 @@ export function createGesture(deps) {
         const motion = verdict.motion
         const landed = outcome === OUTCOME.accepted ? (motion?.landed ?? anchorOf(frame).position) : null
         if (landed && onAccepted) onAccepted({ frame, from: accepted.position, to: poseOf(frame).position })
-        onReadout(readout({ id: frame.id, point: name, before: motion?.before ?? before,
-            requested: motion?.requested ?? wish, landed, followed: motion?.followed,
-            outcome, reason: verdict.message ?? null }))
+        const reason = verdict.message ?? null
+        onReadout(motion ? { ...motion, point: name, outcome, reason }
+            : readout({ id: frame.id, point: name, before, requested: wish, landed, outcome, reason }))
         if (landed) wake()
         return outcome
     }

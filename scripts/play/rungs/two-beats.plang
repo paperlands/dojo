@@ -1,0 +1,29 @@
+fn keep(a,b) a
+fn w(t) (t/(1+t^2))
+fn fold(t) (w(t), 1-2*w(t))
+fn screen(p) (500*p.x-185, 250*p.y-65)
+fn place(t) screen(fold(t))
+
+let k = 4
+let out = steps(1/4..1, 12)
+let back = steps(1..4, 12)
+
+color silver
+bold 3
+let legOut = path(place, 1/4..1)
+let legBack = path(place, 1..4)
+
+color coral
+jmpto place(k/8)
+let bell
+
+color steelblue
+jmpto place(1/4)
+loop t in out do
+  goto place(t)
+  wait 1/16
+end
+loop t in back do
+  goto place(t)
+  wait 1/16
+end

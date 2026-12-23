@@ -1,13 +1,6 @@
-// The conic hand, measured. A conic has no sphere branch in the gesture, so it
-// takes the frozen camera plane and the law's nearest — which for a conic is a
-// bounded sample (meet.js, conicSamples 128). This file records what that
-// actually does under a finger. It is a characterization, not a law: it should
-// go red the day the hand gets an exact, parameter-driven projection in the
-// conic's own plane. (id:laws-freedom)
-// Run: node --test test/js/laws/conic_drag_test.mjs
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { conic, conicSamples, nearest } from "../../../assets/js/turtling/laws/meet.js"
+import { conic, nearest } from "../../../assets/js/turtling/laws/meet.js"
 import { facingPlane, touchPlane } from "../../../assets/js/turtling/laws/handle.js"
 
 const W = 1000, H = 1000, T = Math.tan(Math.PI / 6), UP = [0, 1, 0]
@@ -35,37 +28,36 @@ const pinhole = (eye) => {
 const ellipse = (a, b) => conic("ellipse", [0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1],
     [1 / (a * a), 0, 1 / (b * b), 0, 0, -1])
 
-// The exact-ish nearest, by a dense trace — the reference the hand should match.
-const reference = (co, target) => {
+const orbit = Array.from({ length: 2000 }, (_, i) =>
+    [100 * Math.cos(i * Math.PI / 1000), 60 * Math.sin(i * Math.PI / 1000), 0])
+
+const reference = (target) => {
     let best = null, bestD = Infinity
-    for (const b of conicSamples(co, { steps: 2000 })) for (const p of b) {
+    for (const p of orbit) {
         const d = Math.hypot(...sub(p, target))
         if (d < bestD) { bestD = d; best = p }
     }
     return best
 }
 
-// Sweep a finger across the conic's projection and watch the hand (the real
-// frozen plane through the anchor + `nearest`) against the fine reference.
-const sweep = (co, eye, t0, dir, { span = 240, steps = 240 } = {}) => {
-    const cam = pinhole(eye)
-    const trace = conicSamples(co)[0]
-    const anchor = trace[Math.floor(trace.length * t0)]
+const sweep = (dir, span = 240, steps = 240) => {
+    const co = ellipse(100, 60)
+    const cam = pinhole([0, 0, 500])
+    const anchor = [0, 60, 0]
     const s0 = cam.project(anchor)
     const plane = facingPlane(anchor, cam.f)
     const offset = sub(anchor, touchPlane(cam.rayAt(s0.x, s0.y), plane))
     const seen = new Set()
-    let moved = 0, flips = 0, flipsRef = 0, maxStep = 0, maxErr = 0, prev = null, prevRef = null
+    let flips = 0, flipsRef = 0, maxStep = 0, maxErr = 0, prev = null, prevRef = null
     for (let i = 0; i <= steps; i++) {
         const k = (i / steps - 0.5) * span
         const request = add(touchPlane(cam.rayAt(s0.x + dir[0] * k, s0.y + dir[1] * k), plane), offset)
         const at = nearest(co, request).at
-        const want = reference(co, request)
+        const want = reference(request)
         seen.add(at.map((x) => x.toFixed(4)).join(","))
         const p = cam.project(at), q = cam.project(want)
         if (prev) {
             const d = Math.hypot(p.x - prev.x, p.y - prev.y)
-            if (d > 1e-6) moved += 1
             if (d > 20) flips += 1
             maxStep = Math.max(maxStep, d)
         }
@@ -73,7 +65,7 @@ const sweep = (co, eye, t0, dir, { span = 240, steps = 240 } = {}) => {
         maxErr = Math.max(maxErr, Math.hypot(p.x - q.x, p.y - q.y))
         prev = p; prevRef = q
     }
-    return { steps, moved, distinct: seen.size, flips, flipsRef, maxStep, maxErr, step: span / steps }
+    return { steps, distinct: seen.size, flips, flipsRef, maxStep, maxErr, step: span / steps }
 }
 
 test("a conic point lands on the exact locus", () => {
@@ -86,15 +78,26 @@ test("a conic point lands on the exact locus", () => {
         `the hand lands on the quadratic, got ${at}`)
 })
 
-test("characterization (not law): the sampled conic hand staircases", () => {
-    const m = sweep(ellipse(100, 60), [0, 0, 500], 0.25, [1, 0])
-    assert.ok(m.distinct < m.steps * 0.75, `${m.distinct} distinct points for ${m.steps} finger steps`)
-    assert.ok(m.maxStep > 2 * m.step, `a ${m.step}px finger step jumps the hand ${m.maxStep.toFixed(2)}px`)
-    assert.ok(m.maxErr > 0.5, `the landed point is up to ${m.maxErr.toFixed(2)}px off the true nearest`)
+test('an ellipse has the same nearest point in a shifted, rotated or rescaled chart', () => {
+    const target = [30,40,8], expected = nearest(ellipse(100,60), target).at
+    const a = 1/10000, b = 1/3600, x = 12, y = -17
+    for (const t of [0, 1e-12, Math.PI/4, 2]) for (const k of [1e-180, 1, -1e180]) {
+        const c = Math.cos(t), s = Math.sin(t)
+        const Q = [a*c*c+b*s*s, 2*c*s*(b-a), a*s*s+b*c*c, 2*(a*c*x+b*s*y), 2*(b*c*y-a*s*x), a*x*x+b*y*y-1]
+        const other = conic("ellipse", [x,y,0], [c,s,0], [-s,c,0], [0,0,1], Q.map(v => v*k))
+        assert.ok(Math.hypot(...sub(nearest(other, target).at, expected)) < 1e-10)
+    }
 })
 
-test("characterization (not law): a nearest-point hand flips at the medial axis", () => {
-    const m = sweep(ellipse(100, 60), [0, 0, 500], 0.05, [0, 1])
+test("an ellipse follows every finger step without snapping to the drawn trace", () => {
+    const m = sweep([1, 0])
+    assert.equal(m.distinct, m.steps + 1)
+    assert.ok(m.maxStep < 1.1 * m.step, `a ${m.step}px finger step jumps the hand ${m.maxStep}px`)
+    assert.ok(m.maxErr < 0.3, `error against the fine reference: ${m.maxErr}px`)
+})
+
+test("a nearest-point hand still flips at the medial axis", () => {
+    const m = sweep([0, 1])
     assert.ok(m.flips >= 1, `the hand jumped ${m.maxStep.toFixed(0)}px`)
     assert.ok(m.flipsRef >= 1, "and the fine reference jumps too — the flip is the projection, not the sampling")
 })

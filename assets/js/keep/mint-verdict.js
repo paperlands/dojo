@@ -22,7 +22,7 @@ export function decideHand(hand) {
         return {
             kind: "refuse",
             reason: "signing-unavailable",
-            message: "keep needs a secure context — no new hand was created",
+            message: "keep needs a secure context — open PaperLand over trusted HTTPS to sign",
         }
     }
     if (signing === "none" || signing === "keyless") {

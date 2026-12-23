@@ -86,11 +86,14 @@ export function createWitnessField({
         inspectWitness(witness, line, docRevision = null, term = null, anchor = null, question = null, play = null) {
             return dispatch({ type: "inspect", witness, line, docRevision, term, anchor, question, following: !!play, playKey: play?.key })
         },
-        watch(term) {
-            return dispatch({ type: "watch", term })
+        attend(witness, line, head, docRevision, term = null, play = null) {
+            return dispatch({ type: "attend", witness, line, head, docRevision, term, play })
+        },
+        watch(term, head = null) {
+            return dispatch({ type: "watch", term, head })
         },
         follow(index, play = null) {
-            return dispatch({ type: "follow", index, playKey: play?.key })
+            return dispatch({ type: "follow", index, playKey: play?.key, tMs: play?.tMs })
         },
         inspectSource(source, line, { docRevision = null, evalOpts = {}, term = null, anchor = null } = {}) {
             if (!alive) return Object.freeze({ ok: false, result: null, state })
@@ -106,8 +109,8 @@ export function createWitnessField({
             if (revealingLine !== null && line === revealingLine) return false
             return dispatch({ type: "focusLine", line, term })
         },
-        stepVisit(delta) {
-            return dispatch({ type: "stepVisit", delta })
+        stepVisit(delta, grip = null) {
+            return dispatch({ type: "stepVisit", delta, grip })
         },
         selectVisit(seq) {
             return dispatch({ type: "selectVisit", seq })

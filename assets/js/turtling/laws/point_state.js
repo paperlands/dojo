@@ -1,7 +1,7 @@
 import { frameWorldTransform, worldTransform } from "../scheduler.js"
 import { bindWorld, constraintsView, indexByIdentities, pointSubjects } from "./authored.js"
-import { stateOf, heldIdentity, hasBody } from "./constraints.js"
-import { exposed } from "./batch.js"
+import { stateOf, heldIdentity } from "./constraints.js"
+import { exposed, hasBody } from "./batch.js"
 import { awaitingPlacement } from "./replacement.js"
 import { affineWitness } from '../participation.js'
 

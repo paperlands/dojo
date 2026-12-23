@@ -71,13 +71,12 @@ const browser = await chromium.launch({
     args: ["--no-sandbox", "--enable-unsafe-swiftshader"],
 })
 
-const read = (page) => page.evaluate("window.__probe ? window.__probe.read() : null")
+const read = (page) => page.evaluate("window.__probe ? window.__probe.read({ named: true }) : null")
 const project = (page, world) => page.evaluate((w) => window.__probe?.project(w) ?? null, world)
 
 const scoreResiduals = (world) => {
     const rows = []
     const unsupported = new Map()
-    const nameOf = new Map((world?.ambients ?? []).map((a) => [a.id, a.name]))
     for (const law of world?.laws ?? []) {
         if (law.feature !== "distance" || !Number.isFinite(law.radius) || (law.observedInputs ?? []).length !== 2 ||
             !law.observedInputs.every((p) => Array.isArray(p) && p.every(Number.isFinite))) {
@@ -86,7 +85,7 @@ const scoreResiduals = (world) => {
         }
         const [a, b] = law.observedInputs
         const measured = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
-        rows.push({ label: (law.endpoints ?? []).map((id) => nameOf.get(id) ?? id).join("–"),
+        rows.push({ label: law.participants.map(p => p.name ?? p.id).join("–"),
             residual: measured - law.radius, radius: law.radius })
     }
     return { rows, unsupported: [...unsupported].map(([feature, n]) => `${feature}×${n}`).join(" ") }
@@ -133,7 +132,7 @@ try {
     const recorded = []
     const signature = (world) => JSON.stringify([
         world?.done,
-        (world?.ambients ?? []).map((a) => [a.name, a.state?.at?.map((n) => +n.toFixed(3)), a.state?.tag]),
+        (world?.ambients ?? []).map((a) => [a.name, a.world.pos.map((n) => +n.toFixed(3)), a.state?.tag]),
     ])
     let lastSig = null
     let doneSince = null
@@ -164,7 +163,7 @@ try {
                 const probe = window.__probe
                 const world = probe.read()
                 const seat = (world.ambients ?? []).find((a) => a.name === name && a.state?.interaction?.offered)
-                const at = seat?.state?.at ?? null
+                const at = seat?.world.pos ?? null
                 const p = at ? probe.project(at) : null
                 if (!p) return { grip: null, missed: true }
                 const canvas = document.getElementById('core-canvas')

@@ -12,7 +12,7 @@ const GOLD      = 'rgb(241 219 164)';
 const DIM       = 'rgb(93 83 102)';
 
 const completionStyles = ({ shadow, facetColor, boldKeywords }) => ({
-    '.cm-tooltip.cm-tooltip-autocomplete': {
+    '.cm-tooltip.cm-tooltip-autocomplete, .cm-tooltip.cm-slot-hint': {
         backgroundColor: 'color-mix(in oklch, var(--color-base-100) 94%, transparent)',
         backdropFilter: 'blur(8px)',
         border: '1px solid color-mix(in oklch, var(--color-accent) 72%, transparent)',
@@ -123,6 +123,58 @@ const completionStyles = ({ shadow, facetColor, boldKeywords }) => ({
     '.cm-dojo-kind-color .cm-completionLabel': {
         color: 'var(--color-lint-input-string)',
     },
+    '.cm-tooltip.cm-slot-hint': {
+        display: 'flex',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        padding: '2px',
+        gap: '2px',
+        maxWidth: 'calc(100vw - 16px)',
+        fontSize: '12px',
+        color: 'var(--color-secondary-content)',
+        userSelect: 'none',
+    },
+    '.cm-slot-hint button': {
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '6px',
+        background: 'transparent',
+        color: 'inherit',
+        border: 'none',
+        borderRadius: '5px',
+        minHeight: '28px',
+        padding: '3px 7px',
+        font: 'inherit',
+        cursor: 'pointer',
+        touchAction: 'manipulation',
+    },
+    '.cm-slot-hint button:first-child::before': {
+        content: '"+"',
+        fontWeight: 'bold',
+        fontSize: '1.25em',
+        lineHeight: '1',
+        color: 'var(--color-accent-content)',
+    },
+    '.cm-slot-hint button + button': {
+        color: 'color-mix(in oklch, var(--color-secondary-content) 75%, transparent)',
+    },
+    '.cm-slot-hint kbd': {
+        minWidth: '1.4em',
+        padding: '1px 4px',
+        borderRadius: '4px',
+        font: 'inherit',
+        lineHeight: '1.35',
+        fontSize: '0.87em',
+        color: 'color-mix(in oklch, var(--color-secondary-content) 78%, transparent)',
+        boxShadow: 'inset 0 0 0 1px color-mix(in oklch, currentColor 28%, transparent)',
+    },
+    '.cm-slot-hint button:hover, .cm-slot-hint button:focus-visible, .cm-tooltip-autocomplete.cm-completion-branch > ul > li:hover': {
+        backgroundColor: 'color-mix(in oklch, var(--color-accent) 25%, transparent)',
+        color: 'var(--color-secondary-content)',
+    },
+    '.cm-slot-hint button:active': {
+        backgroundColor: 'color-mix(in oklch, var(--color-accent) 50%, transparent)',
+    },
     '.cm-tooltip.cm-tooltip-autocomplete.cm-completion-branch': {
         padding: '4px 5px',
     },
@@ -131,16 +183,25 @@ const completionStyles = ({ shadow, facetColor, boldKeywords }) => ({
         flexDirection: 'row',
         flexWrap: 'wrap',
         gap: '4px',
-        maxWidth: '420px',
-        maxHeight: 'none',
+        maxWidth: 'min(420px, calc(100vw - 28px))',
+        maxHeight: 'min(18em, 45vh)',
+    },
+    '.cm-dojo-param': {
+        marginLeft: '0.6em',
+        fontFamily: CODE_FONT,
+    },
+    '.cm-dojo-param, .cm-completion-branch .cm-dojo-kind-local .cm-completionLabel': {
+        color: 'color-mix(in oklch, var(--color-lint-function-variables) 65%, var(--color-secondary-content))',
     },
     '.cm-tooltip-autocomplete.cm-completion-branch > ul > li': {
         display: 'inline-flex',
         flexDirection: 'row',
         alignItems: 'center',
         gap: '4px',
-        padding: '3px 8px',
-        borderRadius: '9999px',
+        padding: '3px 9px',
+        minHeight: '28px',
+        cursor: 'pointer',
+        borderRadius: '5px',
         borderLeft: 'none',
         fontSize: '12px',
         lineHeight: '1.3',
@@ -148,7 +209,7 @@ const completionStyles = ({ shadow, facetColor, boldKeywords }) => ({
         boxShadow: 'inset 0 0 0 1px color-mix(in oklch, var(--color-accent) 42%, transparent)',
     },
     '.cm-tooltip-autocomplete.cm-completion-branch > ul > li[aria-selected]': {
-        paddingLeft: '8px',
+        paddingLeft: '9px',
         borderLeft: 'none',
         backgroundColor: 'color-mix(in oklch, var(--color-accent) 34%, transparent)',
         boxShadow: 'inset 0 0 0 1px color-mix(in oklch, var(--color-primary) 78%, transparent)',
@@ -159,6 +220,15 @@ const completionStyles = ({ shadow, facetColor, boldKeywords }) => ({
     },
     '.cm-tooltip-autocomplete.cm-completion-branch .cm-dojo-swatch': {
         marginRight: '4px',
+    },
+    '@media (pointer: coarse)': {
+        '.cm-slot-hint kbd': { display: 'none' },
+    },
+    '@media (any-pointer: coarse)': {
+        '.cm-tooltip-autocomplete > ul > li': { display: 'flex', alignItems: 'center' },
+        '.cm-slot-hint button, .cm-tooltip-autocomplete > ul > li, .cm-tooltip-autocomplete.cm-completion-branch > ul > li': {
+            boxSizing: 'border-box', minHeight: '44px', minWidth: '44px',
+        },
     },
     '.cm-tooltip-autocomplete.cm-completion-branch .cm-completionDetail': {
         marginLeft: '0.25em',

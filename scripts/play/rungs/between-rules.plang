@@ -1,0 +1,26 @@
+hide
+beColour silver
+jmpto -100 -140
+goto 100 -140
+beColour coral
+jmpto 0 -140
+let hand
+let hand.y = -140
+let hand.z = 0
+let hand.x >= -100
+let hand.x <= 100
+
+fn ring(t) (100*cos(t),100*sin(t))
+fn knot(t) (100*cos(3*t),90*sin(2*t))
+fn between(a,b,u) a+u*(b-a)
+let amount = (hand.x+100)/200
+let curve = between(ring,knot,amount)
+
+beColour silver
+let circle = path(ring,0..360)
+let weave = path(knot,0..360)
+beColour gold
+bold 3
+let ink = path(curve,0..360)
+beColour coral
+let P = curve(30)

@@ -146,7 +146,7 @@ as A do
 end`)
 
 test('a latitude also keeps the distance; the law does not prescribe a great circle', () => {
-    const w = launch('let O = (0,30,10)\nlet distance(A,O) = 50', '', 'arc (20*pi) 0 90')
+    const w = launch('let O = (0,30,10)\nlet distance(A,O) = 50', '', 'arc 40 0 90')
     near(worldOf(w.point('A')), [40,0,10], 'quarter latitude')
     const [run] = w.s.readScalar('trail').value.runs
     for (const [x,y,z] of run) {
@@ -156,7 +156,7 @@ test('a latitude also keeps the distance; the law does not prescribe a great cir
 for (const pace of ['', 'speed (25*pi)']) {
     test(`a quarter turn preserves the distance for the whole passage: ${pace || 'instant'}`, () => {
         for (const law of ['let A.distance = 50', 'let distance(origin,A) = 50', 'let O = (0,0,0)\nlet distance(O,A) = 50']) {
-            const w = launch(law, pace, 'arc (25*pi) 0 90')
+            const w = launch(law, pace, 'arc 50 0 90')
             if (pace) {
                 w.advance(500)
                 const [plot] = w.point('A').plots
@@ -173,7 +173,7 @@ for (const pace of ['', 'speed (25*pi)']) {
     })
 
     test(`a smaller circle returns home but cannot claim the sphere: ${pace || 'instant'}`, () => {
-        const w = launch('let A.distance = 50', pace, 'arc (40*pi) 0 360')
+        const w = launch('let A.distance = 50', pace, 'arc 20 0 360')
         assert.ok(w.point('A').unresolved)
         assert.deepEqual(w.s.readScalar('trail').value.runs, [])
     })

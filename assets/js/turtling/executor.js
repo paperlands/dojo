@@ -5,7 +5,7 @@ import { createStroke, extend as strokeExtend, extendContour as strokeExtendCont
 import { matchPattern } from "./match.js"
 import { storageSpace } from "./localize.js"
 import { parseMemo } from "./mafs/parse_memo.js"
-import { demand, measure, conditionOf, FINITE } from "./numerics.js"
+import { demand, measure, finiteScalar } from "./numerics.js"
 import { notice } from "./report.js"
 import { isBeing } from "./frame.js"
 import { Drawing, LOCAL, bindParameter, bindUse, extend, project, isLocal } from "./bindings.js"
@@ -20,7 +20,7 @@ import { TraceBuilder } from './trace_builder.js'
 import { recordTravel } from './standing_trace.js'
 import { createCueLedger } from './cue_ledger.js'
 import { strokeSite, recordStrokeWalk, saveStroke, replayStroke } from './local_stroke.js'
-import { linearContinuation, screwPosition, screwRotation, screwVertices } from "./flow.js"
+import { axialInterval, linearContinuation, screwPosition, screwRotation, turnRotation, screwVertices } from "./flow.js"
 
 const envNum = (name) => {
     if (typeof process === "undefined") return 0
@@ -34,10 +34,10 @@ const DEFAULT_STROKE_MAX = envNum("DOJO_STROKE_MAX") || 512
 const DEFAULT_TRACE_MAX = envNum("DOJO_TRACE_MAX") || 100_000
 
 function chargeCommand(state) {
+    if (state.trialBudget && --state.trialBudget.commands < 0) throw new Error("Trial budget exhausted")
     if (state.commandCount >= state.maxCommands) {
         throw new Error(`Maximum command limit of ${state.maxCommands} reached`)
     }
-    if (state.trialBudget && --state.trialBudget.commands < 0) throw new Error("Trial budget exhausted")
     state.commandCount++
 }
 
@@ -50,6 +50,7 @@ function chargeReductions(state) {
         error.kind = 'budget'
         throw error
     }
+    return state.breathEvery !== 0 && state.reductions % state.breathEvery === 0
 }
 
 function positiveCeiling(value, what = "command ceiling") {
@@ -60,20 +61,23 @@ function positiveCeiling(value, what = "command ceiling") {
     return value
 }
 
-function adoptCommandLimit(state, requested) {
+function boundedLimit(requested, ceiling, command) {
     if (!Number.isInteger(requested) || requested < 1) {
-        throw new Error("limitCommand needs a positive integer")
+        throw new Error(`${command} needs a positive integer`)
     }
-    const ceiling = state.commandCeiling
     return ceiling == null ? requested : Math.min(requested, ceiling)
 }
 
-function adoptRecurseLimit(state, requested) {
-    if (!Number.isInteger(requested) || requested < 1) {
-        throw new Error("limitRecurse needs a positive integer")
+function adoptLimits(state, { maxRecurseDepth, maxCommands }) {
+    const next = { ...state.authoredLimits }
+    if (maxRecurseDepth !== undefined) {
+        next.maxRecurseDepth = boundedLimit(maxRecurseDepth, state.recurseCeiling, "limitRecurse")
     }
-    const ceiling = state.recurseCeiling
-    return ceiling == null ? requested : Math.min(requested, ceiling)
+    if (maxCommands !== undefined) {
+        next.maxCommands = boundedLimit(maxCommands, state.commandCeiling, "limitCommand")
+    }
+    state.authoredLimits = Object.freeze(next)
+    Object.assign(state, next)
 }
 
 function fwOccurrenceLog(limit) {
@@ -100,10 +104,11 @@ function initialTransform(opts) {
     return opts.transform ? SE3.clone(opts.transform) : SE3.identity()
 }
 
-export function createActorState(opts = {}) {
+export function createActorState(opts = {}, inheritedLimits = null) {
     const commandCeiling = positiveCeiling(opts.commandCeiling)
     const recurseCeiling = positiveCeiling(opts.recurseCeiling, "recurse ceiling")
-    return {
+    const state = {
+        authoredLimits: null,
 
         transform: initialTransform(opts),
         lens: !!opts.lens,
@@ -133,6 +138,7 @@ export function createActorState(opts = {}) {
         reductions: 0,
         maxReductions: opts.maxReductions ?? 0,
         breathEvery: opts.breathEvery ?? DEFAULT_BREATH_EVERY,
+        flushOnBreath: opts.flushOnBreath === true,
         strokeMax: opts.strokeMax ?? DEFAULT_STROKE_MAX,
 
         elapsedTime: opts.elapsedTime || 0,
@@ -166,6 +172,8 @@ export function createActorState(opts = {}) {
         loop: null,
         close: null,
     }
+    if (inheritedLimits) adoptLimits(state, inheritedLimits)
+    return state
 }
 
 export function* execute(ast, deps, opts = {}) {
@@ -181,6 +189,7 @@ export function* execute(ast, deps, opts = {}) {
 
     deps.mathEvaluator.userFunctions = deps.mathParser.userspace
     deps.mathEvaluator.parser = deps.mathParser
+    deps.mathParser.hasValue = name => deps.mathEvaluator.owns?.(name)
 
     const ec = deps.mathEvaluator.constants
 
@@ -296,8 +305,8 @@ function decisionGuard(deps, use, value, { as = 'condition', expr = null, span =
     return deps.bindDecision?.(guard) ?? guard
 }
 
-function guardLoop(expr, reading, scope, state, node, decision = null) {
-    const use = makeUse(expr, reading, scope, state.deps, { term: node })
+function guardLoop(expr, reading, state, decision = null) {
+    const use = makeUse(expr, reading, state.deps)
     if (!(use.live || use.unprojectable)) return
     if (decision) state.deps.guardConstruction?.(decisionGuard(state.deps, use, reading.value, decision))
     else state.deps.guardConstruction?.({ frames: useFrames(use) })
@@ -307,7 +316,7 @@ function* conditionHolds(expr, scope, state, span, node = null, onLive = null) {
     let value
     if (onLive && state.deps.inFigure) {
         const reading = yield* readOrBlock(expr, scope, state.deps, node)
-        const use = makeUse(expr, reading, scope, state.deps, { term: node })
+        const use = makeUse(expr, reading, state.deps)
         if (use.live || use.unprojectable) onLive(decisionGuard(state.deps, use, reading.value))
         value = reading.value
     } else {
@@ -363,6 +372,14 @@ function witnessScopeOf(scope, state) {
     return merged
 }
 
+function* breathe(state, stroke) {
+    if (state.flushOnBreath) {
+        const path = strokeFlush(stroke)
+        if (path) yield path
+    }
+    yield { type: "breath" }
+}
+
 function* walkBody(body, rootScope, state, stroke) {
     const stack = [{ kind: 'block', body, i: 0, scope: rootScope, matched: false }]
     try {
@@ -400,10 +417,7 @@ function* walkBody(body, rootScope, state, stroke) {
                             rotation: state.transform.rotation
                         }
                     }
-                    chargeReductions(state)
-                    if (state.breathEvery !== 0 && state.reductions % state.breathEvery === 0) {
-                        yield { type: "breath" }
-                    }
+                    if (chargeReductions(state)) yield* breathe(state, stroke)
                     state.loopCounter = i
                     if (state.witnessObserver) {
                         top.bodyFrame.context = turnContext(top.context, top.node.span?.line, i)
@@ -472,10 +486,7 @@ function* walkBody(body, rootScope, state, stroke) {
             const scope = top.scope
             adoptRebase(state)
 
-            chargeReductions(state)
-            if (state.breathEvery !== 0 && state.reductions % state.breathEvery === 0) {
-                yield { type: "breath" }
-            }
+            if (chargeReductions(state)) yield* breathe(state, stroke)
 
             if (node.span?.line != null && state.breakLine === node.span.line) {
                 state.breakLine = null
@@ -522,7 +533,7 @@ function* walkBody(body, rootScope, state, stroke) {
                     let ink
                     if (liveAffects) {
                         const reading = yield* readOrBlock(node.value, scope, state.deps, node)
-                        guardLoop(node.value, reading, scope, state, node)
+                        guardLoop(node.value, reading, state)
                         ink = reading.value
                     } else {
                         ink = yield* evalOrBlock(node.value, scope, state.deps)
@@ -532,7 +543,7 @@ function* walkBody(body, rootScope, state, stroke) {
                     let rawCount
                     if (liveAffects) {
                         const reading = yield* readOrBlock(node.value, scope, state.deps, node)
-                        guardLoop(node.value, reading, scope, state, node, { as: 'count', expr: node.value, span: node.span ?? null })
+                        guardLoop(node.value, reading, state, { as: 'count', expr: node.value, span: node.span ?? null })
                         rawCount = reading.value
                     } else {
                         rawCount = yield* evalOrBlock(node.value, scope, state.deps)
@@ -567,7 +578,7 @@ function* walkBody(body, rootScope, state, stroke) {
                     if (state.touch) throw new Error('touch: a guarded extent cannot nest inside another')
                     const reading = yield* readOrBlock(node.meta.touch, scope, state.deps, node)
                     if (liveAffects) {
-                        guardLoop(node.meta.touch, reading, scope, state, node)
+                        guardLoop(node.meta.touch, reading, state)
                     }
                     const screen = reading.value
                     if (!isPath(screen)) {
@@ -612,11 +623,11 @@ function* walkBody(body, rootScope, state, stroke) {
                     if (typeof parser.parseSignature === "function") {
                         const { name, params } = parser.extractSignature(parser.parseSignature(signature))
                         if (params.length === 0) {
-                            const tree = parseMemo(parser, String(expression))
+                            const tree = parseMemo(parser, String(expression), null, scope)
                             if (!readsDeferred(tree, state.deps.mathEvaluator, scope)) {
                                 if (witnessEntry) state.deps.mathEvaluator.beginArgument?.(state.sourceAdmission?.argumentSite(node, 1)?.range, witnessEntry, 1)
                                 const value = yield* evalOrBlock(String(expression), scope, state.deps)
-                                if (conditionOf(value) === FINITE) {
+                                if (finiteScalar(value)) {
                                     if (witnessEntry) {
                                         writtenName = name
                                         witnessEntry.scalar = value
@@ -629,12 +640,13 @@ function* walkBody(body, rootScope, state, stroke) {
                                             if (prior.type === "literal") witnessEntry.previous = prior.value
                                         }
                                     }
-                                    expression = String(value)
+                                    expression = value
                                 }
                             }
                         }
                     }
                     parser.defineFunction(signature, expression, fnScope)
+                    state.deps.bindingsChanged?.()
                     if (witnessEntry) {
                         state.deps.mathEvaluator.endArgument?.(witnessEntry.scalar)
                         if (writtenName) witnessEntry.writes = parser.recordDefinition?.(writtenName, witnessEntry.line)
@@ -699,22 +711,19 @@ function* walkBody(body, rootScope, state, stroke) {
                     if (reader) reader.beginArgument(state.sourceAdmission?.argumentSite(node, i)?.range, witnessEntry, i)
                     while (true) {
                         try {
+                            let read
                             if (child.type === 'Value') {
-                                raw.push(acquireArgumentSync(child, scope, state, domain, target))
                                 if (argUses) argUses[i] = child.use ?? null
                             } else if (argUses && state.deps.mathEvaluator.beginReads) {
-                                const read = () => {
+                                read = () => {
                                     const result = readExpr(child.value, scope, state.deps, domain)
                                     if (!result.error) {
-                                        argUses[i] = makeUse(child.value, result, scope, state.deps, { domain, term: child })
+                                        argUses[i] = makeUse(child.value, result, state.deps)
                                     }
                                     return result
                                 }
-                                raw.push(acquireArgumentSync(child, scope, state, domain, target, read))
-                            } else {
-                                raw.push(acquireArgumentSync(child, scope, state, domain, target))
                             }
-                            if (reader) reader.endArgument(raw[i])
+                            raw.push(acquireArgumentSync(child, scope, state, domain, target, read, reader))
                             break
                         } catch (error) {
                             if (!error.blocked) throw error
@@ -751,10 +760,13 @@ function* walkBody(body, rootScope, state, stroke) {
                     if (state.recurseCount >= state.maxRecurses) {
                         throw new Error(`Maximum recurse limit of ${state.maxRecurses} reached`)
                     }
-                    if (state.recurseCeiling != null && currDepth + 1 > state.recurseCeiling) {
-                        throw new Error(`Maximum recurse depth of ${state.recurseCeiling} reached`)
+                    if (currDepth + 1 > state.maxRecurseDepth) {
+                        if (!state.trialBudget && state.recurseCeiling != null && currDepth + 1 > state.recurseCeiling) {
+                            throw new Error(`Maximum recurse depth of ${state.recurseCeiling} reached`)
+                        }
+                        state.truncated = true
+                        break
                     }
-                    if (currDepth + 1 > state.maxRecurseDepth) { state.truncated = true; break }
 
                     const childScope = {}
 
@@ -801,6 +813,7 @@ function* walkBody(body, rootScope, state, stroke) {
             case 'Define': {
                 const params = node.meta?.args?.map(n => n.value) || []
                 state.functions[node.value] = new Drawing(node.value, params, node.children)
+                if (witnessEntry) state.deps.mathEvaluator.declareParameters?.(params, node, state.sourceAdmission)
                 break
             }
 
@@ -1045,7 +1058,7 @@ export function recordCueTravel(state, from, to, draw, rot, tag = state.stmtTag,
 }
 
 export function recordCueTurn(state, position, omegaRad, from, to, tag = state.stmtTag,
-    basis = state.cueSink, projection = state.cueTransform) {
+    basis = state.cueSink, projection = state.cueTransform, axial = null) {
     const ledger = cueLedgerIn(state, basis)
     if (!ledger) return
     if (projection) {
@@ -1053,7 +1066,7 @@ export function recordCueTurn(state, position, omegaRad, from, to, tag = state.s
         from = projection.rotation.multiply(from)
         to = projection.rotation.multiply(to)
     }
-    ledger.recordTurn(position, omegaRad, from, to, tag, cueWalkStep(state))
+    ledger.recordTurn(position, omegaRad, from, to, tag, cueWalkStep(state), axial)
 }
 
 function resolveScrewStep(result, style) {
@@ -1064,7 +1077,7 @@ function resolveScrewStep(result, style) {
     const linear = distance > 0 && Number.isFinite(style.speed) ? distance / style.speed : 0
     const angular = steeringDeg > (turn ? 1e-9 : 0) && Number.isFinite(style.turnSpeed) ? steeringDeg / style.turnSpeed : 0
     const durationMs = Math.max(linear, angular) * 1000
-    return durationMs > 0 ? { omegaRad, vDisp, durationMs, draw: result.stroke === 'extend', segments, isPureTurn: !!turn } : null
+    return durationMs > 1e-9 ? { omegaRad, vDisp, durationMs, draw: result.stroke === 'extend', segments, isPureTurn: !!turn, axial: screw.axial } : null
 }
 
 function retainPolyline(state, points, continuous, convert, fromWorld, fromLocal) {
@@ -1148,19 +1161,13 @@ function runDirectCommand(name, spec, args, state, stroke, observedFw, witness) 
         }
         if (state.cueLedger) cueTravel(state, stroke, from.position, result)
     } else if (result.turn && state.cueLedger) {
-        recordCueTurn(state, from.position, result.turn.omegaRad, from.rotation, nextTransform.rotation)
+        recordCueTurn(state, from.position, result.turn.omegaRad, from.rotation, nextTransform.rotation,
+            state.stmtTag, state.cueSink, state.cueTransform, result.turn.axial)
     }
     if (result.style) {
         state.style = { ...state.style, ...result.style }
     }
-    if (result.limits) {
-        if (result.limits.maxRecurseDepth !== undefined) {
-            state.maxRecurseDepth = adoptRecurseLimit(state, result.limits.maxRecurseDepth)
-        }
-        if (result.limits.maxCommands !== undefined) {
-            state.maxCommands = adoptCommandLimit(state, result.limits.maxCommands)
-        }
-    }
+    if (result.limits) adoptLimits(state, result.limits)
 
     let out = null
     if (result.stroke) {
@@ -1247,6 +1254,7 @@ function* runPacedMotion(state, stroke, arm, pass, interval, walk) {
             cursor = {
                 ...cursor, from: landed.position, r0: landed.rotation, fromWorld: null,
                 durMs: remainder.durationMs, advance: remainder.advance,
+                axial: remainder.axial,
                 u0: remainder.u0, coupled: coupled && { ...coupled, u0: remainder.u0 },
             }
             continue
@@ -1297,6 +1305,7 @@ function retainedStart({ u0, from, cutRotation }, pose) {
 function screwPacedArm({ step, from, fromWorld, convert, coupledFlow, name, guard, hit }) {
     const { draw, isPureTurn } = step
     const durSec0 = step.durationMs / 1000
+    const spent = (c, ms) => ms === c.durMs ? c.axial : axialInterval(c.axial, ms)
     return {
         name, guard, hit, draw,
         flush: isPureTurn || draw,
@@ -1306,6 +1315,7 @@ function screwPacedArm({ step, from, fromWorld, convert, coupledFlow, name, guar
             omegaBody: [step.omegaRad[0] / durSec0, step.omegaRad[1] / durSec0, step.omegaRad[2] / durSec0],
             vBody: [step.vDisp[0] / durSec0, step.vDisp[1] / durSec0, step.vDisp[2] / durSec0],
             segs: step.segments,
+            axial: axialInterval(step.axial, step.durationMs),
             durMs: step.durationMs,
             coupled: coupledFlow,
             fromWorld,
@@ -1318,6 +1328,7 @@ function screwPacedArm({ step, from, fromWorld, convert, coupledFlow, name, guar
                 from: c.from,
                 r0: c.r0,
                 rotation: c.r0,
+                axial: c.axial,
                 omegaBody: c.omegaBody,
                 vBody: c.vBody,
                 segments: c.segs, u0: c.u0,
@@ -1329,13 +1340,17 @@ function screwPacedArm({ step, from, fromWorld, convert, coupledFlow, name, guar
             const actualSec = actualMs / 1000
             return {
                 position: outcome?.position ? [...outcome.position] : screwPosition(c.from, c.r0, c.omegaBody, c.vBody, actualSec),
-                rotation: outcome?.rotation ?? screwRotation(c.r0, c.omegaBody, actualSec),
+                rotation: outcome?.rotation ?? (c.axial
+                    ? turnRotation(c.r0, c.omegaBody, 1, spent(c, actualMs))
+                    : screwRotation(c.r0, c.omegaBody, actualSec)),
             }
         },
         ink: (state, stroke, c, landed, { actualMs, displaced, outcome }) => {
             if (isPureTurn) {
                 if (actualMs > 0 && !outcome?.cueRecorded && state.cueLedger) {
-                    recordCueTurn(state, c.from, c.omegaBody.map(x => x * (actualMs / 1000)), c.r0, landed.rotation)
+                    recordCueTurn(state, c.from, c.omegaBody.map(x => x * (actualMs / 1000)), c.r0, landed.rotation,
+                        state.stmtTag, state.cueSink, state.cueTransform,
+                        spent(c, actualMs))
                 }
                 return
             }
@@ -1364,6 +1379,7 @@ function screwPacedArm({ step, from, fromWorld, convert, coupledFlow, name, guar
             vBody: remainder.vBody ?? c.vBody,
             durMs: remainder.durationMs,
             segs: remainder.segments ?? c.segs,
+            axial: remainder.axial ?? axialInterval(c.axial, remainder.durationMs),
             u0: retainedStart(remainder, pose),
             coupled: null,
             fromWorld: null,
@@ -1376,10 +1392,10 @@ function screwPacedArm({ step, from, fromWorld, convert, coupledFlow, name, guar
             const position = screwPosition(c.from, c.r0, remOmegaRad, remVDisp, 1)
             return {
                 requested: {
-                    rotation: screwRotation(c.r0, remOmegaRad, 1),
+                    rotation: turnRotation(c.r0, remOmegaRad, 1, c.axial),
                     position,
                 },
-                extras: isPureTurn ? { turn: remOmegaRad } : {
+                extras: isPureTurn ? { turn: remOmegaRad, axial: c.axial } : {
                     screw: { omegaRad: remOmegaRad, vDisp: remVDisp },
                     points: draw ? screwVertices(c.from, c.r0, remOmegaRad, remVDisp, 1, c.segs, position) : null,
                 },
@@ -1481,7 +1497,12 @@ function* runCommand(cmd, spec, name, args, state, stroke, baseRevision, witness
         args = [yield* bindTarget(args, state, sampleCursor)]
         if (!sample) sampleCursor()
     } else adoptRebase(state)
-    const from = state.transform
+    const from = spec.relative && state.motionProtocol && state.deps.departure
+        ? state.deps.departure(state.transform) : state.transform
+    if (!from) {
+        yield { type: 'motionUnresolved', reason: 'there is no direction to the place being faced' }
+        return
+    }
     const route = spec.walk && state.motionProtocol && state.deps.walk?.(from, args[0])
     if (route?.reason) {
         yield { type: 'motionUnresolved', reason: route.reason }
@@ -1489,7 +1510,7 @@ function* runCommand(cmd, spec, name, args, state, stroke, baseRevision, witness
     }
     const convert = route ? null : sample
     const ctx = {
-        transform: convert ? world : state.transform,
+        transform: convert ? world : from,
         style: state.style, lens: state.lens,
         random: state.random,
         as: consumerOf(state)
@@ -1575,6 +1596,7 @@ function* runCommand(cmd, spec, name, args, state, stroke, baseRevision, witness
             points: result.points,
             paced: (wantsPaced && stepDistance(from.position, result.transform.position) > 0) || Boolean(screwStep),
             turn: turn?.omegaRad,
+            axial: turn?.axial ?? result.screw?.axial,
             screw: result.travel === 'screw' ? { omegaRad: result.screw.omegaRad, vDisp: result.screw.vDisp } : null,
         }
 
@@ -1653,21 +1675,15 @@ function* runCommand(cmd, spec, name, args, state, stroke, baseRevision, witness
         }
         if (state.cueLedger) cueTravel(state, stroke, from.position, result)
     } else if (turn && state.cueLedger) {
-        recordCueTurn(state, from.position, turn.omegaRad, from.rotation, result.transform.rotation)
+        recordCueTurn(state, from.position, turn.omegaRad, from.rotation, result.transform.rotation,
+            state.stmtTag, state.cueSink, state.cueTransform, turn.axial)
     }
 
     if (result.style) {
         state.style = { ...state.style, ...result.style }
     }
 
-    if (result.limits) {
-        if (result.limits.maxRecurseDepth !== undefined) {
-            state.maxRecurseDepth = adoptRecurseLimit(state, result.limits.maxRecurseDepth)
-        }
-        if (result.limits.maxCommands !== undefined) {
-            state.maxCommands = adoptCommandLimit(state, result.limits.maxCommands)
-        }
-    }
+    if (result.limits) adoptLimits(state, result.limits)
 
     if (result.stroke) {
         if (result.stroke === "extend") {

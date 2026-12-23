@@ -1140,6 +1140,38 @@ defmodule DojoWeb.ShellLiveTest do
   end
 
   describe "seatHand — device root occupancy handshake (keep-cut II)" do
+    test "a hosted desk ignores guest requests but accepts a journal root" do
+      previous = Application.fetch_env!(:dojo, :guest_seats)
+      on_exit(fn -> Application.put_env(:dojo, :guest_seats, previous) end)
+      Application.put_env(:dojo, :guest_seats, false)
+
+      session = %Session{id: Ecto.UUID.generate(), name: "wren"}
+      socket = %{sock(%{session: session}) | transport_pid: self()}
+      assert {:noreply, ^socket} = ShellLive.handle_event("seatHand", %{"guest" => true}, socket)
+      assert {:noreply, seated} = ShellLive.handle_event("seatHand", %{"root" => @wren}, socket)
+      assert seated.assigns.root == @wren
+      assert get_in(seated.private, [:live_async, :join_disciples]) != nil
+    end
+
+    test "guest seats follow the session, never the name or a keep root" do
+      seat = fn id ->
+        socket = sock(%{session: %Session{id: id}})
+        assert {:noreply, next} = ShellLive.handle_event("seatHand", %{"guest" => true}, socket)
+        refute get_in(next.private, [:live_async, :join_disciples])
+        next.assigns.root
+      end
+
+      id = Ecto.UUID.generate()
+      assert "guest-" <> _ = guest = seat.(id)
+      refute Dojo.Keep.minted?(guest)
+      refute String.contains?(guest, id)
+      assert guest == seat.(id)
+      refute guest == seat.(Ecto.UUID.generate())
+
+      hand = sock(%{session: %Session{id: id}, root: @wren})
+      assert {:noreply, ^hand} = ShellLive.handle_event("seatHand", %{"guest" => true}, hand)
+    end
+
     test "fails closed on non-minted root" do
       socket = %{sock(%{session: %Session{name: "wren"}}) | transport_pid: self()}
 

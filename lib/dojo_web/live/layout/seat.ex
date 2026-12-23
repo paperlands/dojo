@@ -7,8 +7,8 @@ defmodule DojoWeb.ShellLive.Seat do
   chain: `reconnected()` -> `seatHand` -> `{:join, clan, disciple}` ->
   `table_up/2` -> `:sync_shell` -> client `hatchTurtle`.
 
-  Lurkers (`name == nil`) never join a `Table`; named hands wait for a minted
-  device `root` and `clan` before joining, park any pre-attach `keep` in
+  Lurkers (`name == nil`) never join a `Table`; named hands wait for a journal
+  or guest `root` and `clan` before joining, park any pre-attach `keep` in
   `pending_keep`, and detach prior tables on `root` or `clan` switch.
 
   Every transition is pure and returns `{seat, effects}` for `ShellLive` to
@@ -109,7 +109,7 @@ defmodule DojoWeb.ShellLive.Seat do
 
   def enter_clan(%__MODULE__{} = seat, _clan), do: {seat, []}
 
-  @doc "Declare a validated device `root` (`seatHand`)."
+  @doc "Declare a validated journal root or a session-scoped guest seat (`seatHand`)."
   @spec declare_root(t(), String.t()) :: {t(), [effect()]}
   def declare_root(%__MODULE__{root: root, class: class} = seat, root)
       when is_binary(root) and is_pid(class) do

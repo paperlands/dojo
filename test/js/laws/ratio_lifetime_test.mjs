@@ -949,10 +949,9 @@ test('support and currency follow shared uses once, without conflating different
     const join = (left, right) => {
         const children = ['a', 'b'].map(value => ({ type: 'operand', value, children: [] }))
         const tree = { type: 'operator', value: '+', children }
-        const occurrences = new Map(children.map((node, i) => [node, {
-            name: node.value, kind: 'reference', binding: { use: i ? right : left },
-        }]))
-        return makeUse('a+b', { reads: { tree, occurrences }, value: 2 }, {}, {})
+        const sources = [left, right].map(use => ({ kind: 'use', use }))
+        const calc = { ...tree, children: children.map((node, i) => ({ ...node, source: sources[i] })) }
+        return makeUse('a+b', { reads: { tree, calc, sources }, value: 2 }, {})
     }
     const diamond = () => {
         let a = leaf(), b = leaf()
@@ -1159,7 +1158,7 @@ let fig = rig A M B (B.x/90)`))
             reads++
             return at(x, 0)
         }
-        assert.equal(factor.evaluate(poseOf).value, x / 90)
+        assert.deepEqual(factor.evaluate(poseOf).value, rational(BigInt(x), 90n))
         assert.equal(reads, 1)
         assert.deepEqual(factor.exactAt(poseOf).value, rational(BigInt(x), 90n))
         assert.equal(reads, 2)

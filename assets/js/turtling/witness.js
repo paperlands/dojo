@@ -3,6 +3,7 @@ import { polylineEpoch, staticPointEpoch } from './epoch.js'
 import { sameVec3 } from './vec3.js'
 import { forEachTracePoint } from './trace_builder.js'
 import { parseColor } from './color_ink.js'
+import { finiteScalar, valueKey, represented, compare, tagTuple, tupleKind, tupleText } from './numerics.js'
 
 const MAX_VAR_DEPTH = 4
 const DEFAULT_MAX_SIGHTINGS = 512
@@ -30,8 +31,8 @@ function freezeRotation(value) {
 }
 
 function freezeValue(value, depth) {
-    if (typeof value === 'number') return Number.isFinite(value) ? zeroed(value) : undefined
-    if (typeof value === 'string' || typeof value === 'boolean') return value
+    if (typeof value === 'number') return Number.isFinite(value) ? represented(zeroed(value)) : undefined
+    if (finiteScalar(value) || typeof value === 'string' || typeof value === 'boolean') return value
     if (Array.isArray(value)) {
         if (depth <= 0) return undefined
         const out = []
@@ -40,10 +41,7 @@ function freezeValue(value, depth) {
             if (item === undefined) return undefined
             out.push(item)
         }
-        if (typeof value.kind === 'string' && !Object.prototype.propertyIsEnumerable.call(value, 'kind')) {
-            Object.defineProperty(out, 'kind', { value: value.kind, enumerable: false })
-        }
-        return Object.freeze(out)
+        return Object.freeze(tagTuple(out, tupleKind(value)))
     }
     if (isBeing(value)) return Object.freeze({ kind: 'being', name: typeof value.name === 'string' ? value.name : null })
     return undefined
@@ -168,8 +166,8 @@ export function createWitnessCollector({ basisDigest = null, lines = null, maxSi
             turn: scope.turn,
             context: scope.mark,
             invocation: raw.invocation ?? null,
-            previous: Number.isFinite(raw.previous) ? raw.previous : null,
-            scalar: Number.isFinite(raw.scalar) ? raw.scalar : null,
+            previous: finiteScalar(raw.previous) ? represented(raw.previous) : null,
+            scalar: finiteScalar(raw.scalar) ? represented(raw.scalar) : null,
             terms: Array.isArray(raw.terms) && Object.isFrozen(raw.terms) ? raw.terms : null,
             stmtTag: Number.isInteger(raw.stmtTag) ? raw.stmtTag : null,
             penDown: raw.penDown === true,
@@ -314,7 +312,7 @@ export function sightingsAtLine(witness, line) {
     return Object.freeze(enclosing.filter(s => (s.endLine - s.line) === minSpan))
 }
 
-const keysEqual = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+const keysEqual = (a, b) => a === b || JSON.stringify(a, valueKey) === JSON.stringify(b, valueKey)
 
 export function summarizeVisits(visits, line) {
     if (!visits.length) return null
@@ -342,9 +340,9 @@ export function summarizeLine(witness, line) {
     for (const entry of paths.values()) {
         const values = entry.values
         const constant = values.every(value => keysEqual(value, values[0]))
-        const numeric = values.every(value => typeof value === 'number')
-        const monotonic = numeric && values.every((value, i) => i === 0 || value >= values[i - 1])
-        const antitone = numeric && values.every((value, i) => i === 0 || value <= values[i - 1])
+        const numeric = values.every(finiteScalar)
+        const monotonic = numeric && values.every((value, i) => i === 0 || compare(value, values[i - 1]) >= 0)
+        const antitone = numeric && values.every((value, i) => i === 0 || compare(value, values[i - 1]) <= 0)
         trajectories.push(Object.freeze({
             callStack: entry.callStack,
             name: entry.name,
@@ -422,7 +420,7 @@ export function sightingEpoch(sighting) {
 }
 
 const show = value => {
-    if (Array.isArray(value)) return `[${value.map(show).join(', ')}]`
+    if (Array.isArray(value)) return tupleText(value, show)
     if (value && typeof value === 'object' && value.kind === 'being') return value.name ?? 'being'
     return String(value)
 }
@@ -454,7 +452,7 @@ export function colorSwatchOf(value) {
         if (!parsed) return null
         return Object.freeze({ css: parsed.css, hex: parsed.hex, special: parsed.special })
     }
-    if (Array.isArray(value) && value.kind === 'color') {
+    if (Array.isArray(value) && tupleKind(value) === 'color') {
         const parsed = parseColor(value)
         if (!parsed) return null
         return Object.freeze({ css: parsed.css, hex: parsed.hex, special: parsed.special })

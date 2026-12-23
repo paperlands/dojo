@@ -515,11 +515,20 @@ defmodule DojoWeb.ShellLive do
     {:noreply, socket}
   end
 
-  def handle_event("seatHand", %{"root" => root}, socket) do
-    if Dojo.Keep.minted?(root) do
-      {:noreply, step_seat(socket, &Seat.declare_root(&1, root))}
-    else
-      {:noreply, socket}
+  def handle_event("seatHand", payload, socket) when map_size(payload) == 1 do
+    %{root: current, session: session} = socket.assigns
+
+    cond do
+      Dojo.Keep.minted?(payload["root"]) ->
+        {:noreply, step_seat(socket, &Seat.declare_root(&1, payload["root"]))}
+
+      payload["guest"] == true and is_nil(current) and is_binary(session.id) and
+          Application.get_env(:dojo, :guest_seats, false) ->
+        guest = "guest-" <> Base.url_encode64(:crypto.hash(:sha256, session.id), padding: false)
+        {:noreply, step_seat(socket, &Seat.declare_root(&1, guest))}
+
+      true ->
+        {:noreply, socket}
     end
   end
 

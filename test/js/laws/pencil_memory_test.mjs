@@ -18,7 +18,7 @@ as M do
 end`
 
 test('one line fits the same two-place budget through either midpoint, with or without a clock', () => {
-    for (const speed of ['', 'speed 120']) for (const command of ['fw 120', 'goto 120 0', 'arc 120 0']) {
+    for (const speed of ['', 'speed 120']) for (const command of ['fw 120', 'goto 120 0', 'fw 120']) {
         const w = walk(line(speed + '\n  ' + command), { traceMax: 2 })
         w.advance(1000)
         for (const name of ['hand', 'half', 'reading']) {
@@ -28,7 +28,7 @@ test('one line fits the same two-place budget through either midpoint, with or w
 })
 
 test('a real cut and a second authored leg remain contacts even along the same straight line', () => {
-    const w = walk(line('speed 120\n  arc 60 0\n  fw 60'), { traceMax: 4 })
+    const w = walk(line('speed 120\n  fw 60\n  fw 60'), { traceMax: 4 })
     w.advance(137)
     w.cut('M', 137)({ armed: false })
     w.advance(1000)
@@ -67,7 +67,7 @@ let S = (M.x,0,0)
 let shadow = trace S
 as M do
   ${speed}
-  arc 120 360
+  arc (120/(2*pi)) 360
 end`, { traceMax: 4 })
         w.advance(1000)
         const path = w.s.readScalar('shadow').value

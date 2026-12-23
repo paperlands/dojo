@@ -321,7 +321,7 @@ label after`)
 test('a later refusal skips the suffix and preserves already accepted ink at any capacity', () => {
     for (const capacity of [1, 64]) {
         const run = play(until(`  fw 1
-  let A = (0, 0, 5)
+  let A = (1, 0, 5)
   let A.distance = 5
   loop 2 do
     fw 10

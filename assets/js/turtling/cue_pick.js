@@ -161,18 +161,19 @@ export function createCuePick(host) {
                 } else {
                     host.setGhostHover?.(null)
                 }
-                if (reg.drag || reg.onTap) {
+                const drag = typeof reg.drag === 'function' ? reg.drag(hit) : reg.drag
+                if (drag || reg.onTap) {
                     activeGesture = { pointerId: event.pointerId, voice, reg, origin: pt, hit, cancelled: false }
                     capturePointer?.(event.pointerId)
                 }
                 reg.onDown?.(hit, event)
-                return { claimed: true, cursor: reg.drag ? 'grabbing' : reg.cursor, hit }
+                return { claimed: true, cursor: drag ? 'grabbing' : reg.cursor, hit }
             }
             return { claimed: false }
         },
         pointerMove(pt, event) {
             if (!activeGesture || activeGesture.pointerId !== event.pointerId) return false
-            const { voice, reg } = activeGesture
+            const { voice, reg, hit: start } = activeGesture
             if (reg.onTap) {
                 if (!activeGesture.cancelled && !withinTap(activeGesture.origin, pt)) {
                     activeGesture.cancelled = true
@@ -183,7 +184,7 @@ export function createCuePick(host) {
             const hit = hitFor(voice, reg, pt, reg.dragRadiusPx, event)
             if (hit) {
                 if (voice === 'past') host.setGhostHover?.(hit.tMs)
-                reg.onMove?.(hit, event)
+                reg.onMove?.(hit, event, start)
             }
             return true
         },

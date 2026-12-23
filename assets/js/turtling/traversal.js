@@ -1,10 +1,11 @@
 import { isPath, visits } from './geometry.js'
 import { DomainRefusal } from './mafs/tower.js'
+import { finiteScalar } from './mafs/number.js'
 
 export const interpolate = ({ start, end }, u) => start === end ? start : (1-u)*start + u*end
 
 export function stops(values, limit) {
-    if (values.length > limit || !values.every(Number.isFinite)) {
+    if (values.length > limit || !values.every(finiteScalar)) {
         throw new DomainRefusal('stops', 'at most ' + limit + ' finite numbers', values.length + ' inputs')
     }
     return Object.freeze({ kind: 'stops', values: Object.freeze(values) })

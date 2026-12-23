@@ -145,7 +145,7 @@ test('a refused or absent ordinate cannot veto the abscissa or lend it a fictiti
 })
 
 test('the curve includes a closed excursion even when its coordinate writers owe no new landing', () => {
-    const options = { move: 'speed 120\narc 120 360' }
+    const options = { move: 'speed 120\narc (120/(2*pi)) 360' }
     const w = draw(axes('M.y'), options), point = draw(together('M.y'), options)
     w.land(); point.land()
     assert.ok(point.path().runs[0].length > 24)
@@ -237,7 +237,7 @@ test('reinstalling a coauthor cannot change which passage reaches the pencil', (
         for (const guard of ['', 'let A.x<=M.y']) {
             const source = [seat,'as two do',term,guard,'end'].join('\n')
             const run = rows => {
-                const w = draw(rows, { move: 'speed 120\narc 120 180' })
+                const w = draw(rows, { move: 'speed 120\narc (120/pi) 180' })
                 w.land()
                 return [w.path().runs, w.path('copy').runs]
             }
@@ -254,7 +254,7 @@ test('reinstalling a coauthor cannot change which passage reaches the pencil', (
 
 test('a sampled position and a driven interval keep dependencies without lending an interior', () => {
     for (const [rows, move] of [
-        ['let A\nlet A.position=(M.x+0*random,M.y,0)\nlet A.x<=1', 'speed 120\narc 120 180'],
+        ['let A\nlet A.position=(M.x+0*random,M.y,0)\nlet A.x<=1', 'speed 120\narc (120/pi) 180'],
         ['let A\nlet A.x<=M.x\nlet A.x>=M.x\nlet A.y<=1/(M.x-6)\nlet A.y>=1/(M.x-6)\nlet A.z=0', 'speed 12\nfw 12'],
     ]) {
         const w = draw(rows, { move })

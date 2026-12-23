@@ -3,17 +3,18 @@ import { meetAll, nearest as meetNearest } from "./meet.js"
 import { ACCEPT_TOL } from "./realize.js"
 import { AUTHORED, bindWorld, boundTerm, indexByIdentities, isLiveInput, inputPosition, placementPoint, placementTerm, pointQuery, pointSubjects, payloadOf, withPayload, affinePlan, clipAffineDrag, makeAffineTerm } from "./authored.js"
 import { componentLookup, componentOf, motionScope, realizeDistanceTree } from "./component.js"
-import { finite3 } from "./vec3.js"
+import { finite3, len, sub } from "./vec3.js"
 import { balancedWeights } from "./affine.js"
 import { linearForm } from "./linear.js"
 import { sameFactorValues } from "./reactive.js"
+import { finiteScalar } from "../mafs/number.js"
 import { addressOf, bindLaw, installedDriver, placementGroups } from "./replacement.js"
 import { predicateOk } from "./expression.js"
-import { exposed, freePoint } from "./batch.js"
+import { exposed, freePoint, hasBody } from "./batch.js"
 import { availableToMove, canMove, lawContext as lawCtx, pinnedLaw, positionPose } from "./candidate.js"
 import { affineHandWitness } from '../participation.js'
 import { nearestChild } from "./following.js"
-import { heldIdentity, coincidentPartners, heldFrame, hasBody } from "./constraints.js"
+import { heldIdentity, coincidentPartners, heldFrame } from "./constraints.js"
 
 export { heldFrame }
 import { conditionOf, FINITE } from "../numerics.js"
@@ -27,7 +28,10 @@ const cannotMeasure = (law, reason) => ({ status: 'cannot-measure', law, reason 
 
 export function lawViolation(activeLaws, overrides, registry, world) {
     if (!activeLaws || activeLaws.length === 0) return LAWFUL
-    const ctx = lawCtx(registry, overrides, world)
+    return measureLaws(activeLaws, lawCtx(registry, overrides, world))
+}
+
+function measureLaws(activeLaws, ctx) {
     for (const law of activeLaws) {
         const row = AUTHORED[law.feature]
         if (!row?.measure) return cannotMeasure(law, `the whole-law gate does not recognize '${law.feature}'`)
@@ -186,7 +190,7 @@ export function affineResponsePlan(writer, laws, registry, held, seeds = [writer
 function rebindLiveAffine(oldLaw, values) {
     const expr = oldLaw.expression
     const live = expr?.live
-    if (!live || !Array.isArray(values) || !values.every(Number.isFinite)) return null
+    if (!live || !Array.isArray(values) || !values.every(finiteScalar)) return null
     let i = 0
     let bound
     try { bound = linearForm(live.form, () => values[i++]) } catch { return null }
@@ -376,6 +380,26 @@ export function certifyLiveAffine(attempt, verdict, registry, laws, world, allow
     return { ok: true, effectiveLaws, replacements, touched: liveReadMoved }
 }
 
+function pointStep(id, laws, ctx, here, keep) {
+    const query = pointQuery(id, laws, { ...ctx, writerId: id })
+    if (!query.complete || !query.sets.length) return {}
+    const met = meetAll(query.sets)
+    const joint = meetNearest(met, here, { keep })
+    if (joint.ok) {
+        const locus = query.contributions.every(c => c.neutral || c.set) ? met : null
+        return { at: joint.at, locus }
+    }
+    if (met.kind !== 'empty' && measureLaws(query.laws, ctx).status === 'valid') return {}
+    let at = null, gap = -1
+    for (const set of query.sets) {
+        const near = meetNearest(set, here, { keep })
+        if (!near.ok) continue
+        const d = len(sub(near.at, here))
+        if (d > gap) { gap = d; at = near.at }
+    }
+    return { at }
+}
+
 export function continueLaws(verdict, writer, registry, laws, world, hand = null) {
     if (!laws || verdict.kind !== 'accept') return verdict
     const allLaws = laws.active()
@@ -398,8 +422,25 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
 
     if (!finite3(wish)) return verdict
     const committed = world.read(writer, null).position
-    const displaced = (was, next) => was === undefined ||
-        Math.hypot(...next.position.map((v, i) => v - was.position[i])) > CONTINUATION_STEP_TOL
+    const refineFollowers = (candidate, incidence, fixed) => {
+        const ctx = lawCtx(registry, candidate, world)
+        for (let sweep = 0; sweep <= 2 * component.frames.size + 2; sweep++) {
+            let changed = false
+            for (const id of adjustable) {
+                if (id === writer.id || fixed?.has(id)) continue
+                const frame = registry.get(id)
+                const here = world.read(frame, candidate).position
+                const { at } = pointStep(id, incidence, ctx, here, world.read(frame, null).position)
+                if (!at) continue
+                const next = positionPose(world, frame, at)
+                const was = candidate.get(frame)
+                if (was && len(sub(next.position, was.position)) <= CONTINUATION_STEP_TOL) continue
+                candidate.set(frame, next)
+                changed = true
+            }
+            if (!changed) break
+        }
+    }
 
     const solve = (writerWorld) => {
         const work = new Map()
@@ -408,32 +449,11 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
             position: toLocalPoint(world.transform(writer), at) })
         const ctx = lawCtx(registry, work, world, { writerId: writer.id })
 
-        const place = (frame, from, reference, keep, placeCtx = ctx) => {
-            const query = pointQuery(frame.id, from, { ...placeCtx, writerId: frame.id })
-            const { sets } = query
-            if (sets.length === 0 || sets.some((set) => !set)) return null
-            const met = meetAll(sets)
-            if (met.kind !== 'empty') {
-                if (frame === writer && query.contributions.every(c => c.neutral || c.set)) locus = met
-                const near = meetNearest(met, reference, { keep })
-                if (near.ok) return near.at
-            }
-
-            let at = null
-            let gap = -1
-            for (const set of sets) {
-                const near = meetNearest(set, reference, { keep })
-                if (!near.ok) continue
-                const d = Math.hypot(...near.at.map((v, i) => v - reference[i]))
-                if (d > gap) { gap = d; at = near.at }
-            }
-            return at
-        }
         work.set(writer, writerLocal(writerWorld))
-
-        if (bound.length > 0) {
-            const at = place(writer, bound, writerWorld, world.read(writer, null).position)
-            if (at) work.set(writer, writerLocal(at))
+        if (bound.length) {
+            const step = pointStep(writer.id, bound, ctx, writerWorld, committed)
+            locus = step.locus
+            if (step.at) work.set(writer, writerLocal(step.at))
         }
         if (hasLiveAffine) {
             trialFailure = null
@@ -522,24 +542,7 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
                 }
                 const followNonAffine = (candidate, fixed) => {
                     if (!trialLaws.some(l => l.feature !== 'affine' && l.feature !== 'position' && l.feature !== 'coordinate')) return
-                    const incidence = indexByIdentities(trialLaws, pointSubjects)
-                    const sweepCtx = lawCtx(registry, candidate, world, { writerId: writer.id })
-                    let moved = true
-                    for (let sweep = 0; moved && sweep <= 2 * component.frames.size + 2; sweep++) {
-                        moved = false
-                        for (const id of component.frames) {
-                            if (fixed.has(id) || !adjustable.has(id)) continue
-                            const frame = registry.get(id)
-                            if (!frame || frame === writer) continue
-                            const here = world.read(frame, candidate).position
-                            const at = place(frame, incidence, here, world.read(frame, null).position, sweepCtx)
-                            if (!at) continue
-                            const next = positionPose(world, frame, at)
-                            if (!displaced(candidate.get(frame), next)) continue
-                            candidate.set(frame, next)
-                            moved = true
-                        }
-                    }
+                    refineFollowers(candidate, indexByIdentities(trialLaws, pointSubjects), fixed)
                 }
                 const materialize = (positions) => {
                     const candidate = new Map(work)
@@ -625,26 +628,11 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
             }
         }
         if (component.laws.some(law => law.witnesses?.length)) return work
-        let changed = true
-        for (let sweep = 0; changed && sweep <= 2 * component.frames.size + 2; sweep++) {
-            changed = false
-            for (const id of component.frames) {
-                const frame = registry.get(id)
-                if (!frame || frame === writer) continue
-                if (!adjustable.has(id)) continue
-                const here = world.read(frame, work).position
-                const at = place(frame, pointIncidence, here, world.read(frame, null).position)
-                if (!at) continue
-                const next = positionPose(world, frame, at)
-                if (!displaced(work.get(frame), next)) continue
-                work.set(frame, next)
-                changed = true
-            }
-        }
+        refineFollowers(work, pointIncidence)
         return work
     }
 
-    const feasible = (work) => lawViolation(allLaws, work, registry, world).status === 'valid'
+    const feasible = (work, obligations = allLaws) => lawViolation(obligations, work, registry, world).status === 'valid'
 
     let chosen = solve(wish)
     if (hasLiveAffine) {
@@ -659,8 +647,7 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
             hand.locus = locus
             if (chosen === projected) hand.affine = affine
         }
-    } else if (feasible(solve(committed))) {
-
+    } else if (feasible(chosen, bound) && feasible(solve(committed))) {
         let lo = 0
         let hi = 1
         for (let step = 0; step < 16; step++) {
@@ -680,14 +667,16 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
         const member = verdict.component.find((m) => m.frame === frame)
         if (member) { member.pose = pose; continue }
         const at = SE3.compose(world.transform(frame), pose).position
-        if (Math.hypot(...at.map((v, i) => v - world.read(frame, null).position[i])) > CONTINUATION_EDIT_TOL)
+        if (len(sub(at, world.read(frame, null).position)) > CONTINUATION_EDIT_TOL)
             verdict.component.push({ frame, pose })
     }
     return verdict
 }
 
 function componentMeetCandidate(spec, candidate, comp, pump, scope, world, retained = null) {
-    const meeters = comp.laws.filter((law) => AUTHORED[law.feature]?.meet)
+    const writer = spec.operation?.policy === 'target-only' ? spec.operation.movable[0] : null
+    const meeters = comp.laws.filter(law => AUTHORED[law.feature]?.meet &&
+        (writer == null || law.endpoints[0] === writer))
     if (meeters.length === 0) return INAPPLICABLE
     const p = meeters[0].endpoints[0]
     const point = p == null ? null : pump.registry.get(p)
@@ -1043,8 +1032,8 @@ export function applyLaw(spec, pump, world) {
     const candidate = bindLaw({
         feature: spec.feature, endpoints: references, scope: spec.observer.id,
         witnesses: spec.witnesses, sourceIds: spec.sources,
-        frame: row.reference === 'placement' && spec.observer.installation === true
-            ? spec.observer.receiver.id : spec.observer.id,
+        frame: spec.reference?.id ?? (row.reference && spec.observer.installation === true
+            ? spec.observer.receiver.id : spec.observer.id),
         predicate: spec.term ? (payloadOf(spec.feature, spec.term) ?? spec.value) : spec.value,
         owner: spec.owner, source: spec.source ?? spec.expression ?? null,
         expression: spec.term, axis: spec.axis, op: spec.op,
@@ -1164,7 +1153,9 @@ function realizeReach(spec, candidates, pump, world) {
         const comp = componentOf(scope, references)
         const geometric = comp.laws.filter((law) =>
             AUTHORED[law.feature]?.staticVerdict?.(law)?.status !== 'tautology')
-        if (geometric.length > 1) {
+        const scalesAlongTilt = candidate.feature === 'distance' && references.length === 2 && references[0] !== references[1] &&
+            geometric.every(law => law === candidate || (law.feature === 'tilt' && law.endpoints.every(id => references.includes(id))))
+        if (geometric.length > 1 && !scalesAlongTilt) {
 
             const anchors = [...comp.frames].filter((id) => {
                 const frame = pump.registry.get(id)

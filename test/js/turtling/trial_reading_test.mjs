@@ -12,6 +12,7 @@ import {
     createSourceSnapshot,
     readOccurrence,
     readWholeWalk,
+    observeTrial,
     runTrial,
     transportOccurrenceQuestion,
 } from "../../../assets/js/turtling/trial_reading.js"
@@ -530,6 +531,30 @@ test("transport preserves loop count edits, reports unreached on shorter loop, a
         insert: "\nend",
     })
     assert.equal(transportOccurrenceQuestion(qWrapPending, wrapClose.edit).status, "broken")
+})
+
+test("a suspended observation cannot supply a whole-walk comparison after an edit", () => {
+    const { conditions } = captureConditions()
+    const source = createSourceSnapshot("fw 10\nwait 1\nfw 20")
+    const edit = applyCheckedSplice(source, { from: 3, to: 5, expectedText: "10", insert: "12" })
+    const baseline = readWholeWalk(runTrial(source, conditions))
+    let clock = 0
+    const observe = () => observeTrial(edit.toSnapshot, conditions, {}, { clock: () => ++clock, sliceMs: 0 })
+    const retired = observe()
+    const prefix = retired.next().value
+    assert.equal(prefix.snapshot, edit.toSnapshot)
+    assert.equal(prefix.conditions, conditions)
+    assert.equal(prefix.cue.segments[0].to[0], 12)
+    assert.equal(compareWholeWalks(baseline, readWholeWalk(prefix)).status, "unavailable")
+    retired.return()
+    assert.deepEqual(retired.next(), { value: undefined, done: true })
+
+    const run = observe()
+    assert.equal(run.next().done, false)
+    const { value, done } = run.next()
+    assert.ok(done)
+    assert.equal(value.conditions, conditions)
+    assert.equal(compareWholeWalks(baseline, readWholeWalk(value)).status, "ready")
 })
 
 test("whole-walk comparison surfaces segment-limit and segments-overflow while keeping pose diff ready", () => {

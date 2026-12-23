@@ -1,9 +1,11 @@
 import { Versor } from "./mafs/versors.js"
-import { SE3, AXIS_X, AXIS_Y, AXIS_Z } from "./se3.js"
+import { SE3, AXIS_X } from "./se3.js"
 import { conditionOf, demand, measure, format, FINITE } from "./numerics.js"
-import { directionBetween } from "./laws/vec3.js"
-import { screwPosition, screwRotation, screwSegments, screwVertices, shortestArcTwist } from "./flow.js"
+import { facingRotation } from "./facing.js"
+import { screwPosition, screwRotation, turnRotation, screwSegments, screwVertices, shortestArcTwist } from "./flow.js"
+import { requireSegments } from "./pencil.js"
 import { kindOf } from "./mafs/tower.js"
+import { projected, negate } from "./mafs/number.js"
 import { rgbToCss } from "./color_ink.js"
 
 const DEG_TO_RAD = Math.PI / 180
@@ -44,23 +46,52 @@ function jmp(ctx, distance = 0) {
     return relativeTravel(ctx, distance, false, "jmp position")
 }
 
-function arc(ctx, distance = 0, yawAngle = 0, pitchAngle = 0, rollAngle = 0) {
-    const omegaRad = [rollAngle * DEG_TO_RAD, pitchAngle * DEG_TO_RAD, yawAngle * DEG_TO_RAD]
-    return screwTravel(ctx, { vDisp: [distance, 0, 0], omegaRad }, Math.hypot(rollAngle, pitchAngle, yawAngle))
+function axialTurn(ctx, axis, degrees) {
+    const { rotation, position } = ctx.transform
+    const angle = Number(degrees)
+    const omegaRad = [0, 0, 0]
+    omegaRad[axis] = angle * DEG_TO_RAD
+    const axial = Object.freeze({ axis, degrees })
+    return {
+        transform: { position, rotation: turnRotation(rotation, omegaRad, 1, axial) },
+        turn: { omegaRad, angleDeg: Math.abs(angle), axial },
+    }
 }
 
-export function screwTravel(ctx, { vDisp, omegaRad }, steeringDeg = 0) {
+function arc(ctx, radius = 0, yawAngle = 0, pitchAngle = 0, rollAngle = 0) {
+    const angles = [rollAngle, pitchAngle, yawAngle]
+    const active = angles.filter(angle => angle != 0).length
+    if (active === 0) return axialTurn(ctx, 2, 0)
+    if (!radius) {
+        if (!rollAngle && !pitchAngle) return yaw(ctx, yawAngle)
+        if (!rollAngle && !yawAngle) return pitch(ctx, pitchAngle)
+        if (!pitchAngle && !yawAngle) return roll(ctx, rollAngle)
+    }
+    const numeric = angles.map(Number)
+    const steeringDeg = Math.hypot(...numeric)
+    const omegaRad = numeric.map(angle => angle * DEG_TO_RAD)
+    const axial = active === 1
+        ? Object.freeze({
+            axis: rollAngle != 0 ? 0 : pitchAngle != 0 ? 1 : 2,
+            degrees: rollAngle != 0 ? rollAngle : pitchAngle != 0 ? pitchAngle : yawAngle,
+        })
+        : null
+    const distance = Number(radius) * (steeringDeg * DEG_TO_RAD)
+    return screwTravel(ctx, { vDisp: [distance, 0, 0], omegaRad, axial }, steeringDeg)
+}
+
+export function screwTravel(ctx, { vDisp, omegaRad, axial = null }, steeringDeg = 0) {
     const angleDeg = steeringDeg || Math.hypot(...omegaRad) / DEG_TO_RAD
     const distance = Math.hypot(...vDisp)
     const t = ctx.transform
-    const rotation = screwRotation(t.rotation, omegaRad, 1)
+    const rotation = axial ? turnRotation(t.rotation, omegaRad, 1, axial) : screwRotation(t.rotation, omegaRad, 1)
     if (distance === 0) {
-        return { transform: { rotation, position: t.position }, turn: { omegaRad, angleDeg } }
+        return { transform: { rotation, position: t.position }, turn: axial ? { omegaRad, angleDeg, axial } : { omegaRad, angleDeg } }
     }
     const q1 = screwPosition(t.position, t.rotation, omegaRad, vDisp, 1)
     refuseBadPose(ctx, q1, "arc position")
-    const segments = screwSegments(omegaRad)
-    const screw = { omegaRad, vDisp, distance, angleDeg, steeringDeg, segments }
+    const segments = requireSegments(screwSegments(omegaRad, vDisp))
+    const screw = { omegaRad, vDisp, distance, angleDeg, steeringDeg, segments, ...(axial ? { axial } : {}) }
     const transform = { rotation, position: q1 }
     if (ctx.style.down || ctx.lens) {
         const points = screwVertices(t.position, t.rotation, omegaRad, vDisp, 1, segments, q1)
@@ -69,12 +100,13 @@ export function screwTravel(ctx, { vDisp, omegaRad }, steeringDeg = 0) {
     return { transform, travel: "screw", screw, stroke: "break" }
 }
 
-function yaw(ctx, angle = 0) { return arc(ctx, 0, angle) }
-function pitch(ctx, angle = 0) { return arc(ctx, 0, 0, angle) }
-function roll(ctx, angle = 0) { return arc(ctx, 0, 0, 0, angle) }
+
+function yaw(ctx, angle = 0) { return axialTurn(ctx, 2, angle) }
+function pitch(ctx, angle = 0) { return axialTurn(ctx, 1, angle) }
+function roll(ctx, angle = 0) { return axialTurn(ctx, 0, angle) }
 
 function right(ctx, angle = 0) {
-    return yaw(ctx, -angle)
+    return yaw(ctx, negate(angle))
 }
 
 function left(ctx, angle = 0) {
@@ -87,14 +119,8 @@ function faceto(ctx, target) {
 
     refuseBadPose(ctx, [target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]], "faceto direction")
 
-    const dir = directionBetween(pos, target)
-    if (dir === null) return {}
-    const yawAngle = Math.atan2(dir[1], dir[0]) * (180 / Math.PI)
-    const pitchAngle = -Math.atan2(dir[2], Math.hypot(dir[0], dir[1])) * (180 / Math.PI)
-
-    const yawRotation = Versor.fromAxisAngle(AXIS_Z, yawAngle)
-    const pitchRotation = Versor.fromAxisAngle(AXIS_Y, pitchAngle)
-    const rotation = yawRotation.multiply(pitchRotation)
+    const rotation = facingRotation(pos, target)
+    if (!rotation) return {}
 
     return { transform: { rotation }, turn: shortestArcTwist(ctx.transform.rotation, rotation) }
 }
@@ -202,12 +228,13 @@ function turnSpeed(ctx, rate = Infinity) {
 }
 
 function beColour(ctx, color = "silver") {
+    color = projected(color)
     let resolved = color
     if (color === "invisible") resolved = "#00000000"
     else if (conditionOf(color) === FINITE) resolved = `hsla(${~~(360 * color)}, 70%,  72%)`
     else if (color === "random") resolved = `hsla(${~~(360 * (ctx.random ?? Math.random)())}, 70%,  72%)`
     else if (Array.isArray(color) && kindOf(color) !== "point" && (color.length === 3 || color.length === 4)) {
-        resolved = rgbToCss(color[0], color[1], color[2], color.length === 4 ? color[3] : 1)
+        resolved = rgbToCss(...color.map(projected))
     }
     else if (typeof color === "string" && /^([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(color)) resolved = "#" + color
     return {
@@ -253,17 +280,17 @@ const def = (fn, names, ...holes) => {
 }
 
 const SPECS = [
-    def(fw, ["fw", "forward", "fd"], "finite", { strokeSpace: 'local', walk: true }),
-    def(arc, ["arc"], "finite", "finite", "finite", "finite", { strokeSpace: 'local' }),
-    def(right, ["rt", "right"], "finite", { strokeSpace: 'local' }),
-    def(left, ["lt", "left"], "finite", { strokeSpace: 'local' }),
-    def(yaw, ["yaw"], "finite", { strokeSpace: 'local' }),
-    def(pitch, ["pitch", "dive"], "finite", { strokeSpace: 'local' }),
-    def(roll, ["roll"], "finite", { strokeSpace: 'local' }),
-    def(show, ["show"], "finite"),
-    def(hide, ["hide", "hd"]),
-    def(jmp, ["jmp", "jump"], "finite"),
-    def(bold, ["bold"], "finite"),
+    def(fw, ["fw", "forward", "fd"], "finite", { strokeSpace: 'local', walk: true, relative: true }),
+    def(arc, ["arc"], "finite", "angle", "angle", "angle", { strokeSpace: 'local' }),
+    def(right, ["rt", "right"], "angle", { strokeSpace: 'local' }),
+    def(left, ["lt", "left"], "angle", { strokeSpace: 'local' }),
+    def(yaw, ["yaw"], "angle", { strokeSpace: 'local' }),
+    def(pitch, ["pitch", "dive"], "angle", { strokeSpace: 'local' }),
+    def(roll, ["roll"], "angle", { strokeSpace: 'local' }),
+    def(show, ["show"], "finite", { appearance: true }),
+    def(hide, ["hide", "hd"], { appearance: true }),
+    def(jmp, ["jmp", "jump"], "finite", { relative: true }),
+    def(bold, ["bold"], "finite", { appearance: true }),
     def(grid, ["grid"], "finite", "finite"),
     def(goTo, ["goto"], "target", { strokeSpace: 'world', walk: true }),
     def(faceto, ["faceto"], "target", { strokeSpace: 'world' }),
@@ -279,8 +306,8 @@ const SPECS = [
     def(limitRecurse, ["limitRecurse"], "measure"),
     def(limitCommand, ["limitCommand"], "measure"),
     def(limitMessage, ["limitMessage"], "measure"),
-    def(beColour, ["beColour", "color", "colour"], "word"),
-    def(null, ["shout"], "word", "measure"),
+    def(beColour, ["beColour", "color", "colour"], "word", { appearance: true }),
+    def(null, ["shout"], "word", "payload"),
     def(null, ["stop"]),
 ]
 export const COMMAND_SPECS = Object.freeze(SPECS)

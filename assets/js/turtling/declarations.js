@@ -5,50 +5,31 @@ import { SE3 } from './se3.js'
 import { isBeing } from './frame.js'
 import { Drawing, markLocal, project, bindUse, useOf } from './bindings.js'
 import { toSpace } from './space.js'
-import { spellingOf } from './numerics.js'
+import { finiteScalar, projected, spellingOf } from './numerics.js'
 import { notice } from './report.js'
-import { kindOf, sameValue } from './mafs/tower.js'
+import { kindOf } from './mafs/tower.js'
 import { parseMemo } from './mafs/parse_memo.js'
 import { driveOf } from './laws/authored.js'
 import { linearForm } from './laws/linear.js'
 import { reactiveReading, unsampled } from './laws/reactive.js'
-import { makeUse, constantUse, unavailableUse, guardedUse, useFrames } from './laws/use.js'
-import { acquireArgument } from './arguments.js'
+import { makeUse, constantUse, unavailableUse, guardedUse, useFrames, projectionOfReading } from './laws/use.js'
+import { acquireArgument, bareName, namedArgument } from './arguments.js'
 import { bindingReader, evalOrBlock, evaluateExpr, readExpr, readOrBlock, retryBlocked } from './expressions.js'
 import { isGeometry, isPath, isWalkName } from './geometry.js'
 
 export function makeObserver(expr, scope, deps, node = null, readDomain = 'measure') {
-    const observe = (sample, bind, facet, evalDomain, functions) => {
-        if (!facet) return readExpr(expr, scope, deps, readDomain, sample, bind, node)
-        const evaluator = Object.create(deps.mathEvaluator)
-        evaluator.resolveExternal = facet
-        evaluator.resolveSubjectFacet = (being, property) => facet(`@${being.id}.${property}`)
-        evaluator.owns = null
-        evaluator.userFunctions = functions
-        evaluator.domain = evalDomain
-        return readExpr(expr, scope, { mathEvaluator: evaluator, mathParser: deps.mathParser }, readDomain, sample, bind, node)
-    }
-    observe.current = functions => {
-        for (const [key, entry] of functions) if (deps.mathEvaluator.userFunctions?.get(key) !== entry) return false
-        return true
-    }
-    const checkedVersions = new WeakMap()
-    observe.scopedCurrent = scoped => {
-        if (!scoped?.length || !deps.readStatic) return true
-        const version = deps.bindingVersion?.() ?? 0
-        if (checkedVersions.get(scoped) === version) return true
-        for (const [name, value] of scoped) {
-            const entry = deps.readStatic(name)
-            if (!entry.ok || !sameValue(entry.value, value)) return false
-        }
-        checkedVersions.set(scoped, version)
-        return true
-    }
+    const observe = (sample, bind) => readExpr(expr, scope, deps, readDomain, sample, bind, node)
+    observe.mathEvaluator = deps.mathEvaluator
     return observe
 }
 
 const bindingEpoch = deps => `${deps.mathParser.epoch}:${deps.bindingVersion?.() ?? 0}`
 
+function inputUse(expr, reading, deps) {
+    if (!deps.inFigure && !reading.reads.waiting && (reading.reads.samples.length || isGeometry(reading.value)))
+        return constantUse(reading.value, expr, reading.reads.tree)
+    return makeUse(expr, reading, deps)
+}
 function followBinding(expr, deps, initial, term = null, domain = 'measure', onReading = null) {
     let epoch = initial?.error ? null : bindingEpoch(deps)
     let held = initial?.reads?.samples.length ? { value: initial.value } : null
@@ -75,8 +56,7 @@ function followBinding(expr, deps, initial, term = null, domain = 'measure', onR
         const next = readExpr(expr, scope, currentDeps, domain, null, null, term)
         if (next.error) throw next.error
         accept(next, currentDeps)
-        const use = next.reads.waiting ? unavailableUse(expr, 'waiting')
-            : makeUse(expr, next, scope, currentDeps, { domain, term })
+        const use = inputUse(expr, next, currentDeps)
         return { value: next.value, use }
     }
     let refreshing = false
@@ -94,50 +74,50 @@ function followBinding(expr, deps, initial, term = null, domain = 'measure', onR
     return read
 }
 
-function readingSource(node, scope, deps, initial, revisable) {
-    const expr = node.meta.expr
-    if (!revisable) return { initial }
-    const observe = makeObserver(expr, scope, deps, node)
-    let currentUse = makeUse(expr, initial, scope, deps, { term: node })
+function readingSource(node, scope, deps, initial, observe = null) {
+    const { expr } = node.meta
+    let currentUse = makeUse(expr, initial, deps)
     const resolve = followBinding(expr, deps, initial, node, 'measure', next => {
-        const refreshed = makeUse(expr, next, scope, deps, { term: node })
+        const refreshed = makeUse(expr, next, deps)
         if (currentUse.current() && currentUse.sameSupport(refreshed)) return
         currentUse = refreshed
-        read.projection = reactiveReading(next, observe).projection
+        if (observe) read.projection = projectionOfReading(next, deps.mathEvaluator)
     })
     const read = () => resolve(scope, deps)
     read.capture = () => resolve(scope, deps, unsampled)
     read.currentUse = () => resolve.refreshUse(scope, deps) ? currentUse : unavailableUse(expr, 'unresolved')
-    read.projection = reactiveReading(initial, observe).projection
+    if (observe) read.projection = projectionOfReading(initial, deps.mathEvaluator)
     return { initial, read, observe, use: currentUse }
 }
 
 function* declarationSource(node, scope, deps) {
-    parseMemo(deps.mathParser, node.meta.expr, node)
-    const initial = yield* retryBlocked(bindingReader(node.meta.expr, scope, deps, 'measure', node))
+    const { expr } = node.meta
+    parseMemo(deps.mathParser, expr, node, scope)
+    const initial = yield* retryBlocked(bindingReader(expr, scope, deps, 'measure', node))
+    if (isBeing(initial.value)) return { initial }
     if (initial.reads.samples.length) {
         if (initial.error) throw initial.error
         return { initial: { value: initial.value }, sampled: initial,
-            use: makeUse(node.meta.expr, initial, scope, deps, { term: node }) }
+            use: inputUse(node.meta.expr, initial, deps) }
     }
     if (['TowerRefusal', 'DomainRefusal'].includes(initial.error?.name)) throw initial.error
 
     const constructed = initial.reads.constructedPath && (initial.reads.live ||
         initial.reads.inputs.some(([origin]) => origin === 'external' || origin === 'function'))
-    const source = readingSource(node, scope, deps, initial, !isGeometry(initial.value) || constructed)
-    if (!source.use) source.use = makeUse(node.meta.expr, initial, scope, deps, { term: node })
-    return source
+    if (isGeometry(initial.value) && !constructed)
+        return { initial, use: makeUse(expr, initial, deps) }
+    return readingSource(node, scope, deps, initial, makeObserver(expr, scope, deps, node))
 }
 
 function lawEffect(feature, target, source, { axis = null, owner = null, ...details }) {
     const { initial, observe } = source
     return {
         type: 'law', feature, target,
-        value: feature === 'position' ? (toSpace(initial.value) ?? initial.value) : initial.value,
+        value: feature === 'position' ? (toSpace(initial.value) ?? initial.value) : projected(initial.value),
         ...details, axis, owner,
 
         read: initial.reads?.live || initial.reads?.inputs?.length
-            ? reactiveReading(initial, observe) : null,
+            ? reactiveReading(initial, observe, projected) : null,
 
         sources: initial.reads?.frames?.size ? [...initial.reads.frames].map((f) => f.id ?? f) : [],
 
@@ -183,15 +163,17 @@ function birthEvent(name, state, owner, profile = null) {
 }
 
 export function* declareExistence(node, scope, state) {
-    const name = String(yield* evalOrBlock(node.value, scope, state.deps, 'word'))
-    yield birthEvent(name, state, node.span ?? null)
+    const value = yield* evalOrBlock(node.value, scope, state.deps, 'word')
+    yield birthEvent(isBeing(value) ? node.value : String(value), state, node.span ?? null)
 }
 
 export function* declareValue(node, scope, state) {
     const owner = node.span ?? null
     const name = node.value.startsWith('"') || node.value.startsWith("'")
         ? String(yield* evalOrBlock(node.value, scope, state.deps, 'word')) : node.value
-    const call = figureCallOf(node.meta.expr, state.functions, scope)
+    const { expr } = node.meta
+    const subject = namedArgument(expr, scope, state, 'measure')
+    const call = subject || isBeing(scope[expr]) ? null : figureCallOf(expr, state.functions, scope)
     if (call?.trace) {
         yield* declareTrace(name, call.args, node, scope, state)
         markLocal(scope, name)
@@ -201,7 +183,7 @@ export function* declareValue(node, scope, state) {
         yield* declareFigure(name, call, owner, scope, state)
         return
     }
-    const source = yield* declarationSource(node, scope, state.deps)
+    const source = isBeing(subject) ? { initial: { value: subject } } : yield* declarationSource(node, scope, state.deps)
     const kind = source.initial.error ? null : kindOf(source.initial.value)
     const use = source.use ?? null
     const effect = (VALUE_EFFECTS.get(kind) ?? valueEffect)(name, source, owner, state)
@@ -219,12 +201,12 @@ export function* declareTrace(name, args, node, scope, state) {
     const sink = args.length === 2 ? yield* evalOrBlock(args[1], scope, state.deps, 'word') : null
     yield { ...mark, target, subject: args[0], sink }
 }
+const namesSubject = (expr, scope, deps) => bareName(expr, scope) && !deps.mathEvaluator.owns?.(expr)
 function* lawSubjects(meta, scope, deps) {
     const selectors = meta.subjects ?? [meta.target], subjects = []
     for (const selector of selectors) {
         if (selector != null && typeof selector === 'object') { subjects.push(selector); continue }
-        const bound = selector.startsWith('"') || Object.hasOwn(scope, selector) || deps.mathEvaluator.owns?.(selector) === true
-        const subject = bound ? (yield* evalOrBlock(selector, scope, deps, 'word')) : selector
+        const subject = namesSubject(selector, scope, deps) ? selector : yield* evalOrBlock(selector, scope, deps, 'word')
         if (!isBeing(subject) && (typeof subject !== 'string' || !subject)) throw new Error('a law subject must name a thing')
         subjects.push(subject)
     }
@@ -256,70 +238,70 @@ function staleBindingUse(oldUse, freshUse) {
         readIds: () => [...new Set([...(oldUse?.readIds?.() ?? []), ...(freshUse.readIds?.() ?? [])])],
         stableAt: () => false,
         tokens: [...(oldUse?.tokens ?? []), ...(freshUse.tokens ?? [])],
-        sameSupport: other => freshUse.sameSupport?.(other) === true,
+        sameSupport: () => false,
     })
+}
+
+function* affineFactor(name, scope, state, node) {
+    const local = useOf(scope, name)
+    const live = local?.use && (typeof local.use.current !== 'function' || local.use.current())
+    const reading = yield* readOrBlock(name, scope, state.deps, node)
+    const fresh = makeUse(name, reading, state.deps)
+    if (!live) return { value: reading.value, use: local?.use ? staleBindingUse(local.use, fresh) : fresh }
+    const only = fresh?.wrappedUse ?? null
+    if (!only || !(only === local.use || only.sameSupport?.(local.use) === true)) {
+        return { value: reading.value, use: fresh }
+    }
+    const value = local.value !== undefined ? local.value : local.use.initialReading?.value
+    return { value, use: guardedUse(local.use, local.token) }
+}
+
+function* pointSource(node, scope, deps) {
+    const { expr } = node.meta
+    if (namesSubject(expr, scope, deps)) return expr
+    const initial = yield* readOrBlock(expr, scope, deps, node)
+    if (isBeing(initial.value) || typeof initial.value === 'string') return initial.value
+    const { currentUse } = readingSource(node, scope, deps, initial).read
+    return () => {
+        const use = currentUse()
+        if (!use.current()) return null
+        const { value } = use.initialReading
+        if (!use.live) return toSpace(value) ? use : null
+        return Array.isArray(value) && value.length && value.every(x => kindOf(x) === 'number') ? use : null
+    }
 }
 
 export function* declareLaw(node, scope, state) {
     const meta = node.meta, feature = node.value, position = feature === 'position'
     const { target, subjects, movers } = yield* lawSubjects(meta, scope, state.deps)
+    if (feature === 'facing') {
+        const aim = yield* pointSource(node, scope, state.deps)
+        yield { type: 'law', feature, target, aim, owner: node.span }
+        return
+    }
     if (feature === 'turn' || feature === 'affine') {
-        let bound = meta
+        const active = feature === 'affine' && state.deps.inFigure
+        const values = [], factors = []
+        for (const name of meta.factors ?? []) {
+            const { value, use } = active ? yield* affineFactor(name, scope, state, node)
+                : { value: yield* evalOrBlock(name, scope, state.deps) }
+            if (!finiteScalar(value)) {
+                throw new Error(`'${name}' must be a finite ${feature} factor`)
+            }
+            values.push(value)
+            if (active) factors.push(use ?? constantUse(value, name))
+        }
+        let i = 0
+        const bound = meta.factors ? linearForm(meta.form, () => values[i++]) : meta
+        if (!bound) throw new Error(`a ${feature} ratio must be finite`)
         let live = null
-        if (meta.factors) {
-            const values = []
-            const uses = []
-            const readings = []
-            for (const name of meta.factors) {
-                let reading
-                let value
-                let use = null
-                const local = useOf(scope, name)
-                if (feature === 'affine' && state.deps.inFigure) {
-                    const liveLocal = local?.use && (typeof local.use.current !== 'function' || local.use.current())
-                    if (liveLocal) {
-                        const frameReading = yield* readOrBlock(name, scope, state.deps, node)
-                        const fresh = makeUse(name, frameReading, scope, state.deps, { term: node })
-                        const only = fresh?.descriptors?.size === 1 ? [...fresh.descriptors.values()][0] : null
-                        const same = only?.kind === 'use' && (only.use === local.use || only.use?.sameSupport?.(local.use) === true)
-                        if (same) {
-                            value = local.value !== undefined ? local.value : local.use.initialReading?.value
-                            use = guardedUse(local.use, local.token)
-                            reading = { value, reads: null }
-                        } else {
-                            reading = frameReading
-                            value = frameReading.value
-                            use = fresh
-                        }
-                    } else {
-                        reading = yield* readOrBlock(name, scope, state.deps, node)
-                        value = reading.value
-                        const fresh = makeUse(name, reading, scope, state.deps, { term: node })
-                        use = local?.use ? staleBindingUse(local.use, fresh) : fresh
-                    }
-                } else {
-                    reading = { value: yield* evalOrBlock(name, scope, state.deps), reads: null }
-                    value = reading.value
-                }
-                const n = value
-                if (!Number.isFinite(n)) throw new Error(`'${name}' must be a finite ${feature} factor`)
-                values.push(n)
-                readings.push(reading)
-                uses.push(use)
-            }
-            let i = 0
-            bound = linearForm(meta.form, () => values[i++])
-            if (feature === 'affine' && state.deps.inFigure) {
-                const factors = uses.map((use, idx) => use ?? constantUse(values[idx], meta.factors[idx]))
-                for (const factor of factors) {
-                    if (!factor.captured) continue
-                    const frames = useFrames(factor, new Set(subjects.filter(isBeing)))
-                    state.deps.guardConstruction?.({ frames, current: factor.current })
-                }
-                if (factors.some(f => f.live || f.unprojectable || (typeof f.current === 'function' && !f.current()))) {
-                    live = { form: meta.form, factors, values: Object.freeze([...values]) }
-                }
-            }
+        for (const factor of factors) {
+            if (!factor.captured) continue
+            const frames = useFrames(factor, new Set(subjects.filter(isBeing)))
+            state.deps.guardConstruction?.({ frames, current: factor.current })
+        }
+        if (factors.some(f => f.live || f.unprojectable || (typeof f.current === 'function' && !f.current()))) {
+            live = { form: meta.form, factors, values: Object.freeze(values) }
         }
         const { weights, sections } = bound
         const payload = feature === 'turn' ? { weights } :
@@ -331,7 +313,7 @@ export function* declareLaw(node, scope, state) {
     const initial = revisable ? (yield* readOrBlock(meta.expr, scope, state.deps, node))
         : { value: yield* evalOrBlock(meta.expr, scope, state.deps), reads: null }
     const source = { initial, observe: revisable ? makeObserver(meta.expr, scope, state.deps, node) : null }
-    if (position && state.deps.inFigure) source.use = makeUse(meta.expr, initial, scope, state.deps, { term: node })
+    if (position && state.deps.inFigure) source.use = makeUse(meta.expr, initial, state.deps)
     yield lawEffect(feature, target, source, {
         ...(position && state.deps.inFigure ? { positionUse: source.use } : {}),
         owner: node.span ?? null,
@@ -362,7 +344,7 @@ function* declareFigure(name, figure, owner, scope, state) {
         const index = inputs.length
         inputs.push(yield* acquireArgument(arg, scope, state, domain, false, capture))
         uses[index] = reading && !reading.error
-            ? makeUse(arg, reading, scope, state.deps, { domain, term: figure.args })
+            ? inputUse(arg, reading, state.deps)
             : null
         argReaders.push(followBinding(arg, state.deps, reading, figure.args, domain))
     }
@@ -387,8 +369,10 @@ export function spawnEvent(state, scope, name, body, functions, extra = {}) {
         receiver: extra.receiver ?? null, site: extra.site ?? null,
         origin: SE3.clone(state.transform), style: { ...state.style },
         code: { ast: body, functions: { ...(functions ?? state.functions) } },
-        env: { userspace: new Map(state.deps.mathParser.userspace), loopCounter: state.loopCounter,
-            scope: project(scope), birthtime: state.birthtime + state.elapsedTime },
+        env: {
+            limits: state.authoredLimits, userspace: new Map(state.deps.mathParser.userspace),
+            loopCounter: state.loopCounter, scope: project(scope), birthtime: state.birthtime + state.elapsedTime,
+        },
     }
 }
 

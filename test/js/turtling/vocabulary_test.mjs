@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 import { classifyCursor, collectDocScope, buildCompletions, buildBranchCompletions, spliceCompletionCandidate } from '../../../assets/js/turtling/vocabulary.js'
 import { COMMAND_SPECS } from '../../../assets/js/turtling/commands.js'
-import { canonicalCommandName } from '../../../assets/js/turtling/forms.js'
+import { branchSlotAt, canonicalCommandName } from '../../../assets/js/turtling/forms.js'
 import { SCALAR_BUILTINS } from '../../../assets/js/turtling/mafs/tower.js'
 import { evaluateCandidate } from '../../../assets/js/turtling/detached_eval.js'
 import { ALL_TRAY_INKS, PAINT_BOX, mixOklab } from '../../../assets/js/turtling/color_ink.js'
@@ -179,6 +179,29 @@ describe('collectDocScope', () => {
 })
 
 describe('buildBranchCompletions', () => {
+    test('optional header branches invite first and offer values only in the extra gap', () => {
+        const branch = (before, opts) => buildBranchCompletions(before + ' do\n  \nend', before.length, opts)
+        const labels = result => result.items.map(item => item.label)
+        const invitation = before => branchSlotAt(before + ' do', before.length).slot.invite
+        assert.equal(invitation('def petal'), 'add a property')
+        assert.equal(branch('def petal'), null)
+        assert.deepEqual(labels(branch('def petal s')), ['step', 'size'])
+        assert.deepEqual(labels(branch('def petal siz')), ['size'])
+        assert.equal(branch('def petal size'), null)
+        assert.deepEqual(labels(branch('def petal ')), ['len', 'angle', 'step', 'size', 'n'])
+        assert.deepEqual(labels(branch('def petal angle len ')), ['step', 'size', 'n'])
+        assert.equal(invitation('as moon'), 'draw on a sheet')
+        const live = () => [{ name: 'moon' }, { name: 'sky' }, { name: 'sky' }]
+        assert.deepEqual(labels(branch('as moon ', { getBeings: live })), ['sky', 'world'])
+        assert.deepEqual(labels(branch('as moon s', { getBeings: live })), ['sky'])
+        assert.equal(branch('as moon sky', { getBeings: live }), null)
+        assert.equal(invitation('when "ping"'), 'name the message')
+        assert.deepEqual(labels(branch('when "ping" ')), ['msg'])
+        assert.deepEqual(labels(branch('when "ping" m')), ['msg'])
+        assert.equal(branch('when "ping" msg'), null)
+        assert.equal(branch('when x > 2 '), null)
+        assert.equal(buildBranchCompletions('def petal do', 10), null)
+    })
     test('loop offers count, forever, until, when, and elevates matching enclosing def count param', () => {
         const plain = buildBranchCompletions('loop  do\n  \nend', 5)
         assert.ok(plain)
@@ -203,6 +226,13 @@ describe('buildBranchCompletions', () => {
             withA.items.map((item) => item.label),
             ['B', 'size =', 'A.distance =', 'A.position =', 'distance(A, B) ='],
         )
+
+        const pair = 'let sun\nlet needle\nlet '
+        const { items } = buildBranchCompletions(pair, pair.length)
+        const aim = find(items, 'needle.facing =')
+        assert.equal(aim.previewText, 'needle.facing = sun')
+        assert.equal(aim.applySpec.snippet, 'needle.facing = ${1:sun}${}')
+        assert.equal(find(items, 'tilt(needle, sun) =').previewText, 'tilt(needle, sun) = 60')
     })
 
     test('when offers condition, shout event, being proximity, and ambient pointer', () => {
@@ -211,8 +241,34 @@ describe('buildBranchCompletions', () => {
         const branch = buildBranchCompletions(doc, offset, { ambients: [{ name: 'pointer', present: true }] })
         assert.deepEqual(
             branch.items.map((item) => item.label),
-            ['2 > 1', "'hello'", 'A.distance < 50', 'pointer.present'],
+            ['pointer.present', 'A.distance < 50', "'hello'"],
         )
+    })
+
+    test('when distinguishes thresholds from predicates and reports only witnessed truth', () => {
+        const doc = "let size = 40\nlet active = 3 > 5\nlet text = 'go >'\nwhen  do\n  \nend"
+        const at = doc.indexOf('when ') + 5
+        const getWitness = source => evaluateCandidate(source, { witness: true, witnessOnly: true }).witness
+        const branch = buildBranchCompletions(doc, at, { getWitness })
+        assert.deepEqual(branch.items.map(item => item.label), ['active', 'size > 10', "'hello'"])
+        assert.equal(branch.items[0].readout, '= false')
+        assert.equal(branch.items[1].readout, '= true')
+        assert.equal(branch.items[1].applySpec.selectFrom, 7)
+        const unplayed = buildBranchCompletions(doc, at)
+        assert.equal(unplayed.items[1].readout, null)
+    })
+
+    test('when collects literal shouts across siblings, not comments, duplicates or computed topics', () => {
+        const doc = [
+            'as ear do', '  when  do', '  end', 'end',
+            'as crier do', "  shout 'jump' 40", '  shout "jump" 20', '  shout topic',
+            "  # shout 'ghost'", '  shout "turn right"', 'end',
+        ].join('\n')
+        const branch = buildBranchCompletions(doc, doc.indexOf('when ') + 5)
+        assert.deepEqual(branch.items.map(item => item.label), ['"jump"', '"turn right"'])
+        const body = "when 'jump' height do\n  fw hei\nend\nfw hei"
+        assert.ok(find(buildCompletions(body, body.indexOf('hei\n') + 3), 'height'))
+        assert.ok(!find(buildCompletions(body, body.length), 'height'))
     })
 
     test('color offers live unquoted color words and continuous verbs return null', () => {
@@ -310,10 +366,29 @@ describe('buildCompletions', () => {
         assert.equal(find(flatItems, 'loop').opensSlot, true)
         assert.equal(find(flatItems, 'color').opensSlot, true)
         assert.equal(find(flatItems, 'let').opensSlot, true)
-        assert.equal(find(flatItems, 'def').snippet, 'def ${1:name} do\n  ${}\nend')
+        assert.equal(find(flatItems, 'def').snippet, 'def ${1:name} do\n  \nend')
         assert.equal(find(flatItems, 'draw'), undefined)
         assert.equal(find(flatItems, 'goto').snippet, 'goto ${1:0} ${2:0}${}')
         assert.equal(find(flatItems, 'when').previewText, 'when 2>1 do\n  \nend')
+    })
+
+    test('adding properties changes the next command suggestions, previews and editable defaults together', () => {
+        const before = 'def petal len angle n do\n  '
+        const items = buildCompletions(before + '\nend', before.length, { readouts: false })
+        for (const [label, param] of [['fw', 'len'], ['jmp', 'len'], ['rt', 'angle'], ['lt', 'angle']]) {
+            const item = find(items, label)
+            assert.equal(item.param, param)
+            assert.equal(item.readout, null)
+            assert.equal(item.previewText, label + ' ' + param)
+            assert.equal(item.applySpec.text, item.previewText)
+            assert.equal(item.snippet, label + ' ${1:' + param + '}${}')
+        }
+        assert.equal(find(items, 'goto').snippet, 'goto ${1:0} ${2:0}${}')
+        assert.equal(find(items, 'loop').opensSlot, true)
+        const outside = before + '\nend\n'
+        assert.equal(find(buildCompletions(outside, outside.length), 'fw').previewText, 'fw 50')
+        const inner = before + 'def leaf step do\n    '
+        assert.equal(find(buildCompletions(inner, inner.length), 'fw').previewText, 'fw step')
     })
 
     test('witness locals carry live readouts', () => {

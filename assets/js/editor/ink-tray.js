@@ -11,7 +11,8 @@ import {
     formatColorVoice,
     isNamedInk,
 } from '../turtling/color_ink.js'
-import { classify, ROLE, splitLines } from '../turtling/parse.js'
+import { classify, classifyLine, PLACE, ROLE, splitLines } from '../turtling/parse.js'
+import { lineSpan } from '../turtling/line_span.js'
 
 const COLOR_CMD_RE = /^([ \t]*)(?:color|colour|beColour)([ \t]+)(.*)$/
 const COLOR_CALL_RE = /\b(rgba?|hsla?|oklcha?|mix)\s*\(([^()]*)\)/g
@@ -141,7 +142,7 @@ const lineInfoAt = (docText, pos) => {
                 role: rows[i]?.role ?? ROLE.code,
             }
         }
-        offset = end + 1
+        offset = end + (docText[end] === '\r' && docText[end + 1] === '\n' ? 2 : 1)
     }
     return { lineNumber: 1, lineText: '', lineStart: 0, col: 0, role: ROLE.code }
 }
@@ -193,8 +194,8 @@ const findInlineColorAt = (codeLine, lineStart, col) => {
     return null
 }
 
-export function matchColorSite(docText, pos, { explicit = false } = {}) {
-    const info = lineInfoAt(docText, pos)
+export function matchColorSite(docText, pos, { explicit = false, caret } = {}) {
+    const info = caret?.line ?? lineInfoAt(docText, pos)
     if (info.role !== ROLE.code) return null
     const code = stripLineComment(info.lineText)
     if (info.col > code.length) return null
@@ -275,104 +276,46 @@ export function matchColorSite(docText, pos, { explicit = false } = {}) {
     return null
 }
 
-export function scanColorTokens(docText) {
-    const lines = splitLines(docText)
-    const rows = classify(lines)
-    const tokens = []
-    let offset = 0
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i]
-        const role = rows[i]?.role ?? ROLE.code
-        if (role === ROLE.code) {
-            const code = stripLineComment(line)
-            const covered = []
-            const cmd = COLOR_CMD_RE.exec(code)
-            if (cmd) {
-                const argStartCol = cmd[0].length - cmd[3].length
-                const trimmed = cmd[3].trimEnd()
-                if (trimmed.length > 0) {
-                    const from = offset + argStartCol
-                    const to = from + trimmed.length
-                    const stat = parseStaticColorExpr(trimmed)
-                    covered.push([argStartCol, argStartCol + trimmed.length])
-                    if (stat?.parsed) {
-                        tokens.push({
-                            kind: 'literal',
-                            from,
-                            to,
-                            text: trimmed,
-                            line: i + 1,
-                            parsed: stat.parsed,
-                            css: stat.parsed.css,
-                            special: stat.parsed.special,
-                            mix: stat.mix ?? null,
-                            voice: stat.voice,
-                        })
-                    } else {
-                        tokens.push({
-                            kind: 'computed',
-                            from,
-                            to,
-                            text: trimmed,
-                            line: i + 1,
-                            parsed: null,
-                            css: null,
-                            special: null,
-                            mix: null,
-                            voice: 'name',
-                        })
-                    }
-                }
-            }
+function scanInkLine(tokens, text, offset, line) {
+    const code = stripLineComment(text)
+    const covered = []
+    const add = (start, value, computed = false) => {
+        const end = start + value.length
+        if (covered.some(([lo, hi]) => start < hi && end > lo)) return
+        const stat = parseStaticColorExpr(value)
+        const parsed = stat?.parsed ?? null
+        if (!parsed && !computed) return
+        covered.push([start, end])
+        tokens.push({
+            kind: parsed ? 'literal' : 'computed',
+            from: offset + start, to: offset + end, text: value, line,
+            parsed, css: parsed?.css ?? null, special: parsed?.special ?? null,
+            mix: stat?.mix ?? null, voice: stat?.voice ?? 'name',
+        })
+    }
+    const cmd = COLOR_CMD_RE.exec(code)
+    if (cmd && cmd[3].trimEnd()) add(cmd[0].length - cmd[3].length, cmd[3].trimEnd(), true)
+    for (const pattern of [COLOR_CALL_RE, QUOTED_HEX_RE]) {
+        pattern.lastIndex = 0
+        for (const match of code.matchAll(pattern)) add(match.index, match[0])
+    }
+}
 
-            const overlaps = (s, e) => covered.some(([cs, ce]) => s < ce && e > cs)
-            COLOR_CALL_RE.lastIndex = 0
-            let m
-            while ((m = COLOR_CALL_RE.exec(code)) !== null) {
-                const s = m.index
-                const e = s + m[0].length
-                if (overlaps(s, e)) continue
-                const stat = parseStaticColorExpr(m[0])
-                if (stat?.parsed) {
-                    covered.push([s, e])
-                    tokens.push({
-                        kind: 'literal',
-                        from: offset + s,
-                        to: offset + e,
-                        text: m[0],
-                        line: i + 1,
-                        parsed: stat.parsed,
-                        css: stat.parsed.css,
-                        special: stat.parsed.special,
-                        mix: stat.mix ?? null,
-                        voice: stat.voice,
-                    })
-                }
-            }
-            QUOTED_HEX_RE.lastIndex = 0
-            while ((m = QUOTED_HEX_RE.exec(code)) !== null) {
-                const s = m.index
-                const e = s + m[0].length
-                if (overlaps(s, e)) continue
-                const stat = parseStaticColorExpr(m[0])
-                if (stat?.parsed) {
-                    covered.push([s, e])
-                    tokens.push({
-                        kind: 'literal',
-                        from: offset + s,
-                        to: offset + e,
-                        text: m[0],
-                        line: i + 1,
-                        parsed: stat.parsed,
-                        css: stat.parsed.css,
-                        special: stat.parsed.special,
-                        mix: null,
-                        voice: 'rgb',
-                    })
-                }
-            }
-        }
-        offset += line.length + 1
+export function scanColorTokens(doc, range = null) {
+    const lines = typeof doc?.line === 'function' ? null : splitLines(doc)
+    const first = range?.first ?? 1
+    const last = range?.last ?? lines?.length ?? doc.lines
+    const tokens = []
+    const start = lines ? 1 : first
+    let place = start === 1 ? PLACE.out : lineSpan(doc, 1, start).next
+    let offset = start === 1 ? 0 : doc.line(start).from
+    for (let n = start; n <= last; n++) {
+        const text = lines ? lines[n - 1] : doc.line(n).text
+        const step = classifyLine(place, text)
+        if (n >= first && step.role === ROLE.code) scanInkLine(tokens, text, offset, n)
+        place = step.next
+        offset += text.length
+        offset += lines && doc?.[offset] === '\r' && doc[offset + 1] === '\n' ? 2 : 1
     }
     return tokens
 }
@@ -894,21 +837,25 @@ const paintSuzuriSea = (canvas, hue) => {
     ctx.putImageData(img, 0, 0)
 }
 
-const extractWitnessLineColors = (witness, line) => {
-    const sightings = witness?.sightings
-    if (!Array.isArray(sightings) || sightings.length === 0) return []
-    const seen = new Set()
-    const colors = []
-    for (const s of sightings) {
-        if (s.line !== line || s.color == null) continue
-        const parsed = parseColor(s.color)
-        if (!parsed || parsed.special === 'invisible' || parsed.a <= 0.001) continue
-        if (seen.has(parsed.css)) continue
-        seen.add(parsed.css)
-        colors.push(parsed)
-        if (colors.length >= 6) break
+const colorsByWitness = new WeakMap()
+
+function extractWitnessLineColors(witness, line) {
+    if (!Array.isArray(witness?.sightings)) return []
+    let byLine = colorsByWitness.get(witness)
+    if (!byLine) {
+        byLine = new Map()
+        for (const sighting of witness.sightings) {
+            if (sighting.color == null) continue
+            const colors = byLine.get(sighting.line) ?? []
+            if (colors.length >= 6) continue
+            const parsed = parseColor(sighting.color)
+            if (!parsed || parsed.special === 'invisible' || parsed.a <= 0.001) continue
+            if (!colors.some(color => color.css === parsed.css)) colors.push(parsed)
+            byLine.set(sighting.line, colors)
+        }
+        colorsByWitness.set(witness, byLine)
     }
-    return colors
+    return byLine.get(line) ?? []
 }
 
 const makeDropWidgetClass = (cm6) => {
@@ -922,9 +869,7 @@ const makeDropWidgetClass = (cm6) => {
             this.openSite = openSite
         }
         eq(other) {
-            return other.token.from === this.token.from
-                && other.token.to === this.token.to
-                && other.token.text === this.token.text
+            return other.token.text === this.token.text
                 && other.token.kind === this.token.kind
                 && other.witnessSig === this.witnessSig
         }
@@ -960,11 +905,12 @@ const makeDropWidgetClass = (cm6) => {
             btn.addEventListener('mousedown', (event) => {
                 event.preventDefault()
                 event.stopPropagation()
+                const from = view.posAtDOM(btn)
+                const to = from + this.token.text.length
+                if (view.state.sliceDoc(from, to) !== this.token.text) return
                 const seeded = this.token.parsed ?? this.witnessColors[0] ?? null
                 const site = {
-                    from: this.token.from,
-                    to: this.token.to,
-                    anchor: this.token.from,
+                    from, to, anchor: from,
                     initialText: this.token.text,
                     parsed: seeded,
                     mix: this.token.mix ?? null,
@@ -998,19 +944,18 @@ export function createInkTrayInstrument() {
             if (!cm6?.Decoration?.widget) return []
             if (!WidgetClass) WidgetClass = makeDropWidgetClass(cm6)
             if (!WidgetClass) return []
-            const tokens = scanColorTokens(docText)
-            const out = []
-            for (const tok of tokens) {
-                const witnessColors = tok.kind === 'computed' ? extractWitnessLineColors(context.witness, tok.line) : []
-                out.push({
-                    pos: tok.from,
-                    decoration: cm6.Decoration.widget({
-                        widget: new WidgetClass(tok, witnessColors, openSite),
-                        side: -1,
-                    }),
-                })
-            }
-            return out
+            const decorate = (token, colors, read) => cm6.Decoration.widget({
+                widget: new WidgetClass(token, colors, openSite), side: -1, read,
+            })
+            return scanColorTokens(docText, context.range).map(token => {
+                const read = token.kind === 'computed'
+                    ? (witness, line) => decorate(token, extractWitnessLineColors(witness, line))
+                    : null
+                return {
+                    pos: token.from,
+                    decoration: read && context.witness ? read(context.witness, token.line) : decorate(token, [], read),
+                }
+            })
         },
 
         createPanel(api) {

@@ -692,7 +692,9 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
             },
         }
 
+        let clock = 0
         const clearing = createClearing({
+            nowMs: () => clock += 10,
             bufferIdOf: () => 'slot-a',
             cm6: { EditorView, StateEffect, StateField, Decoration, WidgetType },
             turtle,
@@ -807,6 +809,38 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
             assert.equal(docChanges, 2, 'restoring the bytes cannot revive an old gesture')
             assert.equal(activeCues.has('number-scrub'), false)
         }
+        docText = 'def name size do\n  fw size\n  rt 30\n  name size+5\nend\nname 150'
+        cursor = docText.lastIndexOf('150') + 1
+        const ghost = () => activeCues.get('number-scrub')
+        start()
+        aim(80)
+        flushFrames()
+        const first = ghost()
+        assert.ok(first.segments.length > 0 && first.segments.length < 360)
+        assert.equal(first.partial, true)
+        assert.equal(first.segments[0].to[0], 160)
+        assert.equal(frames.size, 1)
+        aim(120)
+        flushFrames()
+        assert.equal(ghost().segments[0].to[0], 170)
+        assert.equal(ghost().segments.length, first.segments.length)
+        for (let i = 0; frames.size && i < 10; i++) flushFrames()
+        assert.equal(frames.size, 0)
+        assert.equal(ghost().segments.length, 360)
+        assert.equal(ghost().partial, true)
+        assert.equal(ghost().stale, false)
+        assert.equal(ghost().coverage, null)
+        assert.equal(ghost().pose, null)
+        assert.equal(docChanges, 2)
+        aim(80)
+        flushFrames()
+        const late = [...frames.values()][0]
+        win.emit('pointerup', { type: 'pointerup' })
+        assert.equal(docChanges, 3)
+        assert.ok(docText.endsWith('name 160'))
+        assert.equal(frames.size, 0)
+        late()
+        assert.equal(ghost(), undefined)
         clearing.dispose()
     })
 })

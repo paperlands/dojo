@@ -1,4 +1,5 @@
-import { kindOf } from '../turtling/mafs/tower.js'
+import { kindOf, sameValue, tupleText } from '../turtling/mafs/value.js'
+import { finiteScalar } from '../turtling/mafs/number.js'
 const peaks = new WeakMap()
 
 export function magnitude(values) {
@@ -6,13 +7,13 @@ export function magnitude(values) {
     const known = peaks.get(values)
     if (known !== undefined) return known
     let peak = 0
-    for (const v of values) if (Number.isFinite(v)) peak = Math.max(peak, Math.abs(v))
+    for (const v of values) if (finiteScalar(v)) peak = Math.max(peak, Math.abs(Number(v)))
     peaks.set(values, peak)
     return peak
 }
 
 export function sameReading(a, b) {
-    if (Object.is(a, b)) return true
+    if (sameValue(a, b)) return true
     if (a?.refusal || b?.refusal) return a?.refusal?.message === b?.refusal?.message
     return Array.isArray(a) && Array.isArray(b) && kindOf(a) === kindOf(b) &&
         a.length === b.length && a.every((v, i) => sameReading(v, b[i]))
@@ -22,8 +23,7 @@ export function formatReading(value) {
     if (value == null) return ''
     if (value.refusal) return 'no ' + value.refusal.op
     if (Array.isArray(value)) {
-        const coords = value.map((_, i) => displayed(value, i)).join(', ')
-        return kindOf(value) === 'point' ? '(' + coords + (value.length === 1 ? ',' : '') + ')' : '[' + coords + ']'
+        return tupleText(value, (_, i) => displayed(value, i))
     }
     if (typeof value !== 'number') return String(value)
     if (Number.isNaN(value)) return 'undefined'
@@ -39,7 +39,13 @@ function displayed(values, at) {
     return formatReading(v)
 }
 
+export function procession(values) {
+    const first = values.slice(0, 3).map(formatReading).join(' · ')
+    return values.length > 3 ? first + ' …' : first
+}
+
 export function seriesReading({ values, ghost, preview, phase, holding = phase === 'holding' }, at) {
+    if (at === null) return { number: procession(values) }
     const old = displayed(ghost, at)
     const number = displayed(values, at)
     let join = ''

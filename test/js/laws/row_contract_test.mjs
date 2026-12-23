@@ -14,6 +14,10 @@ const tiltAt = (deg) => [Math.cos(deg * Math.PI / 180), Math.sin(deg * Math.PI /
 const framedReads = [["worldOf", "A"], ["placementOf", "S"]]
 
 const FIXTURE = {
+    radial: [{ at: [4, 0, 0], value: 2, off: [5, 0, 0], offValue: 3, offResidual: 1,
+        payloadField: "radius", positions: { B: [2, 0, 0] },
+        required: [["worldOf", "A"], ["worldOf", "B"]],
+        term: { type: "radial", op: "<=", references: ["A", "B"], radius: 2 } }],
     distance: [
         { at: [4, 0, 0], value: 2, off: [5, 0, 0], offValue: 3, offResidual: 1,
             payloadField: "radius", required: framedReads,
@@ -30,7 +34,7 @@ const FIXTURE = {
         payloadField: "value", required: [["worldOf", "A"]],
         term: { type: "coordinate", references: ["A"], frame: "S", axis: "z", value: 0 } }],
     tilt: [{ at: tiltAt(30), value: 30, off: tiltAt(40), offValue: 40, offResidual: 10,
-        payloadField: "value", required: framedReads,
+        payloadField: "value", required: [["worldOf", "A"], ["livePoseOf", "S"]],
         term: { type: "tilt", references: ["A"], frame: "S", value: 30 } }],
     bearing: [{ at: bearAt(30), value: 30, off: bearAt(50), offValue: 50, offResidual: 20,
         payloadField: "value", required: framedReads,

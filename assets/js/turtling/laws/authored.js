@@ -2,7 +2,7 @@ import { affineResidual, affineProject, affineCoefficients, balancedWeights } fr
 import { AXES, wrapDegrees, realizeBearing } from "./relationships.js"
 import { forwardOf, DEG, headingOf, compassOf, wrapPositive, upOf } from "./relations.js"
 import { realizeDistance, realizeFreeDistance, validateDistance, realizeTilt, ACCEPT_TOL } from "./realize.js"
-import { nearest as meetNearest, plane as planeSet, axisBound, sphere as sphereSet, point as pointSet, cone as coneSet, halfplane as halfplaneSet, twoFocus, meetAll, EMPTY, SPACE, UNRESOLVED } from "./meet.js"
+import { nearest as meetNearest, plane as planeSet, axisBound, radialBound, sphere as sphereSet, point as pointSet, cone as coneSet, halfplane as halfplaneSet, twoFocus, meetAll, EMPTY, SPACE, UNRESOLVED } from "./meet.js"
 import { SE3 } from "../se3.js"
 import { add, sub, scale, dot, len, finite3 } from "./vec3.js"
 
@@ -27,11 +27,17 @@ const payloadSlot = (field) => ({
 
 const one = (endpoints) => [endpoints[0]]
 const coordinateOp = law => law?.expression?.op === undefined ? "=" : law.expression.op
+function boundResidual(got, want, law) {
+    const op = law.expression.op
+    if (op === "<=") return Math.max(0, got - want)
+    if (op === ">=") return Math.min(0, got - want)
+    return got - want
+}
 const oneAxis = (endpoints, law) => {
     const op = coordinateOp(law)
     return op === "=" ? [endpoints[0], law.axis] : [endpoints[0], law.axis, op]
 }
-const targetObserver = ({ target, observer }) => [target.id, observer.id]
+const targetObserver = ({ target, observer }) => [target.id, observer.installation ? observer.receiver.id : observer.id]
 const targetOnly = ({ target }) => [target.id]
 
 function tiltAngle(world, pose) {
@@ -212,7 +218,7 @@ const distance = {
 
     drive: true,
     guard: { finite: true, nonNegative: true }, bounds: { min: 0, max: Infinity },
-    properties: ["distance"],
+    properties: ["distance"], bound: "radial",
     reachPolicies: ["target-only", "balanced"],
     reachPolicy: ({ participants }) => participants?.length === 2 ? "balanced" : "target-only",
 
@@ -224,7 +230,7 @@ const distance = {
         ? [{ id: r, aspect: "position" }]
         : isFramedInput(r) ? [{ id: r.frame, aspect: r.relative ? "position" : "placement" }] : []),
     term: checkedDistanceTerm,
-    fixedVerdict: fixedSpanVerdict,
+    fixedVerdict: fixedDistanceVerdict,
     ...payloadSlot("radius"),
     normalizeTerm: ({ endpoints, predicate, source }) => makeDistanceTerm(endpoints, predicate, source ?? null),
 
@@ -780,12 +786,74 @@ const position = defaults({
     points: (law) => [law.endpoints[0]],
 })
 
+function fixedDistanceVerdict(candidate, pinOf, surviving = []) {
+    const term = boundTerm(candidate)
+    if (!term) return null
+    const [a, b] = term.references
+    const describe = t => `distance ${t.op ?? '='} ${t.radius}`
+    const limits = t => [t.op === '<=' ? 0 : t.radius, t.op === '>=' ? Infinity : t.radius]
+    const [lo, hi] = limits(term)
+    for (const prior of surviving) {
+        if (prior.feature !== 'radial' && !(prior.feature === 'distance' && term.op)) continue
+        const other = boundTerm(prior)
+        if (!other) continue
+        const [x, y] = other.references
+        if (!(a === x && b === y || a === y && b === x)) continue
+        const [min, max] = limits(other)
+        if (lo <= max && hi >= min) continue
+        const where = prior.owner?.line != null ? ` at line ${prior.owner.line}` : ''
+        return { status: 'contradiction', reason: `${describe(term)} conflicts with ${describe(other)}${where}` }
+    }
+    return term.op ? null : fixedSpanVerdict(candidate, pinOf)
+}
+const radial = defaults({
+    name: "radial", family: "relational", kind: "length",
+    drive: true, meet: true, property: "distance",
+    fixedVerdict: fixedDistanceVerdict,
+    guard: distance.guard, bounds: distance.bounds,
+    endpoints: targetObserver,
+    address: (endpoints, law) => [...endpoints, law.expression?.op],
+    participants: law => law.endpoints,
+    references: law => law.endpoints.map(id => ({ id, aspect: "position" })),
+    points: law => law.endpoints,
+    ...payloadSlot("radius"),
+    normalizeTerm: ({ endpoints, predicate, op, source }) =>
+        ({ type: "radial", references: endpoints, radius: predicate, op, source }),
+    term(law) {
+        const t = law?.expression
+        return t?.type === "radial" && Array.isArray(t.references) && t.references.length === 2 &&
+            t.references.every(identityToken) && Number.isFinite(t.radius) && t.radius >= 0 &&
+            (t.op === "<=" || t.op === ">=") ? t : null
+    },
+    residual: boundResidual,
+    read(law, at, ctx) {
+        const t = boundTerm(law)
+        return t ? spanDistance(at, ctx.worldOf(t.references[1])) : null
+    },
+    set(law, { writerId, worldOf }) {
+        const t = boundTerm(law)
+        if (!t) return null
+        const [a, b] = t.references
+        const center = worldOf(writerId === b ? a : b)
+        return finite3(center) ? radialBound(center, t.op, t.radius) : null
+    },
+    constraint(law, ctx) {
+        if (radial.tautology(law)) return null
+        const set = radial.set(law, ctx)
+        return set ? { feature: "radial", set } : null
+    },
+    tautology(law) {
+        const t = boundTerm(law)
+        return t?.op === '>=' && t.radius === 0
+    },
+    variation: () => ({ guard: true }),
+})
 const coordinate = defaults({
     name: "coordinate",
     family: null, kind: "scalar",
     drive: true,
     guard: { finite: true }, bounds: null,
-    properties: ["x", "y", "z"],
+    properties: ["x", "y", "z"], bound: "coordinate",
     form: (property) => ({ feature: "coordinate", axis: property }),
     fixedVerdict: fixedCoordinateVerdict,
     address: oneAxis,
@@ -799,12 +867,7 @@ const coordinate = defaults({
         ...makeValueTerm("coordinate", { references: endpoints, axis, value: predicate, source }),
         op,
     }),
-    residual(got, want, law) {
-        const op = coordinateOp(law)
-        if (op === "<=") return Math.max(0, got - want)
-        if (op === ">=") return Math.min(0, got - want)
-        return got - want
-    },
+    residual: boundResidual,
     meet: true,
     measure(law, { worldOf }) {
         const t = boundTerm(law)
@@ -851,55 +914,53 @@ const coordinate = defaults({
 const tilt = defaults({
     name: "tilt",
     drive: true,
-    reference: "placement",
+    reference: "live",
     family: null, kind: "angle",
     guard: { finite: true }, bounds: { min: 0, max: 180 },
     properties: ["tilt"],
     address: one,
     endpoints: targetOnly,
 
-    participants: (law) => [law.endpoints[0]],
+    inputs: term => [term.references[0], term.frame],
+    participants: law => law.endpoints,
     references: (law) => [
         { id: law.endpoints[0], aspect: "position" },
-        { id: law.frame, aspect: "placement" },
+        { id: law.frame, aspect: "position" },
+        { id: law.frame, aspect: "orientation" },
     ],
     term: (law) => checkedFramedTerm(law, "tilt", Number.isFinite),
     ...payloadSlot("value"),
     normalizeTerm: ({ endpoints, frame, predicate, source }) => makeFramedTerm("tilt", { references: endpoints, frame, value: predicate, source: source ?? null }),
     meet: true,
     residual: tiltResidual,
-    read(law, at, { placementOf }) {
+    read(law, at, { livePoseOf }) {
         const t = boundTerm(law)
         if (!t) return null
-        const reading = tiltAngle(at, placementOf(t.frame))
+        const reading = tiltAngle(at, livePoseOf(t.frame))
         return reading.ok ? reading.angle : null
     },
-    set(law, { placementOf }) {
+    set(law, { livePoseOf }) {
         const t = boundTerm(law)
-        return t ? coneOf(placementOf(t.frame), normalizeTilt(t.value)) : null
+        return t ? coneOf(livePoseOf(t.frame), normalizeTilt(t.value)) : null
     },
 
-    propose({ law, target, observer, value, worldOf, placementOf }) {
+    propose({ law, target, observer, value, worldOf, livePoseOf }) {
         const t = boundTerm(law)
         if (law && !t) return { ok: false, kind: "unresolved", reason: "the tilt has no bound term" }
-        const pose = placementOf(t ? t.frame : observer)
+        const pose = livePoseOf(t ? t.frame : observer)
         if (!pose || !finite3(pose.position)) return { ok: false, kind: "unresolved", reason: "the declaring frame has no pose" }
         const nose = forwardOf(pose.rotation)
         const up = upOf(pose.rotation)
         const moving = worldOf(target)
         if (!finite3(moving)) return { ok: false, kind: "unresolved", reason: "the point has no position" }
+        if (law && tilt.measure(law, { worldOf, livePoseOf }).status === 'valid')
+            return { ok: true, world: moving }
         const r = realizeTilt(pose.position, nose, up, moving, normalizeTilt(t ? t.value : value))
         return r.ok ? { ok: true, world: r.pose } : { ok: false, reason: r.reason }
     },
-    constraint(law, { placementOf }) {
-        const t = boundTerm(law)
-        if (!t) return null
-        const pose = placementOf(t.frame)
-        if (!pose || !finite3(pose.position)) return null
-        const axis = forwardOf(pose.rotation)
-        if (!axis) return null
-        const halfAngle = normalizeTilt(t.value)
-        return { feature: "tilt", set: coneSet(pose.position, axis, halfAngle) }
+    constraint(law, ctx) {
+        const set = this.set(law, ctx)
+        return set ? { feature: "tilt", set } : null
     },
     points: (law) => [law.endpoints[0]],
 })
@@ -954,7 +1015,7 @@ const bearing = defaults({
     points: (law) => [law.endpoints[0]],
 })
 
-export const AUTHORED = { distance, position, coordinate, tilt, bearing, length, affine }
+export const AUTHORED = { distance, radial, position, coordinate, tilt, bearing, length, affine }
 
 export function relationSpans(law, ctx, vectors = []) {
     const directed = law.kind === 'vector'
@@ -1008,9 +1069,12 @@ export function withPayload(term, payload) {
     return AUTHORED[term.type]?.replacePayload?.(term, payload) ?? null
 }
 
-export function parseProperty(property) {
+export function parseProperty(property, op = '=') {
     for (const row of Object.values(AUTHORED)) {
-        if (row.properties?.includes(property)) return row.form ? row.form(property) : { feature: row.name }
+        if (!row.properties?.includes(property)) continue
+        const form = row.form ? row.form(property) : { feature: row.name }
+        if (op === '=') return form
+        return row.bound ? { ...form, feature: row.bound } : null
     }
     return null
 }
@@ -1026,7 +1090,7 @@ export function propertyOf(feature, axis = null) {
         }
         return axis
     }
-    return properties[0] ?? feature
+    return properties[0] ?? row.property ?? feature
 }
 
 export function parseSupport() {

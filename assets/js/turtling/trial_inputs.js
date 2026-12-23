@@ -1,4 +1,7 @@
 import { Versor } from "./mafs/versors.js"
+import { isRatio } from "./mafs/rational.js"
+import { KIND, tagTuple } from "./mafs/value.js"
+export { valueKey } from "./mafs/value.js"
 import { ambientFacets } from "./ambient_facets.js"
 
 const EMPTY_LIST = Object.freeze([])
@@ -23,9 +26,13 @@ export function hasOnlyDataProps(obj) {
 
 function clonePureValue(value, depth = 8) {
     if (typeof value === "number") return Number.isFinite(value) ? canonicalNumber(value) : undefined
+    if (typeof value === "bigint" && Number.isFinite(Number(value))) return value
+    if (isRatio(value) && Number.isFinite(Number(value))) return value
     if (typeof value === "string" || typeof value === "boolean") return value
     if (depth <= 0) return undefined
     if (Array.isArray(value)) {
+        const kind = readOwnData(value, KIND)
+        if (!kind.ok || (kind.present && typeof kind.value !== 'string')) return undefined
         const out = []
         for (let i = 0; i < value.length; i++) {
             const prop = readOwnData(value, String(i))
@@ -34,7 +41,7 @@ function clonePureValue(value, depth = 8) {
             if (item === undefined) return undefined
             out.push(item)
         }
-        return Object.freeze(out)
+        return Object.freeze(tagTuple(out, kind.value))
     }
     return undefined
 }

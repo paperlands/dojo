@@ -7,16 +7,17 @@ import assert from 'node:assert/strict'
 import { PerspectiveCamera, Vector3 } from '../../../assets/js/utils/three-entry.js'
 import {
     worldToViewOf, createViewSnapshot, projectPoint, pointProjector, segmentProjector, unprojectRay,
-    sameViewProjection,
+    sameViewProjection, isParallelProjection, applyViewToCamera, renderViewPass, reframeCamera,
 } from '../../../assets/js/turtling/view_snapshot.js'
 import { createViewFan } from '../../../assets/js/turtling/view_fan.js'
-import { Group, Matrix4, Raycaster, Vector2 } from '../../../assets/js/utils/three-entry.js'
+import { Group, Matrix4, Raycaster, Scene, Vector2 } from '../../../assets/js/utils/three-entry.js'
 import { SE3, AXIS_X, AXIS_Z } from '../../../assets/js/turtling/se3.js'
 import { createCompositor } from '../../../assets/js/turtling/compositor.js'
 import { createFocus } from '../../../assets/js/turtling/focus.js'
 import { frameWorldTransform } from '../../../assets/js/turtling/scheduler.js'
 import { createLinearFlow } from '../../../assets/js/turtling/flow.js'
 import { eyeCameraPose } from '../../../assets/js/turtling/view.js'
+import { createMaterialCache } from '../../../assets/js/turtling/render/line/material-cache.js'
 import { buildWorld, fork } from '../laws/harness.mjs'
 import { headlessWorld, projectPoint as publicProjectPoint, unprojectRay as publicUnprojectRay } from './harness.mjs'
 
@@ -496,4 +497,415 @@ test("sameViewProjection compares the solve, not the snapshot identity", () => {
     const lens = a.projection.slice()
     lens[0] *= 1.0001
     assert.equal(sameViewProjection(a, { ...a, projection: Object.freeze(lens) }), false)
+})
+
+describe('parallel, oblique, and off-axis unprojectRay', () => {
+    function assertRayHitsPoint(view, point, label) {
+        const px = projectPoint(view, point)
+        assert.ok(px, `${label}: point projects`)
+        const ray = unprojectRay(view, px.x, px.y)
+        assert.ok(ray, `${label}: pixel unprojects`)
+        const d = ray.direction
+        const diff = [point[0] - ray.origin[0], point[1] - ray.origin[1], point[2] - ray.origin[2]]
+        const t = diff[0] * d[0] + diff[1] * d[1] + diff[2] * d[2]
+        assert.ok(t > 0, `${label}: expected t > 0, got ${t}`)
+        const hit = ray.origin.map((v, i) => v + t * d[i])
+        assert.ok(near(hit, point, 1e-4), `${label}: ray passes through world point`)
+        const back = projectPoint(view, hit)
+        assert.ok(back && close(back.x, px.x, 1e-4) && close(back.y, px.y, 1e-4), `${label}: round-trip`)
+        return { px, ray }
+    }
+
+    test('orthographic projection (standard, reframed, and negative-near) yields parallel near-plane rays', () => {
+        const c = camera({ position: [120, -80, 500] })
+        const reframe = SE3.rotateLocal(SE3.identity(), AXIS_Z, 25)
+        reframe.position = [40, -20, 15]
+        const ortho = new Matrix4().makeOrthographic(-400, 400, 300, -300, 0.1, 10000)
+        const view = viewOf({ worldToView: worldToViewOf(c, reframe), projection: ortho })
+        assert.equal(isParallelProjection(view), true)
+
+        const { ray: rA } = assertRayHitsPoint(view, [200, 150, 0], 'ortho A')
+        const { ray: rB } = assertRayHitsPoint(view, [-140, -90, 60], 'ortho B')
+        assert.ok(near(rA.direction, rB.direction), 'orthographic rays are parallel across pixels')
+        assert.ok(!near(rA.origin, rB.origin, 1e-2), 'distinct pixels have distinct near-plane origins')
+
+        const symOrtho = new Matrix4().makeOrthographic(-400, 400, 300, -300, -500, 500)
+        const symView = viewOf({ worldToView: worldToViewOf(camera({ position: [0, 0, 100] }), null), projection: symOrtho })
+        assert.equal(isParallelProjection(symView), true)
+        assertRayHitsPoint(symView, [120, -70, 300], 'negative-near ortho behind view origin')
+    })
+
+    test('oblique parallel projection preserves shear direction and exact hit', () => {
+        const ortho = new Matrix4().makeOrthographic(-400, 400, 300, -300, 0.1, 2000)
+        const shear = new Matrix4().set(
+            1, 0, 0.5, 0,
+            0, 1, -0.25, 0,
+            0, 0, 1, 0,
+            0, 0, 0, 1,
+        )
+        const oblique = ortho.clone().multiply(shear)
+        const view = viewOf({ worldToView: worldToViewOf(camera({ position: [0, 0, 500] }), null), projection: oblique })
+        assert.equal(isParallelProjection(view), true)
+
+        const { ray: r1 } = assertRayHitsPoint(view, [160, 90, 120], 'oblique 1')
+        const { ray: r2 } = assertRayHitsPoint(view, [-80, -40, -100], 'oblique 2')
+        assert.ok(near(r1.direction, r2.direction), 'oblique rays are parallel')
+        assert.ok(Math.abs(r1.direction[0]) > 0.2 && Math.abs(r1.direction[1]) > 0.1, 'oblique direction carries shear')
+    })
+
+    test('off-axis Kooima / Alberti perspective keeps the exact finite pinhole origin', () => {
+        const c = camera({ position: [90, -40, 420] })
+        const frustum = new Matrix4().makePerspective(-0.04, 0.12, 0.09, -0.03, 0.1, 10000)
+        const view = viewOf({ worldToView: worldToViewOf(c, null), projection: frustum })
+        assert.equal(isParallelProjection(view), false)
+
+        const { ray } = assertRayHitsPoint(view, [130, 50, -30], 'off-axis perspective')
+        const expectedEye = new Vector3(0, 0, 0).applyMatrix4(new Matrix4().fromArray(view.worldToView).invert()).toArray()
+        assert.ok(near(ray.origin, expectedEye), 'off-axis perspective origin is the exact pinhole')
+    })
+
+    test('shifted-pinhole perspective falls back to near plane and still hits exact world points', () => {
+        const c = camera({ position: [0, 0, 500] })
+        const shifted = c.projectionMatrix.clone().multiply(new Matrix4().makeTranslation(40, -25, 0))
+        const view = viewOf({ worldToView: worldToViewOf(c, null), projection: shifted })
+        assert.equal(isParallelProjection(view), false)
+        assertRayHitsPoint(view, [10, 20, -40], 'shifted-pinhole perspective')
+    })
+})
+
+describe('per-pass observation seam and world/view isolation', () => {
+    function worldScreenFromPass(scene, cam, worldPoint, w, h) {
+        const mvp = new Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
+        const clip = new Vector3(...worldPoint).applyMatrix4(mvp)
+        return { x: (clip.x * 0.5 + 0.5) * w, y: (0.5 - clip.y * 0.5) * h }
+    }
+
+    test('the live workbench applies viewReframe to the camera, never the scene or the ink', () => {
+        const scheduler = buildWorld({ capacity: 512, clock: () => 0 })
+        scheduler.hotSwapChild('host', fork('host', 'jmp 40\nrt 30\nas dancer do\n  fw 120\n  rt 90\n  fw 50\nend\nas eye do\n  fw 100\n  rt 90\nend'))
+        const c = camera(), focus = createFocus(scheduler)
+        const offset = SE3.rotateLocal(SE3.identity(), AXIS_Z, 30)
+        const scene = new Scene()
+        const compositor = createCompositor(scheduler, {
+            scene, camera: c, materials: createMaterialCache(),
+            requestRender() {}, viewOffset: () => offset,
+        }, { focus, createText: () => ({}) })
+
+        compositor.advance(0)
+        const eye = [...scheduler.registry.values()].find(f => f.isLens)
+        const dancer = [...scheduler.registry.values()].find(f => f.name === 'dancer')
+        focus.light = { kindled: eye.address, warm: [] }
+        compositor.advance(16)
+
+        const reframe = compositor.viewReframe()
+        assert.ok(reframe, 'active viewReframe exists')
+        assert.deepEqual(scene.position.toArray(), [0,0,0])
+        assert.deepEqual(scene.quaternion.toArray(), [0,0,0,1])
+        const pass = reframeCamera(c, reframe, c.clone(false))
+        assert.deepEqual(pass.matrixWorldInverse.elements, worldToViewOf(c, reframe).elements)
+
+        const dancerOrigin = dancer.origin
+        const contaminated = SE3.compose(reframe, dancerOrigin)
+        assert.equal(compositor.probeLayerFor(dancer.id)?.groupInScene, true, 'layer.group remains a direct child of stage.scene')
+        const dancerGroup = scene.children.find(g => near(g.position.toArray(), dancerOrigin.position))
+        assert.ok(dancerGroup, 'dancer layer.group holds exact pure world origin directly under stage.scene')
+        assert.ok(!near(dancerGroup.position.toArray(), contaminated.position, 1e-2), 'layer.group is NOT reframed by eyeInv')
+        assert.ok(close(dancerGroup.quaternion.x, dancerOrigin.rotation.x)
+            && close(dancerGroup.quaternion.y, dancerOrigin.rotation.y)
+            && close(dancerGroup.quaternion.z, dancerOrigin.rotation.z)
+            && close(dancerGroup.quaternion.w, dancerOrigin.rotation.w), 'layer.group rotation stays pure world')
+
+        compositor.dispose()
+        assert.ok(near(scene.position.toArray(), [0, 0, 0]), 'dispose resets stage.scene position to identity')
+        assert.ok(close(scene.quaternion.w, 1), 'dispose resets stage.scene rotation to identity')
+    })
+
+    test('cue wrappers are in the same world as ink even before renderer.render', () => {
+        const scheduler = buildWorld({ trace: true, clock: () => 0, breathEvery: 0 })
+        const frame = scheduler.hotSwapChild('host', {
+            ...fork('host', 'jmp 25\nas dancer do\n  fw 100\nend\nas eye do\n  fw 120\n  rt 45\nend'),
+            source: { docId: 'doc-cue', sourceRev: 1 },
+        }, { deferStart: true })
+        const c = camera(), focus = createFocus(scheduler)
+        const offset = SE3.rotateLocal(SE3.identity(), AXIS_Z, 20)
+        const scene = new Scene()
+        const compositor = createCompositor(scheduler, {
+            scene, camera: c, materials: createMaterialCache(),
+            requestRender() {}, viewOffset: () => offset,
+        }, { focus, createText: () => ({}) })
+
+        compositor.flush()
+        const eye = [...scheduler.registry.values()].find(f => f.isLens)
+        const dancer = [...scheduler.registry.values()].find(f => f.name === 'dancer')
+        focus.light = { kindled: eye.address, warm: [] }
+        compositor.advance(16)
+
+        const ad = (frame.batch ?? frame.actorState).sourceAdmission
+        const mask = ad.provenance.resolveMask(new Set([1, 2, 3, 4, 5, 6]))
+        const cueScene = compositor.prepareCueScene({
+            sourceAdmission: ad,
+            provenance: ad.provenance,
+            activeMask: mask,
+            activeIntensity: 1,
+            exhaleMask: null,
+            exhaleIntensity: 0,
+        }, { light: false, sunRgb: [245, 165, 82], moonRgb: [252, 232, 212] })
+
+        assert.ok(cueScene && cueScene.children.length >= 1, 'cue scene populated from real ink trails')
+        const dancerGroup = scene.children.find(g => near(g.position.toArray(), dancer.origin.position))
+        assert.ok(dancerGroup, 'dancer layer.group found')
+        const dancerLine = dancerGroup.children.find(ch => ch.isLine2)
+        assert.ok(dancerLine, 'dancer ink Line2 found')
+        const wrapper = cueScene.children.find(w => w.geometry === dancerLine.geometry)
+        assert.ok(wrapper, 'matching cue wrapper created')
+        const expectedScene = new Matrix4().compose(scene.position, scene.quaternion, scene.scale)
+        const expectedGroup = new Matrix4().compose(dancerGroup.position, dancerGroup.quaternion, dancerGroup.scale)
+        const expectedWorld = new Matrix4().multiplyMatrices(expectedScene, expectedGroup)
+        for (let i = 0; i < 16; i++) {
+            assert.ok(close(wrapper.matrixWorld.elements[i], expectedWorld.elements[i], 1e-5),
+                `cue wrapper matrixWorld[${i}] matches world child`)
+        }
+        compositor.dispose()
+    })
+
+    test('scaleChildHeads uses rotated head world position, handles null head, and measures from world observer', () => {
+        const scheduler = buildWorld({ capacity: 512, clock: () => 0 })
+        scheduler.hotSwapChild('host', fork('host', 'jmp 50\nrt 90\nas dancer do\n  fw 10\nend\nas eye do\n  fw 100\n  rt 90\nend'))
+        const c = camera({ position: [0, 0, 500] }), focus = createFocus(scheduler)
+        const scene = new Scene()
+        let stubHeadPos = { x: 100, y: 0, z: 0 }
+        const headDists = new Map()
+        const compositor = createCompositor(scheduler, {
+            scene, camera: c, materials: createMaterialCache(),
+            requestRender() {}, viewOffset: () => SE3.identity(),
+        }, {
+            focus,
+            createText: () => ({}),
+            createHead: (group) => ({
+                position: () => stubHeadPos,
+                scale(d) { headDists.set(group, d) },
+                update() {},
+                hide() {},
+            }),
+        })
+
+        compositor.advance(0)
+        const eye = [...scheduler.registry.values()].find(f => f.isLens)
+        const dancer = [...scheduler.registry.values()].find(f => f.name === 'dancer')
+        dancer.channel.put({ type: 'vector', name: 'v', from: [0, 0, 0], to: [20, 0, 0], color: '#fff', thickness: 2 })
+        focus.light = { kindled: eye.address, warm: [] }
+        compositor.advance(16)
+
+        const dancerGroup = scene.children.find(g => near(g.position.toArray(), dancer.origin.position))
+        assert.ok(dancerGroup, 'dancer layer.group found')
+        const arrowHead = dancerGroup.children.find(ch => ch.isGroup && ch.children.length === 1)
+        assert.ok(arrowHead, 'materialized vector arrow head found')
+
+        compositor.scaleChildHeads()
+        const effEye = SE3.apply(SE3.invert(compositor.viewReframe()), c.position.toArray())
+        const rotatedWorldHead = new Vector3(stubHeadPos.x, stubHeadPos.y, stubHeadPos.z)
+            .applyQuaternion(dancerGroup.quaternion)
+            .add(dancerGroup.position)
+        const expectedDist = new Vector3(...effEye).distanceTo(rotatedWorldHead)
+        assert.ok(close(headDists.get(dancerGroup), expectedDist / 250, 1e-5), 'head.scale receives rotated world distance / 250')
+        assert.ok(close(arrowHead.scale.x, expectedDist / 250 * 8, 1e-5), 'rotated head + world observer distance')
+
+        compositor.scaleChildHeads([rotatedWorldHead.x, rotatedWorldHead.y, rotatedWorldHead.z + 250])
+        assert.ok(close(headDists.get(dancerGroup), 1, 1e-5), 'explicit observerWorld overrides camera for head.scale')
+        assert.ok(close(arrowHead.scale.x, 8, 1e-5), 'explicit observerWorld overrides camera')
+
+        compositor.dispose()
+
+        const scheduler2 = buildWorld({ capacity: 512, clock: () => 0 })
+        scheduler2.hotSwapChild('host', fork('host', 'jmp 50\nas bare do\n  fw 10\nend'))
+        const scene2 = new Scene()
+        const compositor2 = createCompositor(scheduler2, {
+            scene: scene2, camera: c, materials: createMaterialCache(),
+            requestRender() {}, viewOffset: () => SE3.identity(),
+        }, { focus: createFocus(scheduler2), createText: () => ({}), createHead: null })
+        compositor2.advance(0)
+        const bare = [...scheduler2.registry.values()].find(f => f.name === 'bare')
+        bare.channel.put({ type: 'vector', name: 'v', from: [0, 0, 0], to: [20, 0, 0], color: '#fff', thickness: 2 })
+        compositor2.advance(16)
+        const bareGroup = scene2.children.find(g => near(g.position.toArray(), bare.origin.position))
+        const bareArrow = bareGroup.children.find(ch => ch.isGroup && ch.children.length === 1)
+        compositor2.scaleChildHeads([50, 0, 250])
+        assert.ok(close(bareArrow.scale.x, 8, 1e-5), 'null head uses layer.group.position once, never 2 * gp')
+        compositor2.dispose()
+    })
+
+    test('multi-pass renderViewPass isolates Workbench, Through-Sight Alberti, and Ortho Plan without leakage', () => {
+        const scheduler = buildWorld({ capacity: 512, clock: () => 0 })
+        scheduler.hotSwapChild('host', fork('host', 'jmp 80\nas dancer do\n  fw 80\nend\nas eye do\n  fw 100\n  rt 90\nend'))
+        const stageCam = camera({ position: [0, 0, 500] })
+        const focus = createFocus(scheduler)
+        const offset = SE3.rotateLocal(SE3.identity(), AXIS_Z, 25)
+        const scene = new Scene()
+        const compositor = createCompositor(scheduler, {
+            scene, camera: stageCam, materials: createMaterialCache(),
+            requestRender() {}, viewOffset: () => offset,
+        }, { focus, createText: () => ({}) })
+
+        compositor.advance(0)
+        const eye = [...scheduler.registry.values()].find(f => f.isLens)
+        const dancer = [...scheduler.registry.values()].find(f => f.name === 'dancer')
+        focus.light = { kindled: eye.address, warm: [] }
+        compositor.advance(16)
+
+        const dancerGroup = scene.children.find(g => near(g.position.toArray(), dancer.origin.position))
+        assert.ok(dancerGroup, 'dancer layer.group found')
+        const probe = new Group()
+        probe.position.set(0, 30, 0)
+        dancerGroup.add(probe)
+        const worldPt = [80, 30, 0]
+        scene.updateMatrixWorld(true)
+        const reframedBefore = probe.matrixWorld.elements.slice()
+
+        const passCamera = new PerspectiveCamera()
+        const stageCamSnapshot = stageCam.matrixWorldInverse.elements.slice()
+
+        const workbenchView = createViewSnapshot({
+            status: 'ready', width: 800, height: 600,
+            worldToView: worldToViewOf(stageCam, compositor.viewReframe()),
+            projection: stageCam.projectionMatrix,
+        })
+
+        const albertiCam = camera({ position: [0, -250, 120] })
+        const albertiProj = new Matrix4().makePerspective(-0.04, 0.11, 0.08, -0.05, 0.1, 10000)
+        const albertiView = createViewSnapshot({
+            status: 'ready', width: 800, height: 600,
+            worldToView: worldToViewOf(albertiCam, null),
+            projection: albertiProj,
+        })
+
+        const planCam = camera({ position: [0, 0, 800] })
+        const planProj = new Matrix4().makeOrthographic(-400, 400, 300, -300, 0.1, 2000)
+        const planView = createViewSnapshot({
+            status: 'ready', width: 400, height: 300,
+            worldToView: worldToViewOf(planCam, null),
+            projection: planProj,
+        })
+
+        const calls = []
+        const resLog = []
+        let activeTarget = 'screen'
+        const renderer = {
+            autoClear: true,
+            getRenderTarget: () => activeTarget,
+            setRenderTarget: (t) => { activeTarget = t },
+            render(s, cam) {
+                const seenWorld = new Vector3(0, 0, 0).applyMatrix4(probe.matrixWorld).toArray()
+                calls.push({
+                    scenePos: s.position.toArray(),
+                    seenWorld,
+                    isOrtho: cam.isOrthographicCamera,
+                    isPersp: cam.isPerspectiveCamera,
+                    target: activeTarget,
+                    autoClear: renderer.autoClear,
+                    screen: worldScreenFromPass(s, cam, seenWorld,
+                        calls.length === 2 ? 400 : 800, calls.length === 2 ? 300 : 600),
+                })
+            },
+        }
+        const materials = { updateResolution(w, h) { resLog.push([w, h]) } }
+        const surface = { width: 800, height: 600 }
+
+        assert.equal(renderViewPass(renderer, scene, workbenchView, { camera: passCamera, materials, surface }), true)
+        assert.equal(renderViewPass(renderer, scene, albertiView, { camera: passCamera, materials, surface }), true)
+        const planTarget = { id: 'plan-fbo' }
+        assert.equal(renderViewPass(renderer, scene, planView, {
+            camera: passCamera, materials, surface, renderTarget: planTarget, clear: false,
+        }), true)
+
+        assert.equal(calls.length, 3)
+        for (const call of calls) {
+            assert.ok(near(call.scenePos, [0, 0, 0]), 'scene carries no observer')
+            assert.ok(near(call.seenWorld, worldPt), 'child matrixWorld inside pass is pure world position')
+        }
+
+        const wbPx = projectPoint(workbenchView, worldPt)
+        assert.ok(close(calls[0].screen.x, wbPx.x, 1e-4) && close(calls[0].screen.y, wbPx.y, 1e-4),
+            'workbench pass does not double-apply viewReframe')
+        assert.equal(calls[0].isOrtho, false)
+        assert.equal(calls[0].isPersp, true)
+
+        const albPx = projectPoint(albertiView, worldPt)
+        assert.ok(close(calls[1].screen.x, albPx.x, 1e-4) && close(calls[1].screen.y, albPx.y, 1e-4),
+            'Alberti pass sees zero eyeInv or stageCam leakage')
+        assert.equal(calls[1].isOrtho, false)
+
+        const planPx = projectPoint(planView, worldPt)
+        assert.ok(close(calls[2].screen.x, planPx.x, 1e-4) && close(calls[2].screen.y, planPx.y, 1e-4),
+            'orthographic Plan pass projects accurately')
+        assert.equal(calls[2].isOrtho, true)
+        assert.equal(calls[2].isPersp, false)
+        assert.equal(calls[2].target, planTarget)
+        assert.equal(calls[2].autoClear, false)
+
+        assert.deepEqual(resLog, [[400, 300], [800, 600]], 'material resolution resized only for mismatched pass and restored')
+        assert.equal(activeTarget, 'screen', 'renderTarget restored after pass')
+        assert.equal(renderer.autoClear, true, 'autoClear restored after pass')
+        assert.deepEqual(stageCam.matrixWorldInverse.elements, stageCamSnapshot, 'stage.camera untouched')
+        assert.deepEqual(scene.position.toArray(), [0,0,0])
+        for (let i = 0; i < 16; i++) {
+            assert.ok(close(probe.matrixWorld.elements[i], reframedBefore[i], 1e-5), 'child matrixWorld restored')
+        }
+        compositor.dispose()
+    })
+
+    test('renderViewPass restores scene, materials, renderTarget, and autoClear on throw and rejects invalid views', () => {
+        const scene = new Group()
+        scene.position.set(12, -34, 56)
+        scene.quaternion.setFromAxisAngle(new Vector3(0, 0, 1), 0.7)
+        scene.updateMatrixWorld(true)
+        scene.matrixAutoUpdate = false
+        const savedWorld = scene.matrixWorld.elements.slice()
+
+        const passCamera = new PerspectiveCamera()
+        const planView = createViewSnapshot({
+            status: 'ready', width: 400, height: 300,
+            worldToView: worldToViewOf(camera(), null),
+            projection: new Matrix4().makeOrthographic(-200, 200, 150, -150, 0.1, 1000),
+        })
+
+        let target = 'main'
+        const resLog = []
+        const renderer = {
+            autoClear: false,
+            getRenderTarget: () => target,
+            setRenderTarget: (t) => { target = t },
+            render(s) {
+                assert.deepEqual(s.position.toArray(), [12,-34,56])
+                assert.deepEqual(s.matrixWorld.elements, savedWorld)
+                assert.equal(renderer.autoClear, true, 'clear: true overrides pre-existing autoClear: false')
+                throw new Error('pass boom')
+            },
+        }
+
+        assert.throws(() => renderViewPass(renderer, scene, planView, {
+            camera: passCamera,
+            materials: { updateResolution(w, h) { resLog.push([w, h]) } },
+            surface: { width: 800, height: 600 },
+            renderTarget: 'offscreen',
+            clear: true,
+        }), /pass boom/)
+
+        assert.ok(near(scene.position.toArray(), [12, -34, 56]))
+        for (let i = 0; i < 16; i++) {
+            assert.ok(close(scene.matrixWorld.elements[i], savedWorld[i], 1e-5))
+        }
+        assert.equal(target, 'main')
+        assert.equal(renderer.autoClear, false)
+        assert.deepEqual(resLog, [[400, 300], [800, 600]])
+
+        let renderCalls = 0
+        const idleRenderer = { autoClear: true, render() { renderCalls++ } }
+        const collapsed = createViewSnapshot({ status: 'collapsed' })
+        const singular = viewOf({ projection: new Matrix4().makeScale(0, 1, 1) })
+        assert.equal(applyViewToCamera(collapsed, passCamera), null)
+        assert.equal(applyViewToCamera(singular, passCamera), null)
+        assert.equal(renderViewPass(idleRenderer, scene, collapsed, { camera: passCamera }), false)
+        assert.equal(renderViewPass(idleRenderer, scene, singular, { camera: passCamera }), false)
+        assert.equal(renderCalls, 0)
+    })
 })

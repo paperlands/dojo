@@ -135,6 +135,14 @@ defmodule LanNode do
 
   # These are invoked through the file command bridge. They prove the shipped
   # PubSub path, not just Partisan's membership view.
+  def await_seat(event, topic, key) do
+    receive do
+      {^event, ^topic, %{reg_key: ^key} = seat} -> seat
+    after
+      15_000 -> :timeout
+    end
+  end
+
   def subscribe(topic), do: Phoenix.PubSub.subscribe(Dojo.PubSub, topic)
 
   def broadcast(topic, token) do

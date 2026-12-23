@@ -3,12 +3,11 @@ import { SE3, AXIS_Y, AXIS_Z } from "./se3.js"
 import { facingPlane, touchPlane } from "./laws/handle.js"
 import { forwardOf, upOf, headingOf, compassOf, wrapPositive } from "./laws/relations.js"
 import { cross3 } from "./vec3.js"
-import { formOf, requiredSlotsOf, canonicalCommandName, POINT_COMMANDS, pickMatchingParam } from "./forms.js"
+import { formOf, requiredSlotsOf, POINT_COMMANDS, pickMatchingParam } from "./forms.js"
+import { canonicalCommandName, cleanNumber as clean, LINEAR_COMMANDS, TURN_COMMANDS, emptyRhythm, advanceRhythm } from "./command_words.js"
 
 const ARC_SNAP = [15, 30, 45, 60, 90, 120, 180]
 const TURN_SNAP = [15, 45, 90, 180]
-const LINEAR_COMMANDS = new Set(["fw", "jmp"])
-const TURN_COMMANDS = new Set(["rt", "lt", "yaw"])
 const TILT_COMMANDS = new Set(["dive", "pitch", "roll"])
 const POINTER_COMMANDS = new Set([...LINEAR_COMMANDS, ...TURN_COMMANDS, ...TILT_COMMANDS, "arc", ...POINT_COMMANDS])
 
@@ -20,11 +19,6 @@ const validRotation = (r) => r != null &&
 
 const validPose = (p) => p != null && finite3(p.position) && validRotation(p.rotation)
 
-const clean = (n) => {
-    if (!Number.isFinite(n)) return 0
-    const v = Math.abs(n) < 1e-9 ? 0 : n
-    return Number(v.toFixed(2))
-}
 
 const snapDegrees = (degrees, targets, step = 5) => {
     if (!Number.isFinite(degrees)) return 0
@@ -81,13 +75,13 @@ const tangent = (pose, target) => {
     const x = dot(v, fwd)
     const y = dot(v, left)
     const length = Math.hypot(x, y)
-    if (!(length > 1e-9)) return { arcLen: 0, yawDeg: 0 }
+    if (!(length > 1e-9)) return { radius: 0, yawDeg: 0 }
     const phi = Math.max(-0.85 * Math.PI, Math.min(0.85 * Math.PI, Math.atan2(y, x)))
     const yawDeg = snapDegrees(2 * phi * 180 / Math.PI, ARC_SNAP)
-    const arcLen = Math.abs(phi) < 1e-4
+    const radius = Math.abs(phi) < 1e-4
         ? Math.max(1, Math.round(length))
-        : Math.max(1, Math.round(length * Math.abs(phi) / Math.sin(Math.abs(phi))))
-    return { arcLen, yawDeg }
+        : Math.max(1, clean(length / (2 * Math.sin(Math.abs(phi)))))
+    return { radius, yawDeg }
 }
 
 const defaultSeedNum = (id, index, fallback) => {
@@ -212,19 +206,19 @@ const SOLVERS = Object.freeze({
 
     arc({ cmd, pose, engagedName, target }) {
         if (target) {
-            const { arcLen, yawDeg } = tangent(pose, target)
+            const { radius, yawDeg } = tangent(pose, target)
             return finish(
                 cmd,
-                `${arcLen} ${yawDeg}`,
-                engagedName ? `→ ${engagedName}` : `→ ${arcLen} ${yawDeg}`,
+                `${radius} ${yawDeg}`,
+                engagedName ? `→ ${engagedName}` : `→ ${radius} ${yawDeg}`,
                 engagedName,
                 engagedName ? "engaged" : "pointer",
                 true,
             )
         }
-        const arcLen = defaultSeedNum("arc", 0, 50)
+        const radius = defaultSeedNum("arc", 0, 50)
         const yawDeg = defaultSeedNum("arc", 1, 90)
-        return finish(cmd, `${arcLen} ${yawDeg}`, `→ ${arcLen} ${yawDeg}`, null, "default", true)
+        return finish(cmd, `${radius} ${yawDeg}`, `→ ${radius} ${yawDeg}`, null, "default", true)
     },
 })
 
@@ -266,24 +260,13 @@ export function resolvePointerPose({ ray, eyeFacing, anchorPose, engaged = null,
     })
 }
 
+
 export function extractRhythm(docText, line) {
     const lines = String(docText ?? "").split(/\r\n|\r|\n/)
     const limit = Math.min(Number.isInteger(line) ? line - 1 : lines.length, lines.length)
-    let step = null
-    let turn = null
-    let turnCmd = null
-    for (let i = limit - 1; i >= 0; i--) {
-        const match = /^\s*([A-Za-z_][\w-]*)\s+(-?(?:\d+(?:\.\d+)?|\.\d+))\s*(?:#.*)?$/.exec(lines[i] ?? "")
-        if (!match) continue
-        const cmd = canonicalCommandName(match[1]).toLowerCase()
-        if (step === null && LINEAR_COMMANDS.has(cmd)) step = clean(Number(match[2]))
-        if (turn === null && TURN_COMMANDS.has(cmd)) {
-            turn = clean(Number(match[2]))
-            turnCmd = cmd
-        }
-        if (step !== null && turn !== null) break
-    }
-    return Object.freeze({ step, turn, turnCmd })
+    let rhythm = emptyRhythm
+    for (let i = 0; i < limit; i++) rhythm = advanceRhythm(rhythm, lines[i])
+    return rhythm
 }
 
 const RAY_OCCURRENCE_COMMANDS = new Set([...TURN_COMMANDS, ...LINEAR_COMMANDS])
@@ -382,47 +365,9 @@ export function solveSpatialGhost({
     })
 }
 
-const pickOptionalBeing = (ownName, beings, docBeings, pointerPose) => {
-    const engaged = engagedNameOf(pointerPose)
-    if (engaged && engaged !== ownName) return engaged
-    if (pointerPose?.present === true && ownName !== "pointer") return "pointer"
-    for (const being of Array.isArray(beings) ? beings : []) {
-        const name = typeof being === "string" ? being : being?.name
-        if (typeof name === "string" && name.length > 0 && name !== ownName) return name
-    }
-    for (const name of Array.isArray(docBeings) ? docBeings : []) {
-        if (typeof name === "string" && name.length > 0 && name !== ownName) return name
-    }
-    return null
-}
-
-const solveOptionalGhost = ({
-    resolved,
-    filled = [],
-    beings = [],
-    docBeings = [],
-    pointerPose = null,
-    needsLeadingSpace = undefined,
-    slot = null,
-}) => {
+const solveOptionalGhost = ({ resolved, filled = [], needsLeadingSpace, slot }) => {
+    if (resolved.wrap) return null
     const lead = needsLeadingSpace === true ? " " : ""
-    if (Array.isArray(slot?.variadic)) {
-        const used = new Set(Array.isArray(filled) ? filled.slice(1) : [])
-        const next = slot.variadic.find((name) => !used.has(name))
-        if (!next) return null
-        return finish(resolved.id, `${lead}${next}`, null, null, "optional", false, true)
-    }
-    if (resolved.id === "as") {
-        const candidate = pickOptionalBeing(filled?.[0] ?? null, beings, docBeings, pointerPose)
-        if (!candidate) return null
-        return finish(resolved.id, `${lead}${candidate}`, null, null, "optional", true, true)
-    }
-    if (resolved.id === "when" || slot?.whenEvent === true) {
-        const first = String(filled?.[0] ?? "")
-        if (!/^(['"]).*\1$/.test(first)) return null
-        const seed = slot?.seed && slot.seed !== "?" ? String(slot.seed) : "msg"
-        return finish(resolved.id, `${lead}${seed}`, null, null, "optional", true, true)
-    }
     if (resolved.id === "let") {
         const name = String(filled?.[0] ?? "")
         if (!name) return null
@@ -445,7 +390,6 @@ export function solveSlotGhost({
     anchorPose,
     pointerPose = null,
     beings = [],
-    docBeings = [],
     rhythm = null,
     params = [],
     optional = false,
@@ -455,15 +399,7 @@ export function solveSlotGhost({
     const resolved = typeof form === "string" ? formOf(form) : form
     if (!resolved) return null
     if (optional) {
-        return solveOptionalGhost({
-            resolved,
-            filled,
-            beings,
-            docBeings,
-            pointerPose,
-            needsLeadingSpace,
-            slot,
-        })
+        return solveOptionalGhost({ resolved, filled, needsLeadingSpace, slot })
     }
     if (resolved.shape === "law") return null
     const slots = requiredSlotsOf(resolved)

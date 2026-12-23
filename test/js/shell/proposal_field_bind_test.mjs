@@ -211,7 +211,7 @@ test("proposeCandidate evaluates Slice B tail, publishes native proposal cue (tu
         {
             id: "prop-1",
             kind: "tail",
-            ghostText: "lt 90\nfw 15",
+            ghostText: "lt 90\nfw 15", replacement: "lt 90\nfw 15",
             anchor: { from: 6, to: 6 },
             context: { docRevision: 1, selectionSignature: "6-6", peerAddr: "Ada", drafting: false },
         },
@@ -267,7 +267,7 @@ test("Tab kindles when proposed, refuses when stale or idle, softens stale cue t
         {
             id: "prop-stale",
             kind: "tail",
-            ghostText: "fw 20",
+            ghostText: "fw 20", replacement: "fw 20",
             anchor: { from: 0, to: 0 },
             context: { docRevision: 4, selectionSignature: "0-0" },
         },
@@ -297,7 +297,7 @@ test("Tab kindles when proposed, refuses when stale or idle, softens stale cue t
         {
             id: "prop-fresh",
             kind: "tail",
-            ghostText: "fw 30",
+            ghostText: "fw 30", replacement: "fw 30",
             anchor: { from: 0, to: 0 },
             context: { docRevision: 5, selectionSignature: "0-0" },
         },
@@ -449,7 +449,7 @@ test("re-entrant propose inside onCommitEdit survives because cleanup runs stric
         },
     })
 
-    field.proposeCandidate("fw 10", {}, { id: "first-1", ghostText: "fw 10", anchor: { from: 0, to: 0 } })
+    field.proposeCandidate("fw 10", {}, { id: "first-1", ghostText: "fw 10", replacement: "fw 10", anchor: { from: 0, to: 0 } })
     assert.equal(view.press("Tab"), true)
     assert.equal(chained, true)
     assert.equal(field.state.phase, "proposed")

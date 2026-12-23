@@ -4,7 +4,7 @@ import { Parser } from "./mafs/parse.js"
 import { Evaluator } from "./mafs/evaluate.js"
 import { ReadingParser, ReadingEvaluator } from "./mafs/term_readings.js"
 import { Versor } from "./mafs/versors.js"
-import { ambientBasis, canonicalNumber, captureAmbients, clonePose, cloneVars, mountAmbients } from "./trial_inputs.js"
+import { ambientBasis, valueKey, canonicalNumber, captureAmbients, clonePose, cloneVars, mountAmbients } from "./trial_inputs.js"
 import { SE3 } from "./se3.js"
 import { createSeatCueObserver } from "./cue_ledger.js"
 import { contiguousRuns, flowEpoch, polylineEpoch, staticPointEpoch, turnEpoch } from "./epoch.js"
@@ -15,7 +15,6 @@ const DEFAULT_CAPS = Object.freeze({
     maxChars: 16_384,
     maxAgeMs: 60_000,
     maxCommands: 4096,
-    maxRecurseDepth: 64,
     maxRecurses: 4096,
     traceMax: 4096,
     strokeMax: 4096,
@@ -90,7 +89,7 @@ function buildBasis({ source, kind, ageMs, focus, pose, vars, functions, penDown
                 vars,
                 functions,
                 ambients: pureAmbients,
-            }))
+            }, valueKey))
         } catch {
             return null
         }
@@ -239,22 +238,15 @@ function freezeCueSnapshot(read) {
     return Object.freeze({ segments, segmentsOverflow: overflow, glides, turns, heads })
 }
 
-function readSeatCue(scheduler, ast, selection) {
-    const idx = indexWalkCursor(ast)
-    const intent = idx ? resolveSelection(idx, selection) : null
-    if (!intent) return { overflow: false, read: null, cue: EMPTY_CUE }
-    const observer = createSeatCueObserver(scheduler, DETACHED_SLOT, DETACHED_SOURCE, { ...intent, topology: true })
-    const read = observer.read({ includeSegments: true })
-    if (!read) return { overflow: false, read: null, cue: EMPTY_CUE }
-    if (read.segmentsOverflow === true) return { overflow: true, read: null, cue: EMPTY_CUE }
-    return { overflow: false, read, cue: freezeCueSnapshot(read) }
-}
-
-function readWholeSeatCue(scheduler) {
-    const observer = createSeatCueObserver(scheduler, DETACHED_SLOT, DETACHED_SOURCE, WHOLE_INTENT)
-    const read = observer.read({ includeSegments: true })
-    if (!read) return { missing: true, cue: null }
-    return { missing: false, cue: freezeCueSnapshot(read) }
+function cueObserver(scheduler, ast, focus) {
+    let intent = WHOLE_INTENT
+    if (focus) {
+        const index = indexWalkCursor(ast)
+        const selection = index && resolveSelection(index, focus)
+        if (!selection) return null
+        intent = { ...selection, topology: true }
+    }
+    return createSeatCueObserver(scheduler, DETACHED_SLOT, DETACHED_SOURCE, intent)
 }
 
 function buildFocusSpecsFromRead(read, focus) {
@@ -340,13 +332,87 @@ function freezePose(pose) {
     })
 }
 
+const BUILDING = Object.freeze({ status: "partial", extent: "building", reason: null })
+
+function driveCandidate({ scheduler, frame, basis }, caps, budget, violation) {
+    let cutMs = basis.ageMs ?? 0
+    let ticks = 0
+    let limited = null
+    const bounded = reason => ({ status: "partial", extent: "bounded", reason })
+
+    return outOfTime => {
+        while (ticks < caps.maxTicks) {
+            scheduler.tick(cutMs)
+            const snap = inspectSubtree(frame)
+            drainAll(snap.frames)
+            const invalid = violation()
+            if (invalid) return unavailable(invalid, basis)
+            if (budget.commands < 0 || budget.reductions < 0) return bounded("execution-truncated")
+            if (snap.error) return refused("runtime-error", basis, snap.error)
+            if (snap.unresolved) return unavailable("unresolved-reference", basis)
+            if (snap.truncated) limited = "execution-truncated"
+            if (snap.traceOverflow) limited ??= "trace-overflow"
+            if (scheduler.timeYield) return BUILDING
+            ticks++
+            if (scheduler.isSettledThrough(cutMs)) {
+                const next = snap.allDone ? null : nextWakeupMs(snap.frames, cutMs, caps.maxAgeMs)
+                if (!snap.allDone && next === null) return unavailable("unsettled-trial", basis)
+                if (snap.allDone || basis.ageMs !== null) {
+                    if (limited) return bounded(limited)
+                    return { status: "ready", frames: snap.frames, cutMs, extent: snap.allDone ? "finished" : "in-flight" }
+                }
+                if (next === "beyond-max-age") return bounded("age-outside-trial")
+                cutMs = next
+            }
+            if (outOfTime()) return BUILDING
+        }
+        return bounded("unsettled-trial")
+    }
+}
+
+function readCut({ scheduler, frame, basis }, cut, evidence) {
+    const { status, extent, frames, cutMs } = cut
+    const { observer, witnessCollector, source, terms } = evidence
+    if (status === "partial") {
+        const cue = observer ? freezeCueSnapshot(observer.read()) : null
+        return Object.freeze({ ...cut, basis, cue })
+    }
+    if (status !== "ready") return cut
+
+    const { focus, ageMs } = basis
+    const terminalPose = freezePose(scheduler.poseAt(frame, cutMs))
+    if (!terminalPose) return unavailable("missing-pose", basis)
+    const witness = witnessCollector?.seal(Object.freeze({
+        kind: "detached", source, extent, ageMs, terms,
+        root: (frame.batch ?? frame.actorState)?.witnessRun,
+        standalone: evidence.standalone,
+    })) ?? null
+    const result = { status, basis, extent, terminalPose, witness }
+    if (!observer && !focus) return Object.freeze(result)
+    const read = observer?.read()
+    if (!read && !focus) return unavailable("missing-seat", basis)
+    if (focus && read?.segmentsOverflow) return unavailable("trace-overflow", basis)
+    const epochs = evidence.epochs ? Object.freeze(focus
+        ? buildFocusSpecsFromRead(read, focus)
+        : buildWholeSpecs(frames, cutMs)) : EMPTY_LIST
+    return Object.freeze({ ...result, cue: freezeCueSnapshot(read), epochs })
+}
+
 export function evaluateCandidate(source, opts = {}) {
+    const run = observeCandidate(source, { epochs: true, ...opts }, { sliceMs: null, clock: () => 0 })
+    const result = run.next().value
+    return result.status === "partial" ? unavailable(result.reason, result.basis) : result
+}
+
+export function* observeCandidate(source, opts = {}, { sliceMs = 4, clock } = {}) {
     const caps = { ...DEFAULT_CAPS, ...(opts.caps ?? {}) }
     const rawTicks = opts.caps?.maxTicks
     if (
+        (sliceMs !== null && (!Number.isFinite(sliceMs) || sliceMs < 0)) ||
         !Number.isInteger(caps.maxChars) || caps.maxChars < 0 ||
         !Number.isFinite(caps.maxAgeMs) || caps.maxAgeMs < 0 ||
         !Number.isInteger(caps.maxCommands) || caps.maxCommands <= 0 ||
+        (caps.maxRecurseDepth !== undefined && (!Number.isInteger(caps.maxRecurseDepth) || caps.maxRecurseDepth <= 0)) ||
         (rawTicks !== undefined && (!Number.isInteger(rawTicks) || rawTicks < 0))
     ) {
         return unavailable("invalid-caps")
@@ -408,10 +474,9 @@ export function evaluateCandidate(source, opts = {}) {
     const disallowed = hasStaticDisallowed(ast, { allowRandom, allowSideEffects })
     if (disallowed) return unavailable(disallowed, basis)
 
-    let randomTripped = false
-    let shouted = false
+    let violation = null
     const refuseRandom = () => {
-        randomTripped = true
+        violation ??= "nondeterministic-random"
         throw new Error("nondeterministic-random")
     }
 
@@ -430,18 +495,17 @@ export function evaluateCandidate(source, opts = {}) {
             if (!allowRandom) mathEvaluator.constants.random = refuseRandom
             return { mathParser: terms ? new ReadingParser(definitions) : new Parser(), mathEvaluator }
         },
-        clock: () => 0,
+        clock,
         channelCapacity: 256,
-        onShout: allowSideEffects ? undefined : () => { shouted = true },
+        onShout: allowSideEffects ? undefined : () => { violation ??= "side-effect-refused" },
         execOpts: {
-            breathEvery: 0,
-            maxCommands: caps.maxCommands,
             commandCeiling: caps.maxCommands,
             trialBudget,
-            maxRecurseDepth: caps.maxRecurseDepth,
+            recurseCeiling: caps.maxRecurseDepth,
             maxRecurses: caps.maxRecurses,
             traceGeometry: true,
             recordCues: !witnessOnly,
+            flushOnBreath: !witnessOnly,
             traceMax: caps.traceMax,
             strokeMax: caps.strokeMax,
             ...(allowRandom ? {} : { random: refuseRandom }),
@@ -456,9 +520,8 @@ export function evaluateCandidate(source, opts = {}) {
         birthtime: basis.birthtime,
     }
 
-    let opaqueRead = false
     mountAmbients(scheduler.ambients, ambients, () => {
-        opaqueRead = true
+        violation ??= "opaque-facet"
         throw new Error("host measurement unavailable in a trial")
     })
 
@@ -471,73 +534,20 @@ export function evaluateCandidate(source, opts = {}) {
     }, { fresh: true, deferStart: true })
 
     try {
-        let cutMs = normalizedAge ?? 0
-        let finalSnap = null
-        for (let i = 0; i < caps.maxTicks; i++) {
-            scheduler.tick(cutMs)
-            if (opaqueRead) return unavailable("opaque-facet", basis)
-            if (trialBudget.commands < 0 || trialBudget.reductions < 0) return unavailable("execution-truncated", basis)
-            const snap = inspectSubtree(frame)
-            drainAll(snap.frames)
-            if (randomTripped) return unavailable("nondeterministic-random", basis)
-            if (shouted) return unavailable("side-effect-refused", basis)
-            if (snap.error) return refused("runtime-error", basis, snap.error)
-            if (snap.unresolved) return unavailable("unresolved-reference", basis)
-            if (snap.truncated) return unavailable("execution-truncated", basis)
-            if (snap.traceOverflow) return unavailable("trace-overflow", basis)
-
-            if (!scheduler.isSettledThrough(cutMs)) continue
-            if (snap.allDone) {
-                finalSnap = snap
-                break
-            }
-            if (normalizedAge !== null) {
-                const hasFuture = snap.frames.some(
-                    f => f.inFlight || (Number.isFinite(f.resumeAt) && f.resumeAt > cutMs),
-                )
-                if (!hasFuture) return unavailable("unsettled-trial", basis)
-                finalSnap = snap
-                break
-            }
-            const next = nextWakeupMs(snap.frames, cutMs, caps.maxAgeMs)
-            if (next === "beyond-max-age") return unavailable("age-outside-trial", basis)
-            if (next === null) return unavailable("unsettled-trial", basis)
-            cutMs = next
-        }
-        if (!finalSnap) return unavailable("unsettled-trial", basis)
-        const terminalPose = freezePose(scheduler.poseAt(frame, cutMs))
-        if (!terminalPose) return unavailable("missing-pose", basis)
-        const extent = finalSnap.allDone ? "finished" : "in-flight"
-        const witness = witnessCollector?.seal(Object.freeze({
-            kind: "detached", source, extent, ageMs: normalizedAge, terms,
-            root: (frame.batch ?? frame.actorState)?.witnessRun,
+        const run = { scheduler, frame, basis }
+        const advance = driveCandidate(run, caps, trialBudget, () => violation)
+        const evidence = {
+            observer: witnessOnly ? null : cueObserver(scheduler, ast, focus),
+            epochs: opts.epochs === true,
+            witnessCollector, source, terms,
             standalone: !env && !allowRandom && !allowSideEffects && !focus && !ambients.length,
-        })) ?? null
-        if (witnessOnly) return Object.freeze({ status: "ready", basis, extent, terminalPose, witness })
-        let specs
-        let cue
-        if (focus) {
-            const focused = readSeatCue(scheduler, ast, focus)
-            if (focused.overflow) return unavailable("trace-overflow", basis)
-            cue = focused.cue
-            specs = buildFocusSpecsFromRead(focused.read, focus)
-        } else {
-            const whole = readWholeSeatCue(scheduler)
-            if (whole.missing) return unavailable("missing-seat", basis)
-            cue = whole.cue
-            specs = buildWholeSpecs(finalSnap.frames, cutMs)
         }
-
-
-        return Object.freeze({
-            status: "ready",
-            basis,
-            extent,
-            cue,
-            epochs: Object.freeze(specs),
-            terminalPose,
-            witness,
-        })
+        while (true) {
+            const cut = scheduler.withSlice(sliceMs, advance)
+            const reading = readCut(run, cut, evidence)
+            if (cut.extent !== "building") return reading
+            yield reading
+        }
     } finally {
         scheduler.removeChild(DETACHED_SLOT)
     }

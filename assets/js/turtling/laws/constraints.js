@@ -1,8 +1,9 @@
-import { meetAll, copyLocus, dofOf, nearest, finiteChoices, conicSamples, centralSection, basisOf, ringOf, circleSamples, sphere as sphereSet, point as pointSet } from "./meet.js"
+import { meetAll, meet, sectionsOf, circle, copyLocus, dofOf, nearest, finiteChoices, conicSamples, centralSection, basisOf, ringOf, circleSamples, sphere as sphereSet, point as pointSet } from "./meet.js"
 import { unionBounds } from "./fit.js"
 import { sub, dot, len, unit, finite3, directionBetween } from "./vec3.js"
 import { openAngle, coneLateral } from "./cone.js"
 import { boundTerm, prescribedPoint, placementPoint } from "./authored.js"
+import { hasBody } from "./batch.js"
 
 function rankOf(normals) {
     const basis = []
@@ -130,7 +131,6 @@ export function fixedDistanceSpans(state) {
 const lawList = (laws, id) => laws instanceof Map ? (laws.get(id) ?? [])
     : Array.isArray(laws) ? laws : laws.active()
 
-export const hasBody = (frame) => frame?.generator != null || frame?.actorState != null
 
 function directlyFixed(frame, laws) {
     if (!frame) return true
@@ -297,6 +297,31 @@ export function marksOf(locus, { at = null, size = 3.5, viewDir = null, eye = nu
     const empty = { curves: [], traces: [], axes: [], ghosts: [], rings: [], spokes: [] }
     if (!locus) return empty
     switch (locus.kind) {
+        case 'intersection': {
+            const { support, guard } = locus
+            const edges = sectionsOf(locus)
+            if (support.kind === 'sphere') {
+                const { center, radius } = support
+                const dir = finite3(at) ? unit(sub(at, center)) : null
+                const basis = dir && basisOf(dir)
+                for (const normal of basis ? [basis.u, basis.v] : [[0,0,1], [0,1,0]]) {
+                    edges.push(meet(guard, circle(center, normal, radius)))
+                }
+                if (finite3(at)) empty.spokes.push([center, at])
+            }
+            for (const edge of edges) {
+                const base = edge.support ?? edge
+                const anchor = base.kind === 'sphere' || base.kind === 'line' || base.kind === 'ray'
+                    ? nearest(edge, at ?? base.center ?? base.point).at : at
+                const marks = marksOf(edge, { at: anchor, size, viewDir, eye, segments })
+                empty.curves.push(...marks.curves)
+                empty.axes.push(...marks.axes)
+                empty.rings.push(...marks.rings)
+                empty.ghosts.push(...marks.ghosts)
+                if (edge.kind === 'point') empty.ghosts.push(edge.at)
+            }
+            return empty
+        }
         case 'ellipsoid': {
             const basis = basisOf(locus.axis)
             const traces = basis ? [basis.u, basis.v].flatMap((normal) => {
@@ -389,6 +414,21 @@ export function boundsOf(locus, at = null) {
             return finite3(locus.at) ? { center: [...locus.at], radius: 0 } : null
         case 'points':
             return unionBounds((locus.at ?? []).map((p) => ({ center: [...p], radius: 0 })))
+        case 'intersection': {
+            const { support } = locus
+            const pieces = sectionsOf(locus).map(edge => boundsOf(edge, at))
+            if (support.kind !== 'sphere') {
+                if (finite3(at)) pieces.push({ center: at, radius: 0 })
+                return unionBounds(pieces)
+            }
+            const whole = boundsOf(support), rim = unionBounds(pieces)
+            if (!rim || rim.radius >= whole.radius) return whole
+            const opposite = whole.center.map((x,i) => x + (x - rim.center[i]))
+            const far = nearest(locus, opposite)
+            if (!far.ok) return whole
+            const radius = Math.max(rim.radius, len(sub(far.at, rim.center)))
+            return radius < whole.radius ? { center: rim.center, radius } : whole
+        }
         case 'box': {
             if (!finite3(at)) return null
             return unionBounds([locus.min, locus.max].map(end => ({

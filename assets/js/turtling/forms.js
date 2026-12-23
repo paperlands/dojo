@@ -1,5 +1,9 @@
 import FORMS_DATA from "../../../priv/lang/forms.json" with { type: "json" }
 import { blockDelta, classify, isBalancedBlockRange, ROLE, splitLines } from "./parse.js"
+import { blockAround } from "./line_span.js"
+import { CANONICAL_ALIAS } from "./command_words.js"
+
+export { canonicalCommandName } from "./command_words.js"
 
 const freezeSlot = (slot) => Object.freeze({
     ...slot,
@@ -22,21 +26,6 @@ export const FORMS = Object.freeze({
     forms: FORM_LIST,
 })
 
-const CANONICAL_ALIAS = Object.freeze({
-    beColour: "color",
-    becolour: "color",
-    colour: "color",
-    pitch: "dive",
-    forward: "fw",
-    fd: "fw",
-    right: "rt",
-    left: "lt",
-    jump: "jmp",
-    jumpto: "jmpto",
-    turnspeed: "turnSpeed",
-    hd: "hide",
-    repeat: "loop",
-})
 
 const LOWER_TO_FORM = new Map()
 for (const form of FORM_LIST) {
@@ -49,12 +38,6 @@ for (const [alias, target] of Object.entries(CANONICAL_ALIAS)) {
 
 export const POINT_COMMANDS = Object.freeze(new Set(["goto", "jmpto", "faceto"]))
 
-export function canonicalCommandName(specOrName) {
-    const raw = typeof specOrName === "string"
-        ? specOrName
-        : specOrName?.names?.[0] ?? ""
-    return CANONICAL_ALIAS[raw] ?? CANONICAL_ALIAS[raw.toLowerCase()] ?? raw
-}
 
 export function formOf(id) {
     if (typeof id !== "string" || !id) return null
@@ -210,7 +193,7 @@ export function insertionOf(form, indent = 0, options = null) {
         const argSnippet = seeds.length > 0
             ? ` ${seeds.map((s, i) => `\${${i + 1}:${escapeSnippet(s)}}`).join(" ")}`
             : ""
-        const snippet = `${resolved.id}${argSnippet} ${resolved.wrap.open}\n  \${}\n${resolved.wrap.close}`
+        const snippet = `${resolved.id}${argSnippet} ${resolved.wrap.open}\n  \n${resolved.wrap.close}`
         return Object.freeze({
             text,
             cursorOffset: resolved.id.length + argText.length + 1 + resolved.wrap.open.length + 1 + pad.length + 2,
@@ -335,12 +318,53 @@ const QUOTED_TOKEN = /^(['"`]).*\1$/
 const IDENT_TOKEN = /^[A-Za-z_][\w-]*$/
 
 export function branchSlotAt(docText, offset) {
-    const info = lineInfoAt(docText, offset)
+    return branchSlotOnLine(lineInfoAt(docText, offset))
+}
+
+export function branchSlotOnLine(info) {
     const before = info.lineText.slice(0, info.col)
     const after = info.lineText.slice(info.col)
     const parsed = extractStatementPrefix(before)
     if (!parsed) return null
     const form = formOf(parsed.cmd)
+    if (form?.wrap && !parsed.inline && /^[ \t]+do\b/.test(after)) {
+        const tokens = tokenizeArgs(parsed.argSlice)
+        if (tokens) {
+            const required = requiredSlotsOf(form)
+            const optionalSlots = form.slots.filter((slot) => slot.optional === true)
+            const extra = tokens.length - required.length
+            const trailingSpace = /[ \t]$/.test(before)
+            const variadicTail = optionalSlots.length > 0 && Array.isArray(optionalSlots[optionalSlots.length - 1].variadic)
+            let slot = null
+            if (extra === 0) slot = optionalSlots[0] ?? null
+            else if (extra > 0 && variadicTail) slot = optionalSlots[optionalSlots.length - 1]
+            else if (extra > 0 && !trailingSpace) slot = optionalSlots[extra - 1] ?? null
+            if (slot?.whenEvent === true && !(tokens.length >= 1 && QUOTED_TOKEN.test(tokens[0]))) slot = null
+            if (slot?.invite) {
+                const last = tokens[tokens.length - 1] ?? ''
+                const partial = extra > 0 && !trailingSpace && IDENT_TOKEN.test(last) ? last : ''
+                const from = partial ? info.at - partial.length : info.at
+                return Object.freeze({
+                    form,
+                    command: form.id,
+                    argIndex: tokens.length,
+                    filled: Object.freeze(tokens),
+                    slot,
+                    isLastSlot: !Array.isArray(slot.variadic),
+                    inBlockHeader: true,
+                    inline: false,
+                    indent: indentLen(info.lineText),
+                    line: info.line,
+                    from,
+                    to: info.at,
+                    optional: true,
+                    needsLeadingSpace: !partial && extra === 0 && !trailingSpace,
+                    isBranching: form.branching === true,
+                    prefix: partial,
+                })
+            }
+        }
+    }
     if (!form || form.branching !== true) return null
 
     const hasDoTail = Boolean(form.wrap && /^[ \t]*do(?:[ \t]*(?:#.*)?)?$/.test(after))
@@ -378,7 +402,10 @@ export function branchSlotAt(docText, offset) {
 }
 
 export function openSlotAt(docText, offset, { allowBareCommand = false } = {}) {
-    const info = lineInfoAt(docText, offset)
+    return openSlotOnLine(lineInfoAt(docText, offset), allowBareCommand)
+}
+
+export function openSlotOnLine(info, allowBareCommand = false) {
     const before = info.lineText.slice(0, info.col)
     const after = info.lineText.slice(info.col)
     const parsed = extractStatementPrefix(before, allowBareCommand && (!after || /^[ \t]+#/.test(after)))
@@ -522,7 +549,7 @@ const bodyJumpBelow = (docText, info, baseIndent, trim) => {
         bodyEmpty: true,
         trim,
     })
-    const nextLine = info.lines[info.lineIndex + 1]
+    const nextLine = info.lines ? info.lines[info.lineIndex + 1] : info.nextLine
     if (nextLine === undefined) return openBody()
     const nextLineStart = info.lineEnd + (
         docText[info.lineEnd] === "\r" && docText[info.lineEnd + 1] === "\n" ? 2 : 1
@@ -555,7 +582,10 @@ const bodyJumpBelow = (docText, info, baseIndent, trim) => {
 }
 
 export function blockHeaderJumpAt(docText, offset) {
-    const info = lineInfoAt(docText, offset)
+    return headerJumpOnLine(lineInfoAt(docText, offset), docText)
+}
+
+export function headerJumpOnLine(info, docText = "") {
     const before = info.lineText.slice(0, info.col)
     const after = info.lineText.slice(info.col)
     if (!/^[ \t]*do[ \t]*(?:#.*)?$/.test(after)) return null
@@ -566,16 +596,34 @@ export function blockHeaderJumpAt(docText, offset) {
     if (!head[3].trim()) return null
 
     const afterHasSpace = /^[ \t]/.test(after)
-    const trailingSpaces = /[ \t]+$/.exec(before)?.[0].length ?? 0
-    const excess = afterHasSpace ? trailingSpaces : Math.max(0, trailingSpaces - 1)
+    if (!afterHasSpace && !/[ \t]$/.test(before)) return null
+    const repeated = afterHasSpace && /\S[ \t]+do$/.test(head[3])
+    const gap = (repeated ? /[ \t]+do$/ : /[ \t]+$/).exec(before)?.[0].length ?? 0
+    const excess = afterHasSpace ? gap : Math.max(0, gap - 1)
     const trim = excess > 0 ? Object.freeze({ from: info.at - excess, to: info.at }) : null
 
     return bodyJumpBelow(docText, info, head[1].length, trim)
 }
 
+function blockLine(source, offset) {
+    if (typeof source?.lineAt === "function") {
+        const row = source.lineAt(offset)
+        return {
+            doc: source, line: row.number, lineStart: row.from, lineEnd: row.to,
+            lineText: row.text, col: offset - row.from, at: offset,
+            get nextLine() { return row.number < source.lines ? source.line(row.number + 1).text : undefined },
+        }
+    }
+    const info = lineInfoAt(source, offset)
+    const doc = { lines: info.lines.length, line: n => ({ text: info.lines[n - 1] }) }
+    return { ...info, doc }
+}
+
 export function blockOpenAt(docText, offset) {
-    const text = String(docText ?? "")
-    const info = lineInfoAt(text, offset)
+    return blockOpening(blockLine(docText, offset), docText)
+}
+
+function blockOpening(info, text) {
     const before = info.lineText.slice(0, info.col)
     const after = info.lineText.slice(info.col)
     if (!/^[ \t]*(?:#.*)?$/.test(after)) return null
@@ -585,59 +633,10 @@ export function blockOpenAt(docText, offset) {
     if (!form || !form.wrap) return null
     if (blockDelta(info.lineText) <= 0) return null
 
-    const rows = classify(info.lines)
-    if (rows[info.lineIndex]?.role !== ROLE.code) return null
-
-    let regionStart = info.lineIndex
-    while (regionStart > 0) {
-        const prevRole = rows[regionStart - 1]?.role
-        if (prevRole === ROLE.cellOpen || prevRole === ROLE.cellClose) break
-        regionStart -= 1
-    }
-    let regionEnd = info.lineIndex
-    while (regionEnd + 1 < info.lines.length) {
-        const nextRole = rows[regionEnd + 1]?.role
-        if (nextRole === ROLE.cellOpen || nextRole === ROLE.cellClose) break
-        regionEnd += 1
-    }
-
-    let openBefore = 0
-    for (let i = regionStart; i < info.lineIndex; i++) {
-        if (rows[i]?.role !== ROLE.code) continue
-        openBefore = Math.max(0, openBefore + blockDelta(info.lines[i]))
-    }
-
-    let depth = 1
-    let matchLine = -1
-    for (let i = info.lineIndex + 1; i <= regionEnd; i++) {
-        if (rows[i]?.role !== ROLE.code) continue
-        depth += blockDelta(info.lines[i])
-        if (depth <= 0) {
-            matchLine = i
-            break
-        }
-    }
-
+    const room = blockAround(info.doc, info.line, info.lineText)
+    if (!room) return null
     const baseIndent = head[1].length
-    let needsEnd = matchLine < 0
-    if (!needsEnd && indentLen(info.lines[matchLine]) < baseIndent) {
-        needsEnd = true
-    }
-    if (!needsEnd && openBefore > 0) {
-        let outer = openBefore
-        let outerClosed = false
-        for (let i = matchLine + 1; i <= regionEnd; i++) {
-            if (rows[i]?.role !== ROLE.code) continue
-            outer += blockDelta(info.lines[i])
-            if (outer <= 0) {
-                outerClosed = true
-                break
-            }
-        }
-        if (!outerClosed) needsEnd = true
-    }
-
-    if (needsEnd) {
+    if (!room.enoughEnds || indentLen(info.doc.line(room.closer).text) < baseIndent) {
         const bodyIndent = baseIndent + 2
         const insert = `\n${" ".repeat(bodyIndent)}\n${" ".repeat(baseIndent)}end`
         return Object.freeze({
@@ -655,6 +654,32 @@ export function blockOpenAt(docText, offset) {
     }
 
     return bodyJumpBelow(text, info, baseIndent, null)
+}
+
+export function blockScaffoldAt(docText, offset) {
+    const info = blockLine(docText, offset)
+    if (info.at !== info.lineEnd) return null
+    const head = /^[ \t]*([A-Za-z_][\w-]*)(.*)$/.exec(info.lineText)
+    const form = head && formOf(head[1])
+    if (!form?.wrap || (!form.branching && form.slots[0]?.kind !== "name")) return null
+    const args = tokenizeArgs(head[2])
+    if (!args || args.includes(form.wrap.open)) return null
+    if (!form.branching && args.some(arg => !IDENT_TOKEN.test(arg))) return null
+
+    const gap = /[ \t]$/.test(info.lineText) ? "" : " "
+    const anchor = offset + gap.length
+    const slot = form.slots[0]
+    const seed = args.length || form.branching ? "" : String(slot.seed)
+    const suffix = `${gap}${seed} ${form.wrap.open}`
+    const probe = args.length ? suffix : `${gap}${slot.seed} ${form.wrap.open}`
+    const lineText = info.lineText + probe
+    const lineEnd = offset + probe.length
+    const open = blockOpening({ ...info, lineText, lineEnd, at: lineEnd, col: lineText.length }, docText)
+    if (!open || (args.length && !openSlotOnLine({ ...info, lineText, at: anchor, col: anchor - info.lineStart })?.optional)) return null
+    return {
+        changes: { from: offset, insert: suffix + (open.kind === "pair-end" ? open.insert : "") },
+        selection: { anchor, head: anchor + seed.length },
+    }
 }
 
 const structuralIndentAt = (lines, lineIndex) => {

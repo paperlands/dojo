@@ -107,6 +107,7 @@ describe('forms canonical lexicon', () => {
             opensSlot: false,
             snippet: 'fw ${1:50}${}',
         })
+        assert.equal(formOf('arc').slots[0].name, 'radius')
         assert.deepEqual(insertionOf('arc'), {
             text: 'arc 50 90',
             cursorOffset: 9,
@@ -145,13 +146,13 @@ describe('forms canonical lexicon', () => {
             text: 'def name do\n  \nend',
             cursorOffset: 14,
             opensSlot: false,
-            snippet: 'def ${1:name} do\n  ${}\nend',
+            snippet: 'def ${1:name} do\n  \nend',
         })
         assert.deepEqual(insertionOf('as', 2), {
             text: 'as name do\n    \n  end',
             cursorOffset: 15,
             opensSlot: false,
-            snippet: 'as ${1:name} do\n  ${}\nend',
+            snippet: 'as ${1:name} do\n  \nend',
         })
     })
 })
@@ -292,6 +293,11 @@ describe('blockHeaderJumpAt', () => {
         assert.deepEqual(j4.trim, { from: 9, to: 10 })
         assert.equal(j4.targetOffset, 15)
 
+        const retyped = blockHeaderJumpAt('def petal do do\n  \nend', 12)
+        assert.deepEqual(retyped.trim, { from: 9, to: 12 })
+        assert.equal(retyped.targetOffset, 15)
+        assert.equal(blockHeaderJumpAt('def undo\n  \nend', 6), null)
+        assert.equal(blockHeaderJumpAt('def undo do\n  \nend', 8).trim, null)
         assert.equal(blockHeaderJumpAt('loop  do\n  \nend', 5), null)
     })
 })

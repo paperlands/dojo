@@ -1,5 +1,12 @@
+import { mapTuple } from './mafs/value.js'
+import { isRatio } from './mafs/rational.js'
+
+export function frameLabel(frame, id = frame.id) {
+    return { id, name: frame?.name ?? null, address: frame?.address ?? null }
+}
+
 export function snapshotFact(value) {
-    if (value === null || typeof value !== 'object') return value
-    if (Array.isArray(value)) return Object.freeze(value.map(snapshotFact))
+    if (value === null || typeof value !== 'object' || isRatio(value)) return value
+    if (Array.isArray(value)) return Object.freeze(mapTuple(value, snapshotFact))
     return Object.freeze(Object.fromEntries(Object.entries(value).map(([key, part]) => [key, snapshotFact(part)])))
 }

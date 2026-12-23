@@ -350,8 +350,10 @@ test('the gesture reports a committed carry in world coordinates, not the propos
     const h = harness(scheduler, [B], { requestMotion: realMotion(scheduler) })
     assert.equal(h.down({ x: 1500, y: 0 }).claimed, true)
     h.move({ x: 1800, y: 0 })
-    assert.deepEqual(h.last(), { id: B.id, point: 'B', before: [15, 0, 0], requested: [18, 0, 0],
-        landed: [18, 0, 0], followed: [{ id: A.id, before: [10, 0, 0], landed: [13, 0, 0] }],
+    assert.deepEqual(h.last(), { id: B.id, name: 'B', address: 'host/B', point: 'B',
+        before: [15, 0, 0], requested: [18, 0, 0], landed: [18, 0, 0], delta: [3, 0, 0],
+        classification: 'admitted', refusal: [0, 0, 0],
+        followed: [{ id: A.id, name: 'A', address: 'host/A', before: [10, 0, 0], landed: [13, 0, 0], delta: [3, 0, 0] }],
         outcome: 'accepted', reason: null })
     h.move({ x: 1800, y: 0 })
     assert.deepEqual(h.last().followed, [], 'an unchanged joint does not earn a flash')
@@ -366,6 +368,8 @@ test('the gesture distinguishes a projected landing from the wish', () => {
     h.move({ x: 800, y: 0 })
     assert.deepEqual(h.last().requested, [8, 0, 0])
     assert.deepEqual(h.last().landed, [5, 0, 0])
+    assert.equal(h.last().classification, 'law_refused')
+    assert.deepEqual(h.last().refusal, [3, 0, 0])
     assert.deepEqual(h.last().followed, [])
 })
 const pixel = (world) => ({ x: world[0] * 100, y: world[1] * 100 })

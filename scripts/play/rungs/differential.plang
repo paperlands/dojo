@@ -2,7 +2,7 @@ hide
 def circle r do
   jmp r
   lt 90
-  arc (2*pi*r) 360
+  arc r 360
   rt 90
   jmp -r
 end

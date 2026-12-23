@@ -41,7 +41,10 @@ export function makeCrossing(points = []) {
     return tag({ points: Object.freeze(copyRun(points)) }, 'crossing')
 }
 
-export const snapshotPath = (runs) => makePath(runs)
+export function snapshotPath(runs = []) {
+    const immutable = Object.isFrozen(runs) && runs.every(run => Object.isFrozen(run) && run.every(Object.isFrozen))
+    return immutable ? tag({ runs }, 'path') : makePath(runs)
+}
 
 export function recordPlace(runs, point, extend) {
     const last = runs.length ? runs[runs.length - 1] : null
@@ -136,6 +139,10 @@ export function spanCrossing(a, b) {
         return { kind: 'unresolved', reason: 'a span endpoint is not a finite place' }
     }
     if (separated(a, b)) return { kind: 'none' }
+    return candidateCrossing(a, b)
+}
+
+function candidateCrossing(a, b) {
     const size = sizeOf(a.from, a.to, b.from, b.to)
     if (size == null) return { kind: 'unresolved', reason: 'the spans are not sized in the number line' }
     const tol = size * RELATIVE
@@ -254,6 +261,20 @@ export function firstMeeting(screen, from, to) {
     return best ?? { kind: 'none' }
 }
 
+function prepareBounds(span) {
+    const { from, to } = span
+    if (!finitePoint(from) || !finitePoint(to)) return false
+    span.bounds = [
+        Math.min(from[0], to[0]), Math.max(from[0], to[0]),
+        Math.min(from[1], to[1]), Math.max(from[1], to[1]),
+        Math.min(from[2], to[2]), Math.max(from[2], to[2]),
+    ]
+    return true
+}
+
+function disjoint(a, b) {
+    return a[1] < b[0] || b[1] < a[0] || a[3] < b[2] || b[3] < a[2] || a[5] < b[4] || b[5] < a[4]
+}
 export function intersectPaths(a, b) {
     if (!isPath(a) || !isPath(b)) {
 
@@ -261,9 +282,12 @@ export function intersectPaths(a, b) {
     }
     const points = []
     let tol = 0
-    for (const left of spansOf(a)) {
-        for (const right of spansOf(b)) {
-            const hit = spanCrossing(left, right)
+    const lefts = spansOf(a), rights = spansOf(b)
+    const prepared = lefts.every(prepareBounds) && rights.every(prepareBounds)
+    for (const left of lefts) {
+        for (const right of rights) {
+            if (prepared && disjoint(left.bounds, right.bounds)) continue
+            const hit = prepared ? candidateCrossing(left, right) : spanCrossing(left, right)
             if (hit.kind === 'unresolved') {
 
                 throw new Error(`intersect is unresolved: ${hit.reason}`)

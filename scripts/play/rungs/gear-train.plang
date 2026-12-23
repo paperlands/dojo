@@ -4,11 +4,11 @@ def gear n do
     jmp (3*n-3)
     fw 6
     lt 90
-    arc (pi*(3*n+3)/n) (180/n)
+    arc (3*n+3) (180/n)
     lt 90
     fw 6
     rt 90
-    arc (pi*(3*n-3)/n) (180/n)
+    arc (3*n-3) (180/n)
     rt 90
     jmp (3-3*n)
   end

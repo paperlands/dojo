@@ -110,6 +110,15 @@ export function blockDelta(lineText) {
     return statementBlockDelta(code);
 }
 
+export function blockMarker(text) {
+    const [code] = splitComment(text)
+    const delta = statementBlockDelta(code)
+    if (!delta) return null
+    const word = delta > 0 ? DO : END
+    const from = delta > 0 ? code.trimEnd().length - word.length : code.search(/\S/)
+    return { word, from, to: from + word.length }
+}
+
 export function isBalancedBlockRange(lines, fromLine, toLine) {
     let depth = 0;
     for (let i = fromLine; i <= toLine; i++) {
@@ -136,13 +145,15 @@ export const splitLines = (text) => String(text ?? '').split(/\r\n|\r|\n/);
 
 export const PLACE = { out: 0, pending: 1, meadow: 2, cell: 3 };
 
-const R = (role, next) => ({ role, next });
+const R = (role, next) => Object.freeze({ role, next });
 const MACHINE = [
      [R(ROLE.meadowOpen, PLACE.pending), R(ROLE.code, PLACE.out), R(ROLE.code, PLACE.out), R(ROLE.code, PLACE.out), R(ROLE.code, PLACE.out)],
      [R(ROLE.meadowClose, PLACE.out), R(ROLE.cellOpen, PLACE.cell), R(ROLE.cellOpen, PLACE.cell), R(ROLE.headline, PLACE.meadow), R(ROLE.prose, PLACE.meadow)],
      [R(ROLE.meadowClose, PLACE.out), R(ROLE.cellOpen, PLACE.cell), R(ROLE.cellOpen, PLACE.cell), R(ROLE.headline, PLACE.meadow), R(ROLE.prose, PLACE.meadow)],
      [R(ROLE.meadowClose, PLACE.out), R(ROLE.cellClose, PLACE.meadow), R(ROLE.code, PLACE.cell), R(ROLE.code, PLACE.cell), R(ROLE.code, PLACE.cell)],
 ];
+
+export const classifyLine = (place, text) => MACHINE[place][symbolOf(text)];
 
 export function classify(lines, upto = Infinity) {
     const rows = [];
@@ -153,7 +164,7 @@ export function classify(lines, upto = Infinity) {
         const text = lineText(lines[i]);
         const line = i + 1;
         const prev = place;
-        const step = MACHINE[place][symbolOf(text)];
+        const step = classifyLine(place, text);
         place = step.next;
 
         if (step.role === ROLE.cellOpen) {
@@ -267,7 +278,8 @@ export function argumentRange(ast, call, index) {
     const document = revision.document;
     const starts = document.starts ??= lineStarts(document.source);
     const from = starts[line - 1] + col, to = starts[line - 1] + endCol;
-    if (document.source.slice(from, to) !== call.children[index]?.value) return null;
+    const args = call.type === 'Define' ? call.meta.args : call.children;
+    if (document.source.slice(from, to) !== args[index]?.value) return null;
     return Object.freeze({ line, col, endCol, from, to });
 }
 
@@ -284,10 +296,11 @@ function locatedUnit(state, locations) {
     return unit;
 }
 
-export function parseProgram(program) {
+export function parseProgram(program, options) {
     const { lines } = tokenize(program);
     const locations = new WeakMap();
     const state = new ParserState(lines, true);
+    state.equations = options?.equations === true
     const ast = [];
 
     while (state.hasMore()) ast.push(locatedUnit(state, locations));
@@ -303,6 +316,7 @@ function writeKey(v) {
     const t = typeof v;
     if (t === 'string') return JSON.stringify(v);
     if (t === 'number') return Number.isFinite(v) ? String(v) : 'null';
+    if (t === 'bigint') return `${v}n`;
     if (t === 'boolean') return v ? 'true' : 'false';
     if (Array.isArray(v)) {
         let out = '[';
@@ -598,6 +612,16 @@ export function reparseProgram(text, prevText, prevAst) {
 
 const tokenize = (program) => tokenizeRange(program.split(/\r\n|\r|\n/), 0, Infinity, PLACE.out);
 
+function codeRecords(raw, line) {
+    const [code, comment] = splitComment(raw)
+    const split = splitCodeStatements(code)
+    const parts = split.map(p => p.trim()).filter(Boolean)
+    const recs = (parts.length ? parts : ['']).map(text => ({ text, line }))
+    if (split.length === 1) codeColumns.set(recs[0], code.length - code.trimStart().length)
+    if (comment !== undefined) recs[recs.length - 1].comment = comment
+    return recs
+}
+
 export function tokenizeRange(rawLines, from, to, state) {
     const n = Math.min(to, rawLines.length);
     const lines = [];
@@ -617,13 +641,7 @@ export function tokenizeRange(rawLines, from, to, state) {
     };
 
     const pushCode = (raw, line, at) => {
-        const [code, comment] = splitComment(raw);
-        const split = splitCodeStatements(code);
-        const parts = split.map((p) => p.trim()).filter(Boolean);
-        const recs = (parts.length ? parts : ['']).map((text) => ({ text, line }));
-        if (split.length === 1) codeColumns.set(recs[0], code.length - code.trimStart().length);
-        if (comment !== undefined) recs[recs.length - 1].comment = comment;
-        for (const rec of recs) emit(rec, at);
+        for (const rec of codeRecords(raw, line)) emit(rec, at);
     };
 
     while (i < n) {
@@ -918,8 +936,26 @@ const openHead = (tokens) => {
 }
 
 const spreadParams = (chunks) => {
-    const inner = chunks.length === 1 ? groupInner(chunks[0]) : null
-    return inner === null ? chunks : argumentChunks(inner).map((arg) => arg.text)
+    const inner = chunks.length === 1 ? groupInner(chunks[0].text) : null
+    return inner === null ? chunks : argumentChunks(inner, chunks[0].start + 1)
+}
+
+export function statementHeads(text, calls) {
+    const heads = []
+    const records = codeRecords(text, 1)
+    for (const rec of records) {
+        if (!rec.text) continue
+        if (rec.text === END) {
+            heads.push(END)
+            continue
+        }
+        const word = /^[A-Za-z_][\w-]*/.exec(rec.text)?.[0]
+        if (word !== 'let' && !BLOCK_KW[word] && !calls.has(word)) continue
+        const node = parseStatement(tokenizeLine(rec.text), { headOnly: true }, rec)
+        if (node.type === 'Call' && !calls.has(node.value)) continue
+        if (node.type !== 'Error') heads.push(node)
+    }
+    return { hasCode: Boolean(records[0].text), heads }
 }
 
 function parseStatement(rawTokens, state, rec) {
@@ -940,15 +976,15 @@ function parseStatement(rawTokens, state, rec) {
             const op = token === '≤' ? '<=' : token === '≥' ? '>=' : source.slice(opAt, opAt + 2)
             const dot = lhs.lastIndexOf('.')
             const target = lhs.slice(0, dot)
-            const parsed = parseProperty(lhs.slice(dot + 1))
-            if (dot < 1 || !names(target) || parsed?.feature !== 'coordinate' || !['<=', '>='].includes(op))
-                return errorNode(rec, 'a coordinate bound like A.x <= 10 or A.x >= 0', source)
+            const parsed = parseProperty(lhs.slice(dot + 1), op)
+            if (dot < 1 || !names(target) || !parsed || !['<=', '>='].includes(op))
+                return errorNode(rec, 'a coordinate or distance bound like A.x <= 10 or A.distance >= 0', source)
             if (token === '<' || token === '>') expr = source.slice(opAt + 2).trim()
             if (!expr || declarationOperator(expr) >= 0 || !parses(expr))
                 return errorNode(rec, 'one expression after ' + op, expr || 'end of statement')
             return stamp(new ASTNode('Law', parsed.feature, [], { target, expr, ...parsed, op }), rec)
         }
-        const named = /^(distance|length)\s*\(/.exec(lhs)?.[1]
+        const named = /^(distance|length|tilt)\s*\(/.exec(lhs)?.[1]
         if (named || /\bdistance\s*\(/.test(lhs) && lhs.startsWith('(')) {
             let head
             try { head = syntaxReader.parse(lhs, { skipValidation: true }) } catch {}
@@ -973,12 +1009,19 @@ function parseStatement(rawTokens, state, rec) {
             const subjectOf = (n) => {
                 if (n.type === 'string') return JSON.stringify(n.value)
                 if (n.type === 'operand') {
-                    if (n.value === 'origin') return { framed: [0, 0, 0] }
+                    if (n.value === 'origin' && named !== 'tilt') return { framed: [0, 0, 0] }
                     return /^[A-Za-z_][\w-]*$/.test(n.value) ? n.value : null
                 }
                 if (n.type === 'point') { const t = tupleOf(n); return t ? { framed: t } : null }
                 if (n.type === 'vector') { const t = tupleOf(n); return t ? { relative: t } : null }
                 return null
+            }
+            if (named === 'tilt') {
+                const subjects = head?.type === 'function' && head.value === 'tilt' && head.children.map(subjectOf)
+                if (subjects?.length !== 2 || subjects.some(s => typeof s !== 'string'))
+                    return errorNode(rec, 'tilt(point, reference)', lhs)
+                if (!expr || !parses(expr)) return errorNode(rec, 'an angle after =', expr ?? 'end of statement')
+                return stamp(new ASTNode('Law', 'tilt', [], { subjects, expr }), rec)
             }
             const spanSum = head?.type === 'operator' && head.value === '+'
             const terms = (n) => n.type === 'operator' && n.value === '+' ? n.children.flatMap(terms) : [n]
@@ -1001,7 +1044,10 @@ function parseStatement(rawTokens, state, rec) {
         if (expr === null) return stamp(new ASTNode('Existence', lhs), rec)
         if (!expr) return errorNode(rec, 'a value after =', 'end of statement')
 
-        if (expr === 'origin') expr = '(0, 0, 0)'
+        if (state.equations && !names(lhs) && parses(lhs)) {
+            return stamp(new ASTNode('Equation', lhs, [], { expr }), rec)
+        }
+        if (expr === 'origin' && !lhs.endsWith('.facing')) expr = '(0, 0, 0)'
         const affineLhs = lhs.includes('.position') && !/^[A-Za-z_][\w-]*\.position$/.test(lhs)
             || lhs.startsWith('[') && expr.includes('.position')
         if (!names(lhs) && affineLhs) {
@@ -1018,6 +1064,10 @@ function parseStatement(rawTokens, state, rec) {
         if (dot > 0) {
             const target = lhs.slice(0, dot)
             const property = lhs.slice(dot + 1)
+            if (property === 'facing' && names(target)) {
+                if (!parses(expr) && !names(expr)) return errorNode(rec, 'a point to face', expr)
+                return stamp(new ASTNode('Law', 'facing', [], { target, lhs, expr }), rec)
+            }
             if (property === 'turn' && PARAM_NAME.test(target)) {
                 const terms = linearSyntax([expr])
                 if (!terms) return errorNode(rec, 'a linear combination of turns, like (a.turn + b.turn)/2', expr)
@@ -1040,14 +1090,17 @@ function parseStatement(rawTokens, state, rec) {
         return stamp(new ASTNode('Declaration', lhs, [], { expr }), rec)
     }
 
+    const located = (node, args) => {
+        const col = codeColumns.get(rec);
+        if (state.locateArguments && col != null && args.length)
+            (state.argumentSites ??= new Map()).set(node, { line: rec.line, col, args });
+        return node;
+    }
+
     if (!BLOCK_KW[kw]) {
         const args = argumentRuns(chunks.slice(1), rec.text);
         const call = stamp(new ASTNode('Call', kw, args.map((arg) => new ASTNode('Argument', arg.text))), rec);
-        const col = codeColumns.get(rec);
-        if (state.locateArguments && col != null && args.length) {
-            (state.argumentSites ??= new Map()).set(call, { line: rec.line, col, args });
-        }
-        return call;
+        return located(call, args);
     }
 
     const last = tokens[len - 1];
@@ -1056,6 +1109,7 @@ function parseStatement(rawTokens, state, rec) {
     }
 
     const blockNode = (make) => {
+        if (state.headOnly) return stamp(make([]), rec)
         const { block, terminated, endComment } = parseBlock(state, kw);
 
         const endLine = state.last?.endLine ?? state.last?.line ?? rec.line;
@@ -1112,16 +1166,16 @@ function parseStatement(rawTokens, state, rec) {
     }
 
     if (kw === 'def' || kw === 'draw') {
-        const signature = openHead(chunks.slice(1)).map((chunk) => chunk.text);
+        const signature = openHead(chunks.slice(1));
         if (signature.length < 2) return errorNode(rec, `a name after '${kw}'`, DO);
 
-        const name = signature[0];
-        const params = spreadParams(signature.slice(1, signature.length - 1));
-        const stray = params.find((param) => !PARAM_NAME.test(param));
+        const name = signature[0].text;
+        const params = spreadParams(signature.slice(1, -1));
+        const stray = params.find(param => !PARAM_NAME.test(param.text))?.text;
         if (stray !== undefined) return errorNode(rec, 'a parameter name', stray);
-        const args = params.map((param) => new ASTNode('Argument', param));
-
-        return blockNode((block) => new ASTNode('Define', name, block, { args }));
+        const args = params.map(param => new ASTNode('Argument', param.text));
+        const definition = blockNode(block => new ASTNode('Define', name, block, { args }));
+        return definition.type === 'Define' ? located(definition, params) : definition;
     }
 
     if (kw === 'when') {
@@ -1349,7 +1403,7 @@ export function outline(lines) {
     return { meadows, cells, phases };
 }
 
-const feedsVocabulary = (sourcePath, targetPath) =>
+export const feedsVocabulary = (sourcePath, targetPath) =>
     sourcePath.length < targetPath.length && sourcePath.every((t, i) => t === targetPath[i]);
 
 export const dependentsOf = (cells, i) => {

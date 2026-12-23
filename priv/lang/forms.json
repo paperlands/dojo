@@ -268,7 +268,7 @@
       "wrap": { "open": "do", "close": "end", "callTail": true },
       "slots": [
         { "name": "name", "kind": "name", "seed": "name" },
-        { "name": "param", "kind": "param", "seed": "size", "optional": true, "deck": false, "variadic": ["size", "angle", "n", "step"] }
+        { "name": "param", "kind": "param", "seed": "size", "optional": true, "deck": false, "invite": "add a property", "variadic": ["len", "angle", "step", "size", "n"] }
       ]
     },
     {
@@ -281,7 +281,7 @@
       "wrap": { "open": "do", "close": "end" },
       "slots": [
         { "name": "name", "kind": "name", "seed": "name" },
-        { "name": "target", "kind": "target", "seed": "?", "optional": true }
+        { "name": "target", "kind": "target", "seed": "?", "optional": true, "invite": "draw on a sheet" }
       ]
     },
     {
@@ -295,7 +295,7 @@
       "wrap": { "open": "do", "close": "end" },
       "slots": [
         { "name": "condition", "kind": "expr", "seed": "2>1" },
-        { "name": "data", "kind": "expr", "seed": "?", "optional": true, "whenEvent": true }
+        { "name": "data", "kind": "expr", "seed": "msg", "optional": true, "whenEvent": true, "invite": "name the message" }
       ]
     },
     {
@@ -303,9 +303,9 @@
       "role": "command",
       "deck": false,
       "section": "Move",
-      "gloss": "Curve in an Arc",
+      "gloss": "Curve at a Radius",
       "slots": [
-        { "name": "length", "kind": "length", "seed": 50 },
+        { "name": "radius", "kind": "length", "seed": 50 },
         { "name": "angle", "kind": "angle", "seed": 90 }
       ]
     },

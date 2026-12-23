@@ -76,11 +76,12 @@
     "seatHand": {
       "dir": "c->s",
       "offline": "reconcile",
-      "required": ["root"],
+      "optional": ["root", "guest"],
       "reconcile": {
         "by": "assets/js/hooks/shell/inner.js",
         "via": "seatHand",
-        "edge": "reconnected"
+        "edge": "reconnected",
+        "note": "Send {root} or, on LAN HTTP without a saved root, {guest: true}."
       }
     },
     "changeName": {

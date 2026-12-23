@@ -420,7 +420,7 @@ test("revealLine re-entrancy preserves tieSeqs, zero-ghost witness picks via cue
     clearing.faces.proposal.proposeCandidate(repeated, {}, {
         id: "p-overlap",
         kind: "peer-fork",
-        ghostText: "fw 20",
+        ghostText: "fw 20", replacement: "fw 20",
         anchor: { from: 0, to: 0 },
         context: { docRevision: 0 },
     })

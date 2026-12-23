@@ -42,8 +42,9 @@ export function instrument(source) {
     const actors = Object.fromEntries(host.children)
     const place = name => worldOf(actors[name])
     const runs = name => {
-        const f = actors[name]
-        return (f.batch ?? f.actorState).traceBuilder.materializeRuns()
+        const path = s.readPlace(['host', name], 'path')
+        if (path.kind !== 'value') throw Error(path.message ?? 'No walk for ' + name)
+        return path.value.runs
     }
     function check() {
         for (const frame of s.registry.values()) {

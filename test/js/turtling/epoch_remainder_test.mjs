@@ -165,7 +165,7 @@ describe("Cut A remainder and cohort fences", () => {
                 if (request.command === "arc") offers++
                 return true
             })
-            const host = w.seat("Host", "let B\njmpto 30 0\nlet M\nlet distance(B,M) = 30\nas B do\n speed 50\n arc 50 180\nend", { deferStart: true })
+            const host = w.seat("Host", "let B\njmpto 30 0\nlet M\nlet distance(B,M) = 30\nas B do\n speed 50\n arc (50/pi) 180\nend", { deferStart: true })
             w.compositor.beginPlay()
             w.compositor.advance(0)
             w.run(1, 270)

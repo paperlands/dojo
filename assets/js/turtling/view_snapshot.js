@@ -143,6 +143,14 @@ export function segmentProjector(view) {
     }
 }
 
+const hasPinholeAtViewOrigin = p => p[12] === 0 && p[13] === 0 && p[15] === 0
+
+export function isParallelProjection(view) {
+    const p = view?.projection
+    if (!p || p.length !== 16) return false
+    return p[3] === 0 && p[7] === 0 && p[11] === 0 && p[15] !== 0
+}
+
 export function unprojectRay(view, x, y) {
     if (!view || view.status !== 'ready' || !(view.width > 0) || !(view.height > 0)) return null
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null
@@ -161,10 +169,82 @@ export function unprojectRay(view, x, y) {
     if (!Number.isFinite(direction.lengthSq()) || direction.lengthSq() === 0) return null
     direction.normalize()
 
-    const eye = new Vector3(0, 0, 0).applyMatrix4(
-        new Matrix4().fromArray(view.worldToView).invert())
+    let origin
+    if (hasPinholeAtViewOrigin(view.projection)) {
+        const eye = new Vector3(0, 0, 0).applyMatrix4(
+            new Matrix4().fromArray(view.worldToView).invert())
+        if (![eye.x, eye.y, eye.z].every(Number.isFinite)) return null
+        origin = [eye.x, eye.y, eye.z]
+    } else {
+        origin = [near.x, near.y, near.z]
+    }
     return {
-        origin: [eye.x, eye.y, eye.z],
+        origin,
         direction: [direction.x, direction.y, direction.z],
     }
+}
+
+export function applyViewToCamera(view, camera) {
+    if (!view || view.status !== 'ready' || !camera) return null
+    if (!view.worldToView || !view.projection) return null
+    return configureCamera(camera, new Matrix4().fromArray(view.worldToView),
+        new Matrix4().fromArray(view.projection), isParallelProjection(view))
+}
+
+export function reframeCamera(source, reframe, camera) {
+    source.updateMatrixWorld()
+    const matrix = worldToViewOf(source, reframe)
+    return matrix && configureCamera(camera, matrix, source.projectionMatrix, source.isOrthographicCamera === true)
+}
+
+function configureCamera(camera, worldToView, projection, parallel) {
+    const wDet = worldToView.determinant()
+    if (!Number.isFinite(wDet) || wDet === 0) return null
+    const pDet = projection.determinant()
+    if (!Number.isFinite(pDet) || pDet === 0) return null
+    const world = worldToView.clone().invert()
+    const projInv = projection.clone().invert()
+    if (!world.elements.every(Number.isFinite) || !projInv.elements.every(Number.isFinite)) return null
+    camera.matrixAutoUpdate = false
+    camera.matrixWorldAutoUpdate = false
+    camera.matrixWorldNeedsUpdate = false
+    camera.matrixWorldInverse.copy(worldToView)
+    camera.matrixWorld.copy(world)
+    camera.matrix.copy(world)
+    camera.projectionMatrix.copy(projection)
+    camera.projectionMatrixInverse.copy(projInv)
+    if (camera.position && camera.quaternion && camera.scale) {
+        world.decompose(camera.position, camera.quaternion, camera.scale)
+    }
+    camera.isOrthographicCamera = parallel
+    camera.isPerspectiveCamera = !parallel
+    return camera
+}
+
+
+export function renderViewPass(renderer, scene, view, {
+    camera, materials = null, surface = null, renderTarget, clear = true,
+} = {}) {
+    if (!renderer || !scene || !applyViewToCamera(view, camera)) return false
+    const hasTarget = renderTarget !== undefined
+    const prevTarget = hasTarget ? renderer.getRenderTarget?.() ?? null : null
+    const prevAutoClear = renderer.autoClear
+    const restoreW = surface?.width, restoreH = surface?.height
+    const resizeMaterials = Boolean(
+        materials?.updateResolution
+        && view.width > 0 && view.height > 0
+        && restoreW > 0 && restoreH > 0
+        && (view.width !== restoreW || view.height !== restoreH)
+    )
+    try {
+        if (resizeMaterials) materials.updateResolution(view.width, view.height)
+        if (hasTarget) renderer.setRenderTarget(renderTarget)
+        renderer.autoClear = Boolean(clear)
+        renderer.render(scene, camera)
+    } finally {
+        renderer.autoClear = prevAutoClear
+        if (hasTarget) renderer.setRenderTarget?.(prevTarget)
+        if (resizeMaterials) materials.updateResolution(restoreW, restoreH)
+    }
+    return true
 }

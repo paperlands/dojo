@@ -1,7 +1,7 @@
 let O = (0,0)
 color silver
 jmpto 0 -100
-arc (2*pi*100) 360
+arc 100 360
 jmpto -160 -140
 goto 160 -140
 

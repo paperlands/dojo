@@ -1,7 +1,7 @@
-import { inputLabel } from './series-reading.js'
+import { inputLabel, procession, formatReading as number } from './series-reading.js'
 export function createWitnessLens(
     { Decoration, EditorView, StateEffect, StateField, WidgetType } = {},
-    { watch = null } = {},
+    { watch = null, roll = null } = {},
 ) {
     if (![Decoration, EditorView, StateEffect, StateField, WidgetType]
         .every(api => typeof api === "function" || (typeof api === "object" && api != null))) {
@@ -60,6 +60,33 @@ export function createWitnessLens(
     const sameReading = (a, b) => a === b || (!!a && !!b && a.old === b.old &&
         a.number === b.number && a.join === b.join && a.preview === b.preview && a.holding === b.holding &&
         a.refusal === b.refusal)
+    const rolled = new WeakSet()
+
+    function gripEmber(button, widget, event) {
+        if (event.button !== 0 || event.isPrimary === false) return
+        const { pointerId, clientX } = event
+        const { term, visitIndex, visitCount } = widget
+        const grip = { term, visitIndex, visitCount }
+        const pitch = Math.max(1, Math.min(18, 180 / visitCount))
+        let delta = 0
+        rolled.delete(button)
+        button.setPointerCapture(pointerId)
+        button.onpointermove = e => {
+            if (e.pointerId !== pointerId) return
+            const dx = e.clientX - clientX
+            const next = Math.abs(dx) < 6 ? 0 : Math.sign(dx) * (1 + Math.floor((Math.abs(dx) - 6) / pitch))
+            if (next === delta) return
+            delta = next
+            rolled.add(button)
+            roll(delta, grip)
+        }
+        button.onpointerup = button.onpointercancel = button.onlostpointercapture = e => {
+            if (e.pointerId !== pointerId) return
+            button.onpointermove = button.onpointerup = button.onpointercancel = button.onlostpointercapture = null
+            if (delta && (!widget.watching || e.type !== "pointerup")) roll(0, grip)
+        }
+    }
+
     class WitnessLensWidget extends WidgetType {
         constructor(spec, badge) {
             super()
@@ -72,10 +99,12 @@ export function createWitnessLens(
             this.omittedCount = Number.isInteger(spec.omittedCount) && spec.omittedCount > 0 ? spec.omittedCount : 0
             this.swatches = !badge.stale && Array.isArray(spec.swatches) ? spec.swatches : []
             this.text = badge.text
+            this.effect = badge.effect
             this.reading = badge.reading
             this.focused = badge.focused === true
             this.term = watch && !spec.stale && (spec.watching || spec.phase !== "holding") ? spec.term : null
             this.watching = !!spec.watching
+            this.canRoll = !!roll && this.visitCount > 1 && !spec.following && spec.phase !== "holding"
         }
 
         eq(other) {
@@ -88,8 +117,8 @@ export function createWitnessLens(
                 other.truncated === this.truncated &&
                 other.omittedCount === this.omittedCount &&
                 other.focused === this.focused &&
-                other.term === this.term && other.watching === this.watching &&
-                other.text === this.text &&
+                other.term === this.term && other.watching === this.watching && other.canRoll === this.canRoll &&
+                other.text === this.text && other.effect === this.effect &&
                 sameReading(other.reading, this.reading) &&
                 sameSwatches(other.swatches, this.swatches)
         }
@@ -104,10 +133,16 @@ export function createWitnessLens(
         render(span, view, doc) {
             if (this.term) {
                 span.type = "button"
-                span.title = (this.watching ? "Release " : "Watch ") + this.term.text
+                span.title = (this.watching ? "Release " : "Watch ") + (this.term.label ?? this.term.text)
                 span.setAttribute("aria-pressed", String(this.watching))
                 span.onmousedown = e => e.preventDefault()
-                span.onclick = () => { if (!view.destroyed) watch(this.term) }
+                span.onpointerdown = this.canRoll ? e => gripEmber(span, this, e) : null
+                if (this.canRoll) span.dataset.roll = "true"
+                else delete span.dataset.roll
+                span.onclick = e => {
+                    if (rolled.delete(span) && e?.detail) return
+                    if (!view.destroyed) watch(this.term)
+                }
             }
             span.className = this.stale ? "cm-witness-lens cm-witness-lens-stale" : "cm-witness-lens"
             if (this.focused) span.dataset.focused = "true"
@@ -134,6 +169,7 @@ export function createWitnessLens(
                     ["join", join],
                     ["try", preview ? "try " : ""],
                     [holding ? "join" : "now", this.reading.refusal ?? number],
+                    ["effect", this.effect && " " + this.effect],
                     ["input", this.text && " " + this.text],
                 ]
                 let i = 0
@@ -177,7 +213,6 @@ export function createWitnessLens(
     }
 
 
-    const number = n => String(Number(n.toPrecision(6)))
     const field = StateField.define({
         create: () => null,
         update(value, tr) {
@@ -198,26 +233,41 @@ export function createWitnessLens(
                 if (line >= 1 && line <= state.doc.lines)
                     widgets.push(Decoration.widget({ widget, side }).range(state.doc.line(line).to))
             }
+            if (spec?.spans) {
+                if (spec.argument)
+                    widgets.push(Decoration.mark({ class: "cm-witness-term" }).range(spec.argument.from, spec.argument.to))
+                for (const span of spec.spans)
+                    widgets.push(Decoration.mark({ class: "cm-family-read" }).range(span.from, span.to))
+            }
             const reading = spec?.reading
             if (watch && spec?.term && !spec.stale) {
                 const { from, to } = spec.term
                 if (from < to && to <= state.doc.length) {
                     const mark = reading?.holding ? "cm-witness-term-held" :
-                        spec.watching ? "cm-witness-term cm-witness-watching" : "cm-witness-term"
-                    widgets.push(Decoration.mark({ class: mark }).range(from, to))
+                        spec.spans ? "cm-witness-source" : "cm-witness-term"
+                    const held = spec.watching && !reading?.holding ? " cm-witness-watching" : ""
+                    widgets.push(Decoration.mark({ class: mark + held }).range(from, to))
                 }
             }
             if (reading) {
                 const input = reading.old ? spec.sharedInput : spec.compositeInput
                 const text = spec.caller ? `trial · ${inputLabel(spec.caller, spec.visitIndex)}`
                     : input && !reading.preview ? `${input.name} = ${number(input.value)}` : ""
+                const effects = new Map()
+                for (const start of spec.starts ?? []) effects.set(start.line, procession(start.values))
+                for (const { line, values } of spec.effects ?? []) {
+                    const result = procession(values)
+                    effects.set(line, effects.has(line) ? effects.get(line) + ", " + result : "→ " + result)
+                }
+                for (const [line, result] of effects)
+                    if (line !== spec.line) add(line, new WitnessLensWidget({ line }, { text: result, focused: true }))
                 const source = spec.supplier ?? input?.origin
                 const name = source?.nameRange
                 if (spec.watching && name && !spec.termsTruncated && !reading.preview && !reading.holding &&
                     source.line !== spec.line && name.to <= state.doc.length && state.doc.sliceString(name.from, name.to) === name.name) {
                     widgets.push(Decoration.mark({ class: "cm-witness-source" }).range(name.from, name.to))
                 }
-                add(spec.line, new WitnessLensWidget(spec, { text, reading, focused: true }))
+                add(spec.line, new WitnessLensWidget(spec, { text, reading, effect: effects.get(spec.line), focused: true }))
                 if (spec.turn && spec.turn.line !== spec.line) {
                     const count = spec.turnCount ? "/" + spec.turnCount : ""
                     add(spec.turn.line, new WitnessLensWidget({ line: spec.turn.line }, { text: (spec.turn.index + 1) + count }))
@@ -227,7 +277,7 @@ export function createWitnessLens(
                     !spec.swatches?.length && spec.tieCount < 2 && (spec.turn || spec.readings?.length)
                 if (compact) {
                     for (const s of spec.readings) {
-                        const previous = Number.isFinite(s.previous) ? number(s.previous) + " → " : ""
+                        const previous = s.previous != null ? number(s.previous) + " → " : ""
                         const badge = { text: "= " + previous + number(s.scalar), stale: false, focused: s.line === spec.line }
                         add(s.line, new WitnessLensWidget({ line: s.line, basisDigest: spec.basisDigest }, badge))
                     }
@@ -258,7 +308,7 @@ export function createWitnessLens(
             Boolean(a.truncated) === Boolean(b.truncated) &&
             Boolean(a.filtered) === Boolean(b.filtered) &&
             (a.omittedCount ?? 0) === (b.omittedCount ?? 0) &&
-            a.turn === b.turn &&
+            a.argument === b.argument && a.reached === b.reached && a.turn === b.turn &&
             a.phase === b.phase && a.caller === b.caller &&
             a.watching === b.watching && a.following === b.following &&
             sameReading(a.reading, b.reading) &&

@@ -6,6 +6,9 @@ import { Evaluator } from "../../../assets/js/turtling/mafs/evaluate.js"
 import { parseProgram } from "../../../assets/js/turtling/parse.js"
 import { SE3 } from "../../../assets/js/turtling/se3.js"
 
+export { worldPaths } from "../../../assets/js/turtling/scheduler.js"
+export { namedLaws, pinDeltas } from "../../../assets/js/turtling/probe.js"
+
 export const deps = () => ({ mathParser: new Parser(), mathEvaluator: new Evaluator() })
 export const IDENT = SE3.identity()
 export const at = (x, y = 0) => ({ rotation: IDENT.rotation, position: [x, y, 0] })
@@ -54,14 +57,15 @@ export const world = (name, scheduler) => {
 export const nz = (v) => v.map((n) => (n === 0 ? 0 : n))   // fold -0 from rotateVec
 
 // Drive ticks, draining each child's channel into a per-name trace.
-export function drive(scheduler, { maxTicks = 40, after } = {}) {
+export function drive(scheduler, { maxTicks = 40, after, collect } = {}) {
     const trace = new Map()
     for (let i = 0; i < maxTicks && !scheduler.done; i++) {
         scheduler.tick(i * 1000)
         for (const frame of scheduler.registry.values()) {
             if (frame === scheduler.root) continue
             if (!trace.has(frame.name)) trace.set(frame.name, [])
-            trace.get(frame.name).push(...frame.channel.drain())
+            const events = frame.channel.drain()
+            trace.get(frame.name).push(...(collect ? collect(frame, events, scheduler.lastTickTime) : events))
         }
         if (after) after(i)
     }
