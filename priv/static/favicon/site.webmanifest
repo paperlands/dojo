@@ -1,21 +1,60 @@
 {
   "name": "PaperLand",
-  "short_name": "paperland",
+  "short_name": "PaperLand",
+  "description": "See math differently. Wrestle with math together. And unveil its inner beauty alone",
+  "lang": "en",
+  "dir": "ltr",
+  "id": "/shell",
+  "start_url": "/shell",
+  "scope": "/",
+  "display": "standalone",
+  "launch_handler": {
+    "client_mode": "focus-existing"
+  },
+  "prefer_related_applications": false,
+  "categories": ["education", "games", "productivity", "social"],
+  "theme_color": "#050009",
+  "background_color": "#050009",
+  "screenshots": [
+    {
+      "src": "/images/desk-wide.png",
+      "sizes": "1280x800",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "The desk: editor, canvas, and the command deck"
+    },
+    {
+      "src": "/images/desk-narrow.png",
+      "sizes": "824x1830",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "The desk on a phone"
+    }
+  ],
   "icons": [
     {
       "src": "/favicon/web-app-manifest-192x192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "maskable"
+      "purpose": "any"
     },
     {
       "src": "/favicon/web-app-manifest-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon/maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/favicon/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
       "purpose": "maskable"
     }
-  ],
-  "theme_color": "#ff9933",
-  "background_color": "#050009",
-  "display": "standalone"
+  ]
 }

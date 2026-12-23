@@ -73,7 +73,7 @@ function makeMockCm6() {
         static scrollMargins = { of: () => [] }
         static domEventHandlers = () => []
         static theme = () => []
-        static decorations = { from: () => [] }
+        static decorations = { from: () => [], compute: () => [] }
         constructor({ state } = {}) { this._state = state || EditorState.create({}) }
         get state() { return this._state }
         dispatch(tr = {}) {
@@ -87,6 +87,7 @@ function makeMockCm6() {
             }
             if (selection) this._state = { ...this._state, selection }
             const update = { docChanged: !!changes, selectionSet: !!selection, state: this._state, view: this }
+            update.transactions = [{ selection, isUserEvent: () => false }]
             for (const fn of listeners) fn(update)
         }
         setState(state) { this._state = state }
@@ -103,7 +104,8 @@ function makeMockCm6() {
         bracketMatching: () => [], foldGutter: () => [], gutter: () => [], syntaxHighlighting: () => [],
         defaultHighlightStyle: [], HighlightStyle: { define: () => [] },
         tags: new Proxy({}, { get: (_t, k) => () => k }),
-        Decoration: { mark: () => ({}), line: () => ({ range: () => ({}) }), none: [] },
+        WidgetType: class {},
+        Decoration: { mark: () => ({}), line: () => ({ range: () => ({}) }), widget: () => ({}), none: [] },
         ViewPlugin: { fromClass: () => [] }, RangeSetBuilder: class { add() {} finish() { return [] } },
         StateField: { define: () => [] }, StateEffect: { define: () => ({ of: (v) => ({ value: v }) }) },
         hoverTooltip: () => [], autocompletion: () => [], lintGutter: () => [],
@@ -121,14 +123,14 @@ function grab(start, end) {
     return river.slice(s, e)
 }
 const handlers = [
-    grab("    function setDraft(next) {", "\n    // ── refold"),
-    grab("    function reseat() {", "    /** The door's page"),
+    grab("    function setDraft(next) {", "    async function refold("),
+    grab("    function reseat() {", "    async function readGhostPage("),
     grab("    function onCenter(where) {", "    function onSettle(where) {"),
-    grab("    function onSettle(where) {", "    /** setValue:"),
-    grab("    function hold(text, project, base_id = null) {", "    /** Editor holds"),
-    grab("    function projectStanding() {", "    /** Fill source"),
+    grab("    function onSettle(where) {", "    function hold("),
+    grab("    function hold(text, project, base_id = null) {", "    function projectStanding() {"),
+    grab("    function projectStanding() {", "    async function stand(id) {"),
     grab("    async function stand(id) {", "    function seatFor(id) {"),
-    grab("    function drift() {", "    // ── the gesture"),
+    grab("    function drift() {", "    function discardDraft() {"),
 ].join("\n")
 
 const KEEP = "kept-source"

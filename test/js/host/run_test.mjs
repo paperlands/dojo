@@ -54,6 +54,61 @@ describe("a stopped walk is not a successful one", () => {
         assert.ok(outcome.commandCount >= 2, `count ${outcome.commandCount}`)
     })
 
+    test("a living child keeps its limits; a new run takes a new snapshot", () => {
+        const scheduler = makeScheduler({ commandCeiling: 30 })
+        const host = scheduler.hotSwapChild("host", seat("host", `limitCommand 4
+as sky do
+  wait 0.1
+  limitRecurse 2
+  as cloud do
+    fw 1
+  end
+end
+limitCommand 10
+as sky do
+  fw 9
+end
+wait 0.2
+as sky do
+  fw 2
+end`))
+        finish(scheduler)
+        assert.deepEqual(scheduler.errors, [])
+        const sky = host.children.get("sky")
+        const cloud = sky.children.get("cloud")
+        assert.equal(cloud.actorState.maxCommands, 4)
+        assert.equal(cloud.actorState.maxRecurseDepth, 3)
+        assert.equal(sky.runIncarnation, 2)
+        assert.equal(sky.actorState.maxCommands, 10)
+        assert.equal(sky.actorState.commandCount, 1)
+    })
+
+    test("an installation takes the source's limit; a closed figure does not", () => {
+        const scheduler = makeScheduler({ commandCeiling: 8, recurseCeiling: 9 })
+        const host = scheduler.hotSwapChild("host", seat("host", `let A
+def walk do
+  fw 1
+  fw 1
+  fw 1
+  fw 1
+end
+def install receiver do
+  as receiver do
+    walk
+  end
+end
+limitCommand 3
+limitRecurse 1
+let F = walk
+install A`))
+        finish(scheduler)
+        const [installation] = scheduler.installationsOf(host)
+        assert.match(installation.frame.error?.message ?? "", /Maximum command limit of 3/)
+        const figure = host.children.get("F")
+        assert.equal(figure.error, null)
+        assert.equal(figure.commandCount, 4)
+        assert.equal(figure.actorState.maxRecurseDepth, 9)
+    })
     test("a recurse ceiling refuses a deeper call", () => {
         const scheduler = makeScheduler({ maxRecurseDepth: 2, recurseCeiling: 2 })
         scheduler.hotSwapChild("host", seat("host", "def boom do\n  boom\n  fw 1\nend\nboom"))

@@ -3,7 +3,7 @@
 // (id:probe-rim-witness)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildWorld, fork } from './harness.mjs'
+import { buildWorld, drive, fork } from './harness.mjs'
 import { pointStateOf, preparePointRead } from '../../../assets/js/turtling/laws/point_state.js'
 import { boundsOf } from '../../../assets/js/turtling/laws/constraints.js'
 import { exposed, pointCandidates } from '../../../assets/js/turtling/laws/batch.js'
@@ -150,6 +150,38 @@ test('an oblique native hand uses the public projection and ray and moves lawful
     const world = rim(t)
     const result = drag(world, viewOf({ position: [20, 26, 32], target: [3, 0, 0] }), 90, 40)
     assert.notDeepEqual(result.after, result.before)
+})
+
+test('a visible arc keeps the projected hand when most of the circle is outside the viewport', t => {
+    for (const [r, cut, position, target, x] of [
+        [500, 'let A.y>=498', [0,440,120], [0,500,0], 25],
+        [100, 'let A.x>=-40\nlet A.x<=40', [0,60,120], [0,95,0], 20],
+    ]) {
+        const scheduler = buildWorld({ clock: () => 0 })
+        const host = scheduler.hotSwapChild('host', fork('host', `let O=(0,0)
+jmpto 0 ${r}
+let A
+home
+let A.z=0
+let distance(A,O)=${r}
+${cut}`))
+        const releases = [() => scheduler.removeChild('host')]
+        t.after(() => { for (const release of releases.reverse()) release() })
+        drive(scheduler)
+        const a = host.children.get('A')
+        const view = viewOf({ position, target })
+        const { gesture } = hand({ scheduler, releases }, view)
+        const start = projectPoint(view, frameWorldTransform(a).position)
+        const aim = projectPoint(view, [x, Math.sqrt(r*r-x*x), 0])
+        assert.ok(start && aim)
+        assert.equal(gesture.pointerDown({ pointerId: 7, ...start }).claimed, true)
+        assert.equal(gesture.pointerMove({ pointerId: 7, ...aim }).outcome, 'accepted')
+        gesture.pointerUp({ pointerId: 7, ...aim })
+        drive(scheduler)
+        const landed = projectPoint(view, frameWorldTransform(a).position)
+        assert.ok(Math.hypot(landed.x - aim.x, landed.y - aim.y) < 0.1)
+        assert.deepEqual(scheduler.errors, [])
+    }
 })
 
 test('an edge-on native hand accepts but holds exactly instead of guessing a phase', t => {

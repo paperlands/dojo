@@ -144,7 +144,7 @@ describe("path management", () => {
         assert.equal(paths[1].color, "red")
     })
 
-    test("fill closes current path with filled flag", () => {
+    test("fill emits the boundary separately from the outline", () => {
         const ast = [
             call("fw", 100),
             call("rt", 120),
@@ -157,7 +157,10 @@ describe("path management", () => {
         const paths = eventsOfType(events, "path")
 
         assert.equal(paths.length, 1)
-        assert.equal(paths[0].filled, true)
+        const faces = eventsOfType(events, "face")
+        assert.equal(faces.length, 1)
+        assert.deepEqual(faces[0].points, paths[0].points)
+        assert.equal(faces[0].thickness, undefined)
     })
 
     test("pen up (hide path) produces no path events", () => {

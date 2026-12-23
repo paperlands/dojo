@@ -1,0 +1,13 @@
+let M
+let M.distance = 50
+let M.z = 0
+
+let S = (M.x,0,0)
+let Q = (S.x,S.x^2/50-115,0)
+
+color red
+trace M
+color blue
+let shadow = trace S
+color gold
+let graph = trace Q

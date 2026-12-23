@@ -1,0 +1,26 @@
+hide
+fn corner (3*random)//1
+
+def hop angle share do
+  jmpto (x+share*(180*cos(angle)-x)) (y+share*(180*sin(angle)-y))
+  fw 0.5
+  jmp -0.5
+end
+
+def walk share do
+  loop 1800 do
+    hop (90+120*corner) share
+  end
+end
+
+jmpto 0 -150
+let hand
+let hand.y = -150
+let hand.z = 0
+let hand.x >= -150
+let hand.x <= 150
+
+jmpto 0 0
+beColour turquoise
+bold 0.75
+let trail = walk (0.5+hand.x/900)

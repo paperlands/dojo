@@ -9,20 +9,12 @@ import {
 } from '../../utils/three-entry.js'
 import earcut from '../../utils/earcut.js';
 
-/**
- * Core geometric utilities - zero-allocation where possible
- */
-
 class GeometryUtils {
     static MIN_AREA_THRESHOLD = 1e-10;
 
-    /**
-     * Fast planarity test using cached temporaries
-     */
     static isPlanar(vertices, epsilon = 1e-6) {
         if (vertices.length < 4) return true;
 
-        // Find first 3 non-collinear vertices to define plane
         let planeSet = false;
         let normal = new Vector3();
         let planePoint = vertices[0];
@@ -38,9 +30,8 @@ class GeometryUtils {
             }
         }
 
-        if (!planeSet) return true; // Degenerate case
+        if (!planeSet) return true;
 
-        // Test all vertices against the plane
         for (const vertex of vertices) {
             const distance = Math.abs(normal.dot(new Vector3().subVectors(vertex, planePoint)));
             if (distance > epsilon) return false;
@@ -49,47 +40,36 @@ class GeometryUtils {
         return true;
     }
 
-    /**
-     * Project 3D polygon to 2D for triangulation
-     */
     static projectTo2D(vertices) {
         if (vertices.length < 3) return { coords: [], indices: [] };
 
         const normal = this.calculatePolygonNormal(vertices);
 
-        // Choose best projection plane based on largest normal component
         const absNormal = new Vector3(Math.abs(normal.x), Math.abs(normal.y), Math.abs(normal.z));
         let coords = [];
 
         if (absNormal.z >= absNormal.x && absNormal.z >= absNormal.y) {
-            // Project to XY plane
+
             coords = vertices.flatMap(v => [v.x, v.y]);
         } else if (absNormal.x >= absNormal.y) {
-            // Project to YZ plane
+
             coords = vertices.flatMap(v => [v.y, v.z]);
         } else {
-            // Project to XZ plane
+
             coords = vertices.flatMap(v => [v.x, v.z]);
         }
 
         return { coords, normal };
     }
 
-    /**
-     *  triangulation using earcut algorithm
-     */
     static triangulatePolygon(vertices) {
         if (vertices.length < 3) return [];
         if (vertices.length === 3) return [0, 1, 2];
 
-        // Earcut closes the ring by topology; no endpoint is "close enough" to discard.
-        // Its indices refer to the same vertices the builder uploads. (id:nav-numerics)
-
         try {
-            // Project to 2D
+
             const { coords } = this.projectTo2D(vertices);
 
-            // using earcut package for robust triangulation
             return earcut(coords);
 
         } catch (error) {
@@ -98,16 +78,10 @@ class GeometryUtils {
         }
     }
 
-    /**
-     * Calculate signed area of triangle (positive for counter-clockwise)
-     */
     static triangleArea(a, b, c) {
         return 0.5 * ((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y));
     }
 
-    /**
-     * Calculate polygon normal using Newell's method
-     */
     static calculatePolygonNormal(vertices) {
         const normal = new Vector3();
         const n = vertices.length;
@@ -125,10 +99,6 @@ class GeometryUtils {
     }
 }
 
-
-/**
- * Z-fighting solution using render order and polygon offset instead of depth displacement
- */
 class RenderLayerManager {
     constructor(options = {}) {
         this.currentRenderOrder = 0;
@@ -144,7 +114,6 @@ class RenderLayerManager {
         return order;
     }
 
-    // Get polygon offset values for this layer
     getPolygonOffset(layer) {
         if (!this.usePolygonOffset) return { factor: 0, units: 0 };
 
@@ -159,9 +128,6 @@ class RenderLayerManager {
     }
 }
 
-/**
- * Simplified geometry builder - no depth manipulation
- */
 class GeometryBuilder {
     constructor() {
         this.vertexBuffer = [];
@@ -180,24 +146,20 @@ class GeometryBuilder {
         const startIndex = this.vertexBuffer.length / 3;
         const indices = GeometryUtils.triangulatePolygon(vertices);
 
-
         if (indices.length === 0) {
             console.warn('Triangulation produced no indices');
             return;
         }
 
-        // Add vertices
         for (const vertex of vertices) {
             this.vertexBuffer.push(vertex.x, vertex.y, vertex.z);
         }
 
-        // Calculate and add normals
         const normal = GeometryUtils.calculatePolygonNormal(vertices);
         for (let i = 0; i < vertices.length; i++) {
             this.normalBuffer.push(normal.x, normal.y, normal.z);
         }
 
-        // Add indices with offset
         for (const index of indices) {
             if (startIndex + index < this.vertexBuffer.length / 3) {
                 this.indexBuffer.push(startIndex + index);
@@ -205,7 +167,6 @@ class GeometryBuilder {
         }
     }
 
-    // Create final geometry
     createGeometry() {
         const geometry = new BufferGeometry();
 
@@ -231,9 +192,6 @@ class GeometryBuilder {
     }
 }
 
-/**
- * Material system with advanced z-fighting solutions
- */
 class MaterialSystem {
     static createMaterial(options = {}, layerSettings = {}) {
         const materialProps = {
@@ -243,10 +201,9 @@ class MaterialSystem {
             transparent: options.transparent || false,
             opacity: options.opacity || 1.0,
             depthTest: true,
-            depthWrite: !options.transparent // Don't write depth for transparent materials
+            depthWrite: !options.transparent
         };
 
-        // Apply polygon offset if specified
         if (layerSettings.polygonOffset) {
             materialProps.polygonOffset = true;
             materialProps.polygonOffsetFactor = layerSettings.polygonOffset.factor;
@@ -257,17 +214,12 @@ class MaterialSystem {
     }
 }
 
-/**
- * Main shape filler - using render order instead of Z displacement
- */
 export default class Shape {
     constructor(scene, options = {}) {
         this.scene = scene;
 
-        // Choose z-fighting solution method
-        this.layerMethod = options.layerMethod || 'renderOrder'; // 'renderOrder', 'polygonOffset', 'stencil'
+        this.layerMethod = options.layerMethod || 'renderOrder';
 
-        // Initialize appropriate layer manager
         switch (this.layerMethod) {
             case 'polygonOffset':
                 this.layerManager = new RenderLayerManager({
@@ -283,12 +235,10 @@ export default class Shape {
                 });
         }
 
-        this.meshes = []; // Track all created meshes
+        this.meshes = [];
 
-        // Configuration
         this.autoLayering = options.autoLayering !== false;
 
-        // Performance tracking
         this.stats = {
             totalPolygons: 0,
             totalVertices: 0,
@@ -296,31 +246,24 @@ export default class Shape {
         };
     }
 
-    /**
-     * Add a polygon shape using render-based layering (no Z displacement)
-     */
     addPolygon(vertices, options = {}) {
         if (!vertices || vertices.length < 3) {
             console.warn('Invalid polygon: need at least 3 vertices');
             return null;
         }
 
-        // This boundary uploads float32 coordinates; do not coerce absence or upload infinity.
         if (vertices.some(v => !v || ![v.x, v.y, v.z].every(c => Number.isFinite(c) && Number.isFinite(Math.fround(c))))) {
             return null;
         }
 
-        // Convert to Vector3 if needed
         const processedVertices = vertices.map(v =>
             v instanceof Vector3 ? v : new Vector3(v.x, v.y, v.z)
         );
 
-        // Validate polygon planarity
         if (!GeometryUtils.isPlanar(processedVertices, options.planarityTolerance || 0.01)) {
             console.warn('Non-planar polygon detected - results may vary');
         }
 
-        // Create geometry at natural Z position
         const builder = new GeometryBuilder();
         builder.addPolygon(processedVertices);
         const geometry = builder.buildGeometry();
@@ -330,19 +273,15 @@ export default class Shape {
             return null;
         }
 
-        // Get layer settings based on chosen method
         const layerSettings = this._getLayerSettings(options.layer);
 
-        // Create material with layer-specific settings
         const material = MaterialSystem.createMaterial(options, layerSettings);
         const mesh = new Mesh(geometry, material);
 
-        // Apply render order for sorting
         if (this.layerMethod === 'renderOrder' || this.layerMethod === 'polygonOffset') {
             mesh.renderOrder = layerSettings.renderOrder;
         }
 
-        // Add metadata
         mesh.userData.shapeFiller = {
             layer: this._getCurrentLayer(),
             layerMethod: this.layerMethod,
@@ -352,12 +291,10 @@ export default class Shape {
         this.scene.add(mesh);
         this.meshes.push(mesh);
 
-        // Advance layer if auto-layering is enabled
         if (this.autoLayering) {
             this._advanceLayer();
         }
 
-        // Update stats
         this.stats.totalPolygons++;
         this.stats.totalVertices += processedVertices.length;
         this.stats.totalMeshes++;
@@ -375,8 +312,7 @@ export default class Shape {
                     polygonOffset: this.layerManager.getPolygonOffset(layer)
                 };
 
-
-            default: // renderOrder
+            default:
                 return {
                     renderOrder: this.layerManager.getNextRenderOrder()
                 };
@@ -397,9 +333,6 @@ export default class Shape {
         }
     }
 
-    /**
-     * Add multiple polygons as separate meshes
-     */
     addPolygons(polygonList, options = {}) {
         const meshes = [];
         for (const vertices of polygonList) {
@@ -409,11 +342,8 @@ export default class Shape {
         return meshes;
     }
 
-    /**
-     * Clear all shapes and reset state
-     */
     clear() {
-        // Remove and dispose all meshes
+
         for (const mesh of this.meshes) {
             this.scene.remove(mesh);
             mesh.geometry.dispose();
@@ -423,15 +353,11 @@ export default class Shape {
         this.meshes.length = 0;
         this.layerManager.resetLayers();
 
-        // Reset stats
         this.stats.totalPolygons = 0;
         this.stats.totalVertices = 0;
         this.stats.totalMeshes = 0;
     }
 
-    /**
-     * Change layering method at runtime
-     */
     setLayerMethod(method, options = {}) {
         this.layerMethod = method;
 
@@ -450,9 +376,6 @@ export default class Shape {
         }
     }
 
-    /**
-     * Get performance statistics
-     */
     getStats() {
         return {
             ...this.stats,
@@ -461,16 +384,10 @@ export default class Shape {
         };
     }
 
-    /**
-     * Get all created meshes
-     */
     getMeshes() {
         return [...this.meshes];
     }
 
-    /**
-     * Remove a specific mesh
-     */
     removeMesh(mesh) {
         const index = this.meshes.indexOf(mesh);
         if (index !== -1) {
@@ -484,9 +401,6 @@ export default class Shape {
         return false;
     }
 
-    /**
-     * Dispose all resources
-     */
     dispose() {
         this.clear();
     }

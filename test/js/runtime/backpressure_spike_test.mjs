@@ -27,8 +27,8 @@ import { setResident } from "../../../assets/js/turtling/ledger.js"
 
 const realDeps = () => ({ mathParser: new Parser(), mathEvaluator: new Evaluator() })
 
-function spiralSrc({ N, colour = true }) {
-    const c = colour ? "  beColour random\n" : ""
+function spiralSrc({ N, colour = "count/24" }) {
+    const c = colour ? `  beColour ${colour}\n` : ""
     return `loop ${N} do\n  fw 1\n  rt 2\n  dive 1\n${c}end`
 }
 
@@ -139,7 +139,7 @@ describe("SPIKE: credit-gated backpressure (D027 R2)", () => {
 
     test("P7 — colour multiplicity does not reintroduce loss", () => {
         const mono = spiralSrc({ N: 4000, colour: false })
-        const hued = spiralSrc({ N: 4000, colour: true })
+        const hued = spiralSrc({ N: 4000 })
         for (const s of [mono, hued]) {
             const p = pureRun(s)
             const r = scheduledRun(s, { capacity: 128, lossless: true })
@@ -162,14 +162,14 @@ describe("SPIKE: credit-gated backpressure (D027 R2)", () => {
     })
 })
 
-// The fixture that gives the instrument coverage: `beColour random` breaks the
+// The fixture that gives the instrument coverage: `beColour count/24` breaks the
 // polyline into one event per iteration. Without it `loop 400 do fw 1; rt 3` emits
 // ONE path event of 400 points and no channel of any size ever fills — an earlier
 // version of this fence measured nothing and passed.
 const observedFlood = [
     "as leader do",
     "  loop 400 do",
-    "    fw 1", "    rt 3", "    dive 1", "    beColour random",
+    "    fw 1", "    rt 3", "    dive 1", "    beColour count/24",
     "  end",
     "end",
     "as follower do",
@@ -244,8 +244,8 @@ describe("SPIKE: credit may not be observable (D027 R2 ⊗ D011)", () => {
 })
 
 describe("SPIKE: S6 — re-eval cancels, never interleaves", () => {
-    const gen1 = "loop 4000 do\n  fw 1\n  rt 2\n  dive 1\n  beColour random\nend"
-    const gen2 = "loop 30 do\n  fw 7\n  rt 90\n  dive 1\n  beColour random\nend"
+    const gen1 = "loop 4000 do\n  fw 1\n  rt 2\n  dive 1\n  beColour count/24\nend"
+    const gen2 = "loop 30 do\n  fw 7\n  rt 90\n  dive 1\n  beColour count/24\nend"
 
     test("S6 — a swap mid-build yields gen2's figure with no gen1 ink", () => {
         const scheduler = createScheduler(metaRoot(), {
@@ -469,7 +469,7 @@ describe("SPIKE: S8 — the device's ink, and who pays for it", () => {
 
 describe("SPIKE: replay determinism (is the program the ledger?)", () => {
     test("R1 — `beColour random` makes two runs of one program differ", () => {
-        const src = spiralSrc({ N: 200, colour: true })
+        const src = spiralSrc({ N: 200, colour: "random" })
         const a = pureRun(src)
         const b = pureRun(src)
         const colours = (r) => r.paths.map((p) => p.color).join("|")
@@ -478,10 +478,10 @@ describe("SPIKE: replay determinism (is the program the ledger?)", () => {
     })
 
     test("R2 — geometry alone IS deterministic (only colour is the entropy)", () => {
-        const src = spiralSrc({ N: 200, colour: true })
+        const src = spiralSrc({ N: 200, colour: "random" })
         const a = pureRun(src)
         const b = pureRun(src)
-        const geom = (r) => r.paths.map((p) => keyPt(p.points.at(-1))).join("|")
+        const geom = (r) => r.paths.flatMap(p => p.points.slice(1).map(keyPt)).join("|")
         assert.equal(geom(a), geom(b))
     })
 })

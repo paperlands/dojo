@@ -66,7 +66,7 @@ for (const scale of [1e-12, 1, 1e9]) {
     test(`an evaluated 36-sided walk fills the expected area at scale ${scale}`, () => {
         const events = drainEvents(parseProgram(`loop 36 do\n fw ${scale}\n rt 10\nend\nfill`),
             { mathParser: new Parser(), mathEvaluator: new Evaluator() })
-        const path = events.find(e => e.type === "path" && e.filled)
+        const path = events.find(e => e.type === "face")
         assert.ok(path)
         const shape = new Shape(new Group())
         const mesh = shape.addPolygon(path.points.map(([x, y, z]) => ({ x, y, z })))

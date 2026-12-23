@@ -1,0 +1,61 @@
+hide
+let a = 7
+let b = 5
+
+def scale n r do
+  color slategray
+  lt 90
+  loop n do
+    jmp r
+    fw 4
+    jmp 10
+    label count 1.5
+    jmp (-r-14)
+    rt (360/n)
+  end
+  rt 90
+end
+
+as crank do
+  jmpto -88 65
+  scale 10 40
+  as first me do
+    as hand do
+      color steelblue
+      lt 90
+      bold 2
+      fw 40
+    end
+  end
+
+  jmpto 88 65
+  scale 10 40
+  as second me do
+    as hand do
+      color coral
+      lt 90
+      bold 2
+      fw 40
+    end
+  end
+
+  jmpto 0 -62
+  scale 20 66
+  as total me do
+    as hand do
+      color gold
+      lt 90
+      bold 2
+      fw 66
+    end
+  end
+
+  let total.turn = (first.turn + second.turn)/2
+  turnSpeed 72
+  let first.turn = my.turn
+  rt (36*a)
+
+  let first.turn = 0*my.turn
+  let second.turn = my.turn
+  rt (36*b)
+end

@@ -1,35 +1,64 @@
 import { isBeing } from './frame.js'
+import { Drawing } from './bindings.js'
+import { projected, finiteScalar } from './mafs/number.js'
 import { conditionOf, FINITE, measure, spellingOf } from './numerics.js'
 import { evalOrBlock, evaluateExpr, retryBlocked } from './expressions.js'
+import { toSpace } from './space.js'
 
 export const consumerOf = state => state.strict ? 'construction' : state.rehearsal ? 'vocabulary' : 'walk'
 export const holeDomain = (holes, i) => holes?.[i] ?? 'measure'
 export const isTargetCall = spec => spec?.holes?.length === 1 && spec.holes[0] === 'target'
 
-// A scalar consumer selects a singleton's finite component; all other arrays stay arrays.
-// (id:notation-array-growth)
 const unwrapSingleton = value => Array.isArray(value) && value.length === 1 && (0 in value)
-    && !Array.isArray(value[0]) && conditionOf(value[0]) === FINITE ? value[0] : value
+    && finiteScalar(value[0]) ? value[0] : value
 
-function admit(value, expr, domain, state) {
-    if (domain !== 'finite') return value
-    const scalar = unwrapSingleton(value)
-    return conditionOf(scalar) === FINITE ? scalar : measure(scalar, { as: consumerOf(state), expr })
+const IDENT_RE = /^[A-Za-z_][\w-]*$/
+
+export const bareName = (source, scope) =>
+    typeof source === 'string' && IDENT_RE.test(source) && !Object.hasOwn(scope ?? {}, source)
+
+export function namedArgument(source, scope, state, domain) {
+    if (!bareName(source, scope)) return
+    const { mathParser, mathEvaluator } = state.deps
+    const being = mathEvaluator.resolveSubject?.(source)
+    if (being) return being
+    if (domain !== 'input' || !Object.hasOwn(state.functions, source) ||
+        mathParser.isConstant?.(source) || mathEvaluator.namespace_check(source)) return
+    const value = mathEvaluator.resolveExternal?.(source)
+    if (value !== undefined) return value
+    const fn = state.functions[source]
+    return fn instanceof Drawing ? fn : new Drawing(source, fn.parameters, fn.body)
 }
 
-// Bare names retain beings; quoted spellings and local values take the expression door.
-// Calls and figure declarations share this acquisition. (id:being-facets-p2-seam)
-export function* acquireArgument(child, scope, state, domain, target) {
-    if (child?.type === 'Value') {
-        return target ? child.value : admit(child.value, spellingOf(child.value), domain, state)
-    }
+export function acquireArgumentSync(child, scope, state, domain, target, read, reader) {
+    const literal = child?.type === 'Value'
     const source = typeof child === 'string' ? child : child?.value
-    if (typeof source === 'string' && /^[A-Za-z_][\w-]*$/.test(source) && !Object.hasOwn(scope ?? {}, source)) {
-        const being = state.deps.mathEvaluator.resolveSubject?.(source)
-        if (being) return being
+    const named = literal ? undefined : namedArgument(source, scope, state, domain)
+    let value = literal ? child.value : named
+    if (!literal && named === undefined) {
+        if (read) {
+            const result = read()
+            if (result.error) throw result.error
+            value = result.value
+        } else {
+            value = evaluateExpr(source, scope, state.deps, domain)
+        }
     }
-    const value = yield* evalOrBlock(source, scope, state.deps, domain)
-    return admit(value, source, domain, state)
+    const direct = named !== undefined || (literal && target)
+    const scalar = domain === 'finite' || domain === 'angle'
+    if (!direct && scalar) value = unwrapSingleton(value)
+    reader?.endArgument(value)
+    if (direct) return value
+    if (value instanceof Drawing && domain !== 'input') throw new Error(`${value.name} is a drawing, not a command argument`)
+    if (domain === 'measure') return projected(value)
+    if (!scalar) return value
+    if (finiteScalar(value)) return domain === 'angle' ? value : projected(value)
+    const expr = literal ? spellingOf(value) : source
+    return measure(value, { as: consumerOf(state), expr })
+}
+
+export function acquireArgument(child, scope, state, domain, target, read) {
+    return retryBlocked(() => acquireArgumentSync(child, scope, state, domain, target, read))
 }
 
 function projectPosition(subject, deps) {
@@ -47,17 +76,16 @@ const refusePoint = (value, state) => measure(value, { as: consumerOf(state), ex
 function validateVector(value, state) {
     if (value.length === 0) return refusePoint(value, state)
     for (let i = 0; i < Math.min(value.length, 3); i++) {
-        if (!(i in value) || value[i] == null || conditionOf(value[i]) !== FINITE) return refusePoint(value, state)
+        if (!(i in value) || value[i] == null || !finiteScalar(value[i])) return refusePoint(value, state)
     }
     return value
 }
 
-// Complete permitted omissions only; z comes from the sampled world height.
-// (id:world-coordinate-phase-3)
 function completePoint(components, cursorHeight, state) {
-    const point = [components[0] ?? 0, components[1] ?? 0, components[2] ?? cursorHeight]
-    const bad = point.find(component => conditionOf(component) !== FINITE)
-    return bad === undefined ? point : refusePoint(bad, state)
+    const point = toSpace(components, cursorHeight)
+    if (point) return point
+    const bad = components.map(projected).find(x => conditionOf(x) !== FINITE)
+    return refusePoint(bad ?? components, state)
 }
 
 export function* bindTarget(raw, state, readCursorHeight) {
@@ -71,17 +99,15 @@ export function* bindTarget(raw, state, readCursorHeight) {
     if (parts.some(value => isBeing(value) || Array.isArray(value))) {
         throw new Error('a coordinate target takes one point or its components, not both')
     }
-    return completePoint(parts, readCursorHeight(), state)
+    const height = readCursorHeight()
+    return completePoint([parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? height], height, state)
 }
 
-// A display reads a being's location; a word hole alone does not. (id:world-coordinate-phase-3)
 export function* bindDisplay(value, hole, display, state) {
     if (!display || hole !== 'word' || !isBeing(value)) return value
     return (yield* projectPosition(value, state.deps)) ?? value
 }
 
-// Retry the whole observation, closing its scope before offering the wait.
-// (id:being-facets-p4-sequence, D011)
 export function readPointArgs(nodes, scope, state, command) {
     return retryBlocked(() => {
         const evaluator = state.deps.mathEvaluator

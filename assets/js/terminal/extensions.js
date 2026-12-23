@@ -1,18 +1,60 @@
-// CM6 extension array builder.
-// Pure factory — receives CM6 module + callback channels.
-// Returns { extensions, compartments }. Does NOT capture any external `this`.
-
 import { createPlangExtensions } from "../editor/plang-mode.js"
 import { createIndentGuidesExtension } from "../editor/indent-guides.js"
 import { createDoEndMatchingExtension } from "../editor/do-end-matching.js"
 import { createCodeCellActivationExtension } from "../editor/code-cell-activation.js"
 import { createDiagnosticsExtension } from "../editor/diagnostics.js"
+import { temporal } from "../utils/temporal.js"
+
+function blockCaret({ EditorView, Decoration, WidgetType, ViewPlugin }) {
+    if (!Intl.Segmenter || globalThis.matchMedia?.('(forced-colors: active)').matches) return []
+    const graphemes = new Intl.Segmenter()
+    const ink = Decoration.mark({ class: 'cm-block-caret' })
+    class EndCell extends WidgetType {
+        toDOM(view) {
+            const cell = view.dom.ownerDocument.createElement('span')
+            cell.className = 'cm-block-caret cm-block-end'
+            cell.setAttribute('aria-hidden', 'true')
+            return cell
+        }
+    }
+    const end = Decoration.widget({ widget: new EndCell(), side: 1 })
+
+    const cells = EditorView.decorations.compute(['doc', 'selection'], ({ doc, selection }) => {
+        const { empty, head } = selection.main
+        if (!empty) return Decoration.none
+        const line = doc.lineAt(head)
+        if (head === line.to) return Decoration.set([end.range(head)])
+        const { index, segment } = graphemes.segment(line.text).containing(head - line.from)
+        const from = line.from + index
+        return Decoration.set([ink.range(from, from + segment.length)])
+    })
+
+    const blink = ViewPlugin.fromClass(class {
+        constructor(view) {
+            this.host = view.scrollDOM
+            this.wait = temporal.quiet(() => this.host.classList.add('cm-caret-idle'), 600)
+            if (view.hasFocus && view.state.selection.main.empty) this.wait()
+        }
+        update({ view, docChanged, selectionSet, focusChanged }) {
+            if (!docChanged && !selectionSet && !focusChanged) return
+            this.host.classList.remove('cm-caret-idle')
+            if (view.hasFocus && view.state.selection.main.empty) this.wait()
+            else this.wait.cancel()
+        }
+        destroy() {
+            this.wait.cancel()
+            this.host.classList.remove('cm-caret-idle')
+        }
+    })
+    return [cells, blink]
+}
 
 export const buildExtensions = (cm6, {
     onDocChange,
     onSelectionChange,
     onLineNumber,
     gutterMark,
+    leadingExtensions,
     onSwitchNext,
     onSwitchPrev,
     onToggleComment,
@@ -42,12 +84,13 @@ export const buildExtensions = (cm6, {
     const mergeCompartment = new Compartment();
 
     const extensions = [
-        // Layout: editor fills container, scroller handles overflow
+
         EditorView.theme({
             '&': { height: '100%' },
             '.cm-scroller': { overflow: 'auto' },
         }),
 
+        blockCaret(cm6),
         ...(gutterMark ?? [lineNumbers()]),
         highlightActiveLine(),
         foldGutter({ openText: '▾', closedText: '▸' }),
@@ -55,27 +98,9 @@ export const buildExtensions = (cm6, {
         indentOnInput(),
         history(),
         EditorView.lineWrapping,
-        // Reserve bottom margin so cursor doesn't sit flush against mobile keyboard edge
+
         EditorView.scrollMargins.of(() => ({ bottom: 32 })),
 
-        // A focus may move the viewport. It may not touch the page.
-        // Not on a read-only surface.
-        EditorView.domEventHandlers({
-            focus: (event, view) => {
-                setTimeout(() => {
-                    if (!view.hasFocus || view.state.readOnly) return;
-                    // Mid-select: do not scroll the page out from under a range the
-                    // user is still painting.
-                    if (!view.state.selection.main.empty) return;
-                    view.dispatch({ selection: view.state.selection, scrollIntoView: true });
-                }, 100);
-                return false;
-            },
-        }),
-
-        // Lit-link navigation — touch a [[portal]] in the prose, be elsewhere
-        // (id:gw-grammar). Only fires on a primary click that lands inside a
-        // `[[…]]` span; every other click falls through to normal editing.
         EditorView.domEventHandlers({
             mousedown: (event, view) => {
                 if (!onLitLink || event.button !== 0) return false;
@@ -98,22 +123,20 @@ export const buildExtensions = (cm6, {
 
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
 
-        // Diagnostics ink infrastructure (editor/diagnostics.js): the gutter
-        // marker; the underline rides setDiagnostics per ask.
         ...createDiagnosticsExtension(cm6),
 
-        // Gutter mousedown → select whole line
         gutter({
             domEventHandlers: {
                 mousedown: (view, line) => {
-                    view.dispatch({ selection: EditorSelection.range(line.from, line.to) });
                     view.focus();
+                    view.dispatch({ selection: EditorSelection.range(line.from, line.to), userEvent: "select.gutter" });
                     return true;
                 }
             }
         }),
 
-        // Keyboard shortcuts — dispatched via callbacks, not `this`
+        ...(leadingExtensions ?? []),
+
         keymap.of([
             ...(onLineNumber ? [{ key: 'Alt-Enter', run: view =>
                 onLineNumber(view, view.state.doc.lineAt(view.state.selection.main.head).number),
@@ -126,30 +149,26 @@ export const buildExtensions = (cm6, {
             { key: 'Ctrl-,', run: () => { onSwitchPrev?.(); return true; } },
         ]),
 
-        // Doc change → the coordinator's single content writer, SYNCHRONOUSLY.
-        // The write-through and the persistence it schedules must not wait on a
-        // paint: a hidden tab, an unload before the next frame, or a throttled
-        // rAF would silently lose the edit — the collection never moves, and the
-        // flush paths then persist a stale copy. Render is the coordinator's to
-        // defer behind this fact; content is not.
         EditorView.updateListener.of((update) => {
-            if (update.docChanged) onDocChange?.(update.state.doc.toString())
-            if (update.selectionSet) onSelectionChange?.(update.state.selection)
+            if (update.docChanged) onDocChange?.(update.state.doc.toString(), update.changes, update.startState?.doc)
+            if (!update.selectionSet || !onSelectionChange) return
+            const selected = update.transactions.findLast(tr => tr.selection != null)
+            if (selected) {
+                const { selection, doc } = update.state
+                onSelectionChange({ selection, doc, docChanged: update.docChanged, reader: selected.newDoc === doc && selected.isUserEvent("select") })
+            }
         }),
 
-        // Mobile: suppress autocorrect/autocapitalize
         EditorView.contentAttributes.of({
             autocorrect: 'off',
             autocapitalize: 'none',
             spellcheck: 'false',
         }),
 
-        // Visual aids
         createIndentGuidesExtension(cm6),
         createDoEndMatchingExtension(cm6),
         createCodeCellActivationExtension(cm6),
 
-        // Compartment slots — reconfigured live by the coordinator
         themeCompartment.of([]),
         langCompartment.of([]),
         mergeCompartment.of([]),
@@ -160,8 +179,6 @@ export const buildExtensions = (cm6, {
     return { extensions, compartments };
 };
 
-// Re-apply compartment values after setState() resets them.
-// Isolated here so the coordinator doesn't need to know about plang imports.
 export const reapplyCompartments = (view, compartments, cm6, themeKey, themes) => {
     const effects = [
         compartments.lang.reconfigure(createPlangExtensions(cm6)),

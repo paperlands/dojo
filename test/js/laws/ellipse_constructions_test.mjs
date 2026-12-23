@@ -59,7 +59,7 @@ test('dragging the pen around the string ellipse keeps both pins and the whole l
         const wish = at(60 * Math.cos(phase), 100 * Math.sin(phase))
         assert.equal(drag('P', wish).kind, 'accept')
         const p = where('P')
-        near(length(p, wish.position), 0, 1e-3)
+        near(length(p, wish.position), 0, 1e-10)
         near(length(f, p) + length(p, g) + length(g, f), 360)
         assert.deepEqual(where('F'), f)
         assert.deepEqual(where('G'), g)
@@ -76,6 +76,56 @@ test('dragging the pen around the string ellipse keeps both pins and the whole l
     assert.ok(traces[0].every((p) => Math.abs(length(f, p) + length(p, g) + length(g, f) - 360) < 1e-7))
     scheduler.laws.retractIdentity(point('F').id)
     assert.equal(scheduler.laws.active().some((law) => law.feature === 'length'), false)
+})
+
+const thread = `let F=(0,0,-30)
+let G=(0,0,30)
+jmpto 0 32 30
+let A
+home
+let length(F,A,G)=100`
+
+test('the same lawful wish survives the uncut thread, a named section and an unnamed one', () => {
+    for (const cut of ['', 'let A.x=0', 'let A.z=30']) {
+        const { scheduler, point, where } = play(thread + '\n' + cut + '\nlet ink=trace A')
+        const wish = { ...at(0), position: [0,-32,30] }
+        const request = () => scheduler.requestMotion(point('A'), wish, scheduler.motionRevision, 'world', { drag: true })
+        const before = where('A')
+        assert.equal(request().kind, 'accept', cut)
+        assert.deepEqual(where('A'), wish.position, cut)
+        const landed = scheduler.motionRevision
+        assert.equal(request().kind, 'accept')
+        assert.equal(scheduler.motionRevision, landed)
+        assert.deepEqual(scheduler.readScalar('ink').value.runs, [[before], [wish.position]])
+    }
+})
+
+const latitude = thread + '\nlet A.z=30'
+const partner = '\njmpto 0 42 30\nlet B\nhome\nlet distance(A,B)=10'
+
+test('a failed repair cannot inch along the tolerance band, with or without a follower', () => {
+    for (const source of [latitude, latitude + partner]) {
+        const { scheduler, drag, where } = play(source)
+        const revision = scheduler.motionRevision
+        assert.equal(drag('A', { ...at(0), position: [1,32,30] }).kind, 'refuse')
+        assert.equal(scheduler.motionRevision, revision)
+        assert.deepEqual(where('A'), [0,32,30])
+    }
+})
+
+test('on the same unnamed section the plane alone can repair a wish', () => {
+    const { drag, where } = play(latitude)
+    for (const z of [35, 30.00001]) {
+        assert.equal(drag('A', { ...at(0), position: [32,0,z] }).kind, 'accept')
+        assert.deepEqual(where('A'), [32,0,30])
+    }
+})
+
+test('a follower already on an unnamed section need not move to satisfy its partner', () => {
+    const { drag, where } = play(latitude + partner)
+    assert.equal(drag('B', { ...at(0), position: [10,32,30] }).kind, 'accept')
+    assert.deepEqual(where('B'), [10,32,30])
+    assert.deepEqual(where('A'), [0,32,30])
 })
 
 test('reversing a route revises its length; a separate plane supplies the cut', () => {
@@ -112,7 +162,7 @@ test('a separate paper law can be added after the length; a satisfied route move
     const source = 'let A\nlet length(A, (0,0)) = 0'
     const satisfied = play(source)
     assert.deepEqual(satisfied.scheduler.errors, [])
-    assert.equal(satisfied.scheduler.laws.active()[0]?.feature, 'length')
+    assert.equal(satisfied.scheduler.laws.active()[0]?.feature, 'distance')
     assert.deepEqual(satisfied.where('A'), [0, 0, 0])
 })
 test('an unsupported route is not installed and does not pin another point', () => {

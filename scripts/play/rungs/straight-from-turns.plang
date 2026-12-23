@@ -1,0 +1,25 @@
+hide
+as wheel do
+  as arm do
+    color steelblue
+    fw 80
+  end
+  as elbow do
+    jmp 80
+    as rod do
+      color gold
+      fw 80
+    end
+    as axle do
+      jmp 80
+      as needle do
+        color coral
+        fw 20
+      end
+    end
+    let axle.turn = -my.turn/2
+  end
+  let elbow.turn = -2*my.turn
+  turnSpeed 45
+  lt 360
+end

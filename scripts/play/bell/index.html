@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Two beats · PaperLang</title>
+<link rel="icon" href="data:,">
+<style>
+* { box-sizing:border-box }
+body { margin:0; color:#253734; background:#f7f5ec; font:16px/1.5 system-ui,sans-serif }
+main { width:min(94%,880px); margin:3vh auto }
+header,.bar { display:flex; align-items:center; gap:.7rem; flex-wrap:wrap }
+header { justify-content:space-between; border-bottom:1px solid #cbc9bb; padding-bottom:.85rem }
+h1,p { margin:0 }
+h1 { font:normal clamp(30px,4vw,42px) Georgia,serif }
+small { font:bold 11px system-ui; letter-spacing:.16em; color:#526760 }
+.ask { margin:.9rem 0 .8rem; font:italic 20px/1.35 Georgia,serif; color:#1f3b36 }
+canvas { display:block; width:100%; background:#0c1928; border-radius:12px; touch-action:none; cursor:pointer }
+.bar { margin-top:.9rem }
+button { border:1px solid #c8c9bc; padding:.48em 1em; color:inherit; font:inherit; background:transparent; border-radius:24px; cursor:pointer }
+button:hover:not(:disabled) { border-color:#00645c }
+button:disabled { opacity:.42; cursor:default }
+#play { background:#00645c; border-color:#00645c; color:#fff; min-width:5.5em }
+label { display:flex; align-items:center; gap:.55rem; font-size:15px }
+input[type=range] { accent-color:#d96b43; cursor:ew-resize; width:140px }
+output { font-variant-numeric:tabular-nums; min-width:2.5em }
+details { margin-top:.75rem; font-size:14px; color:#3d534d }
+summary { cursor:pointer; color:#526760; user-select:none }
+.truth { margin-top:.4rem; font:14px/1.55 ui-monospace,monospace }
+.hint { margin-top:.45rem; font-size:14px; color:#526760 }
+</style>
+<main>
+<header>
+  <div><small>PAPERLANG &nbsp; / &nbsp; PLAY</small><h1>Two beats</h1></div>
+  <small>FOLDED SPACE · 1/4 .. 4</small>
+</header>
+<p class="ask">Press Play. Can you make two beats become one — or silence just the way out?</p>
+<canvas id="stage" width="840" height="500" role="img" aria-label="Folded bar and positive clock"></canvas>
+<div class="bar">
+  <button id="play" type="button">Play</button>
+  <label>Bell<input id="stop" type="range" min="2" max="8" step="1" value="4"><output id="stopOut" for="stop">4/8</output></label>
+  <button id="clear" type="button" disabled>Clear cuts</button>
+</div>
+<p class="hint">Drag the coral bell along the bar, scrub the clock, or tap a bead on the clock to mute that visit.</p>
+<details>
+  <summary>Exact reading</summary>
+  <p class="truth" id="truth" role="status"></p>
+</details>
+</main>
+<script type="module" src="./play.mjs"></script>
+</html>

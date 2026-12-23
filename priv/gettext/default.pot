@@ -169,6 +169,7 @@ msgstr ""
 msgid "to %{clan}'s shell"
 msgstr ""
 
+
 #: lib/dojo_web/components/outer_shell.ex:166
 #, elixir-autogen, elixir-format
 msgid "@%{addr}'s code"

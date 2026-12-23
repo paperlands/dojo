@@ -60,6 +60,16 @@ test('a chosen line is available in the document it was chosen in', () => {
     assert.equal(b.frame.batch.breakLine, LINE, 'authority was asked about the play, not just a slot')
 })
 
+test('a mapped edit renews the chosen document even when its line number stays put', () => {
+    const b = bench()
+    b.dial.catchLine(LINE)
+    b.edit()
+    assert.equal(b.dial.docMoved({ line: LINE }), true)
+    assert.equal(b.dial.catchReading().available, true)
+    assert.equal(b.dial.disarm(), false)
+    b.dial.catchLine(LINE)
+    assert.equal(b.dial.catchReading(), null)
+})
 test('an edit retires the UNHIT arm instead of re-targeting the row', () => {
     const b = bench()
     b.dial.catchLine(LINE)

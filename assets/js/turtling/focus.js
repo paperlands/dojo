@@ -1,25 +1,25 @@
-// THE LIGHT REGISTER — pure, THREE-free; testable like timeline.js.
-//
-// The problem: focus by display name meant same-named sibling tabs could steal
-// each other, and re-eval / rename lost the light. So the register holds
-// kindled ADDRESS + warm addresses, never the name (D006; light-ladders Cut 3).
-//
-// Pure register: hold facts. Do not choose who *should* be kindled, do not set
-// opacity. Compositor projects; turtle.light is the one writer.
+import { isBeing } from './frame.js'
+import { topLevelFrame } from './frame_tree.js'
+
+function addressed(scheduler, address) {
+    if (!scheduler || address == null) return null
+    const score = scheduler.root.children.get(address)
+    if (score) return score
+    if (typeof address !== 'string' || !address.includes('/')) return null
+    for (const frame of scheduler.registry.values()) {
+        if (frame.address === address && !frame.installation) return frame
+    }
+    return null
+}
 
 export function createFocus(scheduler = null) {
-    let kindled = null          // address | null — the bright one
-    let warm = new Set()        // addresses at warm degree
+    let kindled = null
+    let warm = new Set()
 
     return {
-        // Rebind when turtle rebuilds the scheduler after an empty canvas.
-        // kindled + warm survive; only the subtree read needs a live registry.
+
         bind(s) { scheduler = s },
 
-        // THE WHOLE REGISTER, WRITTEN AT ONCE. The law answers `light` as one
-        // total every transition — this is a cache of that projection.
-        // Once: two names for kindled, four warm mutators of which one was
-        // called, under a comment that said "one register, one write path."
         set light({ kindled: k = null, warm: w = null } = {}) {
             kindled = k
             warm = new Set(w ? [...w].filter((a) => a != null) : [])
@@ -27,16 +27,26 @@ export function createFocus(scheduler = null) {
         get light() { return { kindled, warm: [...warm] } },
 
         get kindled() { return kindled },
-        // A copy: handing out the live Set makes a read that can write.
+
         get warm() { return [...warm] },
 
-        // Strict match — non-lens head tracks camera only when it IS kindled.
+        get score() {
+            if (!scheduler) return null
+            const scores = scheduler.root.children
+            if (kindled == null) return scores.size === 1 ? scores.values().next().value : null
+            const frame = addressed(scheduler, kindled)
+            return frame ? topLevelFrame(frame) : null
+        },
+
+        boundSubject(name) {
+            const owner = this.score
+            return owner ? scheduler.boundSubject(name, owner.address) : null
+        },
+
         isFocused(ambient) {
             return kindled != null && ambient.address === kindled
         },
 
-        // Subtree match — nested Lens drives viewport when the tab that owns
-        // it is kindled, not only when its own address matches.
         inFocusedSubtree(ambient) {
             if (!kindled || !scheduler) return false
             let f = ambient
@@ -49,17 +59,28 @@ export function createFocus(scheduler = null) {
     }
 }
 
-// Resolve a caller's reference — registration key, nested address, or display
-// name — to the canonical address. Names resolve THROUGH the address; unknown
-// → null (nothing focused).
 export function resolveAddress(scheduler, ref) {
     if (ref == null || !scheduler) return null
-    if (scheduler.root.children.has(ref)) return ref
-    for (const ambient of scheduler.registry.values()) {
-        if (ambient.address === ref) return ref
-    }
+    const frame = addressed(scheduler, ref)
+    if (frame) return frame.address
     for (const ambient of scheduler.registry.values()) {
         if (ambient !== scheduler.root && ambient.name === ref) return ambient.address
     }
     return null
+}
+
+export function resolveBeing({ scheduler, focus }, ref) {
+    if (typeof ref !== 'string' || !scheduler) return ref
+    const exact = addressed(scheduler, ref)
+    if (exact) return exact
+    const owner = focus?.score
+    const local = owner && (scheduler.boundSubject(ref, owner.address) ?? owner.children.get(ref))
+    if (isBeing(local)) return local
+    let match = null
+    for (const frame of scheduler.registry.values()) {
+        if (frame === scheduler.root || frame.name !== ref || !isBeing(frame) || frame.isAmbient || frame.isLens) continue
+        if (match) return null
+        match = frame
+    }
+    return match
 }

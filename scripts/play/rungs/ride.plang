@@ -1,0 +1,31 @@
+def diamond x do
+  jmpto (x,0,50)
+  goto (x,50,0)
+  goto (x,0,-50)
+  goto (x,-50,0)
+  goto (x,0,50)
+end
+
+hide
+bold 3
+beColour steelblue
+diamond -60
+beColour gold
+diamond 40
+beColour teal
+diamond 140
+
+jmpto (-200,0,0)
+let bird
+jmpto (0,-300,100)
+let perch
+let perch.facing = bird
+
+let eye = bird
+as bird do
+  beColour coral
+  speed 50
+  fw 400
+end
+wait 4
+let eye = perch

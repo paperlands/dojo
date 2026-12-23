@@ -1,12 +1,3 @@
-// text → hex64. ONE engine, always (id:kc-p-fence).
-//
-// Not crypto.subtle: secure-context only (id:kc-env) — absent exactly where the
-// classroom runs; that fence alone carries these 2 KB. Sync keeps the naming
-// layer pure and node-testable (id:kb-1) — the bonus, not the reason.
-//
-// FIPS 180-4. The algorithm block below is replaceable as a unit; nothing
-// dojo-shaped lives inside it.
-
 const K = new Uint32Array([
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -20,10 +11,9 @@ const K = new Uint32Array([
 
 const w = new Uint32Array(64)
 
-/** SHA-256 over exact binary bytes; the same engine as text names. */
 export function hashBytes(bytes) {
     const len = bytes.length
-    // 0x80, then zeroes, then a 64-bit big-endian bit count — padded to blocks.
+
     const m = new Uint8Array(((len + 72) >> 6) << 6)
     m.set(bytes)
     m[len] = 0x80
@@ -66,9 +56,4 @@ export function hashBytes(bytes) {
 
 const utf8 = new TextEncoder()
 
-/**
- * The name of a value, derived from the bytes that hold it (id:kc-law 3).
- * @param {string} text
- * @returns {string} 64 lowercase hex digits
- */
 export const hash = (text) => hashBytes(utf8.encode(text))

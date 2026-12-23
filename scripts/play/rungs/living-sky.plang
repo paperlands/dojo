@@ -1,0 +1,23 @@
+hide
+let sky
+let eye
+let distance(eye,sky) = 200
+let tilt(eye,sky) = 60
+let eye.facing = sky
+
+beColour coral
+bold 3
+let orbit = trace eye world
+as eye do
+  show 16
+end
+
+as sky do
+  beColour steelblue
+  show 18
+  speed 100
+  turnSpeed 90
+  fw 200
+  lt 90
+  fw 200
+end

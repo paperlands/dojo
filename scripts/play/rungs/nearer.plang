@@ -1,0 +1,17 @@
+def flurry len depth do
+  when depth > 0 do
+    loop 3 do
+      fw len
+      lt 120
+      flurry len/2 depth-1
+    end
+  end
+end
+
+let A = (-200,-112,0)
+let B = (200,-112,0)
+let pixels = view.span(A.position,B.position)
+let depth = 1+round(5*pixels/(pixels+400))
+
+jmpto A
+let flake = flurry 400 depth

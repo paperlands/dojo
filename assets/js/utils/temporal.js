@@ -1,6 +1,3 @@
-// Hot-path timers: pace / quiet / gate drop; once waits (or null).
-// Hand-rolled stream timers are the failure mode.
-
 const hold = (ms, paced) => (fn) => {
   let timer = null
   let pending = null
@@ -44,7 +41,6 @@ const hold = (ms, paced) => (fn) => {
 const pace = (ms) => hold(ms, true)
 const quiet = (ms) => hold(ms, false)
 
-// Side-effect memo. Key = first arg by default — never walk the payload.
 const gate = (fn, keyOf = (args) => args[0]) => {
   let key
   let seen = false
@@ -57,7 +53,6 @@ const gate = (fn, keyOf = (args) => args[0]) => {
   }
 }
 
-// Next value or null. Producer is never obliged to produce (never hangs).
 const once = (subscribe, ms) =>
   new Promise((resolve) => {
     let done = false
@@ -70,7 +65,7 @@ const once = (subscribe, ms) =>
       resolve(value ?? null)
     }
     const timer = setTimeout(() => settle(null), ms)
-    // Sync notify inside subscribe: unsub still null; release below runs.
+
     unsub = subscribe(settle)
     if (done) unsub?.()
   })

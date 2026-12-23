@@ -3,14 +3,15 @@
 import { test, describe } from "node:test"
 import assert from "node:assert/strict"
 
-import { COMMANDS, DEFAULT_STYLE } from "../../../assets/js/turtling/commands.js"
+import { COMMANDS } from "../../../assets/js/turtling/commands.js"
+import { instruments } from "../../../assets/js/turtling/instruments.js"
 import { SE3 } from "../../../assets/js/turtling/se3.js"
 
 // Helper: build command context from transform + optional style overrides
 function mkCtx(transform, styleOverrides = {}) {
     return {
         transform,
-        style: { ...DEFAULT_STYLE, ...styleOverrides }
+        ...instruments({ style: styleOverrides })
     }
 }
 
@@ -41,15 +42,11 @@ describe("fw (forward)", () => {
         assert.ok(near(result.transform.position[1], 100))
     })
 
-    test("extends path when pen is down", () => {
-        const result = fw(mkCtx(identity()), 50)
-        assert.equal(result.stroke, "extend")
-        assert.ok(Array.isArray(result.point))
-    })
-
-    test("breaks path when pen is up", () => {
-        const result = fw(mkCtx(identity(), { down: false }), 50)
-        assert.equal(result.stroke, "break")
+    test("the forward proposal is independent of the pen", () => {
+        const walk = fw(mkCtx(identity()), 50)
+        assert.equal(walk.travel, "segment")
+        assert.equal(walk.jump, false)
+        assert.deepEqual(fw(mkCtx(identity(), { down: false }), 50), walk)
     })
 
     test("preserves rotation", () => {
@@ -74,15 +71,10 @@ describe("goto", () => {
         assert.deepEqual(Object.keys(result.transform), ["position"], "only the proposed field")
     })
 
-    test("extends stroke when pen is down", () => {
-        const result = goTo(mkCtx(identity()), [50, 50, 0])
-        assert.equal(result.stroke, "extend")
-        assert.deepEqual(result.point, result.transform.position)
-    })
-
-    test("breaks stroke when pen is up", () => {
-        const result = goTo(mkCtx(identity(), { down: false }), [50, 50, 0])
-        assert.equal(result.stroke, "break")
+    test("the destination is independent of the pen", () => {
+        const walk = goTo(mkCtx(identity()), [50, 50, 0])
+        assert.equal(walk.jump, false)
+        assert.deepEqual(goTo(mkCtx(identity(), { down: false }), [50, 50, 0]), walk)
     })
 })
 
@@ -95,7 +87,7 @@ describe("jmpto", () => {
         const jump = jmpto(ctx, [100, 200, 0])
         const walk = goTo(ctx, [100, 200, 0])
         assert.deepEqual(jump.transform.position, walk.transform.position)
-        assert.equal(jump.stroke, "break")
+        assert.equal(jump.jump, true)
     })
 })
 
@@ -105,7 +97,7 @@ describe("jmp", () => {
     test("jumps forward without drawing", () => {
         const result = jmp(mkCtx(identity()), 100)
         assert.ok(near(result.transform.position[0], 100))
-        assert.equal(result.stroke, "break")
+        assert.equal(result.jump, true)
     })
 
     test("respects current heading", () => {
@@ -197,10 +189,10 @@ describe("rotation commands", () => {
         assert.deepEqual(r.transform.position, t.position)
     })
 
-    test("no effects or stroke from rotation commands", () => {
+    test("no effects or travel from rotation commands", () => {
         const r = rt(mkCtx(identity()), 90)
         assert.equal(r.effects, undefined)
-        assert.equal(r.stroke, undefined)
+        assert.equal(r.travel, undefined)
     })
 })
 
@@ -307,19 +299,18 @@ describe("grid", () => {
 describe("erase", () => {
     const erase = COMMANDS.get("erase")
 
-    test("produces clear effect and breaks stroke", () => {
+    test("produces clear effect", () => {
         const result = erase(mkCtx(identity()))
         assert.equal(result.effects[0].type, "clear")
-        assert.equal(result.stroke, "break")
     })
 })
 
 describe("fill", () => {
     const fill = COMMANDS.get("fill")
 
-    test("produces fill stroke action", () => {
+    test("requests a fill", () => {
         const result = fill(mkCtx(identity()))
-        assert.equal(result.stroke, "fill")
+        assert.equal(result.fill, true)
     })
 })
 
@@ -352,47 +343,47 @@ describe("style commands", () => {
 
     test("bold sets thickness * 2", () => {
         const result = bold(mkCtx(identity()), 3)
-        assert.equal(result.style.thickness, 6)
+        assert.equal(result.pen.thickness, 6)
     })
 
     test("beColour resolves named colors", () => {
         const result = beColour(mkCtx(identity()), "red")
-        assert.equal(result.style.color, "red")
+        assert.equal(result.pen.color, "red")
     })
 
     test("beColour resolves invisible", () => {
         const result = beColour(mkCtx(identity()), "invisible")
-        assert.equal(result.style.color, "#00000000")
+        assert.equal(result.pen.color, "#00000000")
     })
 
     test("beColour resolves numeric to hsla", () => {
         const result = beColour(mkCtx(identity()), 0.5)
-        assert.ok(result.style.color.startsWith("hsla("))
+        assert.ok(result.pen.color.startsWith("hsla("))
     })
 
     test("beColour resolves random", () => {
         const result = beColour(mkCtx(identity()), "random")
-        assert.ok(result.style.color.startsWith("hsla("))
+        assert.ok(result.pen.color.startsWith("hsla("))
     })
 
     test("beColour resolves hex shorthand", () => {
         const result = beColour(mkCtx(identity()), "ff0")
-        assert.equal(result.style.color, "#ff0")
+        assert.equal(result.pen.color, "#ff0")
     })
 
-    test("beColour breaks stroke for color change", () => {
-        const result = beColour(mkCtx(identity()), "red")
-        assert.equal(result.stroke, "break")
+    test("changing the pen only patches its properties", () => {
+        assert.deepEqual(beColour(mkCtx(identity()), "red"), { pen: { color: "red" } })
+        assert.deepEqual(bold(mkCtx(identity()), 10), { pen: { thickness: 20 } })
     })
 
     test("show sets showTurtle to size", () => {
         const result = show(mkCtx(identity()), 15)
-        assert.equal(result.style.showTurtle, 15)
+        assert.equal(result.headSize, 15)
     })
 
     test("hide sets showTurtle to false", () => {
         const result = hide(mkCtx(identity()))
-        assert.equal(result.style.showTurtle, false)
+        assert.equal(result.headSize, false)
     })
 
     test("hd is alias for hide", () => {
@@ -450,10 +441,10 @@ describe("limit commands", () => {
 
 describe("COMMANDS map", () => {
     const expected = [
-        "fw", "forward", "fd", "rt", "right", "lt", "left", "yaw", "pitch", "dive", "roll",
+        "fw", "forward", "fd", "arc", "rt", "right", "lt", "left", "yaw", "pitch", "dive", "roll",
         "show", "hide", "hd", "jmp", "jump", "bold", "grid",
         "goto", "faceto", "jmpto", "jumpto", "label", "erase", "home",
-        "fill", "wait", "limitRecurse", "limitCommand",
+        "fill", "wait", "speed", "turnSpeed", "turnspeed", "yield", "limitRecurse", "limitCommand",
         "limitMessage", "beColour", "color", "colour"
     ]
 
@@ -469,8 +460,8 @@ describe("COMMANDS map", () => {
         }
     })
 
-    test("matches expected command count (34)", () => {
-        assert.equal(COMMANDS.size, 34)
+    test("matches expected command count", () => {
+        assert.equal(COMMANDS.size, expected.length)
     })
 })
 
@@ -524,13 +515,4 @@ describe("integration", () => {
         assert.ok(Math.abs(t.position[1]) < 2, `y=${t.position[1]}`)
     })
 
-    test("stroke tracks style correctly", () => {
-        const ctx = mkCtx(identity())
-        const r1 = fw(ctx, 50)
-        assert.equal(r1.stroke, "extend")
-
-        const ctxUp = mkCtx(r1.transform, { down: false })
-        const r2 = fw(ctxUp, 50)
-        assert.equal(r2.stroke, "break")
-    })
 })

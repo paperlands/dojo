@@ -1,0 +1,32 @@
+hide
+
+def slot driver bead y r do
+  let bead.y = y
+  let bead.z = 0
+  let bead.x >= driver.x - r
+  let bead.x <= driver.x + r
+end
+
+let hand
+let hand.y = -24
+let hand.z = 0
+let hand.x >= -36
+let hand.x <= 36
+
+let p = 6
+let q = 10
+let A
+let B
+let C
+slot hand A -8 p
+slot A B 8 q
+slot hand C 24 (p+q)
+
+beColour silver
+let rail = path (-36,-24,0) (36,-24,0)
+let link = path B C
+beColour turquoise
+let short = path (hand.x-p,-8,0) (hand.x+p,-8,0)
+beColour gold
+let middle = path (A.x-q,8,0) (A.x+q,8,0)
+let long = path (hand.x-p-q,24,0) (hand.x+p+q,24,0)

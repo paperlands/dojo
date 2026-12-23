@@ -1,0 +1,114 @@
+#+title: Turn Lamp — where the work goes
+#+date: 2026-12-05
+
+* Reading
+:PROPERTIES:
+:ID: turn-lamp-hotpaths-reading
+:END:
+Three different costs were hiding behind “turn count”: selecting ledger candidates,
+projecting and packing them, and painting the guides that fit. Measure the seams
+separately; the number painted doesn't bound either earlier stage.
+
+* Live browser
+:PROPERTIES:
+:ID: turn-lamp-browser-hotpaths
+:END:
+
+#+begin_src sh
+# The instrument is composted (probe/composted/turn-hotpaths/): it regex-rewrote
+# prod source in flight, so its shape asserts cannot survive the landed change.
+# Kept for the numbers; do not run it as-is.
+node probe/composted/turn-hotpaths/turn_hotpaths.mjs http://localhost:4000 /tmp/dojo-turn-hotpaths.json
+node probe/composted/turn-hotpaths/turn_hotpaths.mjs http://localhost:4000 /tmp/dojo-turn-orbit-repeat.json spiral/orbit
+#+end_src
+
+Real editor and Turtle, 1280×900 at DPR 1, headless Chromium 156 with SwiftShader
+on i7-10750H. Forced redraws of settled programs; still wide/near and camera orbit
+on the 360-turn recursive spiral, then 5200 co-located turns. Each matrix A/B
+alternated order after warm-up (40 usable frames per variant per case). The
+instrument serves a locally modified bundle only to its test browser. The
+matrix control memoizes the composed matrix by immutable view snapshot; the
+stable control lets just the cue draw reuse an equal view snapshot. Fixed-view
+overlay pixel hashes matched both controls against the original.
+
+| Case         | Guides | Matrix builds/frame | Cue CPU p50, original → matrix | Layout p50, original → matrix |
+|--------------+--------+---------------------+--------------------------------+--------------------------------|
+| Spiral wide  |     28 | 1060 → 1            | 2.7 → 2.0 ms                   | 1.1 → 0.7 ms                   |
+| Spiral near  |     69 | 2069 → 1            | 4.6 → 4.4 ms                   | 1.7 → 1.1 ms                   |
+| Spiral orbit |  74–75 | 2197 → 1 (p50)      | 5.2 → 4.1 ms                   | 2.1 → 1.1 ms                   |
+| Orbit repeat |  74–75 | 2197 → 1 (p50)      | 4.8 → 4.2 ms                   | 1.7 → 1.1 ms                   |
+| Pile         |      1 | 1067 → 1            | 1.4 → 1.0 ms                   | 1.3 → 0.9 ms                   |
+
+These are the initial memoization-spike numbers; the commands above now run
+against the shipped path and reverse only that optimization (see below).
+
+The original =projectPoint= composes two matrices per look, including each arc
+sample. =segmentProjector= already has the better shape: prepare once and call
+many times. Orbit CPU sampling attributed about 174 of 277 ms of cue samples to
+=paintProjectedTurnGuide= and its descendants; gradient stops and Canvas strokes
+were the two largest non-idle self-time entries. Prepared matrices eliminate
+repeat projection setup, not painting. The test did not establish a frame-rate
+improvement: the median orbit interval stayed at 50 ms in this software-rendered
+setup and tail times varied between repeats.
+
+Stable-view reuse removed all repeat layout/projection in the fixed fixtures.
+Near-spiral overlay CPU fell 4.6 → 3.1 ms; the pile fell 1.4 → 0.1 ms. The
+existing layout cache misses because =Turtle.onFrame= creates a new view snapshot
+even with unchanged camera matrices. Reuse projected geometry by what affects
+it (camera matrices, viewport/offset and live head appearance/pose), not by
+keeping an old timestamped view or assuming the camera is the only input.
+
+* Ledger query
+:PROPERTIES:
+:ID: turn-lamp-query-hotpaths
+:END:
+
+#+begin_src sh
+# Composted with turn_hotpaths.mjs — the transform it A/B'd has landed.
+node --expose-gc probe/composted/turn-hotpaths/turn_query_ab.mjs /tmp/dojo-turn-query-ab.json
+#+end_src
+
+Node 26.13; same ledger inputs, same sampled order, identical query payloads.
+Original collects and world-transforms every match before sorting and applying
+the 2048-candidate cap. The experimental module builds lightweight references,
+uses the same sort/sampling, and world-transforms only survivors. Alternating
+order, 144 timed queries per variant, no rendering or parsing.
+
+| Fixture                                           | Original p50 | Late transform p50 |
+|---------------------------------------------------+--------------+--------------------|
+| 360 turns, one tag                                |      0.39 ms |            0.39 ms |
+| 5200 turns, one tag (1042 retained)                |      1.35 ms |            1.33 ms |
+| 32 frames × 360 selected turns                    |     15.99 ms |            4.71 ms |
+| 1024 selected tags × 32 turns, nonidentity frame   |     47.40 ms |            9.63 ms |
+| Same broad selection, identity frame              |     21.16 ms |            7.51 ms |
+
+The broad cases are deliberate stressors, not measurements of ordinary cursor
+moves. The result survived a repeat and the identity control: most of the spike
+is preparing turns the query discards, not the angle math. Defer world-space
+materialization until after the exact same budget cut, and prepare point
+projection once per view. Those wins don't change guide placement. Treat
+Canvas painting as the next separate question; don't tune grid buckets or
+lower the visible guide budget to fix costs elsewhere.
+
+* Landed controls
+:PROPERTIES:
+:ID: turn-lamp-hotpaths-landed
+:END:
+The browser rig now reverses point-projector preparation only, using the same
+clipping arithmetic. The query rig reverses materialization order only, using
+the same candidates, stable sort, and sample. The shipped paths matched the
+control queries and fixed-view overlay pixel hashes; moving-view guide counts
+and projection counts matched frame by frame.
+
+| Landed metric                    | Control p50 | Shipped p50 |
+|----------------------------------+-------------+-------------|
+| Spiral orbit cue CPU             |      4.4 ms |      3.9 ms |
+| Spiral orbit layout CPU          |      1.7 ms |      1.0 ms |
+| Pile cue CPU                     |      1.3 ms |      0.9 ms |
+| Ledger query, 32 frames          |    12.39 ms |     3.16 ms |
+| Ledger query, 1024 selected tags  |    45.64 ms |     8.58 ms |
+| Ledger query, 360-turn spiral    |     0.36 ms |     0.36 ms |
+
+The orbit still rebuilt 2197 matrices/frame in the unprepared control and one
+in the shipped path. Median frame cadence did not materially change. The
+stable-view reuse experiment remains a control, not a production cache.

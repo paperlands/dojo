@@ -1,0 +1,42 @@
+hide
+let R = 100
+let corner = 90
+
+jmpto 0 0 R
+let rider
+home
+let distance(rider,origin) = R
+
+def carry turned do
+  as spear do
+    hide
+    color gold
+    lt turned
+    fw 35
+  end
+  wait 1/30
+end
+
+def ride degrees turned do
+  carry turned
+  loop degrees do
+    fw (pi*R/180)
+    carry turned
+  end
+end
+
+as rider do
+  as oath world do
+    color coral
+    fw 45
+  end
+  color steelblue
+  show 12
+  ride 90 0
+  rt corner
+  ride 90 corner
+  rt 90
+  ride (180-corner) (corner+90)
+  rt 90
+  carry (corner+180)
+end

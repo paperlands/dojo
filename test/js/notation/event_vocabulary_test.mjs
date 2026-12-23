@@ -24,8 +24,8 @@ import { nameAnchor } from "../../../assets/js/turtling/laws/pin.js"
 describe("the wire's vocabulary", () => {
     test("the scheduler routes exactly these verbs — a new one is an edit here", () => {
         assert.deepEqual(Object.keys(EFFECTS).sort(), [
-            "birth", "blocked", "breakpoint", "breath", "construct", "law", "limitMailbox", "motion",
-            "motionUnresolved", "notice", "parameter", "scalar", "shout", "spawn",
+            "birth", "blocked", "breakpoint", "breath", "construct", "flow", "law", "limitMailbox", "motion",
+            "motionUnresolved", "notice", "parameter", "scalar", "shout", "spawn", "trace",
             "wait", "yield",
         ])
     })
@@ -34,7 +34,7 @@ describe("the wire's vocabulary", () => {
         // `pathmark` is a declared binding's own display: it rides the frame's
         // current-state slot, never the ink channel. (D055, id:path-accepted-places)
         assert.deepEqual(Object.keys(MATERIALIZERS).sort(),
-            ["grid", "head", "label", "path", "pathmark", "vector", "view", "wait"])
+            ["face", "grid", "head", "label", "path", "pathmark", "vector", "view", "wait"])
     })
 
     // One deliberate overlap. `wait` is a temporal marker: the scheduler advances the
@@ -60,6 +60,7 @@ describe("the wire's vocabulary", () => {
 
     test("a drawn kind tolerates a bare event — the ledger's early frames carry no geometry", () => {
         assert.doesNotThrow(() => materialize({ type: "path" }, { pathGroup: null }, {}))
+        assert.doesNotThrow(() => materialize({ type: "face" }, {}, {}))
         assert.doesNotThrow(() => materialize({ type: "wait" }, {}, {}))
     })
 

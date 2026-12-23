@@ -1,4 +1,3 @@
-// One claim at a time. The seat's watch registers without delivering. (id:cell-publication)
 export function attach({ get, watch }, bind, adopt) {
     let release = null
     let binding = 0

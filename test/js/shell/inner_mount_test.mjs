@@ -166,6 +166,7 @@ class TurtleStub {
         this.reflectSaw = []
     }
     attachHand() { return noop }
+    plug() { return { dispose() {} } }
     enableRealScheduler() {
         this.scheduler = buildWorld({ onHandInput: (seat) => this._onHandInput?.(seat) })
         this.real = true
@@ -235,6 +236,8 @@ const mockPageLaw = () => ({
         attendCalls.push({ addr, line })
         return { gone: [], runs: [], light: null, hatch: null, at: null }
     },
+    look: () => ({ gone: [], runs: [], light: null, hatch: null, at: null }),
+    leave: () => ({ gone: [], runs: [], light: null, hatch: null, at: null }),
     forget: () => ({ gone: [], runs: [], light: null, hatch: null, at: null }),
     restore: () => ({ gone: [], runs: [], light: null, hatch: null, at: null }),
     toggle: () => ({ gone: [], runs: [], light: null, hatch: null, at: null }),
@@ -279,6 +282,7 @@ const mock = {
     world: () => null,
     watchWorld: stops,
     mountDiagnosticsInk: stops,
+    visibleDiagnostics: found => found,
     nerve: () => nerveSink,
     nerveSeat: { get: () => null, watch: stops },
     signals: {
@@ -296,9 +300,7 @@ const mock = {
         keyboard: () => ({ mount: stops }),
         selection: () => ({ mount: stops }),
         theme: () => ({ mount: stops }),
-        slider: () => ({ mount: stops }),
     },
-    mutators: { slider: () => ({ mount: stops }) },
     register: stops,
     outerDrafting: () => false,
     safePush: (_hook, name, payload) => pushes.push([name, payload]),
@@ -335,6 +337,7 @@ const mock = {
     registerKeeper: (fn) => { keeper = fn; return stops },
     touched: noop,
     sessionName: () => "?",
+    readSession: () => ({}),
     forkRef: async () => null,
     link: { read: () => null },
     pullKeep: async () => null,
@@ -357,7 +360,7 @@ const exportsByFile = {
     "/weave/wounds.js": ["readWounds"],
     "/turtling/vitals.js": ["frameVitals", "livingFamily", "worldProgress"],
     "/editor/reach.js": ["mountReach"],
-    "/editor/diagnostics.js": ["mountDiagnosticsInk"],
+    "/editor/diagnostics.js": ["mountDiagnosticsInk", "visibleDiagnostics"],
     "/turtling/parse.js": ["printAST"],
     "/editor/code-cell-activation.js": ["setPeerCell"],
     "/editor/peer-attention.js": ["follow", "haltFollow", "mountChase"],
@@ -366,7 +369,7 @@ const exportsByFile = {
     "/hooks/nerve.js": ["nerve", "nerveSeat"],
     "/nerve/store.js": ["signals"],
     "/nerve/sun.js": ["mountSun"],
-    "/shell/core.js": ["commands", "listeners", "mutators"],
+    "/shell/core.js": ["commands", "listeners"],
     "/adapter.js": ["safePush"],
     "/keep/journal.js": ["createJournal"],
     "/keep/wire.js": ["createWire"],
@@ -374,7 +377,7 @@ const exportsByFile = {
     "/keep/work.js": ["adoptWork"],
     "/keep/page.js": ["REACH", "PAGE"],
     "/keep/cell.js": ["askKeep", "peerOf", "registerDoor", "registerKeeper", "touched"],
-    "/shell/session-name.js": ["sessionName"],
+    "/shell/session-name.js": ["sessionName", "readSession"],
     "/link.js": ["forkRef", "link", "pullKeep", "pullWork", "pullLegacy"],
     "/weave/fragments.js": ["fetchFragment", "fragmentIndex"],
     "/weave/parse.js": ["transpile"],
@@ -509,6 +512,7 @@ async function mount({ gate = null, realPage = false, onWorld = null } = {}) {
     hook.handleEvent = (name, callback) => { handlers[name] = callback }
     const off = onWorld && watchWorld(() => onWorld(world(), hook))
     hook.mounted()
+    hook.reconnected()
     activeHooks.push(hook)
     try { await tick() } finally { off && off() }
 
@@ -643,6 +647,7 @@ async function mountBoth({ deferInner = false } = {}) {
 
     const startInner = async () => {
         innerHook.mounted()
+        innerHook.reconnected()
         activeHooks.push(innerHook)
         await tick()
     }
@@ -1510,6 +1515,16 @@ describe("mountInner keeper identity and origin", () => {
         assert.match(notices[0].msg, /journal did not answer/)
     })
 
+    test("an incompatible journal explains how to protect the original instead of offering a new hand", async () => {
+        const { fire } = await mount()
+        fire("syncShell")
+        nerveSink = { push: (n) => notices.push(n) }
+        handReading = Promise.reject(Object.assign(new Error("log.keyPath"), { code: "schema-incompatible" }))
+        assert.equal(await keeper({ title: "x" }), null)
+        assert.deepEqual(newHandCalls, [])
+        assert.match(notices[0].msg, /cannot open.*Do not clear site data/)
+    })
+
     test("a rejected newHand on a moved page publishes nothing", async () => {
         const { term, fire } = await mount()
         fire("syncShell")
@@ -2179,5 +2194,74 @@ describe("mounted Outer draft playback", () => {
         assert.equal(b.compositor.holdOwner, null, "world teardown releases custody without a paint")
         assert.equal(captured.resume(), false)
         assert.equal(captured.replay(), false)
+    })
+})
+
+describe("seatHand — device root occupancy handshake (keep-cut II)", () => {
+    const seats = () => pushes.filter(([name]) => name === "seatHand").map(([, p]) => p)
+
+    test("HTTP uses a guest only when the journal has no root", async (t) => {
+        globalThis.isSecureContext = false
+        t.after(() => { delete globalThis.isSecureContext })
+        const { idb, KeyRange } = createMemoryIDB()
+        const dbName = "mount-guest"
+        const engine = createEngine({ idb, KeyRange, dbName, crypto: {} })
+        journalFactory = () => realJournalDoor({ engine })
+        t.after(() => { journalFactory = null })
+
+        const { hook } = await mount()
+        await until(() => seats().length === 1)
+        assert.deepEqual(seats(), [{ guest: true }])
+        assert.deepEqual(await engine.hand(), { root: null, signing: "unavailable" })
+
+        const birth = genesisBytes((bytes) => bytes.fill(9), { t: 1, n: 0 })
+        await seedSelf(idb, dbName, "genesis", birth)
+        hook.reconnected()
+        await until(() => seats().length === 2)
+        assert.deepEqual(seats()[1], { root: keepName(birth) })
+    })
+
+    test("a journal failure is not a guest request", async () => {
+        const gate = deferred()
+        await mount({ gate })
+        nerveSink = { push: (n) => notices.push(n) }
+        gate.reject(new Error("worker gone"))
+        await tick()
+        assert.deepEqual(seats(), [])
+        assert.match(notices[0].msg, /Could not join/)
+    })
+
+    test("pushes seatHand on first room attachment and again on reconnected", async () => {
+        const root = "a".repeat(64)
+        const gate = deferred()
+        gate.resolve(root)
+        const { hook } = await mount({ gate })
+        await until(() => seats().length === 1, "first room seatHand")
+        assert.deepEqual(seats(), [{ root }])
+
+        hook.reconnected()
+        await until(() => seats().length === 2, "reconnected seatHand")
+        assert.deepEqual(seats(), [{ root }, { root }])
+    })
+
+    test("re-seats with the new root after explicit newHand recovery", async () => {
+        const oldRoot = "a".repeat(64)
+        const freshRoot = "c".repeat(64)
+        const gate = deferred()
+        gate.resolve(oldRoot)
+        const { term, fire } = await mount({ gate })
+        await until(() => seats().length === 1, "initial seatHand")
+
+        fire("syncShell")
+        term.currentBaseId = () => null
+        term.currentWorkId = () => null
+        handReading = { root: oldRoot, signing: "keyless" }
+        confirmAnswer = true
+        newHandResult = { root: freshRoot, changed: true }
+
+        const res = await keeper({ title: "recover" })
+        assert.ok(res?.prepared)
+        await until(() => seats().length === 2, "post-newHand seatHand")
+        assert.deepEqual(seats(), [{ root: oldRoot }, { root: freshRoot }])
     })
 })

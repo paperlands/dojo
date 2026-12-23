@@ -77,10 +77,11 @@ describe("mint intent from actual kept bytes", () => {
         const grandchild = writeSnap({ root: ROOT, work_id: name(child), source: "fw 2", ts: { t: 3, n: 0 } })
         assert.equal(shareForkRef(grandchild, { headId: name(grandchild), origin: child }), `keep:${name(grandchild)}`)
     })
-    test("the link engine remains opaque and the vocabulary has no new owner", () => {
+    test("the link engine remains opaque and the vocabulary is counted, not grown by accident", () => {
         const engine = createLink(`?fork=work%3A${work}`, () => {}, { words: WORDS })
         assert.equal(engine.read("fork"), `work:${work}`)
-        assert.equal(Object.keys(WORDS).length, 6)
+        // Six page words plus `addr`, the Outershell's subject (id:la-vocabulary).
+        assert.equal(Object.keys(WORDS).length, 7)
     })
 })
 

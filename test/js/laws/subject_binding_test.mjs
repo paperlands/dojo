@@ -4,6 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildWorld, fork, drive, nz } from './harness.mjs'
+import { walk, near } from './walk.mjs'
 import { collectErrors, parseProgram } from '../../../assets/js/turtling/parse.js'
 import { frameWorldTransform } from '../../../assets/js/turtling/scheduler.js'
 
@@ -19,6 +20,46 @@ const position = (frame) => nz(frameWorldTransform(frame).position)
 const REACH = `def reach subject d do
  let subject.distance = d
 end`
+
+test('let binds a reached being before a same-named recipe; aliases forward the receiver', () => {
+    const { scheduler, host } = run(`def bird do
+  fw 99
+end
+let bird
+let pilot = bird
+let eye = pilot
+as eye do
+  fw 10
+end`)
+    assert.deepEqual(scheduler.errors, [])
+    const bird = host.children.get('bird')
+    assert.equal(scheduler.boundSubject('pilot','host')?.id, bird.id)
+    assert.equal(scheduler.boundSubject('eye','host')?.id, bird.id)
+    assert.deepEqual(position(bird),[10,0,0])
+    assert.equal(host.children.has('eye'),false)
+    assert.equal(host.children.has('pilot'),false)
+})
+
+test('an ordinary declaration can replace an alias without birthing its string representation', () => {
+    const { scheduler, host } = run('let bird\nlet eye = bird\nlet eye')
+    assert.deepEqual(scheduler.errors, [])
+    assert.equal(scheduler.boundSubject('eye','host'), null)
+    assert.deepEqual([...host.children.keys()],['bird','eye'])
+    assert.equal(host.children.get('eye').isLens,false)
+})
+
+test('a standing point reading follows a revised subject slot, not the previous subject', () => {
+    const { scheduler, host } = run(`let A=(3,0)
+let B=(-3,0)
+let pilot=A
+let needle
+let needle.facing=(pilot.x,4)
+let pilot=B`)
+    assert.deepEqual(scheduler.errors, [])
+    const nose = frameWorldTransform(host.children.get('needle')).rotation.rotateVec(1,0,0)
+    assert.ok(Math.abs(nose[0]+0.6) < 1e-9)
+    assert.ok(Math.abs(nose[1]-0.8) < 1e-9)
+})
 
 test('a forwarded subject is a spelling: a nearer namesake receives the law', () => {
     const result = run(`let A
@@ -84,7 +125,7 @@ test("a bound being's facet is read through the identity, not a nearer namesake"
     const result = run(`let A
 let A.position = (7,0,0)
 def use subject do
- as inner do
+ as inner me do
   let A
   let A.position = (99,0,0)
   let R
@@ -104,7 +145,7 @@ test('a quoted subject still deliberately looks up the nearer namesake', () => {
     const result = run(`let A
 let A.position = (7,0,0)
 def use subject do
- as inner do
+ as inner me do
   let A
   let A.position = (99,0,0)
   let R
@@ -128,7 +169,7 @@ as holder do
  emit A
 end`)
     const holder = result.host.children.get('holder')
-    assert.equal(result.scheduler.readouts.value(holder.scalars.get('result')), 8)
+    assert.equal(result.scheduler.readouts.value(result.scheduler.bindings.readoutId(holder, 'result')), 8)
     assert.deepEqual(result.scheduler.errors.map((e) => e.message), [])
 })
 
@@ -164,7 +205,7 @@ as holder do
 end`)
     const holder = bound.host.children.get('holder')
     assert.deepEqual(position(holder), [100, 0, 0])
-    assert.equal(bound.scheduler.readouts.value(holder.scalars.get('result')), 0)
+    assert.equal(bound.scheduler.readouts.value(bound.scheduler.bindings.readoutId(holder, 'result')), 0)
 
     const quoted = run(`jmp 100
 def read subject do
@@ -175,7 +216,7 @@ as holder do
 end`)
     const quotedHolder = quoted.host.children.get('holder')
     assert.deepEqual(position(quotedHolder), [100, 0, 0])
-    assert.equal(quoted.scheduler.readouts.value(quotedHolder.scalars.get('result')), 0)
+    assert.equal(quoted.scheduler.readouts.value(quoted.scheduler.bindings.readoutId(quotedHolder, 'result')), 0)
 })
 
 test('a callable facet resolves on the bound being, not a caller namesake', () => {
@@ -717,4 +758,143 @@ end
 emit`)
     assert.deepEqual(result.labels, ['0'], 'omission receives the default')
     assert.deepEqual(result.scheduler.errors.map((e) => e.message), [])
+})
+
+
+
+test('a child ambient reads an inherited binding for its facet and law target', () => {
+    const result = run(`let A
+let A.position = (7,0,0)
+let pilot = A
+let eye = pilot
+let holder
+as holder do
+  let seen
+  let seen.position = (eye.x, 0, 0)
+end`)
+    const holder = result.host.children.get('holder')
+    assert.deepEqual(result.scheduler.errors.map((e) => e.message), [])
+    assert.deepEqual(position(holder.children.get('seen')), [7, 0, 0],
+        'the inherited binding answered the facet read')
+    assert.equal(holder.children.has('eye'), false, 'no namesake place was born for the alias')
+
+    const moved = run(`let A
+let pilot = A
+let holder
+as holder do
+  let pilot.position = (5,0,0)
+end`)
+    assert.deepEqual(moved.scheduler.errors.map((e) => e.message), [])
+    assert.deepEqual(position(moved.host.children.get('A')), [5, 0, 0],
+        'the inherited binding was the law target')
+    assert.equal(moved.host.children.get('holder').children.has('pilot'), false,
+        'the law target did not redirect to a fresh place')
+})
+
+test('a child ambient receiver follows an inherited binding', () => {
+    const result = run(`let A
+as A do
+  jmpto (10,0,0)
+end
+let pilot = A
+let eye = pilot
+let holder
+as holder do
+  as eye do
+    fw 10
+  end
+end`)
+    assert.deepEqual(result.scheduler.errors.map((e) => e.message), [])
+    assert.deepEqual(position(result.host.children.get('A')), [20, 0, 0])
+    assert.equal(result.host.children.get('holder').children.has('eye'), false)
+})
+
+test('a nearer place shadows an outer alias for receiver, law target, and facet', () => {
+    const receiver = run(`let A
+as A do
+  jmpto (10,0,0)
+end
+let pilot = A
+let holder
+as holder do
+  let pilot
+  as pilot do
+    jmpto (30,0,0)
+  end
+  let seen
+  let seen.position = (pilot.x, 0, 0)
+end`)
+    const holder = receiver.host.children.get('holder')
+    assert.deepEqual(receiver.scheduler.errors.map((e) => e.message), [])
+    assert.deepEqual(position(receiver.host.children.get('A')), [10, 0, 0], 'the outer being was untouched')
+    assert.deepEqual(position(holder.children.get('pilot')), [30, 0, 0], 'the nearer place received the move')
+    assert.deepEqual(position(holder.children.get('seen')), [30, 0, 0], 'the facet read the nearer place')
+
+    const targeted = run(`let A
+as A do
+  jmpto (10,0,0)
+end
+let pilot = A
+let holder
+as holder do
+  let pilot
+  let pilot.position = (5,0,0)
+  let seen
+  let seen.position = (pilot.x, 0, 0)
+end`)
+    assert.deepEqual(targeted.scheduler.errors.map((e) => e.message), [])
+    assert.deepEqual(position(targeted.host.children.get('A')), [10, 0, 0])
+    assert.deepEqual(position(targeted.host.children.get('holder').children.get('pilot')), [5, 0, 0],
+        'the law target chose the nearer place')
+    assert.deepEqual(position(targeted.host.children.get('holder').children.get('seen')), [5, 0, 0])
+})
+
+test('an inherited standing point and facing follow a revised binding slot', () => {
+    const w = walk(`let A=(3,0)
+let B=(-3,0)
+let pilot = A
+let eye = pilot
+let holder
+as holder do
+  let mark
+  let mark.position = (pilot.x,4,0)
+  let needle
+  let needle.facing = (pilot.x,4)
+end
+wait 1
+let pilot = B`)
+    const children = w.point('holder').children
+    const mark = children.get('mark'), needle = children.get('needle')
+    for (const [time, x] of [[0,3], [1000,-3]]) {
+        w.advance(time)
+        assert.deepEqual(position(mark), [x,4,0])
+        near(frameWorldTransform(needle).rotation.rotateVec(1,0,0), [x/5,0.8,0])
+        assert.equal(w.s.boundSubject('eye','host')?.id, w.point('A').id)
+    }
+})
+
+test('an inherited scalar owns its name and a closed region refuses an outside binding', () => {
+    const shadowed = run(`let A
+let A.position = (7,0,0)
+let subject = 7
+let holder
+as holder do
+  let seen.position = (subject.x, 0, 0)
+end`)
+    assert.deepEqual(position(shadowed.host.children.get('A')), [7, 0, 0])
+    assert.equal(shadowed.host.children.get('holder').children.has('seen'), false,
+        'the inherited scalar owned the name and refused the facet')
+    assert.ok(shadowed.scheduler.errors.length > 0, 'the refusal is reported')
+
+    const closed = run(`let A
+let eye = A
+def sneak do
+  let A
+  let eye.position = (9,0,0)
+end
+let fig = sneak`)
+    assert.deepEqual(position(closed.host.children.get('A')), [0, 0, 0])
+    assert.equal(closed.host.children.get('fig').children.has('eye'), false)
+    assert.equal(closed.scheduler.errors.some((e) => /closed region has no outside law target/.test(e.message)), true,
+        'an out-of-scope binding refuses instead of redirecting to a namesake')
 })

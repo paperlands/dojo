@@ -1,0 +1,22 @@
+jmpto 0 -96
+let D
+jmpto 28 0
+let A
+let A.y = 0
+let A.z = 0
+let distance(A,D) = 100
+
+jmpto 14 -48
+let M
+let M.position - D.position = A.position - M.position
+
+beColour darkorange
+let slide = trace A
+beColour teal
+let arcInk = trace M
+
+as D do
+  beColour silver
+  speed 48
+  goto 0 96
+end

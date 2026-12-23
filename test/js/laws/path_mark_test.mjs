@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { buildWorld, fork, drive } from './harness.mjs'
 import { frameWorldTransform, takeSync } from '../../../assets/js/turtling/scheduler.js'
 import { materialize } from '../../../assets/js/turtling/materializer.js'
+import { createMaterialCache } from '../../../assets/js/turtling/render/line/material-cache.js'
 import { Group } from '../../../assets/js/utils/three-entry.js'
 
 const near = (actual, expected, label = '') => assert.ok(
@@ -206,7 +207,7 @@ ${CROSSING}`)
     // said, so the binding that stands is the one that landed. (id:eval-relational)
     assert.deepEqual(scheduler.errors.map((e) => e.message),
         ['path needs a finite place, got [NaN, 0, 0]'])
-    assert.deepEqual(host.params.get('rail').runs, [[[-6, 0, 0], [6, 0, 0]]])
+    assert.deepEqual(scheduler.bindings.raw(host, 'rail').runs, [[[-6, 0, 0], [6, 0, 0]]])
     const mark = marksIn(sync).find((e) => e.name === 'rail')
     assert.deepEqual(mark.runs, [[[-6, 0, 0], [6, 0, 0]]], 'the mark did not leave')
     assert.equal(mark.removed, undefined)
@@ -240,7 +241,7 @@ test('a malformed consumer is refused by name, and the path is untouched', () =>
 let bad = intersect(5, rail.path)`)
     assert.deepEqual(scheduler.errors.map((e) => e.message),
         ['intersect needs two paths, got 5 and a path'])
-    assert.deepEqual(host.params.get('rail').runs, [[[0, 0, 0], [6, 0, 0]]])
+    assert.deepEqual(scheduler.bindings.raw(host, 'rail').runs, [[[0, 0, 0], [6, 0, 0]]])
 })
 
 test('a same-kind replacement keeps its node and its driver', () => {
@@ -252,11 +253,11 @@ test('a same-kind replacement keeps its node and its driver', () => {
     let first = null
     for (let i = 0; i < 40 && !scheduler.done; i++) {
         scheduler.tick(i * 1000)
-        if (first == null && host.scalars?.has('A')) first = host.scalars.get('A')
+        if (first == null && scheduler.bindings.readoutId(host, 'A') != null) first = scheduler.bindings.readoutId(host, 'A')
     }
     assert.deepEqual(scheduler.errors, [])
     assert.ok(first != null, 'the first declaration owns a node')
-    assert.equal(host.scalars.get('A'), first, 'the re-declaration kept the node')
+    assert.equal(scheduler.bindings.readoutId(host, 'A'), first, 'the re-declaration kept the node')
     const sync = takeSync(host) ?? []
     assert.deepEqual(sync.filter((e) => e.type === 'vector' && !e.removed).map((e) => e.to), [[40, 0, 0]])
     assert.equal(sync.some((e) => e.type === 'vector' && e.removed), false,
@@ -278,4 +279,101 @@ ${CROSSING}`)
     near([...placeOf(paths.host, 'hit')], [3, 3, 0], 'the newest path answers')
     assert.equal(marksIn(paths.sync).filter((e) => e.removed && e.name === 'rail').length, 0,
         'a path→path re-declaration is not a retraction')
+})
+
+test('a mark rewrites active segments in place and retires buffers only on growth or tag layout change', () => {
+    const { group, groups, context } = drawing()
+    const cache = context.materials = createMaterialCache()
+    const show = (runs, tag = 7, color = 'red') => materialize({
+        type: 'pathmark', key: 'w', runs, color, thickness: 2, tag, tagSpace: color,
+    }, groups, context)
+    const a = [0,0,0], b = [3,4,0], c = [3,4,12], d = [100,100,100]
+    show([[a,b,c,d]])
+    const [line] = group.children, geometry = line.geometry
+    const p = geometry.attributes.instanceStart.data, tags = geometry.attributes.instanceTag
+    const distances = geometry.attributes.instanceDistanceStart.data
+    const version = p.version
+    let disposed = 0
+    geometry.addEventListener('dispose', () => disposed++)
+    cache.bindOpacity(line,0.5)
+    show([[c,b,a]], 9, 'blue')
+    assert.equal(cache.variantCount,0)
+    assert.equal(group.children[0],line)
+    assert.equal(line.geometry,geometry)
+    assert.equal(line.material,cache.get('blue',2))
+    assert.equal(line._tagSpace,'blue')
+    assert.equal(geometry.instanceCount,2)
+    assert.equal(geometry.attributes.instanceStart.data,p)
+    assert.equal(geometry.attributes.instanceTag,tags)
+    assert.equal(geometry.attributes.instanceDistanceStart.data,distances)
+    assert.ok(p.version > version)
+    assert.deepEqual([...p.array.slice(0,12)],[...c,...b,...b,...a])
+    assert.deepEqual([...distances.array.slice(0,4)],[0,12,12,17])
+    assert.deepEqual([...tags.array.slice(0,2)],[9,9])
+    assert.deepEqual(geometry.boundingBox.max.toArray(),c)
+    show([[b],[c]])
+    assert.equal(line.geometry,geometry)
+    assert.deepEqual([...p.array.slice(0,12)],[...b,...b,...c,...c])
+    assert.deepEqual([...distances.array.slice(0,4)],[0,0,0,0])
+    assert.equal(disposed,0)
+    show([[a,b,c,d,a,b]])
+    assert.equal(disposed,1)
+    const grown = line.geometry
+    assert.equal(grown.instanceCount,5)
+    grown.addEventListener('dispose', () => disposed++)
+    show([[a,b]],0)
+    assert.equal(disposed,2)
+    assert.equal(line.geometry.attributes.instanceTag,undefined)
+    show([[b,c]])
+    assert.equal(line.geometry.attributes.instanceTag.array[0],7)
+    line.geometry.addEventListener('dispose', () => disposed++)
+    show([])
+    assert.equal(disposed,3)
+    assert.equal(group.children.length,0)
+    cache.dispose()
+})
+
+test('vectors update endpoints, distances, tags and arrow visibility without rebuilding the shaft', () => {
+    const { groups, context } = drawing()
+    const cache = context.materials = createMaterialCache()
+    const show = (to,tag,thickness) => materialize({
+        type: 'vector', name: 'v', from: [1,2,3], to, color: 'red', tag, tagSpace: tag, thickness,
+    },groups,context)
+    show([3,2,3],7,1)
+    const { line, head } = context.vectors.get('v'), geometry = line.geometry
+    show([1,2,3],8,2)
+    assert.equal(head.visible,false)
+    show([4,6,3],9,3)
+    assert.equal(head.visible,true)
+    assert.equal(line.geometry,geometry)
+    assert.equal(line.material,cache.get('red',3))
+    assert.equal(line._tagSpace,9)
+    assert.equal(geometry.attributes.instanceTag.array[0],9)
+    assert.equal(geometry.attributes.instanceDistanceEnd.getX(0),5)
+    assert.deepEqual(endsOf(line),[1,2,3,4,6,3])
+    cache.dispose()
+})
+
+test('isolated visits share one tagged dot batch without joining, leaking or becoming ink', () => {
+    const { group, context, groups } = drawing()
+    const materials = context.materials = createMaterialCache()
+    const a = [30,40,0], b = [30,-40,0]
+    const show = runs => materialize({ type: 'pathmark', key: 'w', runs, color: 'red', tag: 7 }, groups, context)
+    show([[],[a],[b]])
+    assert.equal(group.children.length, 1)
+    const [batch] = group.children
+    assert.equal(batch.geometry.instanceCount, 2)
+    assert.deepEqual(Array.from(batch.geometry.attributes.instanceStart.array), [...a,...a,...b,...b])
+    assert.deepEqual(Array.from(batch.geometry.attributes.instanceTag.array), [7,7])
+    assert.match(batch.material.vertexShader, /length\(dir\) > 0\.0 \? normalize\(dir\) : vec2\(1\.0, 0\.0\)/)
+    assert.ok(!batch._inkStroke)
+    show([[a,b],[a]])
+    assert.equal(group.children.length, 2)
+    assert.equal(group.children[0], batch)
+    assert.deepEqual(endsOf(batch), [...a,...b])
+    for (const line of group.children) materials.bindOpacity(line, 0.5)
+    show([])
+    assert.equal(group.children.length, 0)
+    assert.equal(materials.variantCount, 0)
+    materials.dispose()
 })

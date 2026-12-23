@@ -48,6 +48,23 @@ describe("GrowLine", () => {
         assert.deepEqual(gl._ibuf.updateRanges, [{ start: 12, count: 6 }])
     })
 
+    test("several drains before one draw retain the full pending upload", () => {
+        const gl = new GrowLine({})
+        for (let i = 0; i < 4; i++) {
+            gl.append([[i, 0, 0], [i + 1, 0, 0]])
+            gl.sync()
+        }
+        for (const buffer of [gl._ibuf, gl._cbuf]) {
+            assert.deepEqual(buffer.updateRanges, [{ start: 6, count: 18 }])
+        }
+        assert.deepEqual(gl._tbuf.updateRanges, [{ start: 1, count: 3 }])
+        for (const buffer of [gl._ibuf, gl._cbuf, gl._tbuf]) buffer.clearUpdateRanges()
+        gl.append([[4, 0, 0], [5, 0, 0]])
+        gl.sync()
+        assert.deepEqual(gl._ibuf.updateRanges, [{ start: 24, count: 6 }])
+        assert.deepEqual(gl._tbuf.updateRanges, [{ start: 4, count: 1 }])
+    })
+
     test("sync is a no-op when nothing was appended", () => {
         const gl = new GrowLine({})
         gl.append([[0, 0, 0], [1, 0, 0]])

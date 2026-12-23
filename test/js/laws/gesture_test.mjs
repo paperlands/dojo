@@ -4,12 +4,13 @@
 // (id:laws-decl-handle)
 // Run: node --test test/js/laws/gesture_test.mjs
 import { test } from "node:test"
+import { readFileSync } from "node:fs"
 import assert from "node:assert/strict"
 import { buildWorld, fork, drive } from "./harness.mjs"
 import { createGesture } from "../../../assets/js/turtling/laws/gesture.js"
 import { DRAG_SLOP, HIT_RADIUS } from "../../../assets/js/turtling/laws/feel.js"
-import { freePoint } from "../../../assets/js/turtling/laws/batch.js"
-import { pointStateOf } from "../../../assets/js/turtling/laws/point_state.js"
+import { exposed, freePoint, pointCandidates } from "../../../assets/js/turtling/laws/batch.js"
+import { pointStateOf, preparePointRead } from "../../../assets/js/turtling/laws/point_state.js"
 import { frameWorldTransform, worldTransform } from "../../../assets/js/turtling/scheduler.js"
 import { SE3 } from "../../../assets/js/turtling/se3.js"
 
@@ -83,7 +84,7 @@ test("only a free point can be touched; attaching as A cancels an ongoing grab",
 
     // A body arriving mid-capture withdraws the free-point privilege before
     // another pointer move. Joining through `as` is fenced in declaration_test.
-    a.actorState = { style: { showTurtle: 10 } }
+    a.actorState = { headSize: 10 }
     assert.equal(h.move({ x: 200, y: 0 }).cancelled, true)
     assert.deepEqual(a.transform.deref().position.slice(0, 2), [1, 0],
         "the last accepted point stays; the head gets no pointer request")
@@ -140,7 +141,7 @@ test("a point the law refuses does not ask for the hand either", () => {
 test("positive: an off-centre grab moves by the pointer's delta, never by a jump", () => {
     const { scheduler, a } = seated()
     assert.deepEqual(a.transform.deref().position.slice(0, 2), [3, 0], "settled at (3,0)")
-    const before = [...a.transform.deref().position]
+    const before = [...frameWorldTransform(a).position]
     const heading = a.transform.deref().rotation
     // The request is expressed in the place's BIRTH frame, so that is the frame it
     // is read back through. (id:laws-decl-anchor)
@@ -172,7 +173,7 @@ test("positive: an off-centre grab moves by the pointer's delta, never by a jump
     assert.equal(requested.rotation, heading, "heading preserved through the drag")
     assert.equal(h.state.woke, 1, "an accepted move wakes the canvas")
     assert.deepEqual(h.last().outcome, "accepted")
-    assert.deepEqual(h.last().accepted, before)
+    assert.deepEqual(h.last().before, before)
 
     h.up()
     assert.equal(h.state.captured, null, "capture released")
@@ -212,10 +213,12 @@ test("lifetime: removing the declaration mid-drag ends the capture and frees the
     const h = harness(scheduler, [a])
     assert.equal(h.down({ x: 300, y: 0 }).claimed, true)
     assert.equal(h.state.controls.enabled, false)
+    assert.equal(h.gesture.grabbed?.frame, a, "grabbed reports the live frame")
 
     // The scope is replaced by one that declares nothing. The frame survives.
     scheduler.removeChild("host")
     assert.equal(scheduler.registry.get(a.id), undefined, "the whole subtree left the play")
+    assert.equal(h.gesture.grabbed, null, "grabbed drops immediately when the grabbed frame leaves the registry")
 
     assert.deepEqual(h.move({ x: 340, y: 0 }), { moved: false, cancelled: true })
     assert.deepEqual(h.requests, [], "no stale motion acted")
@@ -299,6 +302,76 @@ const onSphere = (at = [3, 0, 4]) => {
 
 const same = (a, b, eps = 1e-9) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) <= eps
 const realMotion = (scheduler) => (frame, pose, revision, ref, intent) => scheduler.requestMotion(frame, pose, revision, ref, intent)
+
+
+test('drag M out from under both of its readings and draw even between sparse pointer samples', () => {
+    const code = readFileSync(new URL('../../../scripts/play/rungs/wave-and-steps.plang', import.meta.url), 'utf8')
+    for (const [samples, coalesced] of [[[180], false], [[-90, 0, 90, 180], false], [[-90, 0, 90, 180], true]]) {
+        const scheduler = buildWorld()
+        const host = scheduler.hotSwapChild('host', fork('host', code))
+        drive(scheduler)
+        const read = preparePointRead(scheduler)
+        const candidates = pointCandidates(scheduler.registry.values(), f => exposed(f) && read(f).interaction.offered)
+        const h = harness(scheduler, candidates, { requestMotion: realMotion(scheduler), locusOf: f => read(f).locus })
+        assert.equal(h.down({ x: -18000, y: 0 }).point, 'M')
+        for (const x of samples) {
+            assert.equal(h.move({ x: x * 100, y: 0 }).outcome, 'accepted')
+            if (!coalesced) drive(scheduler)
+        }
+        h.up()
+        drive(scheduler)
+        assert.deepEqual(scheduler.errors, [])
+        assert.deepEqual(frameWorldTransform(host.children.get('M')).position, [180,0,0])
+        const wave = scheduler.readScalar('blue').value.runs
+        const steps = scheduler.readScalar('goldSteps').value.runs
+        assert.equal(wave.length, 1)
+        assert.ok(wave[0].some(([, y]) => y > 71) && wave[0].some(([, y]) => y < -71))
+        assert.ok(wave[0].every(([x,y]) => Math.abs(y - 72 * Math.sin(x * Math.PI / 180)) < 1e-8))
+        assert.deepEqual(steps.map(run => run[0][1]), [0,-24,-48,-72,-48,-24,0,24,48,72,48,24,0])
+        assert.ok(steps.every(run => run.every(([,y]) => y === run[0][1])))
+    }
+})
+
+test('a plain placement does not acquire the interior of a pointer drag', () => {
+    const scheduler = buildWorld()
+    const host = scheduler.hotSwapChild('host', fork('host', 'let M\nlet A=(M.x,M.x^2,0)\nlet ink=trace A'))
+    drive(scheduler)
+    const M = host.children.get('M')
+    scheduler.requestMotion(M, { ...SE3.identity(), position: [12,0,0] }, scheduler.motionRevision)
+    drive(scheduler)
+    assert.deepEqual(scheduler.readScalar('ink').value.runs, [[[0,0,0], [12,144,0]]])
+})
+test('the gesture reports a committed carry in world coordinates, not the proposed component', () => {
+    const scheduler = buildWorld()
+    const origin = { ...SE3.identity(), position: [10, 0, 0] }
+    const host = scheduler.hotSwapChild('host', fork('host', 'let A\njmp 5\nlet B\nlet distance(A,B)=5', origin))
+    drive(scheduler)
+    const [A, B] = ['A', 'B'].map(name => host.children.get(name))
+    const h = harness(scheduler, [B], { requestMotion: realMotion(scheduler) })
+    assert.equal(h.down({ x: 1500, y: 0 }).claimed, true)
+    h.move({ x: 1800, y: 0 })
+    assert.deepEqual(h.last(), { id: B.id, name: 'B', address: 'host/B', point: 'B',
+        before: [15, 0, 0], requested: [18, 0, 0], landed: [18, 0, 0], delta: [3, 0, 0],
+        classification: 'admitted', refusal: [0, 0, 0],
+        followed: [{ id: A.id, name: 'A', address: 'host/A', before: [10, 0, 0], landed: [13, 0, 0], delta: [3, 0, 0] }],
+        outcome: 'accepted', reason: null })
+    h.move({ x: 1800, y: 0 })
+    assert.deepEqual(h.last().followed, [], 'an unchanged joint does not earn a flash')
+})
+
+test('the gesture distinguishes a projected landing from the wish', () => {
+    const scheduler = buildWorld()
+    const host = scheduler.hotSwapChild('host', fork('host', 'let A=(0,0)\njmp 5\nlet B\nlet distance(A,B)=5'))
+    drive(scheduler)
+    const h = harness(scheduler, [host.children.get('B')], { requestMotion: realMotion(scheduler) })
+    assert.equal(h.down({ x: 500, y: 0 }).claimed, true)
+    h.move({ x: 800, y: 0 })
+    assert.deepEqual(h.last().requested, [8, 0, 0])
+    assert.deepEqual(h.last().landed, [5, 0, 0])
+    assert.equal(h.last().classification, 'law_refused')
+    assert.deepEqual(h.last().refusal, [3, 0, 0])
+    assert.deepEqual(h.last().followed, [])
+})
 const pixel = (world) => ({ x: world[0] * 100, y: world[1] * 100 })
 
 // A real perspective camera, so a witness names a direction in pixels and the
@@ -345,6 +418,201 @@ const locusOfWorld = (scheduler) => (frame) => pointStateOf(frame, scheduler).lo
 
 // The ball's hand is its own surface under the pointer: the grabbed point follows
 // the finger, the mirrored back included. (id:laws-decl-anchor)
+const ballPage = (eye, { source = "let A\nlet A.distance=50", extra = "let Q=(A.x,A.y,A.z)\ntrace A\ntrace Q", request } = {}) => {
+    const scheduler = buildWorld()
+    const host = scheduler.hotSwapChild("host", fork("host", source + "\n" + extra))
+    drive(scheduler)
+    const A = find(host, 'A')
+    const position = () => frameWorldTransform(A).position
+    const start = camera => {
+        const view = pinhole(camera)
+        const h = harness(scheduler, [A], {
+            view, detents: { paper: true, poles: true, origin: true }, canTouch: freePoint,
+            locusOf: locusOfWorld(scheduler), requestMotion: request?.(scheduler) ?? realMotion(scheduler),
+        })
+        assert.equal(h.down(view.project(position())).claimed, true)
+        return {
+            move(x, y, z = 0) {
+                const answer = h.move(view.project([x, y, z]))
+                drive(scheduler)
+                assert.deepEqual(scheduler.errors, [])
+                return answer.outcome
+            },
+            up: h.up,
+        }
+    }
+    const runs = name => [...find(host, name).plots][0].read().runs
+    return { ...start(eye), start, position, runs, scheduler, A }
+}
+
+test("the centered hand follows the paper circle without installing a plane", () => {
+    const eye = [0,0,500]
+    const h = ballPage(eye)
+    const bare = ballPage(eye, { extra: "let Q=(A.x,A.y,A.z)" })
+    for (const [x,y] of [[0,35], [-65,0], [0,-40], [50,0]]) {
+        for (const page of [h, bare]) {
+            assert.equal(page.move(x,y), 'accepted')
+            assert.ok(same(page.position(), [50*Math.sign(x),50*Math.sign(y),0]))
+        }
+        assert.deepEqual(h.position(), bare.position())
+        assert.equal(h.scheduler.motionRevision, bare.scheduler.motionRevision)
+        assert.equal(locusOfWorld(h.scheduler)(h.A).kind, 'sphere')
+    }
+    for (const name of ['A','Q']) {
+        const runs = h.runs(name)
+        assert.equal(runs.length, 1)
+        assert.ok(runs[0].length > 80)
+        assert.ok(runs[0].every(([x,y,z]) => z === 0 && Math.abs(Math.hypot(x,y)-50) < 1e-8))
+    }
+})
+
+test("the paper section belongs to the world, not the sphere's equator", () => {
+    const h = ballPage([0,0,500], {
+        source: "jmpto 100 0 30\nlet B\njmpto 140 0 0\nlet A\nas B do\n let A.distance=50\nend",
+    })
+    h.move(100,30)
+    assert.ok(same(h.position(), [100,40,0]))
+    const [run] = h.runs('A')
+    assert.ok(run.length > 2)
+    assert.ok(run.every(([x,y,z]) => Math.abs(Math.hypot(x-100,y)-40) < 1e-8 && Math.abs(z) < 1e-8))
+})
+
+test("the authored plane still binds under tilt", () => {
+    const h = ballPage([0,300,400], { source: "let A\nlet A.distance=50\nlet A.z=0" })
+    h.move(25,30)
+    assert.ok(h.position()[1] > 0)
+    assert.ok(h.runs('A')[0].every(p => p[2] === 0))
+    assert.equal(locusOfWorld(h.scheduler)(h.A).kind, 'circle')
+})
+test("a tilted grab traces the lifted disk, including the part between sparse samples", () => {
+    const h = ballPage([0,300,400])
+    assert.equal(h.move(0,0), 'accepted')
+    assert.ok(same(h.position(), [0,30,40]))
+    const mid = [25, 15*Math.sqrt(3), 20*Math.sqrt(3)]
+    for (const name of ['A','Q']) {
+        const runs = h.runs(name)
+        assert.equal(runs.length, 1)
+        assert.ok(runs[0].some(p => same(p, mid)))
+        assert.ok(runs[0].every(p => Math.abs(Math.hypot(...p)-50) < 1e-8))
+        assert.ok(same(runs[0].at(-1), h.position()))
+    }
+})
+
+test("tilt opens depth on a fresh grab; coming back to paper does not flatten it", () => {
+    const h = ballPage([0,0,500])
+    h.move(40,0)
+    assert.ok(same(h.position(), [50,0,0]))
+    h.up()
+    const tilted = h.start([0,300,400])
+    tilted.move(0,0)
+    assert.ok(same(h.position(), [0,30,40]))
+    tilted.up()
+    const back = h.start([0,0,500])
+    assert.ok(same(h.position(), [0,30,40]))
+    back.move(12,30)
+    assert.ok(h.position()[2] > 30)
+    assert.equal(h.runs('A').length, 1)
+    assert.equal(h.runs('Q').length, 1)
+})
+test("crossing the tilted rim adds no break to an identity image", () => {
+    const sin = 0.15, cos = Math.sqrt(1-sin*sin)
+    const h = ballPage([0,500*sin,500*cos])
+    for (let i = 1; i <= 32; i++) {
+        const u = i * Math.PI / 16
+        const r = 50 + 18 * Math.cos(4*u)
+        const y = r * Math.sin(u)
+        h.move(r*Math.cos(u), y*cos, -y*sin)
+    }
+    const [run] = h.runs('A')
+    assert.ok(run.some(p => p[2] > 35))
+    assert.ok(run.every(p => Math.abs(Math.hypot(...p)-50) < 1e-8))
+    assert.equal(h.runs('A').length, 1)
+    assert.deepEqual(h.runs('Q'), h.runs('A'))
+})
+
+test("lifting and regrabbing near a landmark never spends the detent twice", () => {
+    const eye = [0,300,400]
+    const h = ballPage(eye)
+    let grab = h
+    for (const [x,y] of [[60,12], [45,22], [0,65], [-20,70], [-55,9], [-35,5]]) {
+        grab.move(x,y)
+        grab.up()
+        const here = h.position()
+        grab = h.start(eye)
+        assert.deepEqual(h.position(), here)
+    }
+    grab.up()
+    assert.equal(h.runs('A').length, 1)
+    assert.deepEqual(h.runs('Q'), h.runs('A'))
+})
+test("a refused disk sample supplies neither a visit nor the next departure", () => {
+    let refused = false
+    const h = ballPage([0,300,400], { request: s => (...args) => {
+        if (!refused) { refused = true; return { kind: 'refuse' } }
+        return s.requestMotion(...args)
+    } })
+    h.move(-35,25)
+    assert.deepEqual(h.runs('A'), [])
+    assert.deepEqual(h.position(), [50,0,0])
+    h.move(0,0)
+    const direct = ballPage([0,300,400])
+    direct.move(0,0)
+    assert.ok(h.runs('A')[0].length > 2)
+    for (const name of ['A','Q']) assert.deepEqual(h.runs(name), direct.runs(name))
+})
+
+test("a paper grab holds the centre and cannot decide an antipodal direction", () => {
+    const h = ballPage([0,0,500])
+    h.move(0,0)
+    assert.deepEqual(h.position(), [50,0,0])
+    assert.deepEqual(h.runs('A'), [])
+    h.move(-50,0)
+    for (const name of ['A','Q']) assert.deepEqual(h.runs(name), [[[50,0,0]],[[-50,0,0]]])
+})
+test("the same hand winds once, winds twice, and returns along a segment", () => {
+    const source = readFileSync(new URL('../../../scripts/play/rungs/one-turn-three-walks.plang', import.meta.url), 'utf8')
+    const h = ballPage([0,0,500], { source, extra: "" })
+    const turns = (name, center) => {
+        const runs = h.runs(name)
+        assert.equal(runs.length, 1)
+        const [run] = runs
+        let angle = 0
+        for (let i = 1; i < run.length; i++) {
+            const [a,b] = run[i-1], [x,y] = run[i]
+            angle += Math.atan2((a-center)*y - b*(x-center), (a-center)*(x-center) + b*y)
+        }
+        return angle / (2*Math.PI)
+    }
+    for (const sign of [1,-1]) {
+        h.move(0, 40*sign)
+        h.move(-50*sign, 0)
+        const laps = sign === 1 ? 1 : 2
+        assert.ok(Math.abs(turns('A', 0) - laps/2) < 1e-9)
+        assert.ok(Math.abs(turns('B', 140) - laps) < 1e-9)
+        assert.ok(same(h.runs('B')[0].at(-1), [190,0,0]))
+    }
+    const [shadow] = h.runs('C')
+    assert.ok(shadow.every(([x,y,z]) => x >= -190 && x <= -90 && y === 0 && z === 0))
+    assert.equal(shadow.slice(1).reduce((sum, [x], i) => sum + Math.abs(x-shadow[i][0]), 0), 200)
+})
+
+test("the north pole interrupts one chart, not the sphere or the other chart", () => {
+    const h = ballPage([0,300,400], { extra: `let S=(50*A.x/(50+A.z),50*A.y/(50+A.z),0)
+let N=(50*A.x/(50-A.z),50*A.y/(50-A.z),0)
+trace A
+trace S
+trace N` })
+    h.move(20,-24,18)
+    h.move(-20,-24,18)
+    for (const [name, point] of [['A',[0,0,50]], ['S',[0,0,0]]]) {
+        assert.equal(h.runs(name).length, 1)
+        assert.ok(h.runs(name)[0].some(p => same(p, point)))
+    }
+    const north = h.runs('N')
+    assert.equal(north.length, 2)
+    assert.ok(north[0].every(([x]) => x > 0))
+    assert.ok(north[1].every(([x]) => x < 0))
+})
 test("a zero-delta grab moves nothing, at every camera angle", () => {
     const eyes = [[0, 0, 60], [0, 18, 60], [0, 52, 30], [60, 0, 0], [-60, 0, 0]]
     for (const eye of eyes) {
@@ -794,20 +1062,72 @@ let A.z = 0`))
     assert.equal(h.down(px).claimed, true, "the point is grabbed where it is drawn")
     h.move({ x: px.x + 4, y: px.y })
     const line = h.last()
-    assert.ok(same(line.accepted, [5, 0, 0]), "the readout keeps the accepted LOCAL pose")
-    assert.ok(same(line.requested, [5, 0, 0]), `a held grazing move requests the accepted point, got ${line.requested}`)
+    assert.ok(same(line.before, world), "the readout keeps the pre-move world position")
+    assert.ok(same(line.requested, world), `a held grazing move requests the accepted point, got ${line.requested}`)
     assert.equal(line.outcome, "accepted", "holding is an accepted no-op")
+    assert.ok(same(line.landed, world), 'the no-op landed at the original position')
+    assert.deepEqual(line.followed, [])
     assert.ok(same(frameWorldTransform(A).position, world, 1e-9), `the point stays where it is, got ${frameWorldTransform(A).position}`)
 })
 
-test("a double tap carries reset intent through the motion door; a drag carries none", () => {
+test("drag samples and double-tap resets carry distinct intents through the motion door", () => {
     const { a, h } = displaced("let a")
     const p = frameWorldTransform(a).position
     h.down({ x: p[0] * 100, y: p[1] * 100 })
     h.move({ x: p[0] * 100 + 100, y: p[1] * 100 })
     h.up()
-    assert.equal(h.requests.at(-1).intent, null, "an ordinary drag asks for no reset")
+    assert.deepEqual(h.requests.at(-1).intent, { drag: true }, "an ordinary drag asks for no reset")
     tap(h, a)
     tap(h, a)
     assert.deepEqual(h.requests.at(-1).intent, { reset: true }, "the reset is explicit, not inferred")
+})
+
+test("origin magnet snaps back to pre-grab origin with hysteresis and releases undirty", () => {
+    const { scheduler, a } = seated()
+    const releases = []
+    const gesture = createGesture({
+        candidates: () => [{ name: a.name, frame: a }],
+        anchorOf: frame => frameWorldTransform(frame),
+        poseOf: frame => frame.transform.deref(),
+        birthOf: frame => frameWorldTransform(frame.parent),
+        registered: frame => scheduler.registry.get(frame.id) === frame,
+        requestMotion: realMotion(scheduler),
+        revision: () => scheduler.motionRevision,
+        wake: () => {},
+        project: (world) => ({ x: world[0] * 100, y: world[1] * 100 }),
+        rayAt: (x, y) => ({ origin: [x / 100, y / 100, 5], direction: [0, 0, -1] }),
+        facing: () => [0, 0, -1],
+        capture: () => null,
+        release: (info) => releases.push(info),
+        setControls: () => {},
+        controlsEnabled: () => true,
+        onReadout: () => {},
+        detents: { origin: true },
+        slop: 4,
+    })
+
+    const start = [...frameWorldTransform(a).position]
+    assert.equal(gesture.pointerDown({ pointerId: 1, x: start[0] * 100, y: start[1] * 100 }).claimed, true)
+    assert.equal(gesture.grabbed.docked, false)
+
+    gesture.pointerMove({ pointerId: 1, x: start[0] * 100 + 40, y: start[1] * 100 })
+    assert.equal(gesture.grabbed.docked, false)
+    assert.ok(Math.abs(frameWorldTransform(a).position[0] - (start[0] + 0.4)) < 1e-6)
+
+    gesture.pointerMove({ pointerId: 1, x: start[0] * 100 + 8, y: start[1] * 100 })
+    assert.equal(gesture.grabbed.docked, true, "returning inside magnet radius docks at original")
+    assert.ok(same(frameWorldTransform(a).position, start, 1e-9), "docked position equals exact pre-grab origin")
+
+    gesture.pointerMove({ pointerId: 1, x: start[0] * 100 + 17, y: start[1] * 100 })
+    assert.equal(gesture.grabbed.docked, true, "hysteresis holds dock between IN and OUT radii")
+
+    gesture.pointerMove({ pointerId: 1, x: start[0] * 100 + 25, y: start[1] * 100 })
+    assert.equal(gesture.grabbed.docked, false, "pulling past OUT radius releases magnet")
+
+    gesture.pointerMove({ pointerId: 1, x: start[0] * 100 + 5, y: start[1] * 100 })
+    assert.equal(gesture.grabbed.docked, true)
+    gesture.pointerUp({ pointerId: 1, x: start[0] * 100 + 5, y: start[1] * 100 })
+    assert.equal(releases.at(-1).docked, true)
+    assert.equal(releases.at(-1).armed, false, "releasing while docked reports armed: false so no counterfactual peels")
+    assert.ok(same(frameWorldTransform(a).position, start, 1e-9))
 })

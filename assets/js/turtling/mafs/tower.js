@@ -1,69 +1,49 @@
-// The semantic center: one operation, ordered values, one value or an honest
-// refusal. Grammar binds expressions, evaluation obtains values, operations
-// combine here, consumers admit the results — frames, observation and lifetimes
-// stay outside, so algebra and situation remain legible apart. (id:tower-center)
+import { dyadicParts } from './dyadic.js'
+import { isRatio, ratioSquares, ratioCompare } from './rational.js'
+import { asKind, kindOf, snapshotValue, tupleKind } from './value.js'
+import { Rule } from './rule.js'
+import { formatRgb, formatRgba, formatHsl, formatHsla, formatOklch, formatOklcha, mixOklab } from '../color_ink.js'
 
-// A result is an operand: anything this center returns can be handed straight
-// back in. That is why it is depth and not a catalogue — component algorithms
-// reach the same door, so a vector keeps working when its components stop being
-// JavaScript numbers. (id:tower-sota, L6 kingdon)
+import {
+    scalarOperations, multiply, power, integerDiv, integerMod,
+    nearestIndex, degreePhase, isWide, finiteScalar, compare, negate,
+} from './number.js'
 
+export { KIND, asKind, kindOf, sameValue } from './value.js'
 
-export const toRadians = (degrees) => degrees * (Math.PI / 180)
-export const toDegrees = (radians) => radians * (180 / Math.PI)
+const toRadians = degrees => degreePhase(degrees) * (Math.PI / 180)
+const toDegrees = radians => radians * (180 / Math.PI)
+const sideOf = value => Math.sign(Number(value)) || null
+const divisor = (cells, a, b) => cells.push('side', sideOf(b))
+const quotient = (cells, a, b) => cells.push('side', sideOf(b), 'choice', integerDiv(asNum(a), asNum(b)))
+const nearest = (cells, x, step = 1) => cells.push('side', sideOf(step), 'choice', nearestIndex(asNum(x), asNum(step)))
+const phase = (cells, x) => cells.push('phase', Number(x))
+const tangent = (cells, x) => cells.push('side', Math.floor((Number(x) + 90) / 180))
 
-// Arithmetic is the substrate's, and nothing else. The center once snapped every sum
-// and every builtin result to 1e14, which made the arithmetic incoherent on its own
-// terms — `1e-15 * 1` survived while `1e-15 + 0` vanished, and `1 + 1e-15` lost a tail
-// double precision held. What a learner SEES is the display's business
-// (numerics:format), which never feeds back. (id:tower-center-approximation-ruling)
-
-// Integer division and remainder, moved verbatim. For SAFE INTEGERS with a
-// nonzero divisor the quotient and remainder are exact, so
-// `(a // b) * b + mod(a, b) = a` holds — a statement about the operands, NOT a
-// promise that the language's own * and + stay exact outside the safe range.
-function integerMod(a, b) {
-    if (Number.isSafeInteger(a) && Number.isSafeInteger(b) && b !== 0) {
-        const m = a % b
-        if (m !== 0 && (m < 0) !== (b < 0)) return m + b
-        return m === 0 ? 0 : m   // normalize the -0 `a % b` can leave
+export function boundaryBetween(a, b) {
+    if (a === b) return null
+    if (!a || !b || a.length !== b.length) return 'gap'
+    let cut = null
+    for (let i = 0; i < a.length; i += 2) {
+        if (a[i] !== b[i]) return 'gap'
+        if (a[i + 1] === b[i + 1]) continue
+        if (a[i] === 'phase') {
+            if (Math.abs(a[i + 1] - b[i + 1]) > 22.5) cut ??= 'refine'
+            continue
+        }
+        if (a[i] !== 'choice') return 'gap'
+        cut = 'visits'
     }
-    return ((a % b) + b) % b
-}
-function integerDiv(a, b) {
-    if (Number.isSafeInteger(a) && Number.isSafeInteger(b) && b !== 0) {
-        const m = a % b
-        const qt = (a - m) / b
-        const q = (m !== 0 && (m < 0) !== (b < 0)) ? qt - 1 : qt
-        return q === 0 ? 0 : q   // normalize the -0 a negative divisor would leave
-    }
-    return Math.floor(a / b)
+    return cut
 }
 
-// The substrate the codebase already wears (id:tower-tension-repr): numbers, plain
-// arrays as vectors, strings, booleans. A new species declares itself through
-// `kind`, never by being threaded through a switch.
-export function baseTypeOf(value) {
-    if (typeof value === 'number') return 'number'
-    if (typeof value === 'string') return 'string'
-    if (typeof value === 'boolean') return 'boolean'
-    if (Array.isArray(value)) return 'vector'
-    return 'unknown'
+const equalNumbers = (a, b) => {
+    if (isRatio(a) || isRatio(b)) return finiteScalar(a) && finiteScalar(b) && compare(a, b) === 0
+    return (isWide(a) && typeof b === 'number' || isWide(b) && typeof a === 'number') && a == b
 }
+const equivalent = (a, b) => isRatio(a) || isRatio(b) ? equalNumbers(a, b) : a == b
+const equal = (a, b) => a === b || equalNumbers(a, b)
 
-// A value's KIND is part of the value, not the spelling that built it. Both a point
-// and a vector are arrays; the kind rides as a non-enumerable own property, so every
-// existing reader of a plain array is untouched. The price is exact and known: a copy
-// that forgets the tag (`[...v]`) IS a vector, whatever it was — a silent wrong kind,
-// with no error. That is the debt of sharing the engine's array primitive; a typed
-// value projected at the boundary is what would clear it. (id:notation-coordinate-vector)
-export const KIND = 'kind'
-export const asKind = (components, kind) =>
-    Object.defineProperty([...components], KIND, { value: kind, enumerable: false })
-export const kindOf = (value) => Array.isArray(value) ? (value[KIND] ?? 'vector') : baseTypeOf(value)
-
-// Applicability and failure have one authority, but the failures stay classified:
-// a missing meaning is not a broken domain, and neither is a value of two kinds.
 export class TowerRefusal extends Error {
     constructor(op, types, detail) {
         super(detail ?? `no meaning for ${op} over ${types.join(' and ')}`)
@@ -73,9 +53,6 @@ export class TowerRefusal extends Error {
     }
 }
 
-// An operation's own domain was not met — the shape of the question, not the
-// availability of arithmetic. dot is rank-one; a ragged or empty vector is this,
-// not a missing multiplication that happens to be found late.
 export class DomainRefusal extends Error {
     constructor(op, wanted, got) {
         super(`${op} needs ${wanted}, got ${got}`)
@@ -86,10 +63,6 @@ export class DomainRefusal extends Error {
     }
 }
 
-// Two registered recognizers claimed one value. Kinds are dispatch species, not
-// every mathematical category a value belongs to — a rational that is also real
-// is one kind, not two. Overlapping recognizers are a defect to fix, never a
-// precedence to guess. (id:tower-center-boundaries)
 export class KindAmbiguity extends Error {
     constructor(kinds) {
         super(`value belongs to two kinds at once: ${kinds.join(' and ')}`)
@@ -98,8 +71,6 @@ export class KindAmbiguity extends Error {
     }
 }
 
-// Installation ends before evaluation depends on the table. A later define would
-// reinterpret a computation already in flight, so it refuses. (id:tower-center-life)
 export class RegistrySealed extends Error {
     constructor(what) {
         super(`registry is sealed; ${what} after installation would reinterpret an existing computation`)
@@ -108,10 +79,10 @@ export class RegistrySealed extends Error {
 }
 
 export function createTower() {
-    // The map, and the set of owned names, live only in this closure. Nothing
-    // outside can reach the mutable registry: `define` is the one write path, and
-    // inspection hands back copies or handler references, never the live map.
+
     const table = new Map()
+    const unary = new Map()
+    const binary = new Map()
     const names = new Set()
     const kinds = []
     let sealed = false
@@ -119,191 +90,208 @@ export function createTower() {
     const api = {
         get sealed() { return sealed },
 
-        // Installation ends here. Diagnosis and instrumentation may redefine while
-        // building; once sealed, the registry a run uses is stable.
         seal() { sealed = true; return api },
 
-        // New mathematics enters through the values: describe a kind, register its
-        // meanings. A registered recognizer takes precedence over the built-in
-        // classifier, so a species can deliberately take over plain values.
         kind(name, is) {
             if (sealed) throw new RegistrySealed('kind')
             kinds.push([name, is])
             return api
         },
 
-        // A value has one kind or it has none. Registered recognizers come before
-        // the built-ins; if two of them both claim the value, the center refuses
-        // rather than let registration order decide. (id:tower-center-boundaries)
         typeOf(value) {
-            const claimed = kinds.filter(([, is]) => is(value)).map(([name]) => name)
-            if (claimed.length > 1) throw new KindAmbiguity(claimed)
-            return claimed[0] ?? baseTypeOf(value)
+            let found = null
+            for (let i = 0; i < kinds.length; i++) {
+                if (kinds[i][1](value)) {
+                    if (found !== null) {
+                        const claimed = [found]
+                        for (let j = i; j < kinds.length; j++) if (kinds[j][1](value)) claimed.push(kinds[j][0])
+                        throw new KindAmbiguity(claimed)
+                    }
+                    found = kinds[i][0]
+                }
+            }
+            return found ?? (Array.isArray(value) ? 'vector' : kindOf(value))
         },
 
-        // The one write path. It refuses once sealed, so no later installation can
-        // reinterpret a computation already in flight. (id:tower-center-life)
-        define(op, types, fn) {
+        define(op, types, fn, domain) {
             if (sealed) throw new RegistrySealed('define')
-            table.set(`${op}:${types.join(':')}`, fn)
+            const row = { fn, domain }
+            table.set(`${op}:${types.join(':')}`, row)
+            if (types.length === 1) {
+                let byT0 = unary.get(op)
+                if (!byT0) unary.set(op, byT0 = new Map())
+                byT0.set(types[0], row)
+            } else if (types.length === 2) {
+                let byT0 = binary.get(op)
+                if (!byT0) binary.set(op, byT0 = new Map())
+                let byT1 = byT0.get(types[0])
+                if (!byT1) byT0.set(types[0], byT1 = new Map())
+                byT1.set(types[1], row)
+            }
             names.add(op)
             return api
         },
 
-        // Does the center own this operation's name, whatever the operands? A
-        // resolved callable is identified before applicability is tested, so a
-        // known name never leaks to another resolver. (id:tower-center-identity)
         known(op) { return names.has(op) },
 
-        // Read-only inspection for instrumentation: a snapshot is a copy, so a
-        // caller cannot mutate the registry by holding it.
         keys() { return [...table.keys()] },
-        get(op, types) { return table.get(`${op}:${types.join(':')}`) },
+        get(op, types) { return table.get(`${op}:${types.join(':')}`)?.fn },
 
-        // The one door: a direct meaning wins, otherwise the refusal names the
-        // kinds. No promotion fallback — an unearned convenience manufactures an
-        // answer, and grade embedding is a decision, not a hook. (id:tower-center-spike)
-        apply(op, ...args) {
-            const types = args.map((arg) => api.typeOf(arg))
-            const handler = table.get(`${op}:${types.join(':')}`)
-            if (handler) return handler(...args)
-            throw new TowerRefusal(op, types)
-        },
+        applyIn(cells, op, ...args) { return dispatch(cells, op, args) },
+        apply(op, ...args) { return dispatch(null, op, args) },
     }
 
+    function dispatch(cells, op, args) {
+        let row, types
+        if (args.length === 1) {
+            const a = api.typeOf(args[0])
+            row = unary.get(op)?.get(a)
+            if (!row) types = [a]
+        } else if (args.length === 2) {
+            const a = api.typeOf(args[0]), b = api.typeOf(args[1])
+            row = binary.get(op)?.get(a)?.get(b)
+            if (!row) types = [a, b]
+        } else {
+            types = args.map(api.typeOf)
+            row = table.get(`${op}:${types.join(':')}`)
+        }
+        if (!row) {
+            if (names.has(op) && pointwise.has(op) && types.includes('rule')) return Rule.lift(op, snapshotValue(args))
+            throw new TowerRefusal(op, types)
+        }
+        const { fn, domain } = row
+        if (cells) {
+            if (domain?.perComponent) return domain.perComponent(args, cells)
+            cells.consume?.(args)
+            domain?.(cells, ...args)
+        }
+        return fn(...args)
+    }
     return api
 }
 
-// A frozen descriptor — the record and any nested arity list are immutable, so no
-// caller can edit the shared authority after the fact. (id:tower-center-authority)
-const builtin = (name, arity, fn, shadowable = false) => Object.freeze({
+const builtin = (name, arity, fn, shadowable = false, domain) => Object.freeze({
     name,
     arity: Array.isArray(arity) ? Object.freeze([...arity]) : arity,
     fn,
     shadowable,
+    ...(domain && { domain }),
 })
 
-// The authoritative scalar builtin signatures: name, accepted arity, meaning.
-// The parser reserves these names and checks their arity from the SAME list the
-// evaluator dispatches from, so the two owners cannot disagree.
-// (id:notation-phase-center)
 export const SCALAR_BUILTINS = Object.freeze([
-    builtin('sin', 1, (x) => Math.sin(toRadians(x))),
-    builtin('cos', 1, (x) => Math.cos(toRadians(x))),
-    builtin('tan', 1, (x) => Math.tan(toRadians(x))),
-    builtin('asin', 1, (x) => toDegrees(Math.asin(x))),
-    builtin('acos', 1, (x) => toDegrees(Math.acos(x))),
-    builtin('atan', 1, (x) => toDegrees(Math.atan(x))),
-    builtin('sqrt', 1, (x) => Math.sqrt(x)),
-    builtin('log', 1, (x) => Math.log(x)),
-    builtin('exp', 1, (x) => Math.exp(x)),
-    builtin('abs', 1, (x) => Math.abs(x)),
-    builtin('atan2', 2, (y, x) => toDegrees(Math.atan2(y, x))),
-    builtin('round', [1, 2], (x, to = 1) => Math.round(x / to) * to, true),
-    builtin('mod', 2, (a, b) => integerMod(a, b), true),
+    builtin('sin', 1, (x) => Math.sin(toRadians(x)), false, phase),
+    builtin('cos', 1, (x) => Math.cos(toRadians(x)), false, phase),
+    builtin('tan', 1, (x) => Math.tan(toRadians(x)), false, tangent),
+    builtin('asin', 1, (x) => toDegrees(Math.asin(Number(x)))),
+    builtin('acos', 1, (x) => toDegrees(Math.acos(Number(x)))),
+    builtin('atan', 1, (x) => toDegrees(Math.atan(Number(x)))),
+    builtin('sqrt', 1, (x) => Math.sqrt(Number(x))),
+    builtin('log', 1, (x) => Math.log(Number(x))),
+    builtin('exp', 1, (x) => Math.exp(Number(x))),
+    builtin('abs', 1, x => typeof x === 'number' ? Math.abs(x) : x < 0 ? negate(x) : x),
+    builtin('atan2', 2, (y, x) => toDegrees(Math.atan2(Number(y), Number(x)))),
+    builtin('round', [1, 2], (x, to = 1) => multiply(nearestIndex(x, to), to), true, nearest),
+    builtin('mod', 2, integerMod, true, quotient),
 ])
 
-// A builtin the child may shadow: define your own fn at the same arity and it owns
-// that name+arity over the center's. =round= and =mod= are conveniences of policy
-// and spelling, so they yield to the child's own word; the rest stay reserved, so
-// the surface cannot be redefined by accident. (id:tower-center-shadowable)
+export const COLOR_BUILTIN_SPECS = Object.freeze([
+    Object.freeze({ name: 'rgb', arity: 3, shadowable: true }),
+    Object.freeze({ name: 'rgba', arity: 4, shadowable: true }),
+    Object.freeze({ name: 'hsl', arity: 3, shadowable: true }),
+    Object.freeze({ name: 'hsla', arity: 4, shadowable: true }),
+    Object.freeze({ name: 'oklch', arity: 3, shadowable: true }),
+    Object.freeze({ name: 'oklcha', arity: 4, shadowable: true }),
+    Object.freeze({ name: 'mix', arity: Object.freeze([2, 3]), shadowable: true }),
+])
+
+export const COLOR_BUILTINS = Object.freeze(COLOR_BUILTIN_SPECS.map((b) => b.name))
+
+export const TOWER_BUILTINS = Object.freeze([
+    ...SCALAR_BUILTINS,
+    ...COLOR_BUILTIN_SPECS,
+])
+
+const pointwise = new Set([...Object.keys(scalarOperations), '^', '//', ...TOWER_BUILTINS.map(b => b.name)])
+
 export const SHADOWABLE_BUILTINS = Object.freeze(
-    SCALAR_BUILTINS.filter((b) => b.shadowable).map((b) => b.name)
+    TOWER_BUILTINS.filter((b) => b.shadowable).map((b) => b.name)
 )
 
-// ── The scalar species and text ─────────────────────────────────────────────
-// `number` and `boolean` are the scalar kinds; `string` is text. A boolean is a
-// truth value, not a number, yet it must compose — `!` produces one, and it can
-// meet `&&`, `==`, an arithmetic operator or a numerical builtin. The ruling
-// (id:tower-center-scalars): *truth assessment and selection* range over every
-// value kind (number, boolean, string) and keep native semantics; *arithmetic and
-// order* ask for numbers, where a boolean contributes its value 0/1. Strings join
-// truth, equality and order but not arithmetic: `+` is numeric, so `'a' + 'b'` refuses
-// rather than silently concatenating by a JavaScript accident.
 const SCALAR_KINDS = ['number', 'boolean']
 const VALUE_KINDS = ['number', 'boolean', 'string']
 const TEXT_KINDS = ['string']
 const asNum = (value) => typeof value === 'boolean' ? (value ? 1 : 0) : value
-// Safe integers need no branch: the substrate's + and - are exact there, and nowhere
-// else does this center claim exactness more than double precision already gives.
-const plus = (a, b) => a + b
-const minus = (a, b) => a - b
 
-// Every ordered tuple of the given arity over a kind set — the explicit closure of
-// an operator over its species, never an implicit fallback.
+const arithmetic = operation => (a, b) => operation(asNum(a), asNum(b))
+const bits = x => isWide(x) ? Number(BigInt.asIntN(32, x)) : x
+
 const tuplesOf = (kinds, arity) => {
     let tuples = [[]]
     for (let i = 0; i < arity; i++) tuples = tuples.flatMap((prefix) => kinds.map((kind) => [...prefix, kind]))
     return tuples
 }
-const across = (tower, op, kinds, fn) => {
-    for (const types of tuplesOf(kinds, 2)) tower.define(op, types, fn)
+const across = (tower, op, kinds, fn, domain) => {
+    for (const types of tuplesOf(kinds, 2)) tower.define(op, types, fn, domain)
 }
 const acrossUnary = (tower, op, kinds, fn) => {
     for (const types of tuplesOf(kinds, 1)) tower.define(op, types, fn)
 }
 
-// Scalar arithmetic and builtin results are unquantized; explicit round snaps.
-// Implemented, ruling pending; display and geometry keep their own policies.
-// (id:tower-center-approximation-ruling)
 export function installScalarFloor(tower) {
-    across(tower, '+', SCALAR_KINDS, (a, b) => plus(asNum(a), asNum(b)))
-    across(tower, '-', SCALAR_KINDS, (a, b) => minus(asNum(a), asNum(b)))
-    across(tower, '*', SCALAR_KINDS, (a, b) => asNum(a) * asNum(b))
-    across(tower, '/', SCALAR_KINDS, (a, b) => asNum(a) / asNum(b))
-    across(tower, '^', SCALAR_KINDS, (a, b) =>
-        Number.isNaN(a) || Number.isNaN(b) ? NaN : Math.pow(asNum(a), asNum(b)))
-    across(tower, '//', SCALAR_KINDS, (a, b) => integerDiv(asNum(a), asNum(b)))
+    tower.define('..', ['number','number'], (a, b) => {
+        const start = Number(a), end = Number(b)
+        if (!Number.isFinite(start) || !Number.isFinite(end)) throw new DomainRefusal('span', 'two finite bounds', 'an unbounded interval')
+        return Object.freeze({ kind: 'span', start, end })
+    })
+    for (const [op, fn] of Object.entries(scalarOperations)) {
+        across(tower, op, SCALAR_KINDS, arithmetic(fn), op === '/' ? divisor : undefined)
+    }
+    across(tower, '^', SCALAR_KINDS, arithmetic(power), (cells, base, exponent) => {
+        if (exponent < 0 && !Number(base)) cells.push('side', null)
+    })
+    across(tower, '//', SCALAR_KINDS, arithmetic(integerDiv), quotient)
 
-    // Logical selection ranges over every value kind; bitwise stays numeric.
-    // A tested NaN is preserved; an already-finite selection still stands. Bitwise
-    // and power preserve a NaN operand instead of coercing it. Infinity is a
-    // separate, unruled species. (id:tower-center-approximation)
     across(tower, '&&', VALUE_KINDS, (a, b) => Number.isNaN(a) ? a : a && b)
     across(tower, '||', VALUE_KINDS, (a, b) => Number.isNaN(a) ? a : a || b)
     across(tower, '&', SCALAR_KINDS, (a, b) =>
-        Number.isNaN(a) || Number.isNaN(b) ? NaN : a & b)
+        Number.isNaN(a) || Number.isNaN(b) ? NaN : bits(a) & bits(b))
     across(tower, '|', SCALAR_KINDS, (a, b) =>
-        Number.isNaN(a) || Number.isNaN(b) ? NaN : a | b)
+        Number.isNaN(a) || Number.isNaN(b) ? NaN : bits(a) | bits(b))
 
-    // A NaN operand is not a finite 1/0. The consumer still admits the result.
-    // Infinity is not this question. (id:tower-center-approximation)
     const nanEither = (a, b) => Number.isNaN(a) || Number.isNaN(b)
-    const nanOrder = (a, b, holds) => {
-        const x = asNum(a), y = asNum(b)
-        if (Number.isNaN(x) || Number.isNaN(y)) return NaN
-        return holds(x, y) ? 1 : 0
+    const order = holds => (a, b) => {
+        if (nanEither(a, b)) return NaN
+        return holds(compare(asNum(a), asNum(b))) ? 1 : 0
     }
-    across(tower, '===', VALUE_KINDS, (a, b) => nanEither(a, b) ? NaN : a === b ? 1 : 0)
-    across(tower, '!==', VALUE_KINDS, (a, b) => nanEither(a, b) ? NaN : a !== b ? 1 : 0)
-    across(tower, '==', VALUE_KINDS, (a, b) => nanEither(a, b) ? NaN : a == b ? 1 : 0)
-    across(tower, '!=', VALUE_KINDS, (a, b) => nanEither(a, b) ? NaN : a != b ? 1 : 0)
-    across(tower, '>=', SCALAR_KINDS, (a, b) => nanOrder(a, b, (x, y) => x >= y))
-    across(tower, '>', SCALAR_KINDS, (a, b) => nanOrder(a, b, (x, y) => x > y))
-    across(tower, '<=', SCALAR_KINDS, (a, b) => nanOrder(a, b, (x, y) => x <= y))
-    across(tower, '<', SCALAR_KINDS, (a, b) => nanOrder(a, b, (x, y) => x < y))
-    // Text orders lexicographically (alphanumeric); mixed text/number has no honest
-    // common order and refuses. (id:tower-center-scalars)
+    across(tower, '===', VALUE_KINDS, (a, b) => nanEither(a, b) ? NaN : equal(a, b) ? 1 : 0)
+    across(tower, '!==', VALUE_KINDS, (a, b) => nanEither(a, b) ? NaN : !equal(a, b) ? 1 : 0)
+    across(tower, '==', VALUE_KINDS, (a, b) => nanEither(a, b) ? NaN : equivalent(a, b) ? 1 : 0)
+    across(tower, '!=', VALUE_KINDS, (a, b) => nanEither(a, b) ? NaN : !equivalent(a, b) ? 1 : 0)
+    across(tower, '>=', SCALAR_KINDS, order(s => s >= 0))
+    across(tower, '>', SCALAR_KINDS, order(s => s > 0))
+    across(tower, '<=', SCALAR_KINDS, order(s => s <= 0))
+    across(tower, '<', SCALAR_KINDS, order(s => s < 0))
+
     across(tower, '>=', TEXT_KINDS, (a, b) => a >= b ? 1 : 0)
     across(tower, '>', TEXT_KINDS, (a, b) => a > b ? 1 : 0)
     across(tower, '<=', TEXT_KINDS, (a, b) => a <= b ? 1 : 0)
     across(tower, '<', TEXT_KINDS, (a, b) => a < b ? 1 : 0)
 
-    acrossUnary(tower, '+', SCALAR_KINDS, (x) => +asNum(x))
-    acrossUnary(tower, '-', SCALAR_KINDS, (x) => -asNum(x))
-    // `!` keeps its boolean result; it is the one prefix whose answer feeds back
-    // as a truth, so it ranges over every value kind.
-    // `!` is truth assessment. Infinity is truthy, so `!Infinity` is false; a NaN
-    // is a non-answer, not a truth. (id:tower-center-approximation; D066)
+    acrossUnary(tower, '+', SCALAR_KINDS, asNum)
+    acrossUnary(tower, '-', SCALAR_KINDS, (x) => negate(asNum(x)))
+
     acrossUnary(tower, '!', VALUE_KINDS, (x) =>
         typeof x === 'number' && Number.isNaN(x) ? x : !x)
 
-    // Numerical builtins participate in the same widening: a boolean argument is
-    // its value 0/1, so `sqrt(!0)` is 1. (id:tower-center-scalars)
-    for (const { name, arity, fn } of SCALAR_BUILTINS) {
+    for (const { name, arity, fn, domain } of SCALAR_BUILTINS) {
         for (const n of (Array.isArray(arity) ? arity : [arity])) {
             for (const types of tuplesOf(SCALAR_KINDS, n)) {
-                tower.define(name, types, (...args) => fn(...args.map(asNum)))
+                const allNum = types.every((t) => t === 'number')
+                const handler = allNum ? fn
+                    : n === 1 ? (a) => fn(asNum(a))
+                    : n === 2 ? (a, b) => fn(asNum(a), asNum(b))
+                    : (...args) => fn(...args.map(asNum))
+                tower.define(name, types, handler, domain)
             }
         }
     }
@@ -311,86 +299,86 @@ export function installScalarFloor(tower) {
     return tower
 }
 
-// Exact squared length in one dyadic unit: a tie is a real tie, and a materialized
-// norm is not asked — hypot(1e16,1) === hypot(1e16,0). Scratch only, not a cache. (D018)
-const SQUARE_VIEW = new DataView(new ArrayBuffer(8))
-const SQUARE_FRACTION = (1n << 52n) - 1n
-const SQUARE_HIDDEN = 1n << 52n
 const squareUnits = (x) => {
-    SQUARE_VIEW.setFloat64(0, x)
-    const bits = SQUARE_VIEW.getBigUint64(0)
-    const exponent = Number((bits >> 52n) & 0x7ffn)
-    const magnitude = (bits & SQUARE_FRACTION) | (exponent ? SQUARE_HIDDEN : 0n)
-    return (magnitude * magnitude) << BigInt(2 * Math.max(0, exponent - 1))
+    const { significand, shift } = dyadicParts(x)
+    return (significand * significand) << (2n * shift)
 }
 
-// ── The vector floor: the first values the scalar center cannot see ──────────
-// A vector is a plain array; its components are whatever kinds the tower already
-// knows. Every component operation re-enters the one door, so an alternate
-// coefficient kind is answered by its own registrations, never by JavaScript
-// coercion. The cut is bounded on purpose: scaling a displacement, adding two
-// displacements, and the affine moves a location admits. A point is a location and
-// a vector a displacement — the same storage, two kinds — and the kind rides the
-// VALUE, so the algebra is typed by construction: `+` is registered for the pairs
-// that mean something and refuses the rest BY NAME. Two locations do not add; a
-// location has no scale; the displacement between two locations is a vector.
-// (id:notation-vector-value, id:notation-coordinate-vector)
-export function installVectorFloor(tower) {
-    tower.kind('point', (value) => Array.isArray(value) && value[KIND] === 'point')
-    const rankOne = (op, v) => {
-        if (!Array.isArray(v)) throw new DomainRefusal(op, 'a vector', tower.typeOf(v))
-        if (v.length === 0) throw new DomainRefusal(op, 'a nonempty vector', 'an empty vector')
-        if (v.some(Array.isArray)) throw new DomainRefusal(op, 'rank-one vectors', 'a vector element')
-    }
-    // One shape mechanism for every vector meaning: a scalar broadcasts, vectors
-    // zip, a ragged or nested shape refuses, and each component step re-enters the
-    // door. (id:tower-synth-dispatch, D018)
-    const pervade = (op, args, kind = 'vector') => {
-        for (const arg of args) if (Array.isArray(arg)) rankOne(op, arg)
-        const shape = args.find(Array.isArray)
-        for (const arg of args) {
-            if (Array.isArray(arg) && arg.length !== shape.length) {
-                throw new DomainRefusal(op, 'equal lengths', `${shape.length} and ${arg.length}`)
-            }
+export const affineOperators = Object.freeze([
+    ['*', 'number', 'vector', 'vector'],
+    ['*', 'vector', 'number', 'vector'],
+    ['/', 'vector', 'number', 'vector'],
+    ['+', 'vector', 'vector', 'vector'],
+    ['+', 'point', 'vector', 'point'],
+    ['+', 'vector', 'point', 'point'],
+    ['-', 'vector', 'vector', 'vector'],
+    ['-', 'point', 'point', 'vector'],
+    ['-', 'point', 'vector', 'point'],
+    ['+', 'vector', undefined, 'vector'],
+    ['-', 'vector', undefined, 'vector'],
+].map(Object.freeze))
+
+export function liftComponents(tower, op, types, kind = 'vector') {
+    const tuples = types.map(type => type === 'vector' || type === 'point')
+    if (!tuples.includes(true)) throw new TypeError('a component operation needs a point or vector')
+    function apply(args, cells) {
+        let size
+        for (let i = 0; i < args.length; i++) {
+            if (!tuples[i]) continue
+            const arg = args[i]
+            if (!Array.isArray(arg)) throw new DomainRefusal(op, 'a vector', tower.typeOf(arg))
+            if (!arg.length) throw new DomainRefusal(op, 'a nonempty vector', 'an empty vector')
+            if (size && arg.length !== size) throw new DomainRefusal(op, 'equal lengths', `${size} and ${arg.length}`)
+            size = arg.length
         }
-        const result = shape.map((_, i) =>
-            tower.apply(op, ...args.map((arg) => Array.isArray(arg) ? arg[i] : arg)))
-        // A vector needs no tag — an untagged array IS a vector (kindOf's default),
-        // so only a point pays for the copy. (id:notation-coordinate-vector)
-        return kind === 'vector' ? result : asKind(result, kind)
+        function component(i) {
+            const lane = args.map((arg, j) => {
+                if (!tuples[j]) return arg
+                const value = cells?.select ? cells.select(arg, i) : arg[i]
+                if (Array.isArray(value)) throw new DomainRefusal(op, 'rank-one vectors', 'a vector element')
+                return value
+            })
+            return cells?.operation ? cells.operation(op, ...lane) : tower.applyIn(cells, op, ...lane)
+        }
+        if (cells?.lanes) return cells.lanes(size, component, kind === 'vector' ? undefined : kind)
+        const values = Array.from({ length: size }, (_, i) => component(i))
+        return kind === 'vector' ? values : asKind(values, kind)
     }
-    // A displacement scales; a location has no scale. Division by a scalar is the
-    // same shape — =v/s= scales the vector; vector∘vector stays deferred (D018).
-    tower.define('*', ['number', 'vector'], (s, v) => pervade('*', [s, v]))
-    tower.define('*', ['vector', 'number'], (v, s) => pervade('*', [v, s]))
-    tower.define('/', ['vector', 'number'], (v, s) => pervade('/', [v, s]))
-    // Displacements add; a location moved by a displacement is a location; two
-    // locations do not add.
-    tower.define('+', ['vector', 'vector'], (a, b) => pervade('+', [a, b]))
-    tower.define('+', ['point', 'vector'], (p, v) => pervade('+', [p, v], 'point'))
-    tower.define('+', ['vector', 'point'], (v, p) => pervade('+', [v, p], 'point'))
-    // The displacement between two locations is a vector; a location moved back by a
-    // displacement is a location; a displacement minus a location means nothing.
-    tower.define('-', ['vector', 'vector'], (a, b) => pervade('-', [a, b]))
-    tower.define('-', ['point', 'point'], (a, b) => pervade('-', [a, b]))
-    tower.define('-', ['point', 'vector'], (p, v) => pervade('-', [p, v], 'point'))
-    // A scalar builtin pervades the same shape.
+    tower.define(op, types, (...args) => apply(args), { perComponent: apply })
+}
+
+export function installAffineFloor(tower, scalars = ['number']) {
+    tower.kind('point', value => Array.isArray(value) && tupleKind(value) === 'point')
+    for (const [op, a, b, kind] of affineOperators) {
+        const types = b === undefined ? [a] : [a, b]
+        const slot = types.indexOf('number')
+        if (slot < 0) liftComponents(tower, op, types, kind)
+        else for (const scalar of scalars) liftComponents(tower, op, types.with(slot, scalar), kind)
+    }
+    return tower
+}
+
+export function liftBuiltins(tower, scalars, defineScalar) {
     for (const { name, arity } of SCALAR_BUILTINS) {
         for (const n of (Array.isArray(arity) ? arity : [arity])) {
-            for (const types of tuplesOf([...SCALAR_KINDS, 'vector'], n)) {
-                if (!types.includes('vector')) continue   // the scalar rows stand
-                tower.define(name, types, (...args) => pervade(name, args))
+            for (const types of tuplesOf([...scalars, 'vector'], n)) {
+                if (types.includes('vector')) liftComponents(tower, name, types)
+                else defineScalar?.(name, types)
             }
         }
     }
-    // Longer arrow wins. Componentwise dominance, else exact squares — never a norm,
-    // never an epsilon. A zero sign is a length tie, not identity. (D018)
+}
+
+export function installVectorFloor(tower, scalars) {
+    installAffineFloor(tower, scalars)
+    liftBuiltins(tower, SCALAR_KINDS)
+
     const captureFiniteVector = (op, v) => {
         const stable = new Array(v.length)
         for (let i = 0; i < v.length; i++) {
             const component = v[i]
             if (Array.isArray(component)) throw new DomainRefusal(op, 'rank-one vectors', 'a vector element')
-            if (typeof component !== 'number' || !Number.isFinite(component)) {
+            if (!finiteScalar(component)) {
                 const got = component === null ? 'null'
                     : typeof component !== 'number' ? typeof component : 'a non-finite number'
                 throw new DomainRefusal(op, 'primitive finite numbers', got)
@@ -400,9 +388,12 @@ export function installVectorFloor(tower) {
         return stable
     }
     const compareMagnitude = (a, b) => {
+        if (a.some(isRatio) || b.some(isRatio)) {
+            return ratioCompare(ratioSquares(a), ratioSquares(b))
+        }
         let greater = false, less = false
         for (let i = 0; i < a.length; i++) {
-            const left = Math.abs(a[i]), right = Math.abs(b[i])
+            const left = a[i] < 0 ? -a[i] : a[i], right = b[i] < 0 ? -b[i] : b[i]
             if (left > right) greater = true
             else if (left < right) less = true
             if (greater && less) break
@@ -426,8 +417,8 @@ export function installVectorFloor(tower) {
             return holds(compareMagnitude(left, right)) ? 1 : 0
         })
     }
-    // Whole value, not length. A tie of magnitudes is not this answer. (D018)
-    const sameCoordinates = (a, b) => a.length === b.length && a.every((x, i) => x === b[i])
+
+    const sameCoordinates = (a, b) => a.length === b.length && a.every((x, i) => equal(x, b[i]))
     for (const [op, want] of [['==', true], ['===', true], ['!=', false], ['!==', false]]) {
         tower.define(op, ['vector', 'vector'], (a, b) => {
             vectorShape(op, a)
@@ -437,6 +428,38 @@ export function installVectorFloor(tower) {
         })
     }
 
+    return tower
+}
+
+const COLOR_INPUT_KINDS = ['string', 'vector', 'number']
+
+export function installColorFloor(tower) {
+    const defScalar = (name, arity, fn) => {
+        for (const types of tuplesOf(SCALAR_KINDS, arity)) {
+            tower.define(name, types, (...args) => fn(...args.map(Number)))
+        }
+    }
+
+    defScalar('rgb', 3, (r, g, b) => formatRgb(r, g, b))
+    defScalar('rgba', 4, (r, g, b, a) => formatRgba(r, g, b, a))
+    defScalar('hsl', 3, (h, s, l) => formatHsl(h, s, l))
+    defScalar('hsla', 4, (h, s, l, a) => formatHsla(h, s, l, a))
+    defScalar('oklch', 3, (l, c, h) => formatOklch(l, c, h))
+    defScalar('oklcha', 4, (l, c, h, a) => formatOklcha(l, c, h, a))
+
+    const mixPair = (a, b, t) => {
+        const out = mixOklab(a, b, Number(t))
+        if (out == null) throw new DomainRefusal('mix', 'valid colors', `${a} and ${b}`)
+        return out
+    }
+    for (const ta of COLOR_INPUT_KINDS) {
+        for (const tb of COLOR_INPUT_KINDS) {
+            tower.define('mix', [ta, tb], (a, b) => mixPair(a, b, 0.5))
+            for (const tt of SCALAR_KINDS) {
+                tower.define('mix', [ta, tb, tt], (a, b, t) => mixPair(a, b, t))
+            }
+        }
+    }
 
     return tower
 }

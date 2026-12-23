@@ -179,3 +179,52 @@ let helper=make A being 5`))
     assert.equal(helper.deps.mathEvaluator.applyFunction('sum', [A, 3]), 18)
     assert.deepEqual(helper.transform.deref().position, [18, 0, 0])
 })
+
+test('scalar and tuple formals shadow global facets and base dotted keys without reading externals', () => {
+    const { parser, evaluator } = algebra()
+    const calls = []
+    evaluator.resolveExternal = (name, args) => { calls.push([name, args]); return 100 }
+    parser.defineFunction('getX(p)', 'p.x')
+    parser.defineFunction('getBias(p,q)', 'p.bias(q)')
+    parser.defineFunction('quotedX(p)', '"p".x')
+    parser.defineFunction('quotedBias(p,q)', '"p".bias(q)')
+
+    assert.equal(evaluator.applyFunction('getX', [5], { 'p.x': 999 }), null)
+    assert.equal(evaluator.applyFunction('getBias', [5, 2], { 'p.x': 999 }), null)
+    assert.equal(evaluator.applyFunction('getBias', [[1, 2], 2], { 'p.x': 999 }), null)
+    assert.equal(evaluator.applyFunction('getX', [[1, 2]], { 'p.x': 999 }), 1)
+    assert.deepEqual(calls, [])
+
+    assert.equal(evaluator.applyFunction('quotedX', [[1, 2]], { 'p.x': 1, p: [1, 2] }), 100)
+    assert.equal(evaluator.applyFunction('quotedBias', [[1, 2], 7], { 'p.x': 1, p: [1, 2] }), 100)
+    assert.deepEqual(calls, [['p.x', undefined], ['p.bias', [7]]])
+
+    const scheduler = buildWorld()
+    const host = scheduler.hotSwapChild('host', fork('host', `let p=(100,0,0)
+fn inner(p) p.x
+let bad=inner(5)`))
+    drive(scheduler)
+    assert.equal(host.children.get('bad'), undefined)
+    assert.equal(scheduler.readScalar('bad')?.value ?? null, null)
+})
+
+test('nested fn calls keep non-formal base context without leaking caller formals', () => {
+    const { parser, evaluator } = algebra()
+    parser.defineFunction('probe(v)', 'v+outside')
+    parser.defineFunction('probeDot(v)', 'v+outside.x')
+    parser.defineFunction('readP(q)', 'p+q')
+    parser.defineFunction('outer(p)', 'readP(1)')
+
+    assert.equal(evaluator.applyFunction('probe', [2], { outside: 5 }), 7)
+    assert.equal(evaluator.applyFunction('probeDot', [2], { 'outside.x': 7 }), 9)
+    assert.equal(evaluator.applyFunction('outer', [999], { p: 10 }), 11)
+})
+
+test('unrecorded quoted access fails closed in projectionOfReading instead of reading JS properties', async () => {
+    const { projectionOfReading } = await import('../../../assets/js/turtling/laws/use.js')
+    const { parser, evaluator } = algebra()
+    evaluator.beginReads()
+    const tree = parser.parse('"p".length')
+    assert.equal(evaluator.run(tree, {}), null)
+    assert.equal(projectionOfReading({ reads: { ...evaluator.reads, tree } }, evaluator), null)
+})

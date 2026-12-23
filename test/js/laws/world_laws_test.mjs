@@ -201,7 +201,7 @@ test('a position obligation moves the head, not the retained placement or its in
 
 
 for (const [feature, value] of [['tilt', 90], ['bearing', 90]]) {
-    test(`${feature}: an installation retains the receiver placement reference, not source placement`, () => {
+    test(`${feature}: an installation retains the receiver reference, not the source`, () => {
         const scheduler = buildWorld({ admit: pass })
         const receiver = scheduler.hotSwapChild('receiver', fork('receiver', 'yaw 37', BASE))
         const target = scheduler.hotSwapChild('target', fork('target', '', { ...IDENT, position: [110, 20, 30] }))
@@ -215,10 +215,12 @@ for (const [feature, value] of [['tilt', 90], ['bearing', 90]]) {
         assert.ok(law)
         assert.equal(law.expression.frame, receiver.id, 'geometry names the retained receiver')
         assert.equal(law.scope, scheduler.installationsOf(owner)[0].frame.id, 'the installation owns authority')
-        assert.deepEqual(validityDependents([law], [{ id: receiver.id, aspect: 'placement' }]), [law])
+        const aspects = feature === 'tilt' ? ['position','orientation'] : ['placement']
+        for (const aspect of aspects) assert.deepEqual(validityDependents([law], [{ id: receiver.id, aspect }]), [law])
         const ctx = bindWorld(id => scheduler.registry.get(id), { live: frameWorldTransform, placement: worldTransform })
         assert.equal(AUTHORED[feature].measure(law, ctx).status, 'valid')
-        assert.ok(near3(pos(target), [110, 20, 30]), 'a satisfied obligation need not displace its being')
+        if (feature === 'bearing') assert.ok(near3(pos(target), [110, 20, 30]))
+        else assert.ok(!near3(pos(target), [110, 20, 30]), 'the 37 degree turn changes the axis')
         scheduler.removeChild('owner')
         assert.equal(scheduler.registry.get(target.id), target)
         assert.equal(scheduler.laws.active().includes(law), false)

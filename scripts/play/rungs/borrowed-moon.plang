@@ -1,0 +1,8 @@
+hide
+let B = (30,0)
+let A
+let distance(A,B) = 50
+let A.distance <= 40
+
+color teal
+let ink = trace A world

@@ -187,18 +187,13 @@ test('a mixed facet composes with the edges: sphere meet plane', () => {
     assert.ok(r.residual < 1e-9)
 })
 
-test('KNOWN GAP: a facet referenced to another member does not compose yet', () => {
-    // `let C.tilt = 30` inside `as B do` is measured against B's PLACEMENT. Moving B's live
-    // position leaves that placement where it was, so the two truths cannot both hold: the
-    // door refuses by NAME and moves not one coordinate. Honest and total, but the
-    // composition is unearned — recorded here so it cannot be mistaken for working.
+test('a tilt follows the live member between two distance edges', () => {
     const source = 'let A=(0,0,0)\njmp 5\nlet B\nrt 30\njmp 5\nlet C\n' +
         'let distance(A,B)=5\nlet distance(B,C)=5\nas B do\n  let C.tilt = 30\nend'
     const r = dragOn(source, 'B')
-    assert.equal(r.kind, 'refuse')
-    assert.match(r.message, /placement conflicts with the tilt law/)
-    assert.equal(r.moved.length, 0, 'a refusal never leaves a partial move')
-    assert.ok(r.residual < 1e-9, 'the standing truths survive the refusal')
+    assert.equal(r.kind, 'accept')
+    assert.deepEqual(r.moved.sort(), ['B', 'C'])
+    assert.ok(r.residual < 1e-9)
 })
 
 // --- graduated from probe/free-point-relations/n_node_review.mjs (both High findings) ----

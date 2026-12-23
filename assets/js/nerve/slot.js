@@ -1,6 +1,4 @@
-// Slot — one DOM atom for every nerve element. No policy (zones, priority, seat).
-// Builds from a signal bag + channel; patches msg/tally. Seat owns gesture.
-// Shared by seat.js and hud.js so status, chat, and log read alike.
+import { paintText } from '../kernel/motion.js'
 
 export function statusText(signal) {
     return signal.payload != null
@@ -29,7 +27,6 @@ export function buildSlot(signal, ch, { showSource, fade, onSourceClick }) {
     msg.className = 'nerve-msg'
     el.appendChild(msg)
 
-    // The sun can radiate without making the tally flash.
     const count = signal.kind === 'helios' ? document.createElement('span') : null
     if (count) {
         count.className = 'nerve-helios-count'
@@ -37,7 +34,6 @@ export function buildSlot(signal, ch, { showSource, fade, onSourceClick }) {
     }
     paintMessage(msg, count, signal)
 
-    // Own span/colour so remaining work never reads as an alarm count.
     if (signal.tally > 1) {
         const tally = document.createElement('span')
         tally.className = 'nerve-tally'
@@ -51,10 +47,10 @@ export function buildSlot(signal, ch, { showSource, fade, onSourceClick }) {
 }
 
 function paintMessage(msg, count, signal) {
-    if (msg) msg.textContent = count ? (signal.msg ?? '') : statusText(signal)
-    if (count) count.textContent = signal.payload ?? ''
+    if (msg) paintText(msg, count ? signal.msg ?? '' : statusText(signal))
+    if (count) paintText(count, signal.payload ?? '')
 }
-// Standing slot + patch. Seat decides SAME | UPDATE | REPLACE.
+
 export function makeSlot(signal, ch, opts) {
     const el = buildSlot(signal, ch, opts)
     const slot = {
@@ -71,7 +67,8 @@ export function makeSlot(signal, ch, opts) {
                     tally.className = 'nerve-tally'
                     el.appendChild(tally)
                 }
-                tally.textContent = `○ ${next.tally}`
+                const text = `○ ${next.tally}`
+                if (tally.textContent !== text) tally.textContent = text
             } else if (tally) {
                 tally.remove()
             }

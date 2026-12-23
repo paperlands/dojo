@@ -1,0 +1,20 @@
+hide
+jmpto 0 90
+let sun
+jmpto -90 0
+let first
+jmpto 90 0
+let second
+
+as first do
+  beColour steelblue
+  show 24
+  faceto sun
+end
+
+as second do
+  beColour coral
+  show 24
+end
+
+let second.facing = sun

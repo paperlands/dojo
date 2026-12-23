@@ -75,7 +75,7 @@ test('full-channel retries neither clear early nor retag or charge the held path
         assert.equal(frame.suspension.kind, 'credit')
         assert.equal(frame.pendingClear, true)
         assert.equal(frame.ink.resident, 1)
-        assert.equal(frame._strokeRun, undefined)
+        assert.equal(frame.ink.run, 0)
     }
     assert.deepEqual(frame.channel.drain(), [occupied])
     tick(scheduler)
@@ -101,7 +101,7 @@ for (const blocked of ['writer', 'target']) test(`cross-carrier replacement refu
     tick(scheduler)
     assert.equal(writer.suspension?.kind, 'credit')
     assert.equal(writer.pendingClear, true)
-    assert.equal(writer._strokeRun, undefined)
+    assert.equal(writer.ink.run, 0)
     assert.equal((blocked === 'writer' ? target : writer).channel.length, 0)
     assert.deepEqual(blockedFrame.channel.drain(), [occupied])
     tick(scheduler)

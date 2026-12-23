@@ -6,12 +6,52 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import {
     SPACE, EMPTY, UNCERTAIN, UNRESOLVED,
-    point, points, line, circle, plane, sphere, cone, halfplane, ray, conic, conicSamples,
-    meet, meetAll, dofOf, nearest,
+    point, points, line, circle, plane, sphere, cone, halfplane, ray, conic, conicSamples, axisBound,
+    meet, meetAll, dofOf, nearest, circleSamples,
 } from "../../../assets/js/turtling/laws/meet.js"
 import { validateDistance } from "../../../assets/js/turtling/laws/realize.js"
 
 const at3 = (p) => p.map((n) => +n.toFixed(6))
+
+test("each further meet respects the signed arc, in either order", () => {
+    const hp = halfplane([3, 0, 0], [0, 0, 1], [1, 0, 0])
+    const ball = sphere([0, 0, 0], 5)
+    const arc = meet(hp, ball)
+    const cross = plane([0, 0, 0], [0, 1, 0])
+    for (const cut of [meet(arc, cross), meet(cross, arc), meetAll([hp, ball, cross])]) {
+        assert.equal(cut.kind, "point")
+        assert.deepEqual(at3(cut.at), [5, 0, 0])
+    }
+    assert.equal(meet(arc, point([-5, 0, 0])).kind, "empty")
+    assert.equal(meet(point([-5, 0, 0]), arc).kind, "empty")
+    assert.deepEqual(meet(arc, arc), arc)
+    const second = halfplane([0, 0, 0], [0, 0, 1], [0, 1, 0])
+    const wedge = meet(arc, second)
+    assert.equal(wedge.kind, "circle")
+    for (const [x,y] of circleSamples(wedge)) assert.ok(x >= 3-1e-10 && y >= -1e-10)
+    const tighter = halfplane([4, 0, 0], [0, 0, 1], [1, 0, 0])
+    assert.deepEqual(meet(arc, tighter), meet(ball, tighter))
+})
+
+test("a rotated arc keeps the same boundary when intersected again", () => {
+    const center = [12, 1, 6]
+    for (const t of [0.46, 1.2, 2.8]) {
+        const dir = [Math.cos(t), Math.sin(t), 0]
+        const normal = [-0.6 * dir[1], 0.6 * dir[0], 0.8]
+        const hp = halfplane(center.map((v, i) => v + 2 * dir[i]), normal, dir)
+        const arc = meet(hp, sphere(center, 5))
+        assert.equal(arc.kind, "circle")
+        assert.deepEqual(meet(arc, arc), arc)
+        assert.deepEqual(meet(arc, hp), arc)
+    }
+})
+test("a narrow circular cap still has two distinct ends", () => {
+    const hp = halfplane([5 - 5e-7, 0, 0], [0, 0, 1], [1, 0, 0])
+    const arc = meet(hp, sphere([0, 0, 0], 5))
+    assert.equal(dofOf(arc), 1)
+    assert.ok(nearest(arc, [0, 1, 0]).at[1] > 0.001)
+    assert.ok(nearest(arc, [0, -1, 0]).at[1] < -0.001)
+})
 const Y0 = plane([0, 0, 0], [0, 1, 0])
 const Z5 = plane([0, 0, 5], [0, 0, 1])
 const R5 = sphere([0, 2, 0], 5)
@@ -40,8 +80,7 @@ test("the named meets of the algebra", () => {
 })
 
 test("a meet with no named case is unresolved, never a guess", () => {
-    assert.equal(meet(points([[0, 0, 0], [1, 0, 0]]), sphere([0, 0, 5], 1)).kind, "unresolved")
-    assert.equal(meet(points([[0, 0, 0]]), Y0).kind, "unresolved")
+    assert.equal(meet(R5, cone([0,0,0], [0,0,1], 45)).kind, "unresolved")
     assert.equal(meet(UNCERTAIN, R5).kind, "uncertain")
     assert.equal(meetAll([Y0, UNRESOLVED, R5]).kind, "unresolved", "short-circuits")
 })
@@ -125,6 +164,31 @@ test("a held cone point passes through the apex, never teleporting", () => {
     assert.ok(at(-43)[0] < 0 && at(-43)[2] > 0, "and it comes out on the −nappe")
 })
 
+test("a rail cuts the same chord far along its free axis", () => {
+    for (const y of [0, 1e9, -1e10]) {
+        const rail = line([3,0,0], [0,1,0])
+        const center = [18,y,0]
+        const cut = meet(rail, sphere(center, 17))
+        assert.equal(cut.kind, "points")
+        assert.deepEqual(cut.at, [[3,y+8,0], [3,y-8,0]])
+        assert.equal(meet(rail, sphere([20,y,0], 17)).kind, "point")
+        assert.equal(meet(rail, sphere([20.001,y,0], 17)).kind, "empty")
+    }
+})
+
+test("a rail cannot promise two endpoints that the chart cannot distinguish", () => {
+    assert.equal(meet(line([3,0,0], [0,1,0]), sphere([18,1e20,0], 17)).kind, "unresolved")
+    assert.equal(meet(line([0,0,0], [0,0,0]), sphere([0,0,0], 5)).kind, "unresolved")
+})
+test("a distant oblique rail anchor does not turn tangency into a long chord", () => {
+    const center = [0,0,0]
+    const rail = line([6e9-4, 8e9+3, 0], [3,4,0])
+    const cut = meet(rail, sphere(center, 5))
+    assert.equal(cut.kind, "point")
+    assert.ok(validateDistance(cut.at, center, 5).ok)
+    assert.ok(Math.hypot(cut.at[0]+4, cut.at[1]-3, cut.at[2]) <= 1e-6)
+})
+
 test("a line and a circle meet in 0, 1 or 2 points; so do circle cuts", () => {
     const ci = circle([0, 0, 0], [0, 1, 0], 5)
     const through = meet(line([0, 0, 0], [1, 0, 0]), ci)
@@ -169,6 +233,30 @@ test("a cone: a fixed angle from an axis, and its conic section", () => {
     assert.ok(hits.at.every((p) => meet(c, point(p)).kind === "point"), "every hit is on the cone")
 })
 
+test("an axial sphere cuts both halves of a cone; neither half is chosen by the meet", () => {
+    const c = cone([0,0,0], [1,0,0], 60)
+    const s = sphere([-100,0,0], 200)
+    const pair = meet(s,c)
+    assert.deepEqual(pair, meet(c,s))
+    assert.equal(dofOf(pair), 1)
+    assert.equal(pair.cuts.length, 2)
+    for (const cut of pair.cuts) {
+        assert.equal(cut.kind, 'circle')
+        for (const p of circleSamples(cut)) {
+            assert.ok(Math.abs(Math.hypot(...p) - 2*Math.abs(p[0])) < 1e-8)
+            assert.ok(Math.abs(Math.hypot(p[0]+100,p[1],p[2]) - 200) < 1e-8)
+            assert.equal(meet(pair,point(p)).kind,'point')
+        }
+    }
+    assert.ok(nearest(pair,[100,0,0]).at[0] > 0)
+    assert.ok(nearest(pair,[-200,0,0]).at[0] < 0)
+    assert.equal(meet(pair,plane([0,0,0],[0,1,0])).at.length,4)
+    assert.equal(meet(sphere([0,1,0],200),c).kind,'unresolved')
+    assert.equal(meet(sphere([100,0,0],20),c).kind,'empty')
+    assert.equal(meet(sphere([0,0,0],0),c).kind,'point')
+    assert.equal(meet(sphere([0,0,0],20),cone([0,0,0],[1,0,0],90)).kind,'circle')
+    assert.equal(meet(sphere([0,0,0],20),cone([0,0,0],[1,0,0],0)).kind,'points')
+})
 test("a plane cuts the cone into the conic family", () => {
     const c = cone([0, 0, 0], [0, 1, 0], 45)
     const nrm = (v) => { const n = Math.hypot(...v); return v.map((x) => x / n) }
@@ -281,4 +369,148 @@ test("meet: separation is a length, and a scaled conic names the SAME roots", ()
     assert.equal(tiny.kind, "points")
     for (let i = 0; i < 2; i++) for (let j = 0; j < 3; j++)
         assert.ok(Math.abs(one.at[i][j] - tiny.at[i][j]) < 1e-9, "same root")
+})
+
+test("a point between conic samples belongs to the section, not to the cylinder above it", () => {
+    for (const k of [1e-7, 1, 1e7]) {
+        const section = conic("circle", [0,0,2], [1,0,0], [0,1,0], [0,0,1], [k,0,k,0,0,-k])
+        const p = [0.6,0.8,2]
+        assert.deepEqual(meet(section, point(p)), point(p))
+        assert.deepEqual(nearest(section, p).at, p)
+        assert.equal(meet(section, point([0.6,0.8,3])), EMPTY)
+        assert.equal(meet(section, point([0,0,2])), EMPTY)
+    }
+})
+
+function* permutations(items) {
+    if (items.length < 2) { yield items; return }
+    for (let i = 0; i < items.length; i++)
+        for (const rest of permutations([...items.slice(0, i), ...items.slice(i + 1)]))
+            yield [items[i], ...rest]
+}
+
+test("meetAll: cone with two planes is order-independent and names both points", () => {
+    const c = cone([0, 0, 0], [0, 1, 0], 30)
+    const p1 = plane([1, 0, 0], [1, 0, 0])
+    const p2 = plane([0, 0, 1], [0, 0, 1])
+    const y = Math.sqrt(6)
+    for (const order of permutations([c, p1, p2])) {
+        const result = meetAll(order)
+        assert.equal(result.kind, "points")
+        assert.equal(result.at.length, 2)
+        const sorted = [...result.at].sort((a, b) => a[1] - b[1])
+        assert.deepEqual(at3(sorted[0]), at3([1, -y, 1]))
+        assert.deepEqual(at3(sorted[1]), at3([1, y, 1]))
+    }
+    assert.equal(meet(meet(c, p1), p2).kind, "points")
+})
+
+test("meetAll: box bounds and exact planes agree in every order", () => {
+    const z0 = plane([0, 0, 0], [0, 0, 1])
+    const ball = sphere([0, 0, 0], 10)
+    const x = axisBound(0, ">=", 0)
+    const yl = axisBound(1, ">=", 0)
+    const yu = axisBound(1, "<=", 0)
+    for (const order of permutations([z0, ball, x, yl, yu])) {
+        const result = meetAll(order)
+        assert.equal(result.kind, "point")
+        assert.deepEqual(at3(result.at), [10, 0, 0])
+    }
+})
+
+test('calculated supports keep the binary meet tolerance; authored limits stay exact', () => {
+    for (const [a, b] of [
+        [plane([0.3,0,0], [1,0,0]), plane([0.1+0.2,0,0], [1,0,0])],
+        [axisBound(0, '<=', 10), plane([10+1e-8,0,0], [1,0,0])],
+        [line([0,0,0], [1,0,0]), line([0,0,1e-8], [0,1,0])],
+    ]) {
+        for (const pair of [[a,b], [b,a]]) assert.equal(meetAll(pair).kind, meet(...pair).kind)
+    }
+    assert.equal(meetAll([axisBound(0, '<=', 0.3), axisBound(0, '>=', 0.1+0.2)]).kind, 'empty')
+})
+
+test('a finite answer can be cut again without inventing another solver', () => {
+    const roots = points([[5,0,0], [-5,0,0]])
+    assert.equal(meet(roots, sphere([0,0,5], 1)).kind, 'empty')
+    assert.deepEqual(meet(roots, point([5,0,0])), point([5,0,0]))
+    assert.deepEqual(meet(roots, points([[5,0,0], [2,0,0]])), point([5,0,0]))
+    const support = line([0,0,0], [1,0,0])
+    const ball = sphere([0,0,0], 5)
+    for (const order of permutations([support, ball, sphere([10,0,0], 5)]))
+        assert.deepEqual(meetAll(order), point([5,0,0]))
+    assert.deepEqual(meet(ray([0,0,0], [1,0,0]), ball), point([5,0,0]))
+})
+
+test('a final wall preserves a contradiction or a completely enclosed circle', () => {
+    const x = value => plane([value,0,0], [1,0,0])
+    const wall = axisBound(0, '<=', 20)
+    assert.equal(meetAll([x(0), x(5), wall]).kind, 'empty')
+    assert.equal(meetAll([x(10), sphere([0,0,0], 15), wall]).kind, 'circle')
+    assert.equal(meet(wall, sphere([30,0,0], 5)).kind, 'empty')
+})
+
+test("meetAll: a thin slot stays a box, never a collapsed plane", () => {
+    const slot = meetAll([axisBound(1, ">=", 0), axisBound(1, "<=", 1e-6)])
+    assert.equal(slot.kind, "box")
+    assert.equal(slot.min[1], 0)
+    assert.equal(slot.max[1], 1e-6)
+    assert.notEqual(slot.min[1], slot.max[1])
+    const withBall = meetAll([axisBound(1, ">=", 0), axisBound(1, "<=", 1e-6), sphere([0, 0, 0], 10)])
+    assert.equal(withBall.kind, "intersection")
+    assert.equal(withBall.boundary.length, 2)
+    assert.equal(dofOf(withBall), 2)
+})
+
+test("halfplane meets sphere using the halfplane origin, not the sphere center", () => {
+    const hp = (x) => halfplane([x, 0, 0], [0, 1, 0], [1, 0, 0])
+    assert.equal(meet(hp(100), sphere([0, 0, 0], 5)).kind, "empty")
+    const tangent = meet(hp(5), sphere([0, 0, 0], 5))
+    assert.equal(tangent.kind, "point")
+    assert.deepEqual(at3(tangent.at), [5, 0, 0])
+    const enclosed = meet(hp(0), sphere([10, 0, 0], 5))
+    assert.equal(enclosed.kind, "circle")
+    assert.equal(enclosed.keep, undefined)
+    assert.deepEqual(at3(nearest(enclosed, [5, 0, 0]).at), [5, 0, 0])
+    const partial = meet(hp(0), sphere([2, 0, 0], 5))
+    assert.equal(partial.kind, "circle")
+    assert.deepEqual(partial.keepAt, [0, 0, 0])
+    const kept = nearest(partial, [1, 0, Math.sqrt(24)])
+    assert.ok(kept.ok && Math.abs(kept.at[0] - 1) < 1e-6)
+    const clamped = nearest(partial, [-2, 0, 4])
+    assert.ok(clamped.ok && clamped.at[0] > 0 && clamped.at[0] < 1e-3)
+    assert.ok(Math.abs(Math.hypot(clamped.at[0] - 2, clamped.at[1], clamped.at[2]) - 5) < 1e-6)
+})
+
+test("meetBox keeps a circle grazing a wall within ACCEPT_TOL and segment cuts filter multi-point hits", () => {
+    const yWall = axisBound(1, ">=", 0)
+    assert.equal(meet(yWall, circle([0, 5 - 1e-10, 0], [0, 0, 1], 5)).kind, "circle")
+    const seg = (from, to) => ({ kind: "segment", from, to })
+    const ball = sphere([0, 0, 0], 5)
+    assert.equal(meet(seg([0, 0, 0], [3, 0, 0]), ball).kind, "empty")
+    const one = meet(seg([0, 0, 0], [6, 0, 0]), ball)
+    assert.equal(one.kind, "point")
+    assert.deepEqual(at3(one.at), [5, 0, 0])
+    const two = meet(seg([-6, 0, 0], [6, 0, 0]), ball)
+    assert.equal(two.kind, "points")
+    assert.equal(two.at.length, 2)
+})
+
+test("a coordinate limit cuts the circle in its own tilted plane", () => {
+    const ring = circle([2,0,0], [1,1,0], 5)
+    for (const [op, sign] of [[">=", 1], ["<=", -1]]) {
+        const arc = meetAll([ring, axisBound(0, op, 3)])
+        const points = circleSamples(arc)
+        for (const p of points) {
+            assert.ok(sign * (p[0] - 3) >= -1e-10)
+            assert.ok(Math.abs(p[0] + p[1] - 2) < 1e-10)
+            assert.ok(Math.abs(Math.hypot(p[0]-2,p[1],p[2]) - 5) < 1e-10)
+        }
+        for (const p of [points[0], points.at(-1)]) assert.ok(Math.abs(p[0] - 3) < 1e-10)
+    }
+    const strip = meetAll([ring, axisBound(0, ">=", 1), axisBound(0, "<=", 3)])
+    assert.equal(strip.parts.length, 2)
+    for (const part of strip.parts) for (const p of circleSamples(part)) {
+        assert.ok(p[0] >= 1-1e-10 && p[0] <= 3+1e-10)
+        assert.ok(Math.abs(p[0] + p[1] - 2) < 1e-10)
+    }
 })

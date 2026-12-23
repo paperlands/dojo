@@ -115,6 +115,23 @@ test('prepared candidates remain topmost-first and never offer a pinned or heade
     assert.equal(preparePointRead(scheduler)(D).interaction.offered, false, 'a later head revokes the next offer')
 })
 
+test('a fixed placement holds a coincident partner; opening one bound restores both handles', () => {
+    for (const [source, fixed] of [
+        ['let O=(0,0,0)', true],
+        ['let O\nlet O.y=0\nlet O.x=0\nlet O.z=0', true],
+        ['let O\nlet O.z=0\nlet O.x<=0\nlet O.y=0\nlet O.x>=0', true],
+        ['let O\nlet O.z=0\nlet O.x<=1\nlet O.y=0\nlet O.x>=0', false],
+    ]) {
+        const { scheduler, host } = world(source + '\nlet M\nlet distance(M,O)=0')
+        const read = preparePointRead(scheduler)
+        for (const frame of host.children.values()) {
+            const state = read(frame)
+            assert.deepEqual(state, pointStateOf(frame, scheduler))
+            assert.equal(state.truth.pinned, fixed, frame.name + ': ' + source)
+            assert.equal(state.interaction.offered, !fixed)
+        }
+    }
+})
 test('scan and prepared holds agree across every four-point coincidence graph and pin assignment', () => {
     const { scheduler, host } = world('let A\nlet B\nlet C\nlet D')
     const frames = [...host.children.values()]

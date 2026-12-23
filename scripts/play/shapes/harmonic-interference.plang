@@ -1,0 +1,32 @@
+# Harmonic Interference — 8 phase-shifted standing waves inside a sine envelope.
+hide
+
+def wave phase amp do
+  let steps = 200
+  jmpto (-450, 0)
+  loop steps do
+    let t = (count + 1) / steps
+    let px = -450 + t * 900
+    let env = sin(t * 180)
+    let py = env * amp * sin(t * 900 + phase) * cos(t * 270 - phase / 2)
+    goto (px, py)
+  end
+end
+
+beColour silver
+bold 0.45
+jmpto (-456, 0)
+goto (456, 0)
+
+loop 6 do
+  let k = count + 2
+  wave (k * 19.5) (115 - k * 7)
+end
+
+beColour F49A37
+bold 0.75
+wave 19.5 108
+
+beColour F3ECD8
+bold 0.8
+wave 0 115

@@ -80,7 +80,6 @@ defmodule Dojo.Cluster.DNS.Adapter do
   defp resolve_peers(query) do
     charlist = String.to_charlist(query)
 
-    # Try AAAA records first (Fly uses IPv6 internally), fall back to A.
     case :inet_res.lookup(charlist, :in, :aaaa) do
       [] ->
         :inet_res.lookup(charlist, :in, :a)

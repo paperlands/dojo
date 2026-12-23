@@ -1,0 +1,27 @@
+hide
+fn exponential(u) -log(1-u)
+bold 0.72
+
+def dot u v do
+  jmpto (360*u-180) v
+  fw 0.6
+end
+
+def rain a b c h do
+  beColour skyblue
+  dot a h+120
+  beColour coral
+  dot a*b*c h+40
+  beColour turquoise
+  dot (a+b+c)/3 h-40
+  beColour gold
+  dot exponential[a]/6 h-120
+end
+
+def shower drops do
+  loop drops do
+    rain random random random (50*random-25)
+  end
+end
+
+let sky = shower 1000
