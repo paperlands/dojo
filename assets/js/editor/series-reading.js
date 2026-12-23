@@ -39,13 +39,45 @@ function displayed(values, at) {
     return formatReading(v)
 }
 
+export const singleReading = values => values.length > 2 && values.every(v => sameReading(v, values[0]))
 export function procession(values) {
+    if (singleReading(values)) return formatReading(values[0])
     const first = values.slice(0, 3).map(formatReading).join(' · ')
     return values.length > 3 ? first + ' …' : first
 }
 
+const observations = new WeakMap()
+
+export function observeVisit(state, comparison = null) {
+    if (!state || state.phase === 'idle' || state.phase === 'stale') return null
+    const series = comparison ?? state
+    const cached = observations.get(state)
+    if (cached?.series === series) return cached.observation
+
+    const { term, line, visitIndex: index, selectedSighting } = state
+    const count = state.phase === 'active' ? state.visits.length : state.values.length
+    const pending = state.following && !selectedSighting
+    const reading = pending ? { number: '…', holding: true } : seriesReading(series, index)
+    const kind = reading.holding ? 'pending' : reading.preview ? 'preview'
+        : state.caller ? 'trial' : index == null ? 'overview' : 'recorded'
+    const sighting = kind === 'recorded' ? selectedSighting ?? null : null
+    const observation = Object.freeze({
+        kind, term, line, index, count, sighting, atMs: sighting?.atMs ?? null,
+        value: reading.holding ? null : series.values[index] ?? null,
+        reading: Object.freeze(reading),
+    })
+    if (Object.isFrozen(state) && Object.isFrozen(series)) observations.set(state, { series, observation })
+    return observation
+}
 export function seriesReading({ values, ghost, preview, phase, holding = phase === 'holding' }, at) {
-    if (at === null) return { number: procession(values) }
+    if (at === null) {
+        if (holding && !preview) return { number: '…', holding: true }
+        const number = procession(values)
+        if (!preview) return { number }
+        const old = ghost && procession(ghost)
+        if (old === number) return { number, preview }
+        return { number, preview, old, join: old ? ' ⇢ ' : '' }
+    }
     const old = displayed(ghost, at)
     const number = displayed(values, at)
     let join = ''

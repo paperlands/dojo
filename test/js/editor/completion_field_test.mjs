@@ -183,8 +183,7 @@ const makeHarness = (options = {}) => {
 
     harness.runSource = (doc, pos = doc.length, explicit = false, readOnly = false) => {
         harness.setDoc(doc, pos, readOnly)
-        const head = view.state.selection.main.head
-        const result = harness.source({ state: view.state, pos: head, explicit })
+        const result = harness.source({ state: view.state, pos: view.state.selection.main.from, explicit })
         harness.lastResult = result
         harness.options = result?.options ?? []
         return result
@@ -423,6 +422,27 @@ describe('createCompletionField', () => {
         assert.equal(writes[0].changes.insert, 'size')
     })
 
+    for (const key of ['Tab', 'Enter']) test(key + ' takes the exact invitation before the popup paints', async () => {
+        const h = makeHarness()
+        h.setDoc('let size = 40\nfw siz')
+        h.status = 'pending'
+        h.notify({ docChanged: true, selectionSet: true })
+        await Promise.resolve()
+        const preview = h.previews.at(-1)
+        assert.ok(preview.isCurrent())
+        assert.ok(h.field.isOpen(h.view))
+        const state = h.view.state
+        const cx = { state, pos: state.selection.main.from, explicit: false }
+        const invitation = h.source(cx)
+        assert.equal(h.source(cx), invitation)
+        const writes = []
+        h.view.dispatch = spec => writes.push(spec)
+        assert.equal(h.key(key), true)
+        assert.equal(writes.length, 1)
+        assert.equal(writes[0].changes, preview.change)
+        assert.equal(writes[0].annotations.value, invitation.options[0])
+        assert.equal(preview.isCurrent(), false)
+    })
     test('a closed menu cannot be clicked later, even at the identical site', () => {
         const h = makeHarness()
         const result = h.runSource('hi')
@@ -554,7 +574,10 @@ describe('createCompletionField', () => {
                 },
             }
             const field = createCompletionField(cm6, opts)
-            state = real.EditorState.create({ doc, selection: { anchor: pos } })
+            state = real.EditorState.create({
+                doc, selection: { anchor: pos },
+                extensions: field.extension.filter(ext => ext instanceof real.StateField),
+            })
             const view = {
                 get state() { return state },
                 destroyed: false,
@@ -760,7 +783,10 @@ describe('createCompletionField', () => {
                 },
             }
             const field = createCompletionField(cm6, opts)
-            state = real.EditorState.create({ doc, selection: { anchor: pos } })
+            state = real.EditorState.create({
+                doc, selection: { anchor: pos },
+                extensions: field.extension.filter(ext => ext instanceof real.StateField),
+            })
             const view = {
                 get state() { return state },
                 destroyed: false,
@@ -845,8 +871,32 @@ describe('createCompletionField', () => {
         composed.key('Tab')
         assert.deepEqual(composed.sel(), [21, 21])
         assert.equal(composed.snippetActive(), false)
+        const forward = [[12, 13], [15, 16], [17, 17], [18, 18], [19, 21], [21, 21]]
+        for (const stop of forward.slice(0, -1).reverse()) {
+            assert.equal(composed.key('Shift-Tab'), true)
+            assert.deepEqual(composed.sel(), stop)
+        }
+        composed.type('420')
+        for (const [from, to] of forward.slice(1)) {
+            assert.equal(composed.key('Tab'), true)
+            assert.deepEqual(composed.sel(), [from + 2, to + 2])
+        }
+        assert.equal(composed.doc(), 'arc sin(mod(420, 3)) 90')
+        assert.equal(composed.snippetActive(), false)
         composed.dispose()
 
+        const shared = makeReal('f', 1)
+        shared.pick('fw')
+        shared.type('si')
+        shared.pick('sin')
+        shared.key('Tab')
+        assert.deepEqual(shared.sel(), [10, 10])
+        assert.equal(shared.snippetActive(), false, 'two coincident exits are one landing')
+        shared.key('Shift-Tab')
+        assert.deepEqual(shared.sel(), [7, 9])
+        shared.view.dispatch({ selection: { anchor: 0 } })
+        assert.equal(shared.key('Shift-Tab'), false)
+        shared.dispose()
         const back = makeReal('f', 1, { onSnippetClear: () => snippetClears.push('cleared') })
         back.pick('fw')
         assert.equal(back.doc(), 'fw 50')
@@ -930,6 +980,79 @@ describe('createCompletionField', () => {
         assert.deepEqual(accepted.at(-1), { label: 'forever', via: 'enter' })
     })
 
+    test('typing narrows by prefix, without a second section sort in the browser', () => {
+        const h = makeHarness()
+        for (const [text, first] of [['fw 100\nr', 'rt'], ['fw s', 'sin'], ['fw m', 'mod'], ['fw c', 'cos'],
+            ['let steps = 8\nfw s', 'steps'], ['e', 'erase'], ['loop 5 do\n  e', 'end'], ['loop 5 d', 'do']]) {
+            const { options } = h.runSource(text)
+            assert.equal(options[0].label, first, text)
+            assert.ok(options.every(item => !item.section && item.label.startsWith(text.at(-1))), text)
+        }
+    })
+    test('the first ghost precedes the popup and lends it the very same choice', async () => {
+        const h = makeHarness()
+        const type = text => {
+            h.setDoc(text)
+            h.status = 'pending'
+            h.notify({ docChanged: true, selectionSet: true })
+        }
+        type('fw 100\nr')
+        await Promise.resolve()
+        const [first] = h.previews
+        assert.equal(first.ghostText, 't 30')
+        assert.ok(first.isCurrent())
+        const state = h.view.state
+        h.lastResult = h.source({ state, pos: state.selection.main.from, explicit: false })
+        h.select('rt')
+        assert.equal(h.previews.length, 1)
+        assert.ok(first.isCurrent())
+        h.select('roll')
+        assert.equal(first.isCurrent(), false)
+        assert.equal(h.previews.at(-1).item.label, 'roll')
+        type('fw s')
+        type('fw sin(2')
+        await Promise.resolve()
+        assert.equal(h.previews.length, 2)
+        type('fw s')
+        h.blur()
+        await Promise.resolve()
+        assert.equal(h.previews.length, 2)
+    })
+    test('a handwritten opening parenthesis continues the same call and selects the same argument', () => {
+        for (const text of ['fw sin(', 'fw mod(', 'fn wave(t) sin(t)\nfw wave(']) {
+            const h = makeHarness()
+            const { options } = h.runSource(text)
+            assert.equal(options.length, 1)
+            h.select(options[0].label)
+            const preview = h.previews.at(-1)
+            assert.equal(preview.candidateDoc, text + preview.ghostText)
+            assert.ok(preview.item.arguments.length)
+        }
+        for (const text of ['fw (', 'fw unknown(', 'fw A.sin(', 'fw sin(3', "label 'sin("]) {
+            assert.equal(makeHarness().runSource(text), null, text)
+        }
+    })
+    test('only a block compresses to an end; a declaration keeps its actual continuation', () => {
+        const h = makeHarness()
+        h.runSource('le')
+        h.select('let')
+        assert.equal(h.previews.at(-1).ghostText, 't A ↵ let A.distance=50')
+    })
+    test('a repair keeps existing arguments and never appends a snippet inside a word', () => {
+        for (const doc of ['f|w 80', 'fw s|in(60)', 'fw sin|(60)', 'rt| 75']) {
+            assert.equal(makeHarness().runSource(doc.replace('|', ''), doc.indexOf('|')), null, doc)
+        }
+        for (const [input, label, expected] of [
+            ['r| 65', 'rt', 'rt 65'], ['fw s|(60)', 'sin', 'fw sin(60)'],
+            ['loop 4 do\n  e|\nend', 'end', 'loop 4 do\nend'],
+            ['loop 4 do\n  e|\nend', 'erase', 'loop 4 do\n  erase\nend'],
+        ]) {
+            const h = makeHarness()
+            h.runSource(input.replace('|', ''), input.indexOf('|'))
+            h.select(label)
+            assert.equal(h.previews.at(-1).candidateDoc, expected)
+        }
+    })
     test('source stays quiet on block-opening do and numeric literals, and unnavigated Enter rejects non-prefix fuzzy matches', () => {
         const harness = makeHarness()
         assert.equal(harness.runSource('def name do', 11), null)
@@ -941,14 +1064,15 @@ describe('createCompletionField', () => {
         assert.equal(harness.runSource('let x = 2', 9), null)
 
         const fuzzy = makeHarness()
-        fuzzy.runSource('fw x', 4)
+        assert.equal(fuzzy.runSource('fw x', 4), null)
+        fuzzy.runSource('fw x', 4, true)
         fuzzy.select('exp')
         assert.equal(fuzzy.key('Enter'), false)
         assert.equal(fuzzy.closed, true)
         assert.equal(fuzzy.accepted, null)
 
         const navigatedFuzzy = makeHarness()
-        navigatedFuzzy.runSource('fw x', 4)
+        navigatedFuzzy.runSource('fw x', 4, true)
         navigatedFuzzy.select('exp')
         assert.equal(navigatedFuzzy.key('ArrowDown'), true)
         assert.equal(navigatedFuzzy.key('Enter'), true)
@@ -956,6 +1080,9 @@ describe('createCompletionField', () => {
     })
 
     test('selectionWrapEligibility accepts code selections and rejects empty, whitespace, or meadow prose', () => {
+        assert.equal(selectionWrapEligibility('fw 100', 0, 2), null)
+        assert.equal(selectionWrapEligibility('fw 100', 3, 6), null)
+        assert.ok(selectionWrapEligibility('  fw 100 # side', 2, 8))
         const doc = 'fw 50\nrt 90\n'
         assert.equal(selectionWrapEligibility(doc, 0, 0), null)
         assert.equal(selectionWrapEligibility('   \n  ', 0, 5), null)
@@ -1025,17 +1152,17 @@ describe('createCompletionField', () => {
         const result = harness.runSource(doc, { anchor: 0, head: doc.length })
         assert.ok(result)
         assert.equal(result.filter, false)
-        assert.equal(result.from, 0)
+        assert.equal(result.from, doc.length)
         assert.equal(result.to, doc.length)
         assert.deepEqual(result.options.map((o) => o.label), ['loop', 'def', 'as', 'when'])
         assert.equal(typedClass, '')
-        assert.equal(harness.config.tooltipClass(), typedClass)
+        assert.match(harness.config.tooltipClass(), /cm-completion-wrap/)
         assert.equal(result.options[0].detail, typed.detail)
         assert.deepEqual(result.options[0].section, typed.section)
 
         const backward = harness.runSource(doc, { anchor: doc.length, head: 0 })
         assert.ok(backward)
-        assert.equal(backward.from, 0)
+        assert.equal(backward.from, doc.length)
         assert.equal(backward.to, doc.length)
         assert.equal(backward.filter, false)
 
@@ -1105,12 +1232,15 @@ describe('createCompletionField', () => {
         const loopOpt = harness.select('loop')
         const preview = harness.previews.at(-1)
         assert.ok(preview)
-        assert.equal(preview.ghostText, null)
+        assert.equal(preview.ghostText, preview.change.insert)
         assert.equal(preview.candidateDoc, 'loop 5 do\n  fw 50\n\n  rt 90\nend')
         assert.deepEqual(preview.context, { kind: 'wrap', from: 0, to: doc.length })
         assert.equal(harness.view.state.doc.toString(), doc)
 
-        assert.equal(harness.key('ArrowRight'), false)
+        assert.equal(harness.key('ArrowRight'), true)
+        assert.deepEqual(harness.moved, { forward: true, by: 'option' })
+        assert.equal(harness.key('ArrowLeft'), true)
+        assert.deepEqual(harness.moved, { forward: false, by: 'option' })
         assert.equal(harness.key('ArrowDown'), true)
         assert.deepEqual(harness.moved, { forward: true, by: 'option' })
         harness.select('when')
@@ -1230,7 +1360,7 @@ describe('createCompletionField', () => {
         assert.equal(harness.starts, 0)
 
         const { state } = harness.view
-        const fresh = harness.source({ state, pos: state.selection.main.head, explicit: true })
+        const fresh = harness.source({ state, pos: state.selection.main.from, explicit: true })
         const [freshLoop] = fresh.options
         const changes = []
         harness.view.dispatch = tr => changes.push(tr.changes)

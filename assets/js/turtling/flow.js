@@ -47,6 +47,12 @@ export function axialInterval(axial, end, start = 0) {
     return Object.freeze({ axis, degrees, start, end, duration, fraction: (end - start) / duration })
 }
 
+function bindAxial(axial, span) {
+    if (!axial || axial.end - axial.start === span) return axial
+    const { axis, degrees, fraction = 1 } = axial
+    return axialInterval({ axis, degrees, duration: span / fraction }, span)
+}
+
 export function axialCue(flow, t) {
     if (!flow.axial) return null
     const span = axialInterval(flow.axial, clampTime(flow, t), flow.t0)
@@ -150,12 +156,20 @@ export function shortestArcTwist(r0, r1) {
 }
 
 function curveFiniteVelocity(flow, tc) {
-    const h = Math.min(1e-3, (flow.t1 - flow.t0) * 1e-4)
-    const tLo = Math.max(flow.t0, tc - h)
-    const tHi = Math.min(flow.t1, tc + h)
-    const pLo = flow.sample(tLo).position
-    const pHi = flow.sample(tHi).position
-    const invDt = 1000 / (tHi - tLo)
+    const span = flow.t1 - flow.t0
+    if (flow.atU) {
+        const u = pencilParameter(flow, tc)
+        const h = Math.cbrt(Number.EPSILON) * (flow.u1 - flow.u0)
+        const lo = Math.max(flow.u0, u - h), hi = Math.min(flow.u1, u + h)
+        return secant(flow.atU(lo), flow.atU(hi), span * ((hi - lo) / (flow.u1 - flow.u0)))
+    }
+    const h = Math.min(1e-3, span * 1e-4)
+    const lo = Math.max(flow.t0, tc - h), hi = Math.min(flow.t1, tc + h)
+    return secant(flow.sample(lo), flow.sample(hi), hi - lo)
+}
+
+function secant({ position: pLo }, { position: pHi }, ms) {
+    const invDt = 1000 / ms
     return [
         (pHi[0] - pLo[0]) * invDt,
         (pHi[1] - pLo[1]) * invDt,
@@ -185,19 +199,31 @@ function curveStateAt(flow, t) {
     }
 }
 
-export function* flowKnots(flow, lo = flow.t0, hi = flow.t1, segments = flow.segments ?? DEFAULT_CURVE_SEGMENTS) {
+const fractionAt = (flow, t) => (t - flow.t0) / (flow.t1 - flow.t0)
+
+const localFraction = (flow, u) => (u - flow.u0) / (flow.u1 - flow.u0)
+const timeAt = (flow, u) => flow.t0 + (u - flow.u0) * ((flow.t1 - flow.t0) / (flow.u1 - flow.u0))
+
+export function visitFlowInterior(flow, lo, hi, visit) {
+    for (const u of interiorParameters(flow, lo, hi)) visit(timeAt(flow, u), flowPoseAtU(flow, u))
+}
+
+function* interiorParameters(flow, lo, hi, segments = flow.segments ?? DEFAULT_CURVE_SEGMENTS) {
+    if (flow.kind === "linear") return
+    const steps = Math.max(2, segments)
+    const at = t => pencilParameter(flow, t) * steps
+    const eps = 32 * Number.EPSILON * steps
+    const last = at(hi) - eps
+    for (let i = Math.floor(at(lo) + eps) + 1; i < last; i++) {
+        yield i / steps
+    }
+}
+
+export function* flowKnots(flow, lo = flow.t0, hi = flow.t1, segments) {
     yield lo
     if (hi <= lo) return
-    if (flow.kind !== "linear") {
-        const { u0 = 0, u1 = 1 } = flow
-        const steps = Math.max(2, segments)
-        const span = (flow.t1 - flow.t0) / (u1 - u0)
-        const at = t => (u0 + (t - flow.t0) / span) * steps
-        const eps = 32 * Number.EPSILON * steps
-        const last = at(hi) - eps
-        for (let i = Math.floor(at(lo) + eps) + 1; i < last; i++) {
-            yield flow.t0 + (i / steps - u0) * span
-        }
+    for (const u of interiorParameters(flow, lo, hi, segments)) {
+        yield timeAt(flow, u)
     }
     yield hi
 }
@@ -223,8 +249,10 @@ function timed(spec, geometry) {
         walk: Array.isArray(spec.walk) ? freezeVec3(spec.walk) : spec.walk ?? null,
         sample: geometry.kind === "curve" || spec.pureSampler ? spec.sample : undefined,
         pureSampler: spec.pureSampler === true,
+        atU: spec.atU,
         draw: Boolean(spec.draw ?? true),
         pass: spec.pass === true,
+        strand: spec.strand ?? 0,
         color: spec.color ?? "silver",
         thickness: spec.thickness ?? 2,
         headSize: spec.headSize ?? 10,
@@ -264,20 +292,20 @@ const KINDS = {
             assertInterval("ScrewFlow", spec.t0, spec.t1)
             const q0 = freezeVec3(spec.q0)
             const r0 = spec.r0 ?? spec.rotation ?? IDENTITY_ROTATION
-            const omegaBody = freezeVec3(spec.omegaBody ?? spec.omega)
-            const vBody = freezeVec3(spec.vBody ?? spec.v)
-            const dt = (spec.t1 - spec.t0) / 1000
+            const span = spec.t1 - spec.t0
+            const dt = span / 1000
+            const omegaRad = freezeVec3(spec.omegaRad ?? (spec.omegaBody ?? spec.omega ?? ZERO_VEC).map(x => x * dt))
+            const vDisp = freezeVec3(spec.vDisp ?? (spec.vBody ?? spec.v ?? ZERO_VEC).map(x => x * dt))
             const { ratio } = spec
-            const axial = spec.axial && (spec.axial.duration ? spec.axial : axialInterval(spec.axial, spec.t1, spec.t0))
-            const r1 = spec.r1 ?? (axial
-                ? turnRotation(r0, omegaBody, 1, axial, ratio)
-                : screwRotation(r0, omegaBody, dt))
-            const q1 = spec.q1 ?? screwPosition(q0, r0, omegaBody, vBody, dt)
+            const axial = bindAxial(spec.axial, span)
+            const r1 = spec.r1 ?? turnRotation(r0, omegaRad, 1, axial, ratio)
+            const q1 = spec.q1 ?? screwPosition(q0, r0, omegaRad, vDisp, 1)
             return timed(spec, {
                 kind: "screw", q0, q1: freezeVec3(q1), r0, r1, rotation: r1,
-                axial, ratio,
-                omegaBody, vBody, segments: spec.segments ?? requireSegments(screwSegments(
-                    omegaBody.map(x => x * dt), vBody.map(x => x * dt))),
+                axial, ratio, omegaRad, vDisp,
+                omegaBody: freezeVec3(spec.omegaRad ? omegaRad.map(x => x / dt) : spec.omegaBody ?? spec.omega),
+                vBody: freezeVec3(spec.vDisp ? vDisp.map(x => x / dt) : spec.vBody ?? spec.v),
+                segments: spec.segments ?? requireSegments(screwSegments(omegaRad, vDisp)),
             })
         },
 
@@ -416,9 +444,9 @@ export function paceMotion(step, binding, styleOf) {
         for (const { frame, ratio } of path.turns) {
             const { position, rotation } = frame.transform.deref()
             members.push({
-                kind: 'screw', target: frame, q0: position, r0: rotation, vBody: ZERO_VEC,
+                kind: 'screw', target: frame, q0: position, r0: rotation, vDisp: ZERO_VEC,
                 axial: step.axial, ratio, segments: 1,
-                omegaBody: [0, 0, step.omegaBody[2] * ratioNumber(ratio)], u0: driver.u0, draw: false,
+                omegaRad: [0, 0, step.omegaRad[2] * ratioNumber(ratio)], u0: driver.u0, draw: false,
                 ...styleOf(frame, color),
             })
         }
@@ -427,16 +455,19 @@ export function paceMotion(step, binding, styleOf) {
 
     const sampleAtU = sharedSample(path.sampleAtU)
     const u0 = path.u0 ?? 0
-    const project = id => t => sampleAtU(t <= t0 ? u0 : t >= t1 ? 1 : parameter(u0, (t - t0) / (t1 - t0))).get(id)
-    const sample = project(target.id)
-    const start = sample(t0), end = sample(t1)
+    const project = id => {
+        const atU = u => sampleAtU(u).get(id)
+        return { atU, pureSampler: true, sample: t => atU(t <= t0 ? u0 : t >= t1 ? 1 : parameter(u0, (t - t0) / (t1 - t0))) }
+    }
+    const projection = project(target.id)
+    const start = projection.atU(u0), end = projection.atU(1)
     const members = [{
-        ...driver, sample, pureSampler: true,
+        ...driver, ...projection,
         q0: start.position, q1: end.position, r0: start.rotation, r1: end.rotation,
     }]
     for (const { frame } of path.component) {
         members.push({
-            kind: "curve", sample: project(frame.id), pureSampler: true,
+            kind: "curve", ...project(frame.id),
             target: frame, segments, u0: path.u0, plotPath: path.plotPath, draw: false,
             ...styleOf(frame, color),
         })
@@ -466,36 +497,40 @@ export function createCoupledFlow({ t0, t1, members, owner = null, phaseAt = nul
     return Object.freeze(group)
 }
 
+export function fullSweep(flow) {
+    const span = flow.u1 - flow.u0
+    return span === 1 ? flow.omegaRad : flow.omegaRad.map(x => x / span)
+}
+
 export function flightPassage(members) {
     const [driver] = members
     const sampleAtU = driver.group?.sampleAtU ?? (u => new Map(members.map(m => [m.target.id, flowPoseAtU(m, u)])))
     if (driver.kind !== 'screw' || driver.draw || driver.pass) return { sampleAtU, segments: driver.segments }
-    const seconds = (driver.t1 - driver.t0) / (1000 * (driver.u1 - driver.u0))
-    const sweeps = members.filter(m => m.kind === 'screw').map(m => m.omegaBody.map(x => x * seconds))
+    const sweeps = members.filter(m => m.kind === 'screw').map(fullSweep)
     return { sampleAtU, ...sweepGrid(sweeps, driver.segments) }
 }
 
 function flowPoseAtU(flow, u) {
     if (u === flow.u0) return { position: flow.q0, rotation: flow.r0 }
     if (u === flow.u1) return { position: flow.q1, rotation: flow.r1 }
-    const fraction = (u - flow.u0) / (flow.u1 - flow.u0)
-    const t = flow.t0 + fraction * (flow.t1 - flow.t0)
-    if (flow.sample) return flow.sample(t)
-    const rotation = flow.axial ? turnRotation(flow.r0, flow.omegaBody, fraction, flow.axial, flow.ratio)
-        : flowRotationAt(flow, t)
-    return { position: positionOnCurve(flow, t), rotation }
+    if (flow.atU) return flow.atU(u)
+    if (flow.sample) return flowPoseAt(flow, timeAt(flow, u))
+    const fraction = localFraction(flow, u)
+    const rotation = flow.kind === 'linear' ? flow.rotation
+        : turnRotation(flow.r0, flow.omegaRad, fraction, flow.axial, flow.ratio)
+    return { position: positionAtFraction(flow, fraction), rotation }
 }
 
 export function flowPositionAt(flow, t) {
     if (t <= flow.t0) return flow.q0
     if (t >= flow.t1) return flow.q1
-    return positionOnCurve(flow, t)
+    if (flow.sample) return flow.sample(t).position
+    return positionAtFraction(flow, fractionAt(flow, t))
 }
 
-function positionOnCurve(flow, t) {
-    if (flow.sample) return flow.sample(t).position
-    if (flow.kind === "linear") return lerp3(flow.q0, flow.q1, (t - flow.t0) / (flow.t1 - flow.t0))
-    return screwPosition(flow.q0, flow.r0, flow.omegaBody, flow.vBody, (t - flow.t0) / 1000)
+function positionAtFraction(flow, fraction) {
+    if (flow.kind === "linear") return lerp3(flow.q0, flow.q1, fraction)
+    return screwPosition(flow.q0, flow.r0, flow.omegaRad, flow.vDisp, fraction)
 }
 
 export function connectedPassage(flow) {
@@ -503,28 +538,28 @@ export function connectedPassage(flow) {
     return driver.draw || driver.pass || (flow.plotPath && turnsInPlace(driver))
 }
 export function turnsInPlace(flow) {
-    return flow.kind === 'screw' && flow.vBody.every(x => x === 0)
+    return flow.kind === 'screw' && flow.vDisp.every(x => x === 0)
 }
 
 export function turnSweepAt(flow, t) {
     if (!turnsInPlace(flow) || t <= flow.t0) return null
-    const seconds = (clampTime(flow, t) - flow.t0) / 1000
-    return flow.omegaBody.map(x => x * seconds)
+    const fraction = fractionAt(flow, clampTime(flow, t))
+    return flow.omegaRad.map(x => x * fraction)
 }
 export function flowRotationAt(flow, t) {
     if (t <= flow.t0) return flow.r0 ?? flow.rotation
     if (t >= flow.t1) return flow.r1 ?? flow.rotation
     if (flow.sample) return flow.sample(t).rotation ?? flow.r0
     if (flow.kind === "linear") return flow.rotation
-    if (flow.axial) return turnRotation(flow.r0, flow.omegaBody, 1, axialInterval(flow.axial, t, flow.t0), flow.ratio)
-    return screwRotation(flow.r0, flow.omegaBody, (t - flow.t0) / 1000)
+    if (flow.axial) return turnRotation(flow.r0, flow.omegaRad, 1, axialInterval(flow.axial, t, flow.t0), flow.ratio)
+    return screwRotation(flow.r0, flow.omegaRad, fractionAt(flow, t))
 }
 
-export function poseSource({ kind, t0, t1, u0, u1, segments, q0, q1, r0, r1, vBody, omegaBody, axial, ratio, sample, pureSampler }) {
+export function poseSource({ kind, t0, t1, u0, u1, segments, q0, q1, r0, r1, omegaRad, vDisp, axial, ratio, sample, atU, pureSampler }) {
     const rotation = Object.freeze(cloneQuat(r0))
     return Object.freeze({
         kind, t0, t1, u0, u1, segments, q0, q1, rotation, r0: rotation, r1: Object.freeze(cloneQuat(r1)),
-        vBody, omegaBody, axial, ratio, sample, pureSampler,
+        omegaRad, vDisp, axial, ratio, sample, atU, pureSampler,
     })
 }
 
@@ -585,15 +620,37 @@ export function readFlowState(flow, t) {
     })
 }
 
-export function flowPolyline(flow, tEnd = flow.t1, segments) {
+export function flowPassage(flow, tEnd, pose, grid) {
+    if (tEnd <= flow.t0) return null
+    pose ??= flowPoseAt(flow, tEnd)
+    let points = grid
+    return {
+        flow, tEnd, pose,
+        get points() {
+            return points ??= flowPolyline(flow, tEnd, undefined, pose.position)
+        },
+    }
+}
+
+export function flowPolyline(flow, tEnd = flow.t1, segments, knot) {
     if (flow.plotPath && flow.group?.sampleAtU && segments == null) return flowPolylines([flow], tEnd).get(flow)
-    const times = flowKnots(flow, flow.t0, clampTime(flow, tEnd), segments)
-    return Array.from(times, t => flowPositionAt(flow, t))
+    const end = clampTime(flow, tEnd)
+    const points = [flow.q0]
+    if (end > flow.t0) {
+        for (const u of interiorParameters(flow, flow.t0, end, segments)) {
+            const point = flow.atU ? flow.atU(u).position
+                : flow.sample ? flowPositionAt(flow, timeAt(flow, u)) : positionAtFraction(flow, localFraction(flow, u))
+            points.push(point)
+        }
+        points.push(knot ?? flowPositionAt(flow, end))
+    }
+    return points
 }
 
 export function pencilParameter(flow, t) {
-    const { t0, t1, u0, u1 } = flow
-    return u0 + (u1 - u0) * ((clampTime(flow, t) - t0) / (t1 - t0))
+    if (t <= flow.t0) return flow.u0
+    if (t >= flow.t1) return flow.u1
+    return flow.u0 + (flow.u1 - flow.u0) * fractionAt(flow, t)
 }
 
 function pencilLines(members, tEnd, curve, grid) {
@@ -622,6 +679,10 @@ export function flowPolylines(members, tEnd, grid) {
     if (curve) return pencilLines(members, tEnd, curve, grid)
     const rows = new Map(), lines = new Map()
     for (const member of members) {
+        if (!member.sample || member.atU) {
+            lines.set(member, flowPolyline(member, tEnd))
+            continue
+        }
         lines.set(member, [])
         for (const t of flowKnots(member, member.t0, tEnd)) {
             if (!rows.has(t)) rows.set(t, [])
@@ -645,9 +706,11 @@ export function splitFlow(flow, tSplit) {
     }
     const state = flowStateAt(flow, tSplit)
     const knot = freezeVec3(state.position)
-    const fraction = (state.t - flow.t0) / (flow.t1 - flow.t0)
-    const cut = flow.u0 + (flow.u1 - flow.u0) * fraction
+    const fraction = fractionAt(flow, state.t)
+    const cut = pencilParameter(flow, state.t)
     const part = amount => ({
+        omegaRad: flow.omegaRad?.map(x => x * amount),
+        vDisp: flow.vDisp?.map(x => x * amount),
         advance: flow.advance == null ? null : flow.advance * amount,
         walk: typeof flow.walk === 'number' ? flow.walk * amount : flow.walk,
     })

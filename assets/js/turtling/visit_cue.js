@@ -23,7 +23,7 @@ export function visitCue(highlight, prior = null) {
         })
         const rotation = s.endRotation ?? s.rotation
         const turned = rotation && ['w', 'x', 'y', 'z'].some(k => rotation[k] !== s.rotation?.[k])
-        if (rotation && (turned || (moved && highlight.sighting))) {
+        if (rotation && (turned || (moved && highlight.sighting && !highlight.strokeOnly))) {
             const { w, x, y, z } = rotation
             const pose = new Versor(w, x, y, z)
             heads.push({ position: s.endPosition, forward: pose.rotateVec(1, 0, 0), up: pose.rotateVec(0, 0, 1) })

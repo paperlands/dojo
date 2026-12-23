@@ -240,6 +240,34 @@ defmodule DojoWeb.ShellLive.OuterShellTest do
     end
   end
 
+  describe "title marquee only animates long titles" do
+    test "short peer titles render static without animate-marquee" do
+      html =
+        Phoenix.LiveViewTest.render_component(DojoWeb.OuterShellLive,
+          id: "outer-shell",
+          locale: "en",
+          outershell: %OuterShell{addr: "//lowe.t/hatch", name: "lowe", active: true}
+        )
+
+      assert html =~ "@lowe&#39;s code"
+      refute html =~ "animate-marquee"
+    end
+
+    test "long peer titles (> 28 chars) animate with marquee" do
+      long_name = "archimedes_of_syracuse_geometry"
+
+      html =
+        Phoenix.LiveViewTest.render_component(DojoWeb.OuterShellLive,
+          id: "outer-shell",
+          locale: "en",
+          outershell: %OuterShell{addr: "//arch.t/hatch", name: long_name, active: true}
+        )
+
+      assert html =~ "@#{long_name}&#39;s code"
+      assert html =~ "animate-marquee"
+    end
+  end
+
   describe "waiting is the chip's breath, not a symbol (id:hw-phases)" do
     test "the ear's half is real, the eye's half is absent" do
       html =

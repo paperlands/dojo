@@ -21,6 +21,11 @@ export function createSessionClock() {
         paused: () => pinMs != null,
         reference,
 
+        restore(cursor) {
+            pinMs = cursor.pinMs
+            originMs = cursor.originMs
+            baseline = cursor.baseline && { ...cursor.baseline, source: cursor.baselineSource }
+        },
         pinned({ tMs, endMs = null, source = null } = {}) {
             const at = Math.max(0, Number.isFinite(tMs) ? tMs : (pinMs ?? 0))
             pinMs = originMs = at

@@ -1,4 +1,4 @@
-export const CANONICAL_ALIAS = Object.freeze({
+export const CANONICAL_ALIAS = Object.freeze(Object.assign(Object.create(null), {
     beColour: "color",
     becolour: "color",
     colour: "color",
@@ -12,13 +12,16 @@ export const CANONICAL_ALIAS = Object.freeze({
     turnspeed: "turnSpeed",
     hd: "hide",
     repeat: "loop",
-})
+}))
 
 export function canonicalCommandName(specOrName) {
     const raw = typeof specOrName === "string"
         ? specOrName
         : specOrName?.names?.[0] ?? ""
-    return CANONICAL_ALIAS[raw] ?? CANONICAL_ALIAS[raw.toLowerCase()] ?? raw
+    const lower = raw.toLowerCase()
+    return (Object.hasOwn(CANONICAL_ALIAS, raw) ? CANONICAL_ALIAS[raw] : null)
+        ?? (Object.hasOwn(CANONICAL_ALIAS, lower) ? CANONICAL_ALIAS[lower] : null)
+        ?? raw
 }
 
 export const LINEAR_COMMANDS = new Set(["fw", "jmp"])

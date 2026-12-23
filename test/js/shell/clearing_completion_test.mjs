@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import * as real from '../../../priv/static/vendor/cm6.js'
 import { createClearing, resolveClearingEscapeOwner } from '../../../assets/js/hooks/shell/clearing.js'
+import { divide } from '../../../assets/js/turtling/mafs/number.js'
 import { buildWorld } from '../laws/harness.mjs'
 
 const makeHarness = (docText = 'fw', cursor = docText.length, scheduleWorld) => {
@@ -254,6 +255,7 @@ const makeHarness = (docText = 'fw', cursor = docText.length, scheduleWorld) => 
     harness.cm6 = cm6
     harness.view = view
     harness.clearing = clearing
+    harness.turtle = turtle
     harness.scheduler = scheduler
     harness.ghosts = () => [...cues.values()]
     harness.runSource = (text, pos = text.length, explicit = false) => {
@@ -332,14 +334,21 @@ describe('clearing completion arbitration', () => {
         }), 'completion')
         assert.equal(resolveClearingEscapeOwner({
             snippetActive: true,
+            leverActive: true,
             proposalPhase: 'proposed',
             witnessPhase: 'active',
         }), 'snippet')
         assert.equal(resolveClearingEscapeOwner({
+            leverActive: true,
+            proposalPhase: 'proposed',
+            witnessPhase: 'active',
+        }), 'lever')
+        assert.equal(resolveClearingEscapeOwner({
             proposalPhase: 'proposed',
             witnessPhase: 'active',
         }), 'proposal')
-        assert.equal(resolveClearingEscapeOwner({ witnessPhase: 'active' }), 'witness')
+        assert.equal(resolveClearingEscapeOwner({ witnessPhase: 'active', auditionArmed: true }), 'witness')
+        assert.equal(resolveClearingEscapeOwner({ auditionArmed: true }), 'audition')
     })
 
     test('editing publishes text first; only the current trial may add a canvas reading', () => {
@@ -401,6 +410,7 @@ describe('clearing completion arbitration', () => {
         assert.equal(proposal.kind, 'completion')
         assert.equal(proposal.anchor.from, 1)
         assert.equal(proposal.ghostText, 'w 50')
+        assert.equal(proposal.meta.caption, 'distance')
         assert.ok(harness.ghosts().length > 0)
         assert.equal(harness.widgetText(), 'w 50')
         harness.clearing.dispose()
@@ -480,6 +490,124 @@ describe('clearing completion arbitration', () => {
         harness.clearing.dispose()
     })
 
+    test('explicit expression and condition witnesses join exact dynamic scope without leaking across defs or beings', () => {
+        const namesake = 'let len = 20\ndef petal len do\n  fw len\nend\nfw l\npetal 7'
+        const atOuter = namesake.indexOf('fw l\n') + 4
+        const outerHarness = makeHarness(namesake, atOuter)
+        const outerResult = outerHarness.runSource(namesake, atOuter, true)
+        const outerLen = outerResult.options.find(o => o.label === 'len')
+        assert.ok(outerLen?.detail.includes('= 20'))
+        outerHarness.clearing.dispose()
+
+        const afterBeing = 'as bird do\n  let secret = 42\n  fw secret\nend\nfw '
+        const beingHarness = makeHarness(afterBeing, afterBeing.length)
+        const beingResult = beingHarness.runSource(afterBeing, afterBeing.length, true)
+        assert.equal(beingResult.options.find(o => o.label === 'secret'), undefined)
+        beingHarness.clearing.dispose()
+
+        const multiDef = 'def petal len do\n  let step = 10\n  fw \nend\npetal 7\npetal 13'
+        const atDefBody = multiDef.indexOf('fw \n') + 3
+        const multiHarness = makeHarness(multiDef, atDefBody)
+        const multiResult = multiHarness.runSource(multiDef, atDefBody, true)
+        assert.ok(multiResult.options.find(o => o.label === 'step')?.detail.includes('= 10'))
+        const multiLen = multiResult.options.find(o => o.label === 'len')
+        assert.ok(multiLen)
+        assert.ok(!multiLen.detail.includes('='))
+        multiHarness.clearing.dispose()
+
+        const condDoc = 'let size = 40\ndef petal size do\n  fw size\nend\nwhen  do\n  \nend\npetal 7'
+        const atCond = condDoc.indexOf('when  do') + 5
+        const condHarness = makeHarness(condDoc, atCond)
+        const condResult = condHarness.runSource(condDoc, atCond, true)
+        const threshold = condResult.options.find(o => o.label === 'size > 10')
+        assert.ok(threshold?.detail.includes('= true'))
+        condHarness.clearing.dispose()
+
+        const literateDoc = ['###', '```', 'let len = 20', 'def petal len do', '  fw len', 'end', 'fw ', 'petal 7', '```', '###'].join('\n')
+        const atCell = literateDoc.indexOf('fw \n') + 3
+        const litHarness = makeHarness(literateDoc, atCell)
+        const litResult = litHarness.runSource(literateDoc, atCell, true)
+        assert.ok(litResult.options.find(o => o.label === 'len')?.detail.includes('= 20'))
+        litHarness.clearing.dispose()
+
+        const selfRhs = 'let secret = 48\nfw secret'
+        const atRhs = selfRhs.indexOf('48')
+        const rhsHarness = makeHarness(selfRhs, atRhs)
+        const rhsResult = rhsHarness.runSource(selfRhs, atRhs, true)
+        assert.equal(rhsResult.options.find(o => o.label === 'secret'), undefined)
+        rhsHarness.clearing.dispose()
+
+        const bigHarness = makeHarness('let size = 48\nfw s', 18)
+        bigHarness.setPointer({ position: [1, 2, 3], rotation: { w: 1, x: 0, y: 0, z: 0 }, extra: { n: 1n, third: divide(1, 3) } })
+        const bigResult = bigHarness.runSource('let size = 48\nfw s', 18, true)
+        assert.ok(bigResult.options.find(o => o.label === 'size')?.detail.includes('= 48'))
+        bigHarness.clearing.dispose()
+    })
+
+    test('switching completion choice before rAF retires prior idle trial and queued rAF never overwrites a peer proposal', () => {
+        const prevRaf = globalThis.requestAnimationFrame
+        const prevCancel = globalThis.cancelAnimationFrame
+        let nextId = 1
+        const frames = new Map()
+        globalThis.requestAnimationFrame = fn => {
+            const id = nextId++
+            frames.set(id, fn)
+            return id
+        }
+        globalThis.cancelAnimationFrame = id => frames.delete(id)
+        const flushRaf = () => {
+            for (const [id, fn] of [...frames]) {
+                frames.delete(id)
+                fn()
+            }
+        }
+        try {
+            const jobs = []
+            const enqueue = run => {
+                const job = { run, cancelled: false }
+                jobs.push(job)
+                return () => { job.cancelled = true }
+            }
+            const harness = makeHarness('f', 1, enqueue)
+            harness.runSource('f', 1)
+            harness.select('fw')
+            flushRaf()
+            assert.equal(harness.clearing.faces.proposal.read().proposal?.meta?.completionLabel, 'fw')
+            assert.equal(jobs.length, 1)
+
+            harness.select('faceto')
+            assert.equal(jobs[0].cancelled, true)
+            assert.equal(harness.clearing.faces.proposal.read().phase, 'idle')
+            jobs[0].run()
+            assert.equal(harness.clearing.faces.proposal.read().phase, 'idle')
+            assert.equal(harness.ghosts().length, 0)
+
+            flushRaf()
+            assert.equal(harness.clearing.faces.proposal.read().proposal?.meta?.completionLabel, 'faceto')
+            harness.clearing.dispose()
+
+            const peerHarness = makeHarness('f', 1, enqueue)
+            peerHarness.runSource('f', 1)
+            peerHarness.select('fw')
+            assert.equal(frames.size, 1)
+            peerHarness.clearing.faces.proposal.propose({
+                id: 'peer-before-raf',
+                kind: 'tail',
+                ghostText: 'fw 1',
+                anchor: { from: 0, to: 0 },
+                replacement: 'fw 1',
+                epochs: [],
+                context: { docRevision: 0, selectionSignature: '1-1' },
+            })
+            flushRaf()
+            assert.equal(peerHarness.clearing.faces.proposal.read().proposal?.id, 'peer-before-raf')
+            peerHarness.clearing.dispose()
+        } finally {
+            globalThis.requestAnimationFrame = prevRaf
+            globalThis.cancelAnimationFrame = prevCancel
+        }
+    })
+
     test('onPreviewClear leaves an unrelated peer proposal standing', () => {
         const harness = makeHarness('f', 1)
         harness.runSource('f', 1)
@@ -544,6 +672,7 @@ describe('clearing completion arbitration', () => {
         const proposal = harness.clearing.faces.proposal.read().proposal
         assert.equal(proposal.kind, 'spatial')
         assert.equal(proposal.ghostText, '50')
+        assert.equal(proposal.meta.caption, 'distance')
         assert.equal(proposal.replacement, '50')
         assert.equal(proposal.meta.mode, 'default')
         assert.equal(proposal.meta.advance, 'stay')
@@ -679,6 +808,7 @@ describe('clearing completion arbitration', () => {
 
         harness.moveCaret(3)
         assert.equal(harness.clearing.faces.proposal.read().phase, 'idle')
+        harness.view.dispatch({ changes: { from: 0, to: 3, insert: 'fw ' } })
         harness.onDoc()
         assert.equal(harness.clearing.faces.proposal.read().proposal.kind, 'spatial')
         harness.clearing.dispose()
@@ -734,6 +864,7 @@ describe('clearing completion arbitration', () => {
         assert.equal(harness.clearing.handleEscape(harness.view.contentDOM, { inEditor: true }), true)
         assert.equal(harness.ambientWatchers(), 0)
 
+        harness.view.dispatch({ changes: { from: 0, to: 3, insert: 'fw ' } })
         harness.onDoc()
         assert.equal(harness.ambientWatchers(), 1)
         harness.moveCaret(2)
@@ -1097,6 +1228,19 @@ describe('clearing completion arbitration', () => {
         nested.clearing.dispose()
     })
 
+    test('an unfinished binding invites a value without overwriting the name or claiming a law', () => {
+        for (const prefix of ['let r = ', 'let r=', 'let side =']) {
+            const h = makeHarness(prefix, prefix.length)
+            h.onDoc()
+            const p = h.clearing.faces.proposal.read().proposal
+            assert.equal(p.ghostText.trim(), '50')
+            assert.equal(p.meta.caption, 'value')
+            assert.equal(p.meta.optional, false)
+            assert.equal(h.pressKey('Tab'), true)
+            assert.equal(h.view.state.doc.toString(), prefix.trimEnd() + ' 50')
+            h.clearing.dispose()
+        }
+    })
     test('let being optional continuation is declined cleanly on Enter and accepted on Tab', () => {
         const declined = makeHarness('let A', 5)
         declined.onDoc()
@@ -1282,6 +1426,7 @@ describe('clearing completion arbitration', () => {
         rtHarness.onDoc()
         const rtProp = rtHarness.clearing.faces.proposal.read().proposal
         assert.equal(rtProp.ghostText, '30')
+        assert.equal(rtProp.meta.caption, 'angle °')
         assert.equal(rtProp.meta.mode, 'default')
         rtHarness.clearing.dispose()
 
@@ -1313,6 +1458,37 @@ describe('clearing completion arbitration', () => {
         assert.equal(header.view.state.selection.main.head, 12)
         assert.equal(header.status, 'active')
         header.clearing.dispose()
+    })
+
+    test('refreshAmbients re-entry during publishTrial yields to the newer ambient proposal instead of clobbering it', () => {
+        const jobs = []
+        const enqueue = (fn) => {
+            let cancelled = false
+            jobs.push({
+                run() { if (!cancelled) fn() },
+            })
+            return () => { cancelled = true }
+        }
+        const h = makeHarness('jmpto ', 6, enqueue)
+        const rot = { x: 0, y: 0, z: 0, w: 1 }
+        h.setPointer({ position: [32, 0, 0], rotation: rot, extra: { zone: 'canvas' } })
+        h.onDoc()
+        assert.equal(h.pressKey('Tab'), true)
+
+        let dirty = true
+        h.turtle.refreshAmbients = () => {
+            if (dirty) {
+                dirty = false
+                h.setPointer({ position: [75, 0, 0], rotation: rot, extra: { zone: 'canvas' } })
+            }
+            return h.turtle.ambientsSnapshot()
+        }
+
+        jobs.at(-1).run()
+        jobs.at(-1).run()
+        assert.equal(h.clearing.faces.proposal.handleTab(), true)
+        assert.equal(h.view.state.doc.toString(), 'jmpto [75, 0]')
+        h.clearing.dispose()
     })
 
 })

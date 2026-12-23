@@ -842,6 +842,45 @@ describe("Terminal (CM6)", () => {
             "cursor landed back where attention left it");
     });
 
+    test("return restores directed ranges, but an explicit fork destination still wins", () => {
+        const term = new Terminal(makeEditorStub(), makeMockCm6());
+        term.inner();
+        const first = term.currentBufferId();
+        const fork = { addr: 'friend', buffer_id: 'drawing', source: 'fw 100' };
+        const id = term.forkBuffer(fork);
+        const main = { anchor: 6, head: 3, from: 3, to: 6 };
+        const selection = { main, ranges: [{ anchor: 0, head: 2, from: 0, to: 2 }, main] };
+        term.shell.dispatch({ selection });
+        term.opBufferHandler({ op: 'select', target: first });
+        term.opBufferHandler({ op: 'select', target: id });
+        assert.deepEqual(term.shell.state.selection, selection);
+        term.opBufferHandler({ op: 'select', target: first });
+        term.forkBuffer({ ...fork, offset: 1 });
+        assert.equal(term.shell.state.selection.main.head, 1);
+    });
+    test("a new base with identical text replaces the edit and publishes one fresh claim", () => {
+        const cm6 = makeMockCm6();
+        const term = new Terminal(makeEditorStub(), cm6);
+        const returns = [], claims = [];
+        term.inner({ onReturn: id => returns.push(id) });
+        term.sourceBridge.sub(claim => claims.push(claim));
+        const work = { work_id: 'a'.repeat(64), source: 'fw 100', land: true };
+        const id = term.forkKeep({ ...work, base_id: work.work_id });
+        const doc = term.shell.state.doc;
+        term.shell.dispatch({ selection: cm6.EditorSelection.cursor(4) });
+        term.forkKeep({ ...work, base_id: 'b'.repeat(64) });
+        assert.equal(term.currentBufferId(), id);
+        assert.notEqual(term.shell.state.doc, doc);
+        assert.equal(term.shell.state.selection.main.head, 0);
+        assert.equal(claims.length, 2);
+        assert.notEqual(claims[0], claims[1]);
+        assert.deepEqual(returns, []);
+        term.shell.dispatch({ selection: cm6.EditorSelection.cursor(3) });
+        term.createBuffer('other', 'rt 90');
+        term.forkKeep({ ...work, base_id: 'c'.repeat(64) });
+        assert.equal(term.shell.state.selection.main.head, 0);
+        assert.deepEqual(returns, []);
+    });
     test("attend stays correctly separated across repeated switching", () => {
         const cm6  = makeMockCm6();
         const term = new Terminal(makeEditorStub(), cm6);

@@ -128,11 +128,9 @@ function walkTrajectory(scheduler, target, from, remainder, nowMs) {
 }
 function continuationTrajectory(remainder, curPose) {
     if (remainder.kind === 'screw') {
-        const durationSec = (remainder.durationMs ?? 0) / 1000
-        const omega = remainder.omegaBody
-        const velocity = remainder.vBody
-        if (!(durationSec > 1e-5) || !Array.isArray(omega) || !Array.isArray(velocity)) return null
-        const screw = { omegaRad: omega.map(x => x * durationSec), vDisp: velocity.map(x => x * durationSec) }
+        const { omegaRad, vDisp } = remainder
+        if (!Array.isArray(omegaRad) || !Array.isArray(vDisp)) return null
+        const screw = { omegaRad, vDisp }
         const steps = remainder.segments ?? screwSegments(screw.omegaRad, screw.vDisp)
         return steps && { steps, screw, at: screwDriver(curPose, screw) }
     }

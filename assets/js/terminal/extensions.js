@@ -56,18 +56,6 @@ export const buildExtensions = (cm6, {
         EditorView.scrollMargins.of(() => ({ bottom: 32 })),
 
         EditorView.domEventHandlers({
-            focus: (event, view) => {
-                setTimeout(() => {
-                    if (!view.hasFocus || view.state.readOnly) return;
-
-                    if (!view.state.selection.main.empty) return;
-                    view.dispatch({ selection: view.state.selection, scrollIntoView: true });
-                }, 100);
-                return false;
-            },
-        }),
-
-        EditorView.domEventHandlers({
             mousedown: (event, view) => {
                 if (!onLitLink || event.button !== 0) return false;
                 const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });

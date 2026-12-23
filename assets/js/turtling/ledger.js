@@ -15,12 +15,13 @@ export function createStock() {
 }
 
 export function createInk() {
-    return { resident: 0 }
+    return { resident: 0, run: 0, end: null }
 }
 
 export function resetInk(frame, stock) {
     stock.release(frame.ink.resident)
     frame.ink.resident = 0
+    frame.ink.end = null
 }
 
 export function setResident(frame, stock, n) {

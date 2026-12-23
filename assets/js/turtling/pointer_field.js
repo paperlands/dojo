@@ -401,7 +401,10 @@ export function solveSlotGhost({
     if (optional) {
         return solveOptionalGhost({ resolved, filled, needsLeadingSpace, slot })
     }
-    if (resolved.shape === "law") return null
+    if (resolved.shape === "law") {
+        if (slot?.kind !== "scalar") return null
+        return finish(resolved.id, (needsLeadingSpace ? " " : "") + slot.seed, null, null, "default", true)
+    }
     const slots = requiredSlotsOf(resolved)
     if (argIndex < 0 || argIndex >= slots.length) return null
     if (argIndex === 0) {

@@ -39,8 +39,7 @@ const continuousLine = (n) => `loop ${n} do\n  fw 1\n  rt 0.01\nend`
 // No ink at all: the turtle turns in place. Zero path events, zero yields.
 const pureCompute = (n) => `loop ${n} do\n  rt 1\nend`
 
-// Same walk, but every step breaks the stroke (beColour → stroke: "break").
-const strokeBroken = (n) => `loop ${n} do\n  fw 1\n  rt 0.01\n  beColour random\nend`
+const strokeBroken = (n) => `loop ${n} do\n  fw 1\n  rt 0.01\n  beColour count/24\nend`
 
 // ---------------------------------------------------------------------------
 // The instrument — real wall clock (pacer_test's fake clock only ages on
@@ -120,24 +119,18 @@ function run(src, { sliceMs = 4, maxTicks = 200000, breathEvery = 0 } = {}) {
 // ---------------------------------------------------------------------------
 
 describe("the meter — commandCount already counts the work", () => {
-    test("no command in the table produces more than one point", () => {
-        // A cost-proportional command (an `arc` that emits 100 points for one
-        // command) would be an unbudgeted BIF: charged one reduction, doing N
-        // units of work. Assay the whole table.
-        const ctx = {
-            transform: { position: [0, 0, 0], rotation: [0, 0, 0, 1] },
-            style: { color: "#fff", thickness: 1, down: true, showTurtle: 10 },
-        }
+    test("sampled travel declares its cost; other proposals have at most one destination", () => {
+        const ctx = createActorState({ style: { color: "#fff", thickness: 1 } })
+        const arc = COMMANDS.get("arc")(ctx, 10, 90)
+        assert.ok(arc.points.length > 1)
+        assert.equal(arc.points.length, arc.screw.segments)
         const multiPoint = []
         for (const [name, fn] of COMMANDS) {
             let result
             try { result = fn(ctx, 1) } catch { continue }
             if (!result) continue
-            // `point` is a single vec3 or absent. Anything array-of-arrays would
-            // be a multi-point command.
-            if (Array.isArray(result.point) && Array.isArray(result.point[0])) {
-                multiPoint.push(name)
-            }
+            if (result.points && result.points.length !== result.screw?.segments) multiPoint.push(name)
+            if (Array.isArray(result.transform?.position?.[0])) multiPoint.push(name)
             if (result.effects && result.effects.length > 2) multiPoint.push(name)
         }
         assert.deepEqual(multiPoint, [],
@@ -219,19 +212,19 @@ function pureRun(src, breathEvery = 0) {
 }
 
 const fingerprint = (paths) =>
-    paths.map((p) => `${p.color}|${p.filled}|${p.points.map(
+    paths.map((p) => `${p.color}|${p.thickness}|${p.points.map(
         (pt) => pt.map((x) => Number(x).toFixed(6)).join(",")).join(";")}`)
 
 describe("the breath does not move truth", () => {
     // Colour breaks AND jump breaks AND long extends — several path shapes, so
-    // a reordering has somewhere to show. `beColour 0.5` and not `random`:
+    // a reordering has somewhere to show. `beColour count/24` and not `random`:
     // `random` is unseeded (D027 R2.6), so two runs of the SAME program differ
     // in colour. A fixture built on it measures that, not the breath — which is
     // what the control below exists to catch.
     const mixed = `loop 3000 do
   fw 1
   rt 0.7
-  beColour 0.5
+  beColour count/24
   fw 2
   jmp 1
 end`

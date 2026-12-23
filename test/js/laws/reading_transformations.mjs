@@ -45,10 +45,23 @@ function inspect(source) {
         return result.status === 'ready' ? result.terminalPose.position : result.error ?? result.reason
     })
 }
+function failSetup(name, { errors }, t) {
+    const detail = errors.length
+        ? errors.map(e => (e.span?.line ? `line ${e.span.line}: ${e.message}` : e.message)).join('; ')
+        : `did not settle at t=${t}`
+    const error = new Error(`setup failed for ${name}: ${detail}`)
+    error.code = 'READING_SETUP_FAILED'
+    error.errors = errors
+    throw error
+}
 export function runReadingQuestions(form, questions, options = {}) {
     const spec = formOf(form, 'form')
     if (!spec.source || !Array.isArray(questions) || !questions.length) throw new Error('form source and non-empty questions are required')
-    const world = walk(spec.source, { ...options, ...(spec.options ?? {}) })
+    const world = walk(spec.source, {
+        ...options,
+        ...(spec.options ?? {}),
+        onSetupFail: (result, t) => failSetup(spec.name, result, t),
+    })
     const inspection = options.inspect ? inspect(spec.source) : null
     const state = { time: 0, lastPlan: null, lastRegions: new Map() }
     const observations = questions.map((question, index) => {
@@ -188,16 +201,16 @@ export function comparePassageForms({ baseline, variants, trace = 'ink', times =
     return { ok: !diagnostics.length, baseline: baseSummary, variants: variantSummaries, diagnostic: diagnostics[0] ?? null, diagnostics }
 }
 
-export function readingSeed(expression, xs = [8, -4, 8]) {
+export function readingSeed(expression, xs = [8, -4, 8], start = xs[0]) {
     const image = name => expression.replace(/\bx\b/g, name + '.x')
     const point = expr => `let Q=(${expr},3,0)`
-    const form = body => `let M\nas M do\n  jmpto (${xs[0]},1,0)\nend\n${body}`
+    const form = body => `let M\nas M do\n  jmpto (${start},1,0)\nend\n${body}`
     const questions = xs.map((x, i) => ({ name: `${i + 1}: x=${x}`, supplied: { M: [x, 1] }, targets: ['Q'] }))
     return { image, point, form, questions }
 }
 
-export function readingTransformationExperiment(expression = 'x/2', xs) {
-    const { image, point, form, questions } = readingSeed(expression, xs)
+export function readingTransformationExperiment(expression = 'x/2', xs, start) {
+    const { image, point, form, questions } = readingSeed(expression, xs, start)
     return {
         name: expression, questions,
         baseline: form(point(image('M'))),

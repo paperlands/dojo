@@ -1,4 +1,5 @@
 import { initialWitnessField, projectWitnessView, stepWitness } from "../../editor/witness-field.js"
+import { observeVisit } from "../../editor/series-reading.js"
 import { evaluateCandidate } from "../../turtling/detached_eval.js"
 import { visitCue } from "../../turtling/visit_cue.js"
 
@@ -80,6 +81,7 @@ export function createWitnessField({
 
     return {
         get state() { return state },
+        observe() { return observeVisit(state, comparison?.read(state)) },
         showSeries(series, docRevision, visitIndex = 0, question = null) {
             return dispatch({ type: "series", series, docRevision, visitIndex, question })
         },
@@ -88,6 +90,9 @@ export function createWitnessField({
         },
         attend(witness, line, head, docRevision, term = null, play = null) {
             return dispatch({ type: "attend", witness, line, head, docRevision, term, play })
+        },
+        rewatch(witness, line, docRevision, term, family) {
+            return dispatch({ type: "rewatch", witness, line, docRevision, head: term.from, term: family ? null : term })
         },
         watch(term, head = null) {
             return dispatch({ type: "watch", term, head })
@@ -111,6 +116,18 @@ export function createWitnessField({
         },
         stepVisit(delta, grip = null) {
             return dispatch({ type: "stepVisit", delta, grip })
+        },
+        previewVisit(term, index) {
+            if (!alive || !projected || state.term !== term || state.following || isSuppressed?.()) return
+            if (index == null) {
+                turtle?.setCue?.("witness", projected.cue)
+                return
+            }
+            const row = state.visits[index]
+            if (!row) return
+            const next = stepWitness(state, { type: "stepVisit", delta: index - (state.visitIndex ?? -1) })
+            const { highlight, prior } = projectWitnessView(next.state, projected.series)
+            turtle?.setCue?.("witness", visitCue(highlight, prior))
         },
         selectVisit(seq) {
             return dispatch({ type: "selectVisit", seq })

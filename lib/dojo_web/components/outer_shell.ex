@@ -43,20 +43,28 @@ defmodule DojoWeb.OuterShellLive do
     ~H"""
     <div class="relative outershell pt-30 right-0 lg:pt-20 lg:right-2 w-full lg:-left-1/2 lg:w-[150%]">
       <div class="flex items-start justify-between gap-4 mb-1 pr-2 w-full">
-        <!-- overflow-hidden clips the scroll; whitespace-nowrap prevents wrapping -->
+        <% title = head_title(@locale, @outershell) %>
         <div class="overflow-hidden w-full whitespace-nowrap">
-          <!-- ONE wrapper moves as a unit — not two separate spans -->
-          <div class="flex w-max animate-marquee">
-            <span class="inline-block pr-32 mt-1 text-sm lg:text-lg font-bold text-secondary-content leading-tight">
-              {head_title(@locale, @outershell)}
-            </span>
-            <span
-              aria-hidden="true"
-              class="inline-block pr-32 mt-1 text-sm lg:text-lg font-bold text-secondary-content leading-tight"
+          <%= if String.length(title) > 28 do %>
+            <div class="flex w-max animate-marquee">
+              <span class="inline-block pr-32 mt-1 text-sm lg:text-lg font-bold text-secondary-content leading-tight">
+                {title}
+              </span>
+              <span
+                aria-hidden="true"
+                class="inline-block pr-32 mt-1 text-sm lg:text-lg font-bold text-secondary-content leading-tight"
+              >
+                {title}
+              </span>
+            </div>
+          <% else %>
+            <div
+              class="mt-1 text-sm lg:text-lg font-bold text-secondary-content leading-tight truncate"
+              title={title}
             >
-              {head_title(@locale, @outershell)}
-            </span>
-          </div>
+              {title}
+            </div>
+          <% end %>
         </div>
 
         <div class="flex items-center gap-1 flex-shrink-0">

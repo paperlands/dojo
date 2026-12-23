@@ -23,6 +23,7 @@ import { createOuterRecovery } from "./outer-recovery.js"
 import { createSelectionIntent, installSelection, releaseSelection, requestSelection } from "./selection-intent.js"
 import { link } from "../../link.js"
 import { dispatchPhx, isKeepAddress } from "./outer-shell-payload.js"
+import { returnFocusToCore, setOuterOpen } from "./room-chrome.js"
 
 export const isKeepRoom = () => isKeepAddress(link.read("addr"))
 
@@ -60,7 +61,7 @@ export const outer = {
             }
             const token = intent.open(payload)
             if (!token) return false
-            document.getElementById("outer-open")?.classList.add("is-open")
+            setOuterOpen(document, true)
             requestSelection(intent, token, () => hook.pushEvent("restoreShell", payload),
                 (descriptor) => dispatchPhx("outerIntent", descriptor))
             return true
@@ -428,7 +429,7 @@ function mountOuter(hook, { term, cm6 }) {
                 follow_peer: false,
             })
         }
-        document.getElementById("outer-open")?.classList.add("is-open")
+        setOuterOpen(document, true)
 
         const opening = !!payload?.addr && payload.addr !== shownAddr;
         if (opening) {
@@ -488,7 +489,7 @@ function mountOuter(hook, { term, cm6 }) {
 
         if (!intent.acceptedClose(payload)) return
         departOuter()
-        document.getElementById("outer-open")?.classList.remove("is-open")
+        setOuterOpen(document, false)
         if (term.drafting()) leaveDraft()
         if (shownAddr) {
             scene.remove(shownAddr, OUTERSHELL)
@@ -508,6 +509,11 @@ function mountOuter(hook, { term, cm6 }) {
         if (envEl) envEl.dataset.outerState = "ok"
         reask()
         refreshSelection();
+        returnFocusToCore(
+            document,
+            [envEl, outerEl, outerEl?.closest?.('.outershell')],
+            () => getTerm("coreshell")?.shell?.focus?.()
+        )
 
     }
 
@@ -534,7 +540,7 @@ function mountOuter(hook, { term, cm6 }) {
         if (!recovery.mirror(descriptor)) return
         const addr = subject()
         if (addr !== shownAddr) departOuter()
-        if (addr) document.getElementById("outer-open")?.classList.add("is-open")
+        if (addr) setOuterOpen(document, true)
         if (term.drafting() && addr !== shownAddr) leaveDraft()
         refreshSelection()
     }

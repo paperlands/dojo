@@ -313,6 +313,21 @@ describe('applyControlWrap', () => {
         assert.equal(def.insert, 'def step do\n  fw 50\n  rt 30\nend\nstep')
     })
 
+    test('the control deck fills the available line and never cuts a command at the caret', () => {
+        for (const [source, expected, line] of [
+            ['|', 'loop 5 do\n  |\nend', 0],
+            ['loop 3 do\n  |  \nend', 'loop 3 do\n  loop 5 do\n    |\n  end\nend', 1],
+            ['fw |100', 'fw 100\nloop 5 do\n  |\nend', 1],
+        ]) {
+            const doc = source.replace('|', '')
+            const at = source.indexOf('|')
+            const wrap = applyControlWrap(doc, { from: at, to: at }, 'loop')
+            assert.equal(doc.slice(0, wrap.from) + wrap.insert + doc.slice(wrap.to), expected.replace('|', ''))
+            assert.equal(wrap.cursorOffset, expected.indexOf('|'))
+            assert.equal(wrap.flashFromLine, line)
+            assert.equal(wrap.flashToLine, line + 2)
+        }
+    })
     test('inserts clean empty frame when selection is empty', () => {
         const doc = 'fw 50'
         const empty = applyControlWrap(doc, { from: 5, to: 5 }, 'loop', ['5'])

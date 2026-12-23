@@ -61,6 +61,10 @@ export class DojoOrbitControls extends OrbitControls {
 
     update(deltaTime = null) {
         const changed = super.update(deltaTime)
+        if (!changed && this.enableDamping && !this.autoRotate) {
+            this._panOffset.set(0, 0, 0)
+            this._sphericalDelta.set(0, 0, 0)
+        }
         const standoff = this.dollyStandoff
         if (!(standoff > 0) || !this.object.isPerspectiveCamera) return changed
         const gap = this.object.position.distanceTo(this.target)

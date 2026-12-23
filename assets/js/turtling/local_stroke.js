@@ -1,3 +1,5 @@
+import { instant } from './instruments.js'
+import { inkPath } from './stroke.js'
 import { Versor } from './mafs/versors.js'
 import { compileStroke, matchesPlan, strokeInputs } from './stroke_plan.js'
 import { tracePoints } from './trace_builder.js'
@@ -9,7 +11,7 @@ function copyPose({ rotation: q, position }) {
 export function strokeSite(body, state, opts) {
     if (state.motionProtocol || state.trialBudget || state.witnessObserver || state.fwOccurrences ||
         state.breakLine != null || state.rebase !== undefined || opts.transform || state.strict || state.rehearsal ||
-        !state.style.down || state.style.speed !== Infinity || state.style.turnSpeed !== Infinity) return null
+        !state.pen.down || !instant(state.pace)) return null
 
     const scope = opts.scope ?? {}
     let plan = state.previousStroke?.plan
@@ -73,7 +75,7 @@ export function replayStroke(state, site, stroke) {
     state.stmtTag = saved.stmtTag
     state.beatLines = new Set(saved.lines)
     state.localStroke = saved
-    stroke.path = { type: 'path', color: state.style.color, thickness: state.style.thickness, points, filled: false }
+    stroke.path = inkPath(state.pen, points)
     if (saved.tags) stroke.path.tags = saved.tags
     return true
 }

@@ -198,10 +198,10 @@ end`)
     rail.seek(2100)
     const bar = stage(ring.replace('  arc', '  fw 10\n  arc'))
     const driver = bar.host.children.get('B')
-    driver.batch.style.down = false
+    driver.batch.pen.down = false
     bar.seek(200)
     assert.equal(driver.inFlight.draw, false)
-    driver.batch.style.down = true
+    driver.batch.pen.down = true
     bar.seek(2200)
     for (const w of [rail, bar]) {
         const runs = w.path('ink')

@@ -1,7 +1,8 @@
-import { COMMANDS, DEFAULT_STYLE, contractOf, screwTravel } from "./commands.js"
+import { COMMANDS, contractOf, screwTravel } from "./commands.js"
+import { instruments, instant } from "./instruments.js"
 import { identicalPose, SE3 } from "./se3.js"
 import { recenterPose } from "./view.js"
-import { createStroke, extend as strokeExtend, extendContour as strokeExtendContour, flush as strokeFlush, breakStroke as strokeBreak, fill as strokeFill, strokeCue } from "./stroke.js"
+import { createStroke, drawPassage, extendContour, flush as strokeFlush, lift, fill } from "./stroke.js"
 import { matchPattern } from "./match.js"
 import { storageSpace } from "./localize.js"
 import { parseMemo } from "./mafs/parse_memo.js"
@@ -16,11 +17,12 @@ import { makeUse, componentUse, useFrames } from "./laws/use.js"
 
 import { firstMeeting, incidence, isPath, visits } from "./geometry.js"
 import { finiteVisits } from "./traversal.js"
-import { TraceBuilder } from './trace_builder.js'
+import { TraceBuilder, retainTravel } from './trace_builder.js'
 import { recordTravel } from './standing_trace.js'
-import { createCueLedger } from './cue_ledger.js'
+import { createCueLedger, inkCue, recordCueTravel, recordCueTurn, recordFlightCue } from './cue_ledger.js'
 import { strokeSite, recordStrokeWalk, saveStroke, replayStroke } from './local_stroke.js'
-import { axialInterval, linearContinuation, screwPosition, screwRotation, turnRotation, screwVertices } from "./flow.js"
+import { axialInterval, flowPoseAt, flowPassage, linearContinuation, paceMotion, screwPosition, turnRotation, screwVertices } from "./flow.js"
+import { isBrokenOpen, isStrayEnd } from "./parse.js"
 
 const envNum = (name) => {
     if (typeof process === "undefined") return 0
@@ -113,7 +115,7 @@ export function createActorState(opts = {}, inheritedLimits = null) {
         transform: initialTransform(opts),
         lens: !!opts.lens,
 
-        style: { ...DEFAULT_STYLE, ...(opts.style || {}), ...(opts.color ? { color: opts.color } : {}), ...(opts.lens ? { down: false } : {}) },
+        ...instruments(opts),
         functions: opts.functions ? { ...opts.functions } : {},
 
         random: opts.random || Math.random,
@@ -167,6 +169,7 @@ export function createActorState(opts = {}, inheritedLimits = null) {
         stmtTag: 0,
         frameName: opts.frameName ?? null,
         witnessObserver: typeof opts.witnessObserver === "function" ? opts.witnessObserver : null,
+        observeEmpty: opts.observeEmpty === true,
         witnessRun: opts.witnessObserver ? Object.freeze({ name: opts.frameName, launchedBy: opts.launchedBy ?? null }) : null,
         touch: null,
         loop: null,
@@ -180,7 +183,7 @@ export function* execute(ast, deps, opts = {}) {
 
     const state = opts.actorState || createActorState(opts)
 
-    const stroke = createStroke()
+    const stroke = createStroke(state.strokeMax)
 
     deps.space ??= storageSpace(SE3.identity)
     state.deps = deps
@@ -245,7 +248,7 @@ export function* execute(ast, deps, opts = {}) {
 export function headEventOf(state, pose = state?.transform) {
     return {
         type: 'head', position: [...pose.position], rotation: pose.rotation,
-        headSize: state?.style?.showTurtle, color: state?.style?.color,
+        headSize: state?.headSize, color: state?.pen?.color,
     }
 }
 
@@ -500,7 +503,10 @@ function* walkBody(body, rootScope, state, stroke) {
                 state.beatLines.add(node.span.line)
             }
             let witnessEntry = null
-            if (state.witnessObserver && node.span?.line != null && node.type !== "Empty" && node.type !== "Error") {
+            const observeNode = node.type !== "Error" && (node.type !== "Empty" || (
+                state.observeEmpty && !node.meta?.meadow && !node.meta?.cellFence && node.meta?.comment == null
+            ))
+            if (state.witnessObserver && node.span?.line != null && observeNode) {
                 const entryWorld = state.deps.space.sample().toWorld(state.transform)
                 const startP = entryWorld.position
                 const startR = entryWorld.rotation
@@ -515,7 +521,7 @@ function* walkBody(body, rootScope, state, stroke) {
                     frameName: state.frameName,
                     callDepth: scope["__depth__"] || 0,
                     stmtTag: state.stmtTag,
-                    penDown: state.style.down === true,
+                    penDown: state.pen.down === true,
                     position: [startP[0], startP[1], startP[2]],
                     rotation: startR,
                 }
@@ -798,7 +804,7 @@ function* walkBody(body, rootScope, state, stroke) {
                         witnessEntry.invocation = nextFrame.context.mark
                     }
                     stack.push(nextFrame)
-                } else if (!target && !state.motionProtocol && !state.touch && state.style.speed === Infinity && state.style.turnSpeed === Infinity) {
+                } else if (!target && !state.motionProtocol && !state.touch && instant(state.pace)) {
                     const emitted = runDirectCommand(node.value, spec, args, state, stroke,
                         state.fwOccurrences && node.value === 'fw' ? node : null, witnessEntry)
                     if (emitted) {
@@ -899,9 +905,15 @@ function* walkBody(body, rootScope, state, stroke) {
                 break
 
             case 'Empty':
+                if (node.meta?.cellFence) top.brokenOpens = 0
                 break
 
             case 'Error':
+                if (isStrayEnd(node) && top.brokenOpens > 0) {
+                    top.brokenOpens--
+                    break
+                }
+                if (isBrokenOpen(node)) top.brokenOpens = (top.brokenOpens ?? 0) + 1
                 if (state.strict) {
                     const strict = new Error(`construction refused: '${node.value}' did not parse`)
                     strict.kind = 'strict'
@@ -924,10 +936,10 @@ function* walkBody(body, rootScope, state, stroke) {
                 witnessEntry.endPosition = endP
                 witnessEntry.endRotation = endWorld.rotation
                 witnessEntry.displaced = displaced
-                witnessEntry.color = state.style?.color ?? null
+                witnessEntry.color = state.pen.color
                 witnessEntry.scope = witnessScopeOf(scope, state)
                 const trace = state.traceBuilder
-                if (witnessEntry.firstPoint === 0 && witnessEntry.stroke === "extend") witnessEntry.firstPoint++
+                if (witnessEntry.firstPoint === 0 && witnessEntry.draw) witnessEntry.firstPoint++
                 if (trace && trace.pointCount > witnessEntry.firstPoint + 1 && !displaced) {
                     witnessEntry.afterPoint = trace.pointCount
                     witnessEntry.readTrace = state.readWitnessTrace ??= trace.seal.bind(trace)
@@ -1004,205 +1016,88 @@ function* walkPlaces(places, scope, state, stroke) {
     }
 }
 
-export function recordAcceptedSegment(state, from, to, continuous) {
-    const recorded = state.traceBuilder.recordSegment(from, to, continuous, state.traceSpan, state.rebased)
-    state.rebased = false
-    return recorded
-}
-
-function retainPlace(state, continuous, convert, fromWorld, fromLocal) {
-    const basis = convert ?? state.deps.space.sample()
-    const start = continuous && (state.rebased || state.traceBuilder.pointCount === 0)
-    return recordAcceptedSegment(state, start ? fromWorld ?? basis.toWorldPoint(fromLocal) : null,
-        basis.toWorldPoint(state.transform.position), continuous)
-}
-
-function cueLedgerIn(state, basis) {
-    const ledger = state.cueLedger
-    if (!ledger) return null
-    if (state.cueBasis === undefined) state.cueBasis = basis
-    if (basis === state.cueBasis) return ledger
-    const hosted = state.hostedCueLedgers ??= new Map()
-    if (!hosted.has(basis)) hosted.set(basis, createCueLedger(ledger.provenance))
-    return hosted.get(basis)
-}
-
-// ink lands at sink admission while turns land where they happen: the step is the walk clock both share
-export const cueWalkStep = (state) => (state.cueStep = (state.cueStep ?? 0) + 1)
-
-function cueTravel(state, stroke, from, result) {
-    const to = result.transform?.position ?? result.point ?? state.transform.position
-    const points = result.points ? [[...from], ...result.points] : null
-    const rot = state.transform.rotation
-    if (result.stroke !== "extend") return recordCueTravel(state, from, to, false, rot, state.stmtTag, points)
-    strokeCue(stroke, { from: [...from], to: [...to], draw: true, rot, tag: state.stmtTag, points,
-        breakBefore: state.cueBreak, step: cueWalkStep(state) })
-    state.cueBreak = null
-}
-
-export function recordCueTravel(state, from, to, draw, rot, tag = state.stmtTag, points = null,
-    basis = state.cueSink, projection = state.cueTransform, ledger = null, breakBefore = state.cueBreak,
-    step = cueWalkStep(state)) {
-    const target = ledger ?? cueLedgerIn(state, basis)
-    if (!target) return
-    if (!ledger) state.cueBreak = draw ? null : 'lift'
-    if (projection) {
-        from = SE3.apply(projection, from)
-        to = SE3.apply(projection, to)
-        rot = projection.rotation.multiply(rot)
-        if (points) points = points.map(p => SE3.apply(projection, p))
-    }
-    if (points) target.recordPolyline(points, tag, rot, draw, breakBefore, step)
-    else if (draw) target.recordStroke(from, to, tag, rot, breakBefore, step)
-    else target.recordGlide(from, to, tag, rot, step)
-}
-
-export function recordCueTurn(state, position, omegaRad, from, to, tag = state.stmtTag,
-    basis = state.cueSink, projection = state.cueTransform, axial = null) {
-    const ledger = cueLedgerIn(state, basis)
-    if (!ledger) return
-    if (projection) {
-        position = SE3.apply(projection, position)
-        from = projection.rotation.multiply(from)
-        to = projection.rotation.multiply(to)
-    }
-    ledger.recordTurn(position, omegaRad, from, to, tag, cueWalkStep(state), axial)
-}
-
-function resolveScrewStep(result, style) {
+function resolveScrewStep(result, pace, draw) {
     const { turn } = result
     const screw = turn ?? result.screw
     if (!screw) return null
     const { omegaRad, steeringDeg = screw.angleDeg, distance = 0, vDisp = [0, 0, 0], segments = 1 } = screw
-    const linear = distance > 0 && Number.isFinite(style.speed) ? distance / style.speed : 0
-    const angular = steeringDeg > (turn ? 1e-9 : 0) && Number.isFinite(style.turnSpeed) ? steeringDeg / style.turnSpeed : 0
+    const linear = distance > 0 && Number.isFinite(pace.speed) ? distance / pace.speed : 0
+    const angular = steeringDeg > 0 && Number.isFinite(pace.turnSpeed) ? steeringDeg / pace.turnSpeed : 0
     const durationMs = Math.max(linear, angular) * 1000
-    return durationMs > 1e-9 ? { omegaRad, vDisp, durationMs, draw: result.stroke === 'extend', segments, isPureTurn: !!turn, axial: screw.axial } : null
+    return durationMs > 0 ? { omegaRad, vDisp, durationMs, draw, segments, isPureTurn: !!turn, axial: screw.axial } : null
 }
 
-function retainPolyline(state, points, continuous, convert, fromWorld, fromLocal) {
-    const basis = convert ?? state.deps.space.sample()
-    let prev = fromWorld ?? basis.toWorldPoint(fromLocal)
-    let recorded = false
-    for (let i = 0; i < points.length; i++) {
-        const next = basis.toWorldPoint(points[i])
-        const start = i === 0 && continuous && (state.rebased || state.traceBuilder.pointCount === 0)
-        if (recordAcceptedSegment(state, start ? prev : null, next, continuous)) recorded = true
-        prev = next
-    }
-    return recorded
-}
-
-function extendStrokePoints(stroke, points, style, tag, strokeMax) {
-    let flushed = null
-    for (let i = 0; i < points.length; i++) {
-        strokeExtend(stroke, points[i], style, tag)
-        if (strokeMax !== 0 && stroke.path.points.length >= strokeMax) {
-            const event = strokeFlush(stroke)
-            if (event) (flushed ??= []).push(event)
-        }
-    }
-    return flushed
+function propose(cmd, state, transform, args, route) {
+    const ctx = { transform, pen: state.pen, headSize: state.headSize, labelSize: state.labelSize,
+        random: state.random, as: consumerOf(state) }
+    if (route) return screwTravel(ctx, route)
+    return args.length === 0 ? cmd(ctx)
+        : args.length === 1 ? cmd(ctx, args[0])
+        : args.length === 2 ? cmd(ctx, args[0], args[1])
+        : cmd(ctx, ...args)
 }
 
 function runDirectCommand(name, spec, args, state, stroke, observedFw, witness) {
     const cmd = spec?.fn ?? COMMANDS.get(name)
-    if (!cmd) {
-        throw new Error(`Function ${name} not defined`)
-    }
+    if (!cmd) throw new Error(`Function ${name} not defined`)
     chargeCommand(state)
     adoptRebase(state)
-
     const from = state.transform
-    const ctx = {
-        transform: from,
-        style: state.style, lens: state.lens,
-        random: state.random,
-        as: consumerOf(state),
+    const result = propose(cmd, state, from, args)
+    const draw = draws(state, result)
+    if (witness) witness.draw = draw
+    const before = observedFw && state.traceBuilder.pointCount
+    const out = commitInstant(state, stroke, from, result, draw)
+    if (observedFw && draw && state.traceBuilder.pointCount > before && args.length === 1 && Number.isFinite(args[0]) && args[0] !== 0) {
+        const site = state.sourceAdmission?.argumentSite(observedFw, 0)
+        if (site) state.fwOccurrences.append(site, args[0], state.traceBuilder.pointCount - 1)
     }
-    const result = args.length === 0 ? cmd(ctx)
-        : args.length === 1 ? cmd(ctx, args[0])
-        : args.length === 2 ? cmd(ctx, args[0], args[1])
-        : cmd(ctx, ...args)
+    return out
+}
 
-    if (witness) witness.stroke = result.stroke
-    const patch = result.transform
-    const effects = result.effects
-    if (effects) {
-        for (let i = 0; i < effects.length; i++) {
-            const event = effects[i]
-            if (event.type === "wait") {
-                measure(state.elapsedTime + event.duration, { as: consumerOf(state), expr: "elapsed time" })
-            }
-        }
-    }
+function draws(state, result) {
+    return Boolean(result.travel && !result.jump && state.pen.down)
+}
 
-    let nextTransform = null
-    if (patch) {
-        nextTransform = {
-            rotation: patch.rotation ?? from.rotation,
-            position: patch.position ?? from.position,
-        }
-        state.transform = nextTransform
+function commitInstant(state, stroke, from, result, draw, basis, fromWorld, atomicCouple) {
+    const { transform, travel, turn, points, effects } = result
+    if (transform) state.transform = transform
+    if (travel) {
+        const to = transform.position
+        if (!atomicCouple && state.plots) recordTravel(state.plots, from.position, to, draw || (state.lens && !result.jump), points)
+        if (state.traceBuilder) retainTravel(state, from.position, to, points, draw, basis, fromWorld)
+        if (draw) return drawPassage(stroke, from.position, to, points, state.pen, state.stmtTag, inkCue(state, transform.rotation))
+        if (state.cueLedger) recordCueTravel(state, points ? [from.position, ...points] : [from.position, to], false, transform.rotation)
+        const path = lift(stroke)
+        return path && [path]
     }
-    stroke.lastPos = [from.position[0], from.position[1], from.position[2]]
-
-    if (result.travel) {
-        if (state.plots) recordTravel(state.plots, from.position, state.transform.position, result.stroke === 'extend' || result.stroke === 'pass', result.points)
-        const continuous = result.stroke === 'extend'
-        if (state.traceBuilder) {
-            const recorded = result.points
-                ? retainPolyline(state, result.points, continuous, null, undefined, from.position)
-                : retainPlace(state, continuous, null, undefined, from.position)
-            if (observedFw && recorded && continuous && args.length === 1 && Number.isFinite(args[0]) && args[0] !== 0) {
-                const site = state.sourceAdmission?.argumentSite(observedFw, 0)
-                if (site) state.fwOccurrences.append(site, args[0], state.traceBuilder.pointCount - 1)
-            }
-        }
-        if (state.cueLedger) cueTravel(state, stroke, from.position, result)
-    } else if (result.turn && state.cueLedger) {
-        recordCueTurn(state, from.position, result.turn.omegaRad, from.rotation, nextTransform.rotation,
-            state.stmtTag, state.cueSink, state.cueTransform, result.turn.axial)
+    if (turn && state.cueLedger) {
+        recordCueTurn(state, from.position, turn.omegaRad, from.rotation, transform.rotation,
+            state.stmtTag, state.cueSink, state.cueTransform, turn.axial)
     }
-    if (result.style) {
-        state.style = { ...state.style, ...result.style }
-    }
+    if (result.pen) state.pen = { ...state.pen, ...result.pen }
+    if (result.pace) state.pace = { ...state.pace, ...result.pace }
+    if (result.headSize !== undefined) state.headSize = result.headSize
     if (result.limits) adoptLimits(state, result.limits)
-
-    let out = null
-    if (result.stroke) {
-        if (result.stroke === "extend") {
-            if (result.points) {
-                const flushed = extendStrokePoints(stroke, result.points, state.style, state.stmtTag, state.strokeMax)
-                if (flushed) (out ??= []).push(...flushed)
-            } else {
-                strokeExtend(stroke, nextTransform ? nextTransform.position : result.point, state.style, state.stmtTag)
-                if (state.strokeMax !== 0 && stroke.path.points.length >= state.strokeMax) {
-                    const event = strokeFlush(stroke)
-                    if (event) (out ??= []).push(event)
-                }
+    if (result.fill) return fill(stroke, state.pen.color)
+    if (!effects) return null
+    const out = []
+    for (const event of effects) {
+        if (event.type === "wait") {
+            measure(state.elapsedTime + event.duration, { as: consumerOf(state), expr: "elapsed time" })
+            const path = strokeFlush(stroke)
+            if (path) out.push(path)
+            if (state.beatLines.size) {
+                const lines = [...state.beatLines]
+                out.push({ type: "beat", time: state.elapsedTime / 1000, birthtime: state.birthtime / 1000, line: lines.at(-1), lines })
+                state.beatLines.clear()
             }
-        } else if (result.stroke === "fill") {
-            const event = strokeFill(stroke)
-            if (event) (out ??= []).push(event)
-        } else {
-            const event = strokeBreak(stroke)
-            if (event) (out ??= []).push(event)
+            state.elapsedTime += event.duration
+        } else if (event.type === "clear") {
+            const path = lift(stroke)
+            if (path) out.push(path)
         }
-    }
-    if (effects) {
-        for (let i = 0; i < effects.length; i++) {
-            const event = effects[i]
-            if (event.type === "wait") {
-                if (state.beatLines.size) {
-                    const lines = [...state.beatLines]
-                    ;(out ??= []).push({ type: "beat", time: state.elapsedTime / 1000, birthtime: state.birthtime / 1000, line: lines[lines.length - 1], lines })
-                    state.beatLines.clear()
-                }
-                state.elapsedTime += event.duration
-            }
-            ;(out ??= []).push(event)
-        }
+        out.push(event)
     }
     return out
 }
@@ -1211,7 +1106,8 @@ const stepDistance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
 
 function* runPacedMotion(state, stroke, arm, pass, interval, walk) {
     const { name, guard, hit, draw } = arm
-    const flushed = arm.flush ? strokeFlush(stroke) : strokeBreak(stroke)
+    const { pen: { color, thickness }, pace: { speed }, headSize } = state
+    const flushed = draw || arm.turning ? strokeFlush(stroke) : lift(stroke)
     if (flushed) yield flushed
     if (state.beatLines.size) {
         const lines = [...state.beatLines]
@@ -1220,31 +1116,33 @@ function* runPacedMotion(state, stroke, arm, pass, interval, walk) {
     }
     let cursor = arm.start()
     while (arm.more(cursor)) {
-        const prepared = arm.prepare(cursor, state)
+        const prepared = arm.prepare(cursor, speed)
         const durationMs = prepared.durationMs
         measure(state.elapsedTime + durationMs, { as: consumerOf(state), expr: "elapsed time" })
         const departure = state.transform
-        const outcome = yield {
+        const step = {
             type: "flow",
             ...prepared.flow,
             interval, walk,
             duration: durationMs,
             pass,
             draw,
-            color: state.style.color,
-            thickness: state.style.thickness,
-            headSize: state.style.showTurtle,
+            strand: stroke.strand,
+            color, thickness, headSize,
+            trace: !arm.turning && state.traceBuilder
+                ? { continuous: draw, fromWorld: cursor.fromWorld ?? null } : null,
             tag: state.stmtTag,
         }
+        const outcome = yield step
         adoptRebase(state)
-        const actualMs = outcome?.durationMs ?? durationMs
-        const landed = arm.land(cursor, outcome, actualMs)
-        const covered = stepDistance(cursor.from, landed.position)
+        const { pose: landed, durationMs: actualMs, points } = outcome?.pose ? outcome
+            : localLanding(state, step, outcome, arm.convert, state.transform !== departure)
         const displaced = state.transform !== departure && !identicalPose(state.transform, landed)
         if (!displaced) state.transform = landed
         state.elapsedTime += actualMs
-        stroke.lastPos = [...state.transform.position]
-        arm.ink(state, stroke, cursor, landed, { actualMs, covered, displaced, outcome })
+        if (draw && points) {
+            for (let i = 1; i < points.length; i++) extendContour(stroke, points[i - 1], points[i])
+        }
         const remainder = outcome?.remainder ?? null
         if (!remainder) break
         const { coupled } = cursor
@@ -1254,7 +1152,7 @@ function* runPacedMotion(state, stroke, arm, pass, interval, walk) {
             cursor = {
                 ...cursor, from: landed.position, r0: landed.rotation, fromWorld: null,
                 durMs: remainder.durationMs, advance: remainder.advance,
-                axial: remainder.axial,
+                axial: remainder.axial, omegaRad: remainder.omegaRad, vDisp: remainder.vDisp,
                 u0: remainder.u0, coupled: coupled && { ...coupled, u0: remainder.u0 },
             }
             continue
@@ -1278,18 +1176,22 @@ function* runPacedMotion(state, stroke, arm, pass, interval, walk) {
             }
             if (admission.kind === "stale" || admission.kind === "refuse") {
                 if (admission.kind === "refuse" && admission.ink !== "continue" && draw) {
-                    const broken = strokeBreak(stroke)
+                    const broken = lift(stroke)
                     if (broken) yield broken
                 }
                 break
             }
-            if (admission.componentMoved || (arm.turning && !identicalPose(admission.pose, request.requested))) {
-                state.transform = SE3.clone(admission.pose)
-                stroke.lastPos = [...state.transform.position]
-                if (arm.turning) break
-                if (draw) strokeExtendContour(stroke, cursor.from, state.transform.position, state.style, state.stmtTag)
-                if (state.traceBuilder) retainPlace(state, draw, null, null, cursor.from)
-                if (state.cueLedger) recordCueTravel(state, cursor.from, state.transform.position, draw, state.transform.rotation)
+            const changed = !identicalPose(admission.pose, request.requested)
+            if (admission.componentMoved || (changed && arm.depositOnSubstitute)) {
+                const admitted = SE3.clone(admission.pose)
+                if (arm.turning) {
+                    state.transform = admitted
+                    break
+                }
+                const out = commitInstant(state, stroke, { position: cursor.from, rotation: cursor.r0 },
+                    { transform: admitted, travel: 'segment', jump: !draw && !pass },
+                    draw, arm.convert, cursor.fromWorld, admission.componentMoved)
+                if (out) yield* out
                 break
             }
             interval = admission.interval
@@ -1299,105 +1201,56 @@ function* runPacedMotion(state, stroke, arm, pass, interval, walk) {
     if (hit) state.close = { loop: guard.loop }
 }
 
+function localLanding(state, step, outcome, basis, rebased) {
+    const durationMs = outcome?.durationMs ?? step.duration
+    const [flow] = paceMotion(step, { t0: 0, t1: step.duration })
+    const sampled = flowPoseAt(flow, durationMs)
+    const pose = { position: outcome?.position ?? sampled.position, rotation: outcome?.rotation ?? sampled.rotation }
+    const passage = flowPassage(flow, durationMs, pose, outcome?.points)
+    if (passage && (!rebased || identicalPose(state.transform, pose))) {
+        if (flow.trace) retainTravel(state, flow.q0, pose.position, passage.points.slice(1), flow.draw, basis, flow.trace.fromWorld)
+        if (state.cueLedger) recordFlightCue(state, passage)
+    }
+    return { pose, durationMs, points: flow.draw ? passage?.points : null }
+}
+
 function retainedStart({ u0, from, cutRotation }, pose) {
     return u0 && from && cutRotation && identicalPose(pose, { position: from, rotation: cutRotation }) ? u0 : 0
 }
 function screwPacedArm({ step, from, fromWorld, convert, coupledFlow, name, guard, hit }) {
     const { draw, isPureTurn } = step
-    const durSec0 = step.durationMs / 1000
-    const spent = (c, ms) => ms === c.durMs ? c.axial : axialInterval(c.axial, ms)
     return {
-        name, guard, hit, draw,
-        flush: isPureTurn || draw,
+        name, guard, hit, draw, convert, turning: isPureTurn, depositOnSubstitute: true,
         start: () => ({
-            from: [from.position[0], from.position[1], from.position[2]],
-            r0: from.rotation,
-            omegaBody: [step.omegaRad[0] / durSec0, step.omegaRad[1] / durSec0, step.omegaRad[2] / durSec0],
-            vBody: [step.vDisp[0] / durSec0, step.vDisp[1] / durSec0, step.vDisp[2] / durSec0],
-            segs: step.segments,
+            from: [...from.position], r0: from.rotation,
+            omegaRad: step.omegaRad, vDisp: step.vDisp, segs: step.segments,
             axial: axialInterval(step.axial, step.durationMs),
-            durMs: step.durationMs,
-            coupled: coupledFlow,
-            fromWorld,
+            durMs: step.durationMs, coupled: coupledFlow, fromWorld,
         }),
-        more: c => c.durMs > 1e-9,
-        prepare: (c, state) => ({
+        more: c => c.durMs > 0,
+        prepare: c => ({
             durationMs: c.durMs,
             flow: {
-                kind: "screw",
-                from: c.from,
-                r0: c.r0,
-                rotation: c.r0,
-                axial: c.axial,
-                omegaBody: c.omegaBody,
-                vBody: c.vBody,
-                segments: c.segs, u0: c.u0,
-                trace: !isPureTurn && state.traceBuilder ? { continuous: draw, fromWorld: c.fromWorld ?? null, fromLocal: c.from } : null,
-                coupledFlow: c.coupled,
+                kind: "screw", from: c.from, r0: c.r0, rotation: c.r0,
+                axial: c.axial, omegaRad: c.omegaRad, vDisp: c.vDisp,
+                segments: c.segs, u0: c.u0, coupledFlow: c.coupled,
             },
         }),
-        land: (c, outcome, actualMs) => {
-            const actualSec = actualMs / 1000
-            return {
-                position: outcome?.position ? [...outcome.position] : screwPosition(c.from, c.r0, c.omegaBody, c.vBody, actualSec),
-                rotation: outcome?.rotation ?? (c.axial
-                    ? turnRotation(c.r0, c.omegaBody, 1, spent(c, actualMs))
-                    : screwRotation(c.r0, c.omegaBody, actualSec)),
-            }
-        },
-        ink: (state, stroke, c, landed, { actualMs, displaced, outcome }) => {
-            if (isPureTurn) {
-                if (actualMs > 0 && !outcome?.cueRecorded && state.cueLedger) {
-                    recordCueTurn(state, c.from, c.omegaBody.map(x => x * (actualMs / 1000)), c.r0, landed.rotation,
-                        state.stmtTag, state.cueSink, state.cueTransform,
-                        spent(c, actualMs))
-                }
-                return
-            }
-            const walked = actualMs > 0 && !displaced
-            const contour = draw && actualMs > 0
-            const trace = walked && state.traceBuilder && !outcome?.traceRecorded
-            const cue = walked && state.cueLedger && !outcome?.cueRecorded
-            if (!contour && !trace && !cue) return
-            let points = outcome?.points
-            if (!points) {
-                const steps = Math.max(2, Math.ceil(c.segs * (actualMs / c.durMs)))
-                points = [c.from, ...screwVertices(c.from, c.r0, c.omegaBody, c.vBody, actualMs / 1000, steps, landed.position)]
-            }
-            if (contour) {
-                for (let i = 1; i < points.length; i++) {
-                    strokeExtendContour(stroke, points[i - 1], points[i], state.style, state.stmtTag)
-                }
-            }
-            if (trace) retainPolyline(state, points.slice(1), draw, convert, c.fromWorld, c.from)
-            if (cue) recordCueTravel(state, c.from, landed.position, draw, landed.rotation, state.stmtTag, points)
-        },
         retarget: (c, remainder, pose) => ({
-            from: [...pose.position],
-            r0: pose.rotation,
-            omegaBody: remainder.omegaBody ?? c.omegaBody,
-            vBody: remainder.vBody ?? c.vBody,
-            durMs: remainder.durationMs,
-            segs: remainder.segments ?? c.segs,
-            axial: remainder.axial ?? axialInterval(c.axial, remainder.durationMs),
-            u0: retainedStart(remainder, pose),
-            coupled: null,
-            fromWorld: null,
+            from: [...pose.position], r0: pose.rotation,
+            omegaRad: remainder.omegaRad, vDisp: remainder.vDisp,
+            durMs: remainder.durationMs, segs: remainder.segments ?? c.segs,
+            axial: remainder.axial, u0: retainedStart(remainder, pose),
+            coupled: null, fromWorld: null,
         }),
-        turning: isPureTurn,
         request: c => {
-            const remSec = c.durMs / 1000
-            const remOmegaRad = [c.omegaBody[0] * remSec, c.omegaBody[1] * remSec, c.omegaBody[2] * remSec]
-            const remVDisp = [c.vBody[0] * remSec, c.vBody[1] * remSec, c.vBody[2] * remSec]
-            const position = screwPosition(c.from, c.r0, remOmegaRad, remVDisp, 1)
+            const { omegaRad, vDisp, axial } = c
+            const position = screwPosition(c.from, c.r0, omegaRad, vDisp, 1)
             return {
-                requested: {
-                    rotation: turnRotation(c.r0, remOmegaRad, 1, c.axial),
-                    position,
-                },
-                extras: isPureTurn ? { turn: remOmegaRad, axial: c.axial } : {
-                    screw: { omegaRad: remOmegaRad, vDisp: remVDisp },
-                    points: draw ? screwVertices(c.from, c.r0, remOmegaRad, remVDisp, 1, c.segs, position) : null,
+                requested: { rotation: turnRotation(c.r0, omegaRad, 1, axial), position },
+                extras: isPureTurn ? { turn: omegaRad, axial } : {
+                    screw: { omegaRad, vDisp },
+                    points: draw ? screwVertices(c.from, c.r0, omegaRad, vDisp, 1, c.segs, position) : null,
                 },
             }
         },
@@ -1407,8 +1260,7 @@ function screwPacedArm({ step, from, fromWorld, convert, coupledFlow, name, guar
 
 function linearPacedArm({ from, to, advance, convert, fromWorld, coupledFlow, name, guard, hit, draw }) {
     return {
-        name, guard, hit, draw,
-        flush: draw,
+        name, guard, hit, draw, convert,
         start: () => ({
             from: [from.position[0], from.position[1], from.position[2]],
             to: [to.position[0], to.position[1], to.position[2]],
@@ -1418,27 +1270,18 @@ function linearPacedArm({ from, to, advance, convert, fromWorld, coupledFlow, na
             coupled: coupledFlow,
             fromWorld,
         }),
-        more: c => c.dist > 1e-9,
-        prepare: (c, state) => ({
-            durationMs: c.durMs ?? (c.dist / state.style.speed) * 1000,
+        more: c => c.dist > 0,
+        prepare: (c, speed) => ({
+            durationMs: c.durMs ?? (c.dist / speed) * 1000,
             flow: {
                 from: c.from,
                 to: c.to,
                 advance: c.advance,
                 u0: c.coupled ? c.coupled.u0 : c.u0,
                 rotation: c.rot,
-                trace: state.traceBuilder ? { continuous: draw, fromWorld: c.fromWorld ?? null, fromLocal: c.from } : null,
                 coupledFlow: c.coupled,
             },
         }),
-        land: (c, outcome) => ({ position: outcome?.position ? [...outcome.position] : c.to, rotation: c.rot }),
-        ink: (state, stroke, c, landed, { covered, displaced, outcome }) => {
-            if (draw && covered > 0) strokeExtendContour(stroke, c.from, landed.position, state.style, state.stmtTag)
-            if (covered > 0 && !displaced) {
-                if (state.traceBuilder && !outcome?.traceRecorded) retainPlace(state, draw, convert, c.fromWorld, c.from)
-                if (state.cueLedger && !outcome?.cueRecorded) recordCueTravel(state, c.from, landed.position, draw, c.rot)
-            }
-        },
         retarget: (_, remainder, pose) => {
             const next = linearContinuation(remainder, pose)
             const u0 = retainedStart(remainder, pose)
@@ -1509,21 +1352,15 @@ function* runCommand(cmd, spec, name, args, state, stroke, baseRevision, witness
         return
     }
     const convert = route ? null : sample
-    const ctx = {
-        transform: convert ? world : from,
-        style: state.style, lens: state.lens,
-        random: state.random,
-        as: consumerOf(state)
-    }
-
-    const result = route ? screwTravel(ctx, route) : cmd(ctx, ...args)
+    const departure = convert ? world : from
+    const result = propose(cmd, state, departure, args, route)
     const patch = result.transform
     const guard = state.touch
     const basis = sample ?? (guard && result.travel === "segment" ? state.deps.space.sample() : null)
     const fromWorld = world?.position ?? basis?.toWorldPoint(from.position)
     let hit = false
     let position = patch?.position
-    if (guard && (result.travel || (position && position !== ctx.transform.position))) {
+    if (guard && (result.travel || (position && position !== departure.position))) {
         if (result.travel !== "segment") throw new Error(`touch: ${name} is not a represented straight step`)
 
         if (guard.mode === 'while') {
@@ -1554,50 +1391,44 @@ function* runCommand(cmd, spec, name, args, state, stroke, baseRevision, witness
             }
         }
     }
-    if (patch) {
-
-        result.transform = {
-            rotation: patch.rotation ? (convert?.toLocalRotation(patch.rotation) ?? patch.rotation) : from.rotation,
-            position: position ? (convert?.toLocalPoint(position) ?? position) : from.position,
+    const requested = patch
+        ? {
+            ...result,
+            transform: {
+                rotation: patch.rotation ? (convert?.toLocalRotation(patch.rotation) ?? patch.rotation) : from.rotation,
+                position: position ? (convert?.toLocalPoint(position) ?? position) : from.position,
+            },
         }
-        if (result.stroke === "extend") result.point = result.transform.position
-    }
-    let moved = Boolean(result.travel)
-    stroke.lastPos = [...from.position]
-
-    if (result.effects) {
-        for (const event of result.effects) {
-            if (event.type === "wait") {
-                measure(state.elapsedTime + event.duration, { as: consumerOf(state), expr: "elapsed time" })
-            }
-        }
-    }
-
-    const wantsPaced = result.travel === "segment" && Number.isFinite(state.style.speed)
-    let turn = result.turn
-    let screwStep = resolveScrewStep(result, state.style)
-    const requestedPos = result.transform?.position
+        : result
+    const draw = draws(state, requested)
+    const pass = Boolean(requested.travel && !requested.jump && state.lens)
+    const wantsPaced = requested.travel === "segment" && Number.isFinite(state.pace.speed)
+    const offeredStep = resolveScrewStep(requested, state.pace, draw)
+    const requestPaced = Boolean(requested.transform) &&
+        ((wantsPaced && stepDistance(from.position, requested.transform.position) > 0) || Boolean(offeredStep))
     let atomicCouple = false
     let coupledFlow = null
     let interval
     let walk = spec.walk && !guard ? args[0] : null
 
-    if (result.transform && state.motionProtocol) {
+    let operation = requested
+    let substituted = false
+    if (requested.transform && state.motionProtocol) {
         const admission = yield {
             type: "motion",
             command: name,
             from: state.transform,
-            requested: result.transform,
+            requested: requested.transform,
             baseRevision,
             grounded: !!route,
             guarded: guard != null,
-            jump: Boolean(result.travel && result.stroke === 'break'),
-            segment: result.travel === 'segment',
-            points: result.points,
-            paced: (wantsPaced && stepDistance(from.position, result.transform.position) > 0) || Boolean(screwStep),
-            turn: turn?.omegaRad,
-            axial: turn?.axial ?? result.screw?.axial,
-            screw: result.travel === 'screw' ? { omegaRad: result.screw.omegaRad, vDisp: result.screw.vDisp } : null,
+            jump: Boolean(requested.travel && !draw && !pass),
+            segment: requested.travel === 'segment',
+            points: requested.points,
+            paced: requestPaced,
+            turn: requested.turn?.omegaRad,
+            axial: requested.turn?.axial ?? requested.screw?.axial,
+            screw: requested.travel === 'screw' ? { omegaRad: requested.screw.omegaRad, vDisp: requested.screw.vDisp } : null,
         }
 
         if (admission.kind === 'stale') {
@@ -1614,116 +1445,47 @@ function* runCommand(cmd, spec, name, args, state, stroke, baseRevision, witness
         }
         if (admission.kind === "refuse") {
             if (guard) state.close = { loop: guard.loop, reason: 'the screen step was refused' }
-            moved = false
-            screwStep = null
-            result.points = undefined
-            result.transform = state.transform
-            turn = null
-
-            if (admission.ink === "continue" && result.stroke === "extend") {
-                result.point = [...state.transform.position]
-            } else if (result.stroke) {
-                result.stroke = "break"
+            if (witness) witness.draw = false
+            if (requested.travel && admission.ink !== "continue") {
+                const path = lift(stroke)
+                if (path) yield path
             }
-        } else {
-            if (admission.componentMoved) atomicCouple = true
-            if (admission.coupledFlow) coupledFlow = admission.coupledFlow
-            interval = admission.interval
-            const admittedPose = SE3.clone(admission.pose)
-            if (coupledFlow || !identicalPose(admittedPose, result.transform)) walk = null
-            if (result.advance != null && !identicalPose(admittedPose, result.transform)) result.advance = null
-            if (screwStep && !screwStep.isPureTurn && requestedPos && stepDistance(admittedPose.position, requestedPos) > 1e-9) {
-                screwStep = null
-                result.points = undefined
-            }
-            if (turn && !identicalPose(admittedPose, result.transform)) {
-                turn = null
-                screwStep = null
-            }
-            result.transform = admittedPose
-            if (result.stroke === "extend") result.point = [...result.transform.position]
+            return
         }
+        if (admission.componentMoved) atomicCouple = true
+        if (admission.coupledFlow) coupledFlow = admission.coupledFlow
+        interval = admission.interval
+        const admittedPose = SE3.clone(admission.pose)
+        substituted = !identicalPose(admittedPose, requested.transform)
+        if (coupledFlow || substituted) walk = null
+        operation = substituted
+            ? requested.travel
+                ? { transform: admittedPose, travel: requested.travel, jump: requested.jump }
+                : { transform: admittedPose }
+            : { ...requested, transform: admittedPose }
     }
+    const screwStep = substituted ? null : offeredStep
 
-    if (witness) witness.stroke = result.stroke
-    if (screwStep && !atomicCouple && result.transform) {
+    if (witness) witness.draw = draw
+    if (screwStep && !atomicCouple && operation.transform) {
         return yield* runPacedMotion(state, stroke, screwPacedArm({
             step: screwStep, from, fromWorld, convert: basis, coupledFlow, name, guard, hit,
-        }), result.stroke === 'pass', interval, walk)
+        }), pass, interval, walk)
     }
 
-    const flowDist = moved && wantsPaced && !atomicCouple && result.transform
-        ? stepDistance(from.position, result.transform.position) : 0
+    const flowDist = wantsPaced && !atomicCouple && operation.transform
+        ? stepDistance(from.position, operation.transform.position) : 0
     if (flowDist > 0) {
         return yield* runPacedMotion(state, stroke, linearPacedArm({
-            from, to: result.transform, convert: basis, fromWorld, coupledFlow, name, guard, hit,
-            advance: walk != null ? null : hit && result.advance != null ? Math.sign(result.advance) * flowDist : result.advance,
-            draw: result.stroke === "extend",
-        }), result.stroke === 'pass', interval, walk)
+            from, to: operation.transform, convert: basis, fromWorld, coupledFlow, name, guard, hit,
+            advance: walk != null ? null : hit && operation.advance != null ? Math.sign(operation.advance) * flowDist : operation.advance,
+            draw,
+        }), pass, interval, walk)
     }
 
-    if (result.transform) {
-        state.transform = result.transform
-    }
-
-    if (moved && hit) state.close = { loop: guard.loop }
-    if (moved) {
-        if (!atomicCouple && state.plots) recordTravel(state.plots, from.position, state.transform.position, result.stroke === 'extend' || result.stroke === 'pass', result.points)
-        if (state.traceBuilder) {
-            if (result.points) retainPolyline(state, result.points, result.stroke === "extend", basis, fromWorld, from.position)
-            else retainPlace(state, result.stroke === "extend", basis, fromWorld, from.position)
-        }
-        if (state.cueLedger) cueTravel(state, stroke, from.position, result)
-    } else if (turn && state.cueLedger) {
-        recordCueTurn(state, from.position, turn.omegaRad, from.rotation, result.transform.rotation,
-            state.stmtTag, state.cueSink, state.cueTransform, turn.axial)
-    }
-
-    if (result.style) {
-        state.style = { ...state.style, ...result.style }
-    }
-
-    if (result.limits) adoptLimits(state, result.limits)
-
-    if (result.stroke) {
-        if (result.stroke === "extend") {
-            if (result.points) {
-                const flushed = extendStrokePoints(stroke, result.points, state.style, state.stmtTag, state.strokeMax)
-                if (flushed) {
-                    for (let i = 0; i < flushed.length; i++) yield flushed[i]
-                }
-            } else {
-                strokeExtend(stroke, result.point, state.style, state.stmtTag)
-
-                if (state.strokeMax !== 0 && stroke.path.points.length >= state.strokeMax) {
-                    const event = strokeFlush(stroke)
-                    if (event) yield event
-                }
-            }
-        } else if (result.stroke === "fill") {
-            const event = strokeFill(stroke)
-            if (event) yield event
-        } else {
-
-            const event = strokeBreak(stroke)
-            if (event) yield event
-        }
-    }
-
-    if (result.effects) {
-        for (const event of result.effects) {
-            if (event.type === "wait") {
-
-                if (state.beatLines.size) {
-                    const lines = [...state.beatLines]
-                    yield { type: "beat", time: state.elapsedTime / 1000, birthtime: state.birthtime / 1000, line: lines[lines.length - 1], lines }
-                    state.beatLines.clear()
-                }
-                state.elapsedTime += event.duration
-            }
-            yield event
-        }
-    }
+    if (operation.travel && hit) state.close = { loop: guard.loop }
+    const out = commitInstant(state, stroke, from, operation, draw, basis, fromWorld, atomicCouple)
+    if (out) yield* out
 }
 
 export function drainEvents(ast, deps, opts = {}) {

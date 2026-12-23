@@ -19,7 +19,7 @@ import { Evaluator } from "../../../assets/js/turtling/mafs/evaluate.js"
 import { execute, createActorState } from "../../../assets/js/turtling/executor.js"
 
 const realDeps = () => ({ mathParser: new Parser(), mathEvaluator: new Evaluator() })
-const spiral = (N) => `loop ${N} do\n  fw 1\n  rt 2\n  dive 1\n  beColour random\nend`
+const spiral = (N) => `loop ${N} do\n  fw 1\n  rt 2\n  dive 1\n  beColour count/24\nend`
 
 describe("pacer — feedback, not device assumptions", () => {
     test("a frame that overruns cuts the budget fast", () => {

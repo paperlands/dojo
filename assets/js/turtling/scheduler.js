@@ -16,12 +16,13 @@ import { createAmbientStore } from "./ambient_beings.js"
 import { installAmbientDoor } from "./ambient.js"
 import { report, notice as noticeWire } from "./report.js"
 import { matchPattern } from "./match.js"
-import { execute, createActorState, headEventOf, recordAcceptedSegment, recordCueTravel, recordCueTurn, cueWalkStep, mayAffectBindings } from "./executor.js"
+import { execute, createActorState, headEventOf, mayAffectBindings } from "./executor.js"
 import { contractOf } from "./commands.js"
-import { cuesOf, attachCue } from "./stroke.js"
-import { colorAlpha } from "./color_ink.js"
-import { createCueLedger } from "./cue_ledger.js"
-import { traceEvidence, sourceAdmission, walkRunsAt, worldWalk } from './trace_evidence.js'
+import { sameStartingStyle } from "./instruments.js"
+import { cuesOf, attachCue, inkPath } from "./stroke.js"
+import { tagRun } from "./ink.js"
+import { createCueLedger, inkCue, recordFlightCue } from "./cue_ledger.js"
+import { traceEvidence, sourceAdmission, walkRunsAt, recordFlowTrace } from './trace_evidence.js'
 import { deriveBatch, exposed, freePoint } from "./laws/batch.js"
 import { createHandState } from "./laws/hand_state.js"
 import { handPassage } from "./laws/hand.js"
@@ -43,7 +44,7 @@ import { measure, headingOf, elevationOf } from "./laws/relations.js"
 import { createReadouts, same as sameValue } from "./laws/readout.js"
 import { sameFactorValues } from "./laws/reactive.js"
 import { sameUse, useFrames } from "./laws/use.js"
-import { identicalPose, SE3, SO3 } from "./se3.js"
+import { identicalPose, SE3, SO3, cloneQuat } from "./se3.js"
 import { Versor } from "./mafs/versors.js"
 import { storageSpace } from "./localize.js"
 import {
@@ -60,7 +61,7 @@ import { mountPath, StandingTrace, passageReadings, interruptReadings, projectRo
 import { ABSENT, createValueBindings } from "./value_bindings.js"
 import { createCarrierStore } from "./carrier.js"
 import { createGhostLedger } from "./ghost_ledger.js"
-import { paceMotion, connectedPassage, sweepGrid, flowPoseAt, flowStateAt, readFlowState, flowPolyline, flowPolylines, splitFlow, splitCoupledFlow, turnRotation, turnSweepAt, turnPassage, axialCue } from "./flow.js"
+import { paceMotion, connectedPassage, sweepGrid, flowPoseAt, flowStateAt, readFlowState, flowPassage, flowPolylines, splitFlow, splitCoupledFlow, turnRotation, turnPassage } from "./flow.js"
 import { captureInterval, sameInterval, remainderRecord } from "./motion_interval.js"
 
 const driveBlocked = (pump) => pump.held && !pump.drivePermit
@@ -193,11 +194,9 @@ const ROOT_NAME = "origin"
 
 function transformEvent(event, t, sourceId) {
     switch (event.type) {
+        case 'face':
         case 'path':
-            return {
-                ...event, sourceId, points: event.points.map(p => SE3.apply(t, p)),
-                ...(event.fillContour ? { fillContour: event.fillContour.map(p => SE3.apply(t, p)) } : {}),
-            }
+            return { ...event, sourceId, points: event.points.map(p => SE3.apply(t, p)) }
         case 'label':
             return { ...event, sourceId, position: SE3.apply(t, event.position) }
         case 'grid':
@@ -208,14 +207,12 @@ function transformEvent(event, t, sourceId) {
 }
 
 export function worldPaths(sheet, events, t) {
-    const paths = events.filter(event => event.type === 'path')
+    const paths = events.filter(event => event.type === 'path' || event.type === 'face')
     if (!paths.length) return paths
     const basis = inkWorldTransform(sheet, t)
     return paths.map(path => transformEvent(path, basis, path.sourceId ?? sheet.id))
 }
 
-const _samePt = (a, b) =>
-    a && b && Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6 && Math.abs(a[2] - b[2]) < 1e-6
 
 const isMotionDestination = (frame, registry) =>
     isLiveBeing(frame, registry) && frame.parent != null && !frame.isLens && !frame.error
@@ -269,19 +266,6 @@ function executionDepends(frame, input, cohort) {
     return false
 }
 
-function tagRun(ctx, value) {
-    if (value.type !== 'path' || !value.points || !value.points.length) return
-
-    const rawAlpha = colorAlpha(value.color)
-    const alpha = rawAlpha >= 0.995 ? 1 : Math.round(rawAlpha * 100) / 100
-    const style = alpha >= 1 ? `${value.thickness}` : `${value.thickness}@${alpha}`
-    const continues = style === ctx._strokeStyle && _samePt(value.points[0], ctx._strokeEnd)
-    if (!continues) ctx._strokeRun = (ctx._strokeRun || 0) + 1
-
-    value.runId = ctx.installation === true ? `${ctx.id}:${ctx._strokeRun}` : ctx._strokeRun
-    ctx._strokeEnd = value.points[value.points.length - 1]
-    ctx._strokeStyle = style
-}
 
 function projectHead(headEvent, frameTarget, frameTransform) {
     if (!frameTarget) return headEvent
@@ -333,7 +317,7 @@ function deliverDeposit(ctx, value, frameTarget, frameTransform, stock, destinat
     const sink = sheet.channel
     if (sink.full || (ctx.pendingClear && sheet !== ctx && ctx.channel.full)) return 'credit'
 
-    tagRun(ctx, value)
+    if (value.type === 'path' && value.points?.length) tagRun(ctx.ink, value, ctx.installation ? ctx.id : null)
     const projected = frameTarget
         ? transformEvent(value, frameTransform, ctx.id)
         : lensOutput(destination, value)
@@ -349,7 +333,7 @@ function deliverDeposit(ctx, value, frameTarget, frameTransform, stock, destinat
         sheet.pendingClear = false
     } else if (!sink.put(projected)) return 'credit'
     const cues = value?.type === 'path' ? cuesOf(value) : null
-    if (cues) recordSinkCue(ctx, cues, frameTarget, frameTransform, destination)
+    if (cues) recordSinkCue(ctx, sheet, projected, frameTransform, cues)
     return null
 }
 
@@ -376,14 +360,17 @@ function sinkLedgerFor(sink, writer) {
     return ledger
 }
 
-function recordSinkCue(ctx, cues, frameTarget, frameTransform, destination) {
+function recordSinkCue(ctx, sink, { points, tags }, projection, cues) {
     const state = ctx.batch ?? ctx.actorState
     if (!state?.cueLedger) return
-    const sink = frameTarget ?? destination
     const ledger = sink === ctx ? state.cueLedger : sinkLedgerFor(sink, ctx)
-    for (const cue of cues) {
-        recordCueTravel(state, cue.from, cue.to, cue.draw, cue.rot, cue.tag, cue.points,
-            sink, frameTransform ?? null, ledger, cue.breakBefore, cue.step ?? 0)
+    for (let i = 0; i < cues.length; i++) {
+        const { edge, rot, step, breakBefore } = cues[i]
+        const end = cues[i + 1]?.edge ?? points.length - 1
+        const rotation = projection ? projection.rotation.multiply(rot) : rot
+        for (let j = edge; j < end; j++) {
+            ledger.recordStroke(points[j], points[j + 1], tags?.[j] ?? 0, rotation, j === edge ? breakBefore : null, step)
+        }
     }
 }
 
@@ -1257,7 +1244,7 @@ function createChildGenerator(value, createDeps, execOpts) {
     const mailbox = []
     const opts = {
 
-        color: value.style?.color || execOpts.color,
+        fallbackColor: execOpts.color,
         style: value.style,
 
         maxRecurseDepth: execOpts.maxRecurseDepth,
@@ -1289,6 +1276,7 @@ function createChildGenerator(value, createDeps, execOpts) {
         random: execOpts.random,
         frameName: value.name ?? null,
         witnessObserver: execOpts.witnessObserver ?? null,
+        observeEmpty: execOpts.observeEmpty === true,
         launchedBy: value.launchedBy,
         lens: value.lens ?? isLensName(value.name),
 
@@ -1382,8 +1370,6 @@ const RUN_SEED = {
     executionTruncated: false,
     sync: () => ({}),
     midInstant: false,
-    _strokeEnd: null,
-    _strokeStyle: null,
     turnLinks: null,
     _flowHistory: null,
     _flowHistoryTruncated: false,
@@ -1443,14 +1429,13 @@ function figureMayAffectBindings(value) {
 }
 
 
-function sameSeed(seed, spec) {
-    if (!seed) return false
+function sameSeed(seed, spec, defaultColor) {
+    if (!seed || !sameStartingStyle(seed.style, spec.style, defaultColor)) return false
     if (spec.profile === 'derived') {
         const next = seedOf(spec)
         return seed.recipe === next.recipe && sameValue(seed.question, next.question)
             && sameBindings(seed.functions, next.functions)
             && sameBindings(seed.userspace, next.userspace)
-            && sameBindings(seed.style, next.style)
             && sameBindings(seed.bindings, next.bindings)
     }
     const next = spec.code?.ast ?? []
@@ -1460,7 +1445,6 @@ function sameSeed(seed, spec) {
     }
     return seed.functions === (spec.code?.functions ?? null)
         && seed.userspace === (spec.env?.userspace ?? null)
-        && (seed.style?.color ?? null) === (spec.style?.color ?? null)
 }
 
 function wireWorldCacheInvalidation(child) {
@@ -1703,13 +1687,29 @@ function syncFlowReceiverBaseline(owner, target) {
     }
 }
 
-function recordFlowTrace(state, target, flow, pts, tEnd) {
-    const { runs, continuous, start } = worldWalk(target, flow, tEnd, state, pts)
-    if (start) state.rebased = true
-    for (const [i, points] of runs.entries()) {
-        if (i) state.rebased = true
-        for (let j = 1; j < points.length; j++) recordAcceptedSegment(state, points[j - 1], points[j], continuous)
+function observePassage(owner, target, writer, passage, pump) {
+    const { flow, tEnd, pose } = passage
+    const coverage = recordFlowTrace(writer, target, passage)
+    archiveFlowSegment(target, flow, tEnd, coverage)
+    if (coverage) metaRootFrame(target)._evidence?.cut(owner)
+
+    if (target.plots?.size) {
+        const connected = connectedPassage(flow)
+        if (connected || flow.plotPath || flow.q0.some((x, i) => x !== pose.position[i])) {
+            recordTravel(target.plots, flow.q0, pose.position, connected, connected ? passage.points : null, null, passage)
+        }
     }
+    if (flow.draw) {
+        const path = inkPath(flow, passage.points, flow.strand)
+        if (flow.tag) path.tags = Array(path.points.length - 1).fill(flow.tag)
+        const cue = inkCue(writer, pose.rotation)
+        if (cue) attachCue(path, cue)
+        const refusal = offerDeposit(owner, path, flow.frameTarget, flow.frameTransform, pump.stock, target)
+        if (refusal && refusal !== 'ceiling') parkOwing(owner, refusal, path)
+    } else if (writer?.cueLedger) {
+        recordFlightCue(writer, passage, flow.frameTarget ?? target)
+    }
+    return null
 }
 
 function commitFlowKnot(frame, tEnd, split, pump, opts = null) {
@@ -1735,61 +1735,11 @@ function commitFlowKnot(frame, tEnd, split, pump, opts = null) {
     }
     syncFlowReceiverBaseline(owner, target)
     const root = metaRootFrame(target)
-    if (!opts?.deferRevision) {
-        root._motionRevision = (root._motionRevision || 0) + 1
-    }
-    if (!opts?.skipOwnerTime && flow.suspendOwner !== false) {
-        owner.elapsedTime = (owner.elapsedTime || 0) + (tEnd - flow.t0) / 1000
-    }
-    const ownerState = owner.batch ?? owner.actorState
-    const elapsed = tEnd > flow.t0
-    const traceRecorded = elapsed && Boolean(ownerState?.traceBuilder && flow.trace)
-    const cueWanted = elapsed && !opts?.skipCue && Boolean(ownerState?.cueLedger)
-    const turn = cueWanted && turnSweepAt(flow, tEnd)
-    if (turn) recordCueTurn(ownerState, flow.q0, turn, flow.r0, rotation, flow.tag ?? 0,
-        flow.frameTarget ?? target, flow.frameTransform ?? null,
-        axialCue(flow, tEnd))
-    let points = null
-    const plots = elapsed && target.plots?.size ? target.plots : null
-    const connected = connectedPassage(flow)
-    if (elapsed && !turn && (flow.draw || traceRecorded || cueWanted || (plots && connected && (flow.plotPath || flow.pass)))) {
-        points = opts?.points ?? flowPolyline(flow, tEnd)
-        points[points.length - 1] = knot
-    }
-    const first = traceRecorded ? ownerState.traceBuilder.pointCount : null
-    if (traceRecorded) recordFlowTrace(ownerState, target, flow, points, tEnd)
-    if (!opts?.skipHistory) archiveFlowSegment(target, flow, tEnd, traceRecorded && ownerState.traceBuilder.coverage(first))
-    if (traceRecorded) root._evidence?.cut(owner)
-    const displaced = flow.q0.some((x, i) => x !== knot[i])
-    const cue = cueWanted && (flow.draw || displaced) ? {
-        from: flow.q0, to: knot, draw: flow.draw, rot: rotation, tag: flow.tag ?? 0,
-        points: flow.kind === 'linear' ? null : points, breakBefore: ownerState?.cueBreak,
-        step: ownerState ? cueWalkStep(ownerState) : 0,
-    } : null
-    if (cue && !flow.draw) {
-        recordCueTravel(ownerState, flow.q0, knot, false, rotation, flow.tag ?? 0, points,
-            flow.frameTarget ?? target, flow.frameTransform ?? null)
-    }
-    const cueRecorded = Boolean(cue || turn)
-    if (plots && (connected || displaced || flow.plotPath)) {
-        recordTravel(plots, flow.q0, knot, connected, points, null, { flow, tEnd })
-    }
-    if (flow.draw && points) {
-        const pathEvent = {
-            type: 'path',
-            color: flow.color,
-            thickness: flow.thickness,
-            points,
-            ...(flow.tag ? { tags: Array(points.length - 1).fill(flow.tag) } : null),
-            filled: false,
-        }
-        if (cue) {
-            attachCue(pathEvent, cue)
-            if (ownerState) ownerState.cueBreak = null
-        }
-        const refusal = offerDeposit(owner, pathEvent, flow.frameTarget, flow.frameTransform, pump.stock, target)
-        if (refusal && refusal !== 'ceiling') parkOwing(owner, refusal, pathEvent)
-    }
+    if (!flow.group) root._motionRevision = (root._motionRevision || 0) + 1
+    const resumes = !opts?.sharedOwner && flow.suspendOwner !== false
+    if (resumes) owner.elapsedTime = (owner.elapsedTime || 0) + (tEnd - flow.t0) / 1000
+    const passage = flowPassage(flow, tEnd, pose, opts?.points)
+    if (passage) observePassage(owner, target, opts?.sharedOwner ? null : owner.batch ?? owner.actorState, passage, pump)
     if (!opts?.skipHead) {
         putSync(target, lensOutput(target, projectHead({
             type: 'head',
@@ -1799,29 +1749,23 @@ function commitFlowKnot(frame, tEnd, split, pump, opts = null) {
             headSize: flow.headSize,
         }, flow.frameTarget, flow.frameTransform)))
     }
-    if (!opts?.skipOutcome && flow.suspendOwner !== false) {
+    if (resumes) {
         owner._flowOutcome = {
-            position: knot,
-            rotation,
-            velocity: state.velocity,
-            angularVelocity: state.angularVelocity,
-            phase: state.phase,
+            pose,
             durationMs: tEnd - flow.t0,
-            points,
+            phase: state.phase,
+            points: flow.draw ? passage?.points : null,
             split,
             remainder: remainderRecord(opts?.remainder, pose, flow, opts?.cohortCut ?? null, opts?.focusId ?? null),
-            traceRecorded,
-            cueRecorded,
         }
+        if (split) owner.resumeAt = tEnd
         bumpContinuation(owner)
     }
-    if (split && flow.suspendOwner !== false) owner.resumeAt = tEnd
 }
 
 function commitGroupAt(group, tEnd, split, pump, splits = null, keepRemainder = false, focusId = null) {
     const cohortCut = keepRemainder ? {} : null
-    const timedOwners = new Set()
-    const outcomeOwners = new Set()
+    const owners = new Set()
     const deferredNotify = []
     const [driver] = group.members
     const pencils = group.members.filter(m => m.plotPath && m.target?.plots?.size && connectedPassage(m))
@@ -1834,13 +1778,10 @@ function commitGroupAt(group, tEnd, split, pump, splits = null, keepRemainder = 
         if (!target || target.inFlight !== member) continue
         const owner = member.owner ?? target
         const memberSplit = splits?.[i] ?? null
-        const sharedOwner = outcomeOwners.has(owner)
+        const sharedOwner = owners.has(owner)
         commitFlowKnot(target, tEnd, split, pump, {
-            deferRevision: true,
             deferNotify: deferredNotify,
-            skipOwnerTime: timedOwners.has(owner),
-            skipOutcome: sharedOwner,
-            skipCue: sharedOwner,
+            sharedOwner,
             skipHead: i > 0 && !member.headSize && exposed(target),
             knot: memberSplit?.knot,
             state: memberSplit?.state ?? (sharedOwner ? flowPoseAt(member, tEnd) : null),
@@ -1850,8 +1791,7 @@ function commitGroupAt(group, tEnd, split, pump, splits = null, keepRemainder = 
             focusId,
         })
         if (owner.awaitingFlow?.group === group) owner.awaitingFlow = null
-        timedOwners.add(owner)
-        outcomeOwners.add(owner)
+        owners.add(owner)
         root ??= metaRootFrame(target)
     }
     if (cohortCut) Object.freeze(cohortCut)
@@ -1961,8 +1901,8 @@ function activateFlowMember(member) {
 }
 
 function followerStyle(frame, color) {
-    const style = (frame.batch ?? frame.actorState)?.style
-    return { color: style?.color ?? color, headSize: style?.showTurtle ?? 0 }
+    const actor = frame.batch ?? frame.actorState
+    return { color: actor?.pen?.color ?? color, headSize: actor?.headSize ?? 0 }
 }
 
 function flowEffect(ctx, value, route, pump) {
@@ -1977,6 +1917,7 @@ function flowEffect(ctx, value, route, pump) {
     ctx._flowResolvedAt = 0
     const t0 = Math.max(ctx.resumeAt || 0, ctx.logicalBirth ?? 0, frontier, resolvedAt)
     const t1 = t0 + value.duration
+    if (!Number.isFinite(t1) || !(t1 > t0)) return endUnresolved(ctx, 'the clock cannot represent this movement interval')
     const interval = value.interval ?? (value.walk != null
         ? captureInterval([{ frame: destination, pose: { position: value.to, rotation: value.rotation } }], pump) : null)
     const driver = { t0, t1, frameTarget, frameTransform, owner: ctx, target: destination, interval }
@@ -2560,6 +2501,38 @@ function linkedTurn(verdict, { destination, request, yaw, axial, writer }, pump)
 }
 
 const rollOnly = turn => turn && !turn[1] && !turn[2]
+
+function ownPoseNumbers(pose) {
+    if (!pose) return pose
+    const q = pose.rotation
+    return {
+        ...pose,
+        position: [...pose.position],
+        rotation: q && cloneQuat(q),
+    }
+}
+
+function ownProgramRequest(attempt) {
+    const request = attempt.request
+    const screw = request.screw
+    return {
+        ...request,
+        from: ownPoseNumbers(request.from),
+        requested: ownPoseNumbers(request.requested),
+        screw: screw && {
+            ...screw,
+            omegaRad: [...screw.omegaRad],
+            vDisp: [...screw.vDisp],
+        },
+    }
+}
+
+function admittedAttempt(attempt, verdict) {
+    const { request } = attempt
+    if (verdict.kind !== 'accept' || (attempt.turn == null && request.screw == null)) return attempt
+    if (identicalPose(verdict.pose, request.requested)) return attempt
+    return { ...attempt, request: { ...request, paced: false } }
+}
 function preparePassage(attempt, verdict, pump) {
     const { writer, destination, request } = attempt
     if (attempt.groundVersion !== undefined && (verdict.component.length || !identicalPose(verdict.pose, request.requested))) {
@@ -2612,9 +2585,10 @@ function acceptVerdict(ctx, verdict, pump, attempt) {
     }
 
     let gate = null
+    const contact = admittedAttempt(attempt, verdict)
     if (verdict.kind === 'accept') {
         gate = brokenLaw(proposedOverrides(destination, verdict), pump.registry, pump.laws, lawWorld)
-        if (gate.status === 'valid') gate = preparePassage(attempt, verdict, pump)
+        if (gate.status === 'valid') gate = preparePassage(contact, verdict, pump)
         if (gate.status === 'cannot-measure') verdict = { kind: 'unresolved', message: gate.reason }
         else if (heldFrame(ctx) || gate.status === 'violation') {
             verdict = { kind: 'refuse', ink: pump.execOpts.refusalStroke === 'continue' ? 'continue' : 'break' }
@@ -2634,10 +2608,11 @@ function acceptVerdict(ctx, verdict, pump, attempt) {
     if (verdict.kind === 'unresolved') return endUnresolved(ctx, verdict.message)
     let componentMoved = false
     if (verdict.kind === 'accept' && !coupledFlow) {
-        let travel = attempt
-        if (gate.road || (!request.paced && (attempt.segment || attempt.jump || attempt.turn))) {
+        let travel = contact
+        if (gate.road || (!contact.request.paced && (contact.segment || contact.jump || contact.turn ||
+            !identicalPose(verdict.pose, request.requested)))) {
             const frames = [destination, ...verdict.component.map(m => m.frame)]
-            const readings = passageReadings(frames, pump, request.paced ? undefined : metaRootFrame(ctx)._frontier)
+            const readings = passageReadings(frames, pump, contact.request.paced ? undefined : metaRootFrame(ctx)._frontier)
             const observed = readings.length || frames.some(frame => frame.carriedPlots?.size || (frame !== destination && frame.plots?.size))
             if (attempt.turn && observed) {
                 const passage = gate.sampleAtU
@@ -2645,24 +2620,24 @@ function acceptVerdict(ctx, verdict, pump, attempt) {
                     : identicalPose(verdict.pose, request.requested) && (!verdict.component.length || attempt.yaw)
                         ? turnPassage(destination, request.from, attempt.turn, verdict.component, attempt.axial)
                         : observedVisits(attempt, verdict)
-                travel = { ...attempt, passage, readings }
+                travel = { ...contact, passage, readings }
             } else if (gate.road) {
                 const passage = { kind: 'path', space: 'local', sampleAtU: gate.sampleAtU, segments: gate.road.length }
-                travel = { ...attempt, road: gate.road, passage, readings }
+                travel = { ...contact, road: gate.road, passage, readings }
             } else if (observed || (!attempt.jump && frames.some(f => f.plots?.size))) {
                 const passage = attempt.segment && identicalPose(verdict.pose, request.requested)
                     ? observedStep(attempt, verdict, pump) : observedVisits(attempt, verdict)
-                travel = { ...attempt, readings, passage }
+                travel = { ...contact, readings, passage }
             }
         }
-        if ((writer.installation === true && !request.paced) || verdict.component.length > 0) {
+        if ((writer.installation === true && !contact.request.paced) || verdict.component.length > 0) {
             const heads = verdict.component.length ? () => {
                 for (const { frame, pose } of verdict.component) if (frame.actorState) emitHead(frame, pose)
             } : null
             const conflict = commitTransaction(verdict, travel, pump, heads)
             if (conflict) return woundMotion(ctx, conflict.message)
             componentMoved = verdict.component.length > 0
-        } else if (travel.passage && !request.paced) {
+        } else if (travel.passage && !contact.request.paced) {
             projectRoads([{ frame: destination }], travel)
         }
     }
@@ -2703,7 +2678,7 @@ function motion(ctx, value, _route, pump) {
     if (pump.motionAdmissionAsync) return delayedMotion(ctx, attempt, pump)
     let raw
     try {
-        raw = pump.motionAdmission ? pump.motionAdmission(requestShell(attempt))
+        raw = pump.motionAdmission ? pump.motionAdmission(ownProgramRequest(attempt))
             : { accepted: true, transform: value.requested }
     } catch (error) {
         return woundMotion(ctx, `motion responder failed: ${error.message}`)
@@ -2730,7 +2705,7 @@ function delayedMotion(ctx, attempt, pump) {
 
     let raw
     try {
-        raw = pump.motionAdmissionAsync(requestShell(attempt))
+        raw = pump.motionAdmissionAsync(ownProgramRequest(attempt))
     } catch (error) {
         return woundMotion(ctx, `motion responder failed: ${error.message}`)
     }
@@ -4975,7 +4950,7 @@ export function createScheduler(generator, opts = {}) {
                     offered = admitted.inputs.map(({ route, action }) => ({ names: route.names, action }))
                 }
             }
-            if (existing && !fresh && sameSeed(existing.seed, forkSpec)) {
+            if (existing && !fresh && sameSeed(existing.seed, forkSpec, execOpts.color)) {
                 const heldName = forkSpec.name || key
 
                 if (existing.name !== heldName) { existing.name = heldName; bumpTree(root) }

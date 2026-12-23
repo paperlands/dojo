@@ -509,7 +509,10 @@ export function* observeCandidate(source, opts = {}, { sliceMs = 4, clock } = {}
             traceMax: caps.traceMax,
             strokeMax: caps.strokeMax,
             ...(allowRandom ? {} : { random: refuseRandom }),
-            ...(witnessCollector ? { witnessObserver: witnessCollector.observe } : {}),
+            ...(witnessCollector ? {
+                witnessObserver: witnessCollector.observe,
+                observeEmpty: witnessOpt?.empty === true,
+            } : {}),
         },
     })
 

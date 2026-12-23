@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
+    encounterIndex, hasDistinctTimes, visitIndexAtTime,
     collectSightingSwatches, createWitnessCollector, formatSightingLabel, nearestSighting,
     sightingEpoch, sightingsAtLine, summarizeLine,
 } from '../../../assets/js/turtling/witness.js'
@@ -19,6 +20,35 @@ const collect = (...events) => {
     return witness.seal()
 }
 
+test('the clock returns original visit ordinals across gaps, ties and out-of-order events', () => {
+    const rows = Object.freeze([500, 0, NaN, 500, 250, Infinity].map(atMs => Object.freeze({ atMs })))
+    assert.equal(encounterIndex(rows, -1), -1)
+    assert.equal(encounterIndex(rows, 0), 1)
+    assert.equal(encounterIndex(rows, 499), 4)
+    assert.equal(encounterIndex(rows, 500), 3)
+    assert.equal(encounterIndex(rows, 505, rows[0]), 0)
+    assert.equal(encounterIndex(rows, 505, rows[4]), 3)
+    assert.equal(encounterIndex(rows, Infinity), -1)
+    assert.equal(visitIndexAtTime(rows, 500), 3)
+    const sameTime = Object.freeze([rows[0], rows[3]])
+    assert.equal(hasDistinctTimes(sameTime), false)
+    assert.equal(visitIndexAtTime(sameTime, 500), -1)
+    assert.equal(encounterIndex(sameTime, 500), 1)
+})
+
+test('only sealed visits reuse a clock and a warm lookup does not scan the recording', () => {
+    let reads = 0
+    const visits = Object.freeze(Array.from({ length: 4096 }, (_, index) =>
+        Object.freeze({ get atMs() { reads++; return index * 500 } })))
+    assert.equal(hasDistinctTimes(visits), true)
+    reads = 0
+    assert.equal(visitIndexAtTime(visits, 1234567), 2469)
+    assert.ok(reads <= 14, `read ${reads} times`)
+    const mutable = Object.freeze([{ atMs: 0 }, { atMs: 1 }])
+    assert.equal(encounterIndex(mutable, 1), 1)
+    mutable[0].atMs = 2
+    assert.equal(encounterIndex(mutable, 2), 0)
+})
 test('witness.js imports only its own tree, so it cannot reach a host', () => {
     const src = readFileSync(new URL('../../../assets/js/turtling/witness.js', import.meta.url), 'utf8')
     const specifiers = [...src.matchAll(/from\s+["']([^"']+)["']/g)].map(match => match[1])

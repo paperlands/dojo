@@ -56,7 +56,8 @@ export function createStatusSeat(zone, { health = () => null, nav = () => {} } =
             }
             return
         }
-        part()
+        if (slot?.signal.kind === 'health') clear()
+        else part()
         seat(next)
     }
 

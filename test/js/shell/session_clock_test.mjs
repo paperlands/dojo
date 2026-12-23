@@ -85,6 +85,19 @@ test('clearing the reference leaves the pin standing', () => {
     assert.equal(read.baselineSource, null)
 })
 
+test('restoring a tab preserves a scrubbed pin, its origin and a deliberately cleared reference', () => {
+    const clock = createSessionClock()
+    clock.pinned({ tMs: 100, source: "fw 30" })
+    clock.scrubbed(500)
+    const held = clock.read()
+    clock.cleared()
+    const cleared = clock.read()
+    clock.reset()
+    clock.restore(held)
+    assert.deepEqual(clock.read(), held)
+    clock.restore(cleared)
+    assert.deepEqual(clock.read(), cleared)
+})
 test('reset leaves no residue', () => {
     const clock = pinned(1400)
     clock.played({ dirty: true })

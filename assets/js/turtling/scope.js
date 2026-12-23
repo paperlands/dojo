@@ -123,6 +123,7 @@ function index(doc) {
                 const checkpoint = here.frame ? here.frame.checkpoint : here.bindings
                 if (definition) bind(definition)
                 here.frame = { parent: here.frame, saved: here.bindings, definition, checkpoint }
+                if (head.type === 'Loop' || definition) bind({ type: 'iteration', active: !definition })
                 if (params?.length) bind({ type: 'params', params })
                 if (head.type === 'Ambient') bind({ type: 'being', name: head.value })
                 if (head.meta?.visit) bind({ type: 'local', name: head.meta.visit, source: 'visit', kind: 'visit' })
@@ -156,6 +157,7 @@ function readScope(doc, line, inclusive) {
     const defs = [], fns = [], fnDefs = [], locals = [], points = []
     const beings = new Set(), params = new Set(), topics = new Map()
     let self = null
+    let inLoop = false
     const chain = []
     for (let at = bindings; at; at = at.previous) {
         if (at.fact.type === 'params') for (const name of at.fact.params) params.add(name)
@@ -169,6 +171,7 @@ function readScope(doc, line, inclusive) {
     }
     for (const { fact, line: at } of chain.reverse()) {
         const { type, name, params, source } = fact
+        if (type === 'iteration') inLoop = fact.active
         if (type === 'def') defs.push({ name, params, line: at })
         if (type === 'function') {
             fns.push({ name, params, line: at })
@@ -200,7 +203,7 @@ function readScope(doc, line, inclusive) {
         defs: freeze(defs), fns: freeze(fns), fnDefs: freeze(fnDefs),
         start: here.start, locals: freeze(locals), points: freeze(points), self, inherited: freeze(inherited),
         beings: Object.freeze([...beings]), shouts: Object.freeze([...topics.values()]),
-        enclosingParams: Object.freeze([...params]),
+        inLoop, enclosingParams: Object.freeze([...params]),
     })
 }
 

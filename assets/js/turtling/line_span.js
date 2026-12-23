@@ -62,8 +62,9 @@ export function lineSpan(doc, from = 1, to = doc.lines + 1, place = PLACE.out) {
         for (let n = from; n < to; n++) {
             const { text } = doc.line(n)
             const step = classifyLine(next, text)
+            const closedCell = next === PLACE.cell && step.role === ROLE.meadowClose
             next = step.next
-            if (step.role === ROLE.cellOpen || step.role === ROLE.cellClose) {
+            if (step.role === ROLE.cellOpen || step.role === ROLE.cellClose || closedCell) {
                 boundary = true
                 opens.length = 0
             } else if (step.role === ROLE.code) {

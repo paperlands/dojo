@@ -14,7 +14,7 @@ import { frameVitals, livingFamily, worldProgress } from "../../turtling/vitals.
 import { mountReach } from "../../editor/reach.js"
 import { isEditingTarget } from "../../editor/focus.js"
 import { createCatchMark } from "../../editor/catch-mark.js"
-import { mountDiagnosticsInk } from "../../editor/diagnostics.js"
+import { mountDiagnosticsInk, visibleDiagnostics } from "../../editor/diagnostics.js"
 import { nerve, nerveSeat } from "../nerve.js"
 import { signals as S } from "../../nerve/store.js"
 import { mountSun } from "../../nerve/sun.js"
@@ -103,6 +103,8 @@ function mountInner(hook, { term, cm6 }) {
     let dial = null
     let clearing = null
     const coreAttended = () => law?.attentionAt?.() === CORESHELL
+    let draftLine = null
+    let diagnosedDoc = null
     const catchMark = createCatchMark(cm6, catchFromEditor)
     turtle.plug(createPointerPlug())
     turtle.plug(createViewPlug())
@@ -121,7 +123,16 @@ function mountInner(hook, { term, cm6 }) {
     term.inner({
         onLineNumber: catchFromEditor,
         gutterMark: catchMark.extension,
-        leadingExtensions: clearing.extensions,
+        leadingExtensions: [...clearing.extensions, cm6.EditorView?.updateListener?.of(({ state, startState, docChanged }) => {
+            if (state.doc === diagnosedDoc) {
+                const line = clearing.faces.completion.draftLine()
+                if (line === draftLine) return
+                draftLine = line
+            } else if (!docChanged || !cm6.diagnosticCount(startState)) return
+            queueMicrotask(() => {
+                if (arena.alive && state.doc === term.shell.state.doc) wounds.changed()
+            })
+        }) ?? []],
 
         onDoc: (content, meta) => {
             const moved = mapCatchLine(dial.catchReading(), meta?.before, term.shell?.state.doc, meta?.changes)
@@ -130,10 +141,20 @@ function mountInner(hook, { term, cm6 }) {
             playCues?.onDocChange(meta)
             clearing.onDoc({ ...meta, text: content })
         },
-        onBeforeSwitch: () => {
-            clearing.onBeforeBufferSwitch()
+        onBeforeSwitch: (id, nextId) => {
+            if (id === nextId) {
+                endHoldings()
+                coreReader.clear()
+                diagnosedDoc = null
+                draftLine = null
+                wounds.changed()
+            } else if (dial && owner?.place === CORESHELL && owner.buffer_id === id) dial.leaveDocument(id)
+            return clearing.onBeforeBufferSwitch()
         },
         onAfterSwitch: (id) => clearing.onBufferSwitch(id),
+        onReturn(id, passage) {
+            if (owner?.place === CORESHELL && owner.buffer_id === id) clearing.onReturn(id, passage)
+        },
     });
 
     register("coreshell", term, arena.add);
@@ -373,7 +394,7 @@ function mountInner(hook, { term, cm6 }) {
 
     if (typeof window !== "undefined") {
         arena.on(window, "keydown", (e) => {
-            if (e.key !== "Escape" || e.defaultPrevented) return
+            if (e.key !== "Escape" || e.isComposing || e.repeat || e.defaultPrevented) return
             if (clearing.handleEscape(e.target)) e.preventDefault()
         })
     }
@@ -443,7 +464,10 @@ function mountInner(hook, { term, cm6 }) {
         for (const addr of law.orderOf(CORESHELL)) term.setTabActive(addr)
     }
 
-    const wounds = readWounds({ ask: () => askDiagnostics(term.currentBufferId(), CORESHELL) })
+    const wounds = readWounds({
+        ask: () => visibleDiagnostics(askDiagnostics(term.currentBufferId(), CORESHELL),
+            draftLine, diagnosedDoc, term.shell.state.doc),
+    })
     arena.add(wounds.release)
 
     const renderCore = ({ id, name, content, claim }) => {
@@ -456,6 +480,8 @@ function mountInner(hook, { term, cm6 }) {
             console.warn("[weave] unreadable offered choices; source not seated")
             return false
         }
+        diagnosedDoc = term.shell.state.doc
+        draftLine = clearing.faces.completion.draftLine()
         dial.holdAcross(core.slot(id), holdAt => enact(id, law.observe(id, {
             name: label, doc: content, witness: SELF, place: CORESHELL,
             follow: false,
@@ -464,6 +490,7 @@ function mountInner(hook, { term, cm6 }) {
             choices: admitted.choices === undefined ? null : admitted.choices,
         }), { holdAt }))
         authored = { addr: id, place: CORESHELL, name: label, text: content, buffer_id: claim.buffer_id ?? null, claim }
+        if (claim === owner && claim.buffer_id === id) dial.returnToDocument(id)
         dial.syncCatch()
         playCues.onAdmitted()
         paintInstruments()
@@ -496,6 +523,8 @@ function mountInner(hook, { term, cm6 }) {
         if (id === shown) return
         shown = id
         dial.ended()
+        diagnosedDoc = null
+        draftLine = null
         coreReader.clear()
         playCues.onLost()
         paintInstruments()
@@ -969,6 +998,10 @@ async function reclaimWork(door, term) {
 function mapCatchLine(reading, before, after, changes) {
     if (!reading || !before || !after || !changes) return null
     const line = before.line(Math.min(Math.max(1, reading.line), before.lines))
-    const mapped = changes.mapPos(line.from, 1)
-    return { line: after.lineAt(mapped).number, deleted: false }
+    const token = line.from + Math.max(0, line.text.search(/\S/))
+    let deleted = false
+    changes.iterChangedRanges((from, to) => {
+        if (from <= line.from && to >= line.to && to - from > line.length) deleted = true
+    })
+    return { line: after.lineAt(changes.mapPos(token, 1)).number, deleted }
 }

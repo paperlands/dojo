@@ -26,6 +26,7 @@ import { createSeatCueObserver } from "../../../assets/js/turtling/cue_ledger.js
 import { turnEpoch } from "../../../assets/js/turtling/epoch.js"
 import { evaluateCandidate } from "../../../assets/js/turtling/detached_eval.js"
 import { indexWalkCursor, resolveSelection } from "../../../assets/js/hooks/shell/walk-cursor.js"
+import { walk } from "../laws/walk.mjs"
 
 const near = (a, b, tol = 1e-9, msg = "") =>
     assert.ok(Math.abs(a - b) <= tol, `${msg}: expected ${a} ≈ ${b} (±${tol})`)
@@ -41,7 +42,6 @@ const sameSO3 = (a, b, tol = 1e-9, msg = "") => {
 
 const makeCtx = (overrides = {}) => ({
     transform: SE3.identity(),
-    style: { ...DEFAULT_STYLE },
     as: "test",
     ...overrides,
 })
@@ -75,8 +75,8 @@ describe("Cut 2 pure core: arc, turnSpeed, turn metadata, and shortestArcTwist",
         assert.equal(DEFAULT_STYLE.turnSpeed, Infinity)
         const fn = COMMANDS.get("turnSpeed")
         assert.equal(fn, COMMANDS.get("turnspeed"))
-        assert.deepEqual(fn(makeCtx()), { style: { turnSpeed: Infinity } })
-        assert.deepEqual(fn(makeCtx(), 180), { style: { turnSpeed: 180 } })
+        assert.deepEqual(fn(makeCtx()), { pace: { turnSpeed: Infinity } })
+        assert.deepEqual(fn(makeCtx(), 180), { pace: { turnSpeed: 180 } })
         assert.throws(() => fn(makeCtx(), 0), /must be positive/)
         assert.throws(() => fn(makeCtx(), -90), /must be positive/)
     })
@@ -129,16 +129,14 @@ describe("Cut 2 pure core: arc, turnSpeed, turn metadata, and shortestArcTwist",
         assert.ok(res.points.some((p) => Math.abs(p[2]) > 1), "polyline samples leave XY plane")
     })
 
-    test("arc with distance=0 is a pure multi-axis turn without stroke; pen up breaks stroke", () => {
+    test("arc with distance=0 is a pure multi-axis turn and pen state never changes the arc", () => {
         const pureTurn = COMMANDS.get("arc")(makeCtx(), 0, 90, 45, 30)
         assert.equal(pureTurn.travel, undefined)
-        assert.equal(pureTurn.stroke, undefined)
         nearVec(pureTurn.transform.position, [0, 0, 0])
         near(pureTurn.turn.angleDeg, Math.hypot(90, 45, 30), 1e-12)
 
-        const penUp = COMMANDS.get("arc")(makeCtx({ style: { ...DEFAULT_STYLE, down: false } }), 100, 90)
-        assert.equal(penUp.stroke, "break")
-        assert.equal(penUp.points, undefined)
+        const penUp = COMMANDS.get("arc")(makeCtx({ pen: { down: false } }), 100, 90)
+        assert.deepEqual(penUp, COMMANDS.get("arc")(makeCtx(), 100, 90))
     })
 
     test("shortestArcTwist handles identity, sign-flipped versor, 90 deg, 180 deg, and general 3D poses", () => {
@@ -207,10 +205,11 @@ describe("Cut 2 pure core: arc, turnSpeed, turn metadata, and shortestArcTwist",
 
 const dist3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
 
-function makeWorld(motionAdmission) {
+function makeWorld(motionAdmission, options = {}) {
     const scheduler = createScheduler(metaRoot(), {
         rootName: "world",
         motionAdmission,
+        execOpts: options.trace ? { traceGeometry: true } : undefined,
         createDeps: () => ({ mathParser: new Parser(), mathEvaluator: new Evaluator() }),
         clock: () => 0,
         onShout: () => {},
@@ -579,6 +578,421 @@ describe("Cut 2 end-to-end: ScrewFlow pacing, epoch cuts, coupled arcs, and play
         const verts = w.polygons[0] ?? []
         assert.ok(verts.length >= 12, `fill contour contains curved arc samples (got ${verts.length} vertices)`)
         w.compositor.dispose()
+    })
+})
+
+describe("Cut 3: accepted admission substitute", () => {
+    const capture = host => {
+        const deposits = []
+        const put = host.channel.put.bind(host.channel)
+        host.channel.put = value => { deposits.push(value); return put(value) }
+        return deposits
+    }
+    const finish = w => {
+        w.compositor.beginPlay()
+        w.compositor.advance(0)
+        if (!w.scheduler.done) {
+            w.compositor.scrubTo(10000)
+            w.compositor.flush()
+        }
+    }
+
+    test("a substituted arc deposits the granted chord, trace and cue, instant and paced", () => {
+        for (const paced of [false, true]) {
+            const source = (paced ? "speed 10\nturnSpeed 90\n" : "") + "arc 2 90"
+            const meta = { docId: `sub-${paced}`, sourceRev: 1 }
+            const w = makeWorld(({ command, requested }) => ({
+                accepted: true,
+                transform: command === "arc"
+                    ? { position: [4, 3, 0], rotation: requested.rotation }
+                    : requested,
+            }), { trace: true })
+            const host = w.seat("Host", source, { source: meta })
+            const deposits = capture(host)
+            finish(w)
+            assert.deepEqual(w.scheduler.errors, [])
+            nearVec(host.transform.deref().position, [4, 3, 0], 1e-9, `granted position ${paced}`)
+            sameSO3(host.transform.deref().rotation, Versor.fromAxisAngle(AXIS_Z, 90), 1e-9, `granted heading ${paced}`)
+            const paths = deposits.filter(d => d?.type === "path")
+            assert.equal(paths.length, 1, `one deposited path ${paced}`)
+            assert.equal(paths[0].points.length, 2, `chord only ${paced}`)
+            nearVec(paths[0].points[0], [0, 0, 0])
+            nearVec(paths[0].points[1], [4, 3, 0])
+            assert.equal(host.actorState.traceBuilder.pointCount, 2)
+            nearVec(host.actorState.traceBuilder.lastPoint, [4, 3, 0])
+            const cue = createSeatCueObserver(w.scheduler, "Host", meta, { whole: true }).read()
+            assert.equal(cue.segments.length, 1)
+            assert.equal(cue.turns.length, 0)
+            w.compositor.dispose()
+        }
+    })
+
+    test("an unchanged arc control keeps every authored curve point", () => {
+        for (const paced of [false, true]) {
+            const source = (paced ? "speed 10\nturnSpeed 90\n" : "") + "arc 2 90"
+            const meta = { docId: `control-${paced}`, sourceRev: 1 }
+            const w = makeWorld(({ requested }) => ({ accepted: true, transform: requested }), { trace: true })
+            const host = w.seat("Host", source, { source: meta })
+            const deposits = capture(host)
+            finish(w)
+            assert.deepEqual(w.scheduler.errors, [])
+            nearVec(host.transform.deref().position, [2, 2, 0])
+            const paths = deposits.filter(d => d?.type === "path")
+            assert.equal(paths.length, 1)
+            assert.ok(paths[0].points.length > 12)
+            const mid = paths[0].points[Math.floor(paths[0].points.length / 2)]
+            near(Math.hypot(mid[0], mid[1] - 2), 2, 1e-9)
+            assert.equal(host.actorState.traceBuilder.pointCount, paths[0].points.length)
+            const cue = createSeatCueObserver(w.scheduler, "Host", meta, { whole: true }).read()
+            assert.ok(cue.segments.length > 10)
+            w.compositor.dispose()
+        }
+    })
+
+    test("a heading substitute steers the next step and changed straight travel stays paced", () => {
+        for (const paced of [false, true]) {
+            const source = (paced ? "speed 10\nturnSpeed 90\n" : "") + "arc 1 90\nfw 1"
+            const w = makeWorld(({ command, requested }) => ({
+                accepted: true,
+                transform: command === "arc"
+                    ? { position: requested.position, rotation: SE3.identity().rotation }
+                    : requested,
+            }), { trace: true })
+            const host = w.seat("Host", source)
+            const deposits = capture(host)
+            finish(w)
+            assert.deepEqual(w.scheduler.errors, [])
+            nearVec(host.transform.deref().position, [2, 1, 0])
+            sameSO3(host.transform.deref().rotation, SE3.identity().rotation)
+            nearVec(host.actorState.traceBuilder.lastPoint, [2, 1, 0])
+            assert.equal(host.actorState.traceBuilder.pointCount, 3)
+            const corners = [[0, 0, 0], [1, 1, 0], [2, 1, 0]]
+            for (const point of deposits.filter(d => d?.type === "path").flatMap(d => d.points)) {
+                assert.ok(corners.some(corner => Math.hypot(...corner.map((x, i) => x - point[i])) < 1e-9), "no arc interior point")
+            }
+            w.compositor.dispose()
+        }
+        let first = true
+        const paced = walk("speed 10\nfw 10\nfw 1", {
+            admit: ({ command, requested }) => {
+                if (first && command === "fw") {
+                    first = false
+                    return { accepted: true, transform: { ...requested, position: [4, 3, 0] } }
+                }
+                return { accepted: true, transform: requested }
+            },
+        })
+        paced.advance(250)
+        nearVec(frameWorldTransform(paced.host, 250).position, [2, 1.5, 0])
+        paced.advance(500)
+        nearVec(frameWorldTransform(paced.host, 500).position, [4, 3, 0])
+        paced.advance(600)
+        nearVec(frameWorldTransform(paced.host, 600).position, [5, 3, 0])
+        assert.ok(paced.s.done)
+        assert.deepEqual(paced.s.errors, [])
+    })
+
+    test("a substituted arc fill and following step use the granted endpoint", () => {
+        const source = [
+            "speed 200",
+            "turnSpeed 360",
+            "beColour gold",
+            "fw 80",
+            "lt 90",
+            "arc 40 180",
+            "lt 90",
+            "fw 80",
+            "fill",
+        ].join("\n")
+        const w = makeWorld(({ command, requested }) => ({
+            accepted: true,
+            transform: command === "arc"
+                ? { position: [10, 20, 0], rotation: requested.rotation }
+                : requested,
+        }))
+        const host = w.seat("Host", source)
+        w.compositor.beginPlay()
+        w.compositor.advance(0)
+        w.compositor.scrubTo(10000)
+        w.compositor.flush()
+        assert.deepEqual(w.scheduler.errors, [])
+        assert.equal(w.polygons.length, 1)
+        const verts = w.polygons[0]
+        assert.ok(verts.length < 12, `chord contour has no arc samples (got ${verts.length})`)
+        assert.ok(verts.some(point => Math.hypot(point.x - 10, point.y - 20, point.z) < 1e-9))
+        nearVec(host.transform.deref().position, [90, 20, 0])
+        w.compositor.dispose()
+    })
+
+    test("q/-q admission keeps the authored arc and a full turn keeps its sweep", () => {
+        const w = makeWorld(({ requested }) => {
+            const q = requested.rotation
+            return { accepted: true, transform: { position: requested.position, rotation: { w: -q.w, x: -q.x, y: -q.y, z: -q.z } } }
+        }, { trace: true })
+        const host = w.seat("Host", "arc 1 90")
+        const deposits = capture(host)
+        finish(w)
+        assert.deepEqual(w.scheduler.errors, [])
+        nearVec(host.transform.deref().position, [1, 1, 0])
+        const paths = deposits.filter(d => d?.type === "path")
+        assert.equal(paths[0].points.length, 25)
+        assert.equal(host.actorState.traceBuilder.pointCount, 25)
+        w.compositor.dispose()
+
+        const full = makeWorld(({ requested }) => ({ accepted: true, transform: requested }))
+        const meta = { docId: "full-turn", sourceRev: 1 }
+        const turnHost = full.seat("Host", "turnSpeed 90\nyaw 360", { source: meta })
+        finish(full)
+        assert.deepEqual(full.scheduler.errors, [])
+        const cue = createSeatCueObserver(full.scheduler, "Host", meta, { whole: true }).read()
+        assert.equal(cue.turns.length, 1)
+        near(Math.abs(cue.turns[0].angleRad), 2 * Math.PI, 1e-9)
+        sameSO3(turnHost.transform.deref().rotation, SE3.identity().rotation)
+        full.compositor.dispose()
+    })
+
+    test("a changed re-admission after an epoch cut deposits the granted chord", () => {
+        let calls = 0
+        const w = makeWorld(({ command, requested }) => {
+            calls++
+            return {
+                accepted: true,
+                transform: calls === 2 && command === "arc"
+                    ? { ...requested, position: [4, 3, 0] }
+                    : requested,
+            }
+        })
+        const meta = { docId: "cut-substitute", sourceRev: 1 }
+        const host = w.seat("Host", "speed 10\narc 10 90\nfill\nfw 1", { source: meta })
+        const deposits = capture(host)
+        w.compositor.beginPlay()
+        w.compositor.advance(0)
+        w.compositor.scrubTo(500)
+        w.compositor.flush()
+        w.scheduler.cutEpochAt(host, 500, { continue: true })
+        w.compositor.scrubTo(10000)
+        w.compositor.flush()
+        assert.deepEqual(w.scheduler.errors, [])
+        assert.equal(calls, 3)
+        nearVec(host.transform.deref().position, [4, 4, 0])
+        const paths = deposits.filter(d => d?.type === "path")
+        assert.equal(paths.length, 3)
+        const R = 10, sweep = Math.PI / 2, durationMs = R * sweep / 10 * 1000
+        const u = 500 / durationMs
+        const knot = [R * Math.sin(sweep * u), R * (1 - Math.cos(sweep * u)), 0]
+        assert.ok(paths[0].points.length > 2)
+        nearVec(paths[0].points.at(-1), knot)
+        nearVec(paths[1].points[0], knot)
+        assert.equal(paths[1].points.length, 2)
+        nearVec(paths[1].points.at(-1), [4, 3, 0])
+        nearVec(paths[2].points.at(-1), [4, 4, 0])
+        assert.equal(w.polygons.length, 1)
+        const cue = createSeatCueObserver(w.scheduler, "Host", meta, { whole: true }).read()
+        const drawnEdges = paths.reduce((sum, path) => sum + path.points.length - 1, 0)
+        assert.equal(cue.segments.length, drawnEdges)
+        w.compositor.dispose()
+    })
+
+    test("a substituted paced screw commits its accepted component atomically", () => {
+        const w = makeWorld(({ command, requested, frame }) => {
+            if (command !== "arc") return { accepted: true, transform: requested }
+            const b = frame.children.get("b")
+            return {
+                accepted: true,
+                transform: { position: [4, 3, 0], rotation: SE3.identity().rotation },
+                component: b ? [{ frame: b, transform: { rotation: SE3.identity().rotation, position: [6, 0, 0] } }] : [],
+            }
+        })
+        const host = w.seat("Host", "let b\nspeed 10\nturnSpeed 90\narc 10 90")
+        finish(w)
+        assert.deepEqual(w.scheduler.errors, [])
+        nearVec(host.transform.deref().position, [4, 3, 0])
+        nearVec(frameWorldTransform(host.children.get("b")).position, [6, 0, 0])
+        w.compositor.dispose()
+    })
+
+    test("a substituted screw reports visits to a standing reader, not a continuous trace", () => {
+        const source = [
+            "let M",
+            "let Q = (M.x/2, M.y/2, 0)",
+            "let original = trace M",
+            "let reading = trace Q",
+            "as M do",
+            "  speed 10",
+            "  turnSpeed 90",
+            "  arc 10 90",
+            "end",
+        ].join("\n")
+        let first = true
+        const changed = walk(source, {
+            admit: ({ command, requested }) => {
+                if (first && command === "arc") {
+                    first = false
+                    return { accepted: true, transform: { ...requested, position: [4, 3, 0] } }
+                }
+                return { accepted: true, transform: requested }
+            },
+        })
+        changed.advance(10000)
+        assert.ok(changed.s.done)
+        assert.deepEqual(changed.s.errors, [])
+        const visits = changed.s.readScalar("reading").value.runs
+        assert.equal(visits.length, 2)
+        assert.equal(visits[0].length, 1)
+        assert.equal(visits[1].length, 1)
+        nearVec(visits[0][0], [0, 0, 0])
+        nearVec(visits[1][0], [2, 1.5, 0])
+
+        const control = walk(source, { admit: ({ requested }) => ({ accepted: true, transform: requested }) })
+        control.advance(10000)
+        assert.ok(control.s.done)
+        assert.deepEqual(control.s.errors, [])
+        const curve = control.s.readScalar("reading").value.runs
+        assert.equal(curve.length, 1)
+        assert.ok(curve[0].length > 10)
+    })
+})
+
+describe("Cut 3b: responder request ownership", () => {
+    const capture = host => {
+        const deposits = []
+        const put = host.channel.put.bind(host.channel)
+        host.channel.put = value => { deposits.push(value); return put(value) }
+        return deposits
+    }
+    const finish = w => {
+        w.compositor.beginPlay()
+        w.compositor.advance(0)
+        if (!w.scheduler.done) {
+            w.compositor.scrubTo(10000)
+            w.compositor.flush()
+        }
+    }
+    const settle = () => new Promise(done => setImmediate(done))
+    const forkFrame = (name, src) => ({
+        name, origin: SE3.identity(), frame: null,
+        style: { color: "#000000", thickness: 2, down: true, showTurtle: 10 },
+        code: { ast: parseProgram(src), functions: {} },
+        env: { userspace: new Map(), loopCounter: 0, scope: {} },
+    })
+    const runAsync = async (admit, source) => {
+        const scheduler = createScheduler(metaRoot(), {
+            createDeps: () => ({ mathParser: new Parser(), mathEvaluator: new Evaluator() }),
+            execOpts: { strokeMax: 1, breathEvery: 1 },
+            channelCapacity: 64,
+            motionAdmissionAsync: admit,
+        })
+        const frame = scheduler.hotSwapChild("w", forkFrame("w", source))
+        const events = []
+        for (let i = 0; i < 60 && !scheduler.done; i++) {
+            scheduler.tick(i * 1000)
+            await settle()
+            for (const child of scheduler.registry.values()) {
+                if (child !== scheduler.root) events.push(...child.channel.drain())
+            }
+        }
+        return { scheduler, frame, events }
+    }
+
+    test("program admission owns from and requested numerics", () => {
+        let mutated = false
+        const refusal = makeWorld(({ command, requested, from }) => {
+            if (command === "fw" && requested.position[0] === 1 && !mutated) {
+                mutated = true
+                from.position[0] = 7
+                return { accepted: false }
+            }
+            return { accepted: true, transform: requested }
+        })
+        const first = refusal.seat("Host", "fw 1\nfw 1")
+        finish(refusal)
+        assert.deepEqual(refusal.scheduler.errors, [])
+        nearVec(first.transform.deref().position, [1, 0, 0])
+        refusal.compositor.dispose()
+
+        const edit = makeWorld(({ command, requested }) => {
+            if (command !== "arc") return { accepted: true, transform: requested }
+            requested.position[0] = 7
+            return { accepted: true, transform: requested }
+        })
+        const edited = edit.seat("Host", "arc 1 90")
+        const deposits = capture(edited)
+        finish(edit)
+        assert.deepEqual(edit.scheduler.errors, [])
+        nearVec(edited.transform.deref().position, [7, 1, 0])
+        const paths = deposits.filter(d => d?.type === "path")
+        assert.equal(paths[0].points.length, 2)
+        nearVec(paths[0].points.at(-1), [7, 1, 0])
+        edit.compositor.dispose()
+
+        const saved = makeWorld(({ command, requested }) => {
+            if (command !== "arc") return { accepted: true, transform: requested }
+            const original = { position: [...requested.position], rotation: requested.rotation }
+            requested.position[0] = 7
+            return { accepted: true, transform: original }
+        })
+        const kept = saved.seat("Host", "arc 1 90")
+        const keptDeposits = capture(kept)
+        finish(saved)
+        assert.deepEqual(saved.scheduler.errors, [])
+        nearVec(kept.transform.deref().position, [1, 1, 0])
+        assert.equal(keptDeposits.filter(d => d?.type === "path")[0].points.length, 25)
+        saved.compositor.dispose()
+    })
+
+    test("program admission owns screw vector numerics", () => {
+        const w = makeWorld(({ command, requested, screw }) => {
+            if (command === "arc" && screw) {
+                screw.vDisp[0] = 999
+                screw.omegaRad[2] = -999
+            }
+            return { accepted: true, transform: requested }
+        }, { trace: true })
+        const host = w.seat("Host", "speed 10\nturnSpeed 90\narc 1 90")
+        const deposits = capture(host)
+        finish(w)
+        assert.deepEqual(w.scheduler.errors, [])
+        nearVec(host.transform.deref().position, [1, 1, 0])
+        const paths = deposits.filter(d => d?.type === "path")
+        assert.equal(paths[0].points.length, 25)
+        const mid = paths[0].points[Math.floor(paths[0].points.length / 2)]
+        near(Math.hypot(mid[0], mid[1] - 1), 1, 1e-9)
+        assert.equal(host.actorState.traceBuilder.pointCount, 25)
+        w.compositor.dispose()
+    })
+
+    test("async program admission owns refusal, requested and screw numerics", async () => {
+        const calls = []
+        const first = await runAsync(request => {
+            calls.push(request)
+            if (calls.length === 1) {
+                request.from.position[0] = 7
+                return Promise.resolve({ accepted: false })
+            }
+            if (calls.length === 2) {
+                request.requested.position[0] = 7
+                return Promise.resolve({ accepted: true, transform: request.requested })
+            }
+            return Promise.resolve({ accepted: true, transform: request.requested })
+        }, "fw 1\narc 1 90")
+        assert.deepEqual(first.scheduler.errors, [])
+        nearVec(first.frame.transform.deref().position, [7, 1, 0])
+        const firstPaths = first.events.filter(e => e.type === "path")
+        assert.equal(firstPaths.length, 1)
+        assert.equal(firstPaths[0].points.length, 2)
+        nearVec(firstPaths[0].points.at(-1), [7, 1, 0])
+
+        const second = await runAsync(request => {
+            if (request.screw) {
+                request.screw.vDisp[0] = 999
+                request.screw.omegaRad[2] = -999
+            }
+            return Promise.resolve({ accepted: true, transform: request.requested })
+        }, "speed 10\nturnSpeed 90\narc 1 90")
+        assert.deepEqual(second.scheduler.errors, [])
+        nearVec(second.frame.transform.deref().position, [1, 1, 0])
+        const secondPaths = second.events.filter(e => e.type === "path")
+        assert.equal(secondPaths[0].points.length, 25)
     })
 })
 

@@ -1,10 +1,20 @@
 import { evaluateCandidate } from '../turtling/detached_eval.js'
-import { finiteScalar } from '../turtling/mafs/number.js'
+import { finiteScalar, isNumericLiteral } from '../turtling/mafs/number.js'
 import { encounterIndex, loopVisits, matchesPlayback, sightingsAtLine } from '../turtling/witness.js'
 import { functionTrial, trialSite } from './function-trial.js'
 import { canKeepWatch, resolveSample } from './witness-field.js'
+import { answer, mapQuestion } from './expression-question.js'
 
 export const termInspection = Object.freeze({ witnessOnly: true, witness: Object.freeze({ maxSightings: 4096, terms: true }) })
+
+export function keepsAttention(state) {
+    if (!['active', 'trial', 'holding'].includes(state.phase)) return false
+    return state.watching || (!state.glance && state.visitIndex != null && state.visitIndex >= 0)
+}
+export function recordTerms(source) {
+    const result = evaluateCandidate(source, termInspection)
+    return result.status === 'ready' ? result.witness : null
+}
 
 function atCaret(row, line, head) {
     if (!row || row.line !== line.number || row.termsTruncated) return null
@@ -27,19 +37,40 @@ function atCaret(row, line, head) {
     return part
 }
 
+export function watchTarget(witness, current, doc, selection) {
+    if (!witness || !current || !selection) return null
+    const { head, from, to } = selection
+    const line = doc.lineAt(head)
+    if (from < line.from || to > line.to || to - from > 256) return null
+    const row = sightingsAtLine(witness, line.number)[0]
+    if (!row || row.termsTruncated) return null
+    const part = from === to ? atCaret(row, line, head) : selection
+    if (!part || (part.from === current.from && part.to === current.to)) return null
+    const sample = resolveSample(row, part)
+    if (!sample || (from === to && !sample.write && sample.role !== 'write')) return null
+    const text = doc.sliceString(part.from, part.to)
+    if (!text || isNumericLiteral(text)) return null
+    return { line: line.number, from: part.from, to: part.to, text }
+}
 function canRead(play) {
     return play?.authorized === true && play.alone !== false && play.caughtUp !== false &&
         (play.phase === 'paused' ? play.canScrub : play.phase === 'running' || play.phase === 'finished')
 }
 
 export function followPlay(field, play) {
-    const { watching, following, phase, witness, visits } = field.state
-    if (phase !== 'active' || (!watching && !following)) return
-    if (!watching && play?.phase !== 'paused') return field.clear()
-    if (!following && (!play || play.admittedSource !== witness.experiment?.source)) return
-    if (!following && field.state.glance && (!field.state.timed || !['paused', 'running'].includes(play.phase))) return
+    const { watching, following, phase, witness, visits, glance, timed } = field.state
+    if (phase !== 'active' || (!watching && !following && !glance)) return
+    const live = glance && timed && (play?.phase === 'running' || (following && play?.phase === 'finished'))
+    if (!watching && !live && play?.phase !== 'paused') return field.clear()
+    if (!following && (!play || play.admittedSource !== witness.experiment?.source)) {
+        if (!watching) return field.clear()
+        return
+    }
+    if (!following && glance && (!timed || !['paused', 'running'].includes(play.phase))) return
     if (play?.caughtUp === false && canKeepWatch(field.state, play)) return
-    const index = canRead(play) && matchesPlayback(witness, play) ? encounterIndex(visits, play.tMs) : -1
+    const confirmed = canRead(play) && matchesPlayback(witness, play)
+    if (!watching && !confirmed) return field.clear()
+    const index = confirmed ? encounterIndex(visits, play.tMs) : -1
     if (field.state.family || !following || field.state.visitIndex !== index || (index >= 0 && field.state.followKey !== play.key))
         return field.follow(index, play)
 }
@@ -49,25 +80,62 @@ export function createTermFocus() {
     function record(doc, revision) {
         const cached = recordings.get(doc)
         if (cached?.revision === revision) return cached
-        const result = evaluateCandidate(doc.toString(), termInspection)
-        const entry = { revision, witness: result.status === 'ready' ? result.witness : null }
+        const entry = { revision, witness: recordTerms(doc.toString()) }
         recordings.set(doc, entry)
         return entry
     }
 
-    focus.rest = (field, site, revision) => {
+    focus.edit = (field, before, doc, revision, changes, schedule, evidence = null) => {
+        const state = field.state
+        if (!state.term || !before || !doc || !changes?.desc || state.docRevision + 1 !== revision) return false
+        if (!keepsAttention(state)) return false
+        if (before.sliceString && (before.length !== changes.length || !changes.apply(before).eq(doc))) return false
+        const source = before.toString(), next = doc.toString()
+        const held = mapQuestion(state, source, next, changes, evidence?.baseline)
+        if (!held) return false
+        const { question, term, line } = held
+        const at = state.visitIndex < 0 ? null : state.visitIndex
+        const preview = evidence?.witness
+        if (at != null && preview?.experiment?.source === next) {
+            const result = answer(state, source, next, changes, () => preview)
+            if (result?.rows) {
+                recordings.set(doc, { revision, witness: preview })
+                return field.inspectWitness(preview, line, revision, term, result.rows[at], question)
+            }
+        }
+        field.showSeries(held, revision, at, question)
+        if (term.text) schedule(() => {
+            const current = field.state
+            if (current.question !== question || current.phase !== 'holding') return
+            const fresh = current.caller ? null : record(doc, revision).witness
+            const index = current.visitIndex
+            const family = question.base.family
+            const result = !family && index != null && answer(current, next, next, null, () => fresh)
+            if (field.state !== current) return
+            if (result?.caller) field.showSeries(result, revision, index, question)
+            else if (result) field.inspectWitness(fresh, line, revision, term, result.rows[index], question)
+            else if (current.watching && fresh) field.rewatch(fresh, line, revision, term, family)
+        })
+        return true
+    }
+    focus.rest = (field, site, revision, play = null) => {
         const { doc, head, context } = site
+        if (play && (!canRead(play) || play.admittedSource !== doc.toString())) return false
         const witness = record(doc, revision).witness
         if (!witness) return false
-        if (context.kind === 'statement' && site.form?.slots.length === 1) {
-            const row = sightingsAtLine(witness, context.line)[0]
-            const part = atCaret(row, doc.line(context.line), head)
-            if (!part || row.invocation) return false
-            const { from, to } = part
-            const term = Object.freeze({ from, to, text: doc.sliceString(from, to) })
-            return field.attend(witness, context.line, head, revision, term)
-        }
-        return field.attend(witness, context.line, head, revision)
+        const row = sightingsAtLine(witness, context.line)[0]
+        const command = context.kind === 'statement' && site.form?.slots.length === 1
+        if (row?.invocation || site.form?.id === 'def')
+            return field.attend(witness, context.line, head, revision, null, play)
+        if (!row || row.termsTruncated) return false
+        const line = doc.line(context.line)
+        const part = row.terms?.find(t => t.argument && t.to === head) ?? atCaret(row, line, head)
+        if (!part) return false
+        if (!command && part.write?.site) return field.attend(witness, context.line, head, revision, null, play)
+        const { from, to } = part
+        const text = doc.sliceString(from, to)
+        if (!command && part.argument && isNumericLiteral(text)) return false
+        return field.attend(witness, context.line, head, revision, Object.freeze({ from, to, text }), play)
     }
     return focus
 

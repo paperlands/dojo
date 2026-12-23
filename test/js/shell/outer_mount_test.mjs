@@ -1020,3 +1020,77 @@ describe("the outer port — bound by registration, not by paint", () => {
         }
     })
 })
+
+describe("outer close syncs right-pane deck projection and returns focus only on accepted close", () => {
+    test("open/close syncs #toggle-deck and returns focus only when close is accepted and focus is not elsewhere", async () => {
+        const shell = await mount()
+        const hadWindowKeydown = listeners.some(([target, ev]) => target === globalThis.window && ev === "keydown")
+        assert.equal(hadWindowKeydown, false, "outer does not attach a competing window Escape listener")
+
+        const makeClassList = (initial = []) => {
+            const set = new Set(initial)
+            return {
+                add: (c) => set.add(c),
+                remove: (c) => set.delete(c),
+                contains: (c) => set.has(c),
+                toggle: (c, force) => {
+                    const next = force === undefined ? !set.has(c) : Boolean(force)
+                    if (next) set.add(c)
+                    else set.delete(c)
+                    return next
+                },
+            }
+        }
+        const attrs = new Map()
+        const toggleDeck = {
+            title: "",
+            setAttribute: (k, v) => attrs.set(k, String(v)),
+            getAttribute: (k) => attrs.get(k) ?? null,
+        }
+        const deckState = { classList: makeClassList(["deck-open"]) }
+        const outerOpen = { classList: makeClassList([]) }
+        const body = {}
+        const externalInput = {}
+        const prevDoc = globalThis.document
+        const origGet = prevDoc.getElementById
+        globalThis.document = {
+            body,
+            activeElement: body,
+            getElementById: (id) => ({
+                "toggle-deck": toggleDeck,
+                "deck-state": deckState,
+                "outer-open": outerOpen,
+            })[id] ?? origGet(id),
+        }
+
+        let coreFocuses = 0
+        const { register } = await import("../../../assets/js/hooks/shell/term-cell.js")
+        const releaseCore = register("coreshell", { shell: { focus: () => { coreFocuses++ } } })
+        try {
+            shell.see(A, "fw 10")
+            assert.equal(outerOpen.classList.contains("is-open"), true)
+            assert.equal(toggleDeck.title, "open command deck")
+            assert.equal(toggleDeck.getAttribute("aria-expanded"), "false")
+
+            shell.selectPeer(B)
+            shell.close(false)
+            assert.equal(outerOpen.classList.contains("is-open"), true, "rejected server close during newer local select does not close peek")
+            assert.equal(coreFocuses, 0, "rejected close never steals focus")
+
+            globalThis.document.activeElement = externalInput
+            shell.close()
+            assert.equal(outerOpen.classList.contains("is-open"), false)
+            assert.equal(toggleDeck.title, "close command deck")
+            assert.equal(toggleDeck.getAttribute("aria-expanded"), "true")
+            assert.equal(coreFocuses, 0, "accepted close does not steal focus from another input")
+
+            shell.see(A, "fw 10")
+            globalThis.document.activeElement = body
+            shell.close()
+            assert.equal(coreFocuses, 1, "accepted close returns focus to coreshell when focus fell to body")
+        } finally {
+            releaseCore?.()
+            globalThis.document = prevDoc
+        }
+    })
+})

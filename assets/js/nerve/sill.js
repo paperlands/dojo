@@ -150,6 +150,14 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
               <circle class="sill-rail-probe" r="3" hidden/>
               <text class="sill-rail-label sill-rail-value" y="-2" hidden><tspan class="sill-rail-before" x="${RAIL_CENTER - 10}"></tspan><tspan class="sill-rail-join" x="${RAIL_CENTER}"></tspan><tspan class="sill-rail-now" x="${RAIL_CENTER}"></tspan></text>
             </g>
+            <g class="sill-difference" hidden>
+              <title></title>
+              <path class="sill-difference-link"/>
+              <circle class="sill-difference-before" r="2.5"/>
+              <circle class="sill-difference-now" r="2.2"/>
+              <path class="sill-difference-return" d="M-4 4h-5l2.5-2.5M-9 4l2.5 2.5"/>
+              <rect class="sill-difference-hit" x="-12" y="-4" width="24" height="24" fill="transparent"/>
+            </g>
           </svg>
         </span>
         <span class="sill-rail-actions">
@@ -174,10 +182,17 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
     const railOrigin = el.querySelector('.sill-rail-origin')
     const railLabels = [...(el.querySelectorAll?.('.sill-rail-mark') ?? [])]
     const railEnd = el.querySelector('.sill-rail-end')
+    const railCursor = el.querySelector('.sill-rail-cursor')
     const railSelection = el.querySelector('.sill-rail-selection')
     const railSeries = el.querySelector('.sill-rail-series')
     const railMemory = el.querySelector('.sill-rail-memory')
     const railPrior = el.querySelector('.sill-rail-prior')
+    const difference = el.querySelector('.sill-difference')
+    const differenceHit = el.querySelector('.sill-difference-hit')
+    const differenceTitle = el.querySelector('.sill-difference title')
+    const differenceLink = el.querySelector('.sill-difference-link')
+    const differenceBefore = el.querySelector('.sill-difference-before')
+    const differenceNow = el.querySelector('.sill-difference-now')
     const railValues = el.querySelector('.sill-rail-values')
     const railSample = el.querySelector('.sill-rail-sample')
     const railProbe = el.querySelector('.sill-rail-probe')
@@ -198,6 +213,7 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
     let angle = null
     let lapOffset = 0
     let drag = null
+    let returnVisit = null
     let touch = null
     let seekingTimeDrag = null
     let edgeFrame = null
@@ -324,7 +340,11 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         }
     }
     function clearVisitsSvg() {
+        difference?.setAttribute('hidden', '')
+        returnVisit = null
         rail?.removeAttribute?.('data-visits')
+        railCursor?.removeAttribute('transform')
+        el.style?.removeProperty?.('--visits')
         railValues?.setAttribute('d', '')
         railMemory?.setAttribute('d', '')
         railSeries?.removeAttribute?.('transform')
@@ -467,6 +487,23 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         return { raw, axis: proj.ruler === 'visits' ? raw : null, proj }
     }
 
+    function paintDifference(axis, layout) {
+        const index = axis?.difference
+        difference?.toggleAttribute('hidden', index == null)
+        if (index == null) return null
+        const before = axis.plot.oldLevels[index], now = axis.plot.levels[index]
+        const returning = returnVisit != null
+        const action = returning ? `Return to visit ${returnVisit.at + 1}`
+            : axis.at !== index ? `First difference at visit ${index + 1}` : null
+        difference?.setAttribute('transform', `translate(${layout.differenceX} 0)`)
+        difference?.toggleAttribute('data-return', returning)
+        difference?.toggleAttribute('data-action', !!action)
+        differenceLink?.setAttribute('d', `M0 ${before}V${now}`)
+        differenceBefore?.setAttribute('cy', String(before))
+        differenceNow?.setAttribute('cy', String(now))
+        if (differenceTitle) paintText(differenceTitle, action ? `${action} (Shift+Enter)` : 'First difference')
+        return action
+    }
     function paintRail(r, moon, hoverMs, scale, digits, axis, rawAxis, proj) {
         if (revertBtn) revertBtn.hidden = moon.revert == null
         if (clearRefBtn) clearRefBtn.hidden = moon.clearReference == null
@@ -480,13 +517,20 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
             return
         }
         railWrap.hidden = false
+        if (returnVisit && (returnVisit.plot !== axis?.plot || returnVisit.key !== r.key ||
+            axis.at !== axis.difference || r.handGrabbing)) returnVisit = null
         if (axis && domRuler === 'visits' && domPlot === axis.plot &&
             painted?.ruler === 'visits' && painted.series === axis.key && painted.visit === axis.at &&
-            painted.phase === r.phase &&
+            painted.phase === r.phase && painted.key === r.key &&
             painted.pinAt === axis.pinAt && painted.timeLinked === axis.timeLinked &&
             painted.canSeek === canSeek && painted.selectedAtMs === axis.selectedAtMs &&
             painted.hoverX === railHoverX && painted.grabbing === r.handGrabbing) return
         const layout = axis ? visitLayout(axis, railHoverX) : railLayout(r, hoverMs, scale)
+        if (axis && domPlot !== axis.plot) el.style?.setProperty?.('--visits', axis.end + 1)
+        const cursor = layout.cursor ?? RAIL_CENTER
+        if (axis?.profile) railCursor?.setAttribute('transform', `translate(${cursor - RAIL_CENTER} 0)`)
+        else if (domPlot) railCursor?.removeAttribute('transform')
+        const differenceAction = paintDifference(axis, layout)
         const trace = rawAxis?.trace?.(railTime(r), scale.msPerPx, railHoverX != null && scrubbable ? hoverMs : null)
         if (axis || trace) {
             const plot = trace ?? layout
@@ -502,7 +546,7 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
                 railThread?.setAttribute('y1', String(plot.oldY))
                 railThread?.setAttribute('y2', String(plot.y))
             }
-            railPrior?.toggleAttribute('hidden', plot.oldY == null)
+            railPrior?.toggleAttribute('hidden', plot.oldY == null || plot.oldY === plot.y)
             if (plot.oldY != null) railPrior?.setAttribute('cy', String(plot.oldY))
             railSample?.toggleAttribute('hidden', plot.y == null)
             if (plot.y != null) railSample?.setAttribute('cy', String(plot.y))
@@ -520,6 +564,11 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         if (probe) {
             const margin = probe.reading.old ? 64 : 30
             railValue?.setAttribute('transform', `translate(${Math.max(margin, probe.x) - RAIL_CENTER} 0)`)
+        } else if (axis?.profile && axis.reading) {
+            const { old, number } = axis.reading
+            const margin = Math.min(RAIL_CENTER, old ? 12 + 6 * Math.max(old.length, number.length) : 4 + 3 * number.length)
+            const x = Math.max(margin, Math.min(RAIL_WIDTH - margin, cursor))
+            railValue?.setAttribute('transform', `translate(${x - cursor} 0)`)
         } else railValue?.removeAttribute('transform')
         paintReading(probe?.reading ?? axis?.reading ?? (trace ? rawAxis.reading : undefined))
         railTrack?.setAttribute('x1', String(layout.trackStart))
@@ -530,7 +579,7 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         const endLabelX = endX >= 18 && endX <= RAIL_WIDTH - 18 &&
             (!layout.beyondEnd || Math.abs(endX - RAIL_CENTER) >= 28) ? endX : null
         const marks = layout.ticks.filter((tick) => tick.major &&
-            (!(layout.beyondEnd || axis) || Math.abs(tick.x - RAIL_CENTER) >= (axis?.selectedAtMs != null ? 58 : 34)) &&
+            (!(layout.beyondEnd || axis) || Math.abs(tick.x - cursor) >= (axis?.selectedAtMs != null ? 58 : 34)) &&
             (endLabelX == null || Math.abs(tick.x - endLabelX) >= 20))
         if (railEnd) {
             railEnd.toggleAttribute('hidden', endLabelX == null)
@@ -564,10 +613,15 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         if (rail) {
             rail.setAttribute('aria-label', axis?.label ?? 'Scrub time')
             if (axis) {
-                if (canSeek) {
-                    const noun = axis.isLoopPass ? 'pass' : 'visit'
-                    rail.setAttribute('aria-keyshortcuts', 'Enter')
-                    rail.setAttribute('aria-description', `Tap the time or press Enter to move the pause mark to this ${noun}`)
+                const noun = axis.isLoopPass ? 'pass' : 'visit'
+                const keys = [canSeek && 'Enter', differenceAction && 'Shift+Enter'].filter(Boolean)
+                const hints = [
+                    canSeek && `Tap the time or press Enter to move the pause mark to this ${noun}`,
+                    differenceAction && `${differenceAction}. Tap the marked point or press Shift+Enter`,
+                ].filter(Boolean)
+                if (keys.length) {
+                    rail.setAttribute('aria-keyshortcuts', keys.join(' '))
+                    rail.setAttribute('aria-description', hints.join('. '))
                 } else {
                     rail.removeAttribute('aria-keyshortcuts')
                     rail.removeAttribute('aria-description')
@@ -587,7 +641,8 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
                 rail.removeAttribute('data-beyond-end')
                 rail.setAttribute('aria-valuenow', String(axis.at + axis.first))
                 rail.setAttribute('aria-valuemax', String(axis.end + axis.first))
-                rail.setAttribute('aria-valuetext', instant ? `${axis.description} at ${instant}` : axis.description)
+                const here = axis.difference === axis.at ? ', first difference' : ''
+                rail.setAttribute('aria-valuetext', axis.description + (instant ? ` at ${instant}` : '') + here)
                 rail.setAttribute('aria-disabled', String(r.handGrabbing === true || axis.end === 0))
                 return
             }
@@ -738,6 +793,16 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
     const clearRef = moonAction((moon) => moon.clearReference)
 
 
+    function jumpDifference(axis) {
+        if (axis?.difference == null || axis.plot !== painted?.plot || axis.at !== painted.visit) return false
+        const next = returnVisit?.at ?? axis.difference
+        if (next === axis.at) return false
+        returnVisit = returnVisit ? null : { at: axis.at, plot: axis.plot, key: painted.key }
+        railHoverX = null
+        if (!axis.seek(next)) returnVisit = null
+        paint()
+        return true
+    }
     function seekToVisit() {
         if (dead || !owned() || !painted) return false
         const r = read()
@@ -895,6 +960,7 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
             phase: painted.phase, origin: r.origin ?? null, timeLinked: painted.timeLinked,
             x: railPoint(clientX), time: r.at, scale: r.scale, moved: false, rate: 0,
             timestamp: atTimestamp(e) ? painted.selectedAtMs : null,
+            difference: differenceHit && e.target === differenceHit && r.at === painted.visit ? painted.plot : null,
         }
         if (e.type !== 'pointerup') {
             try { rail.setPointerCapture?.(drag.id) } catch {}
@@ -934,6 +1000,10 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         if (!drag.moved && Math.abs(dx) < 4) return
         drag.moved = true
         drag.x = x
+        if (r.profile) {
+            scrubRail(r, r.indexAt(x))
+            return
+        }
         const edge = railEdgeRate(x)
         if (dx !== 0) drag.rate = Math.sign(edge) === Math.sign(dx) ? edge : 0
         if (scrubDrag(r, dx) && canRollEdge()) startEdge()
@@ -948,12 +1018,17 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         if (!drag || e.pointerId !== drag.id) return
         const r = e.type === 'pointerup' && !drag.moved ? railReading() : null
         const tap = drag.timestamp
+        const marked = drag.difference
         const x = r ? railPoint(e.clientX) : null
+        const stillHere = r && r.at === drag.time && Math.abs(x - drag.x) < 4
         const seek = r && tap !== null && painted.canSeek && tap === painted.selectedAtMs &&
-            r.at === drag.time && Math.abs(x - drag.x) < 4 && atTimestamp(e)
-        const next = r && tap === null ? snapOrigin(r.at + (x - RAIL_CENTER) * r.unit, r.origin, r.unit) : null
+            stillHere && atTimestamp(e)
+        const target = r?.indexAt ? r.indexAt(x) : r && r.at + (x - RAIL_CENTER) * r.unit
+        const next = r && tap === null ? snapOrigin(target, r.origin, r.unit) : null
         resetRailDrag()
-        if (seek) seekToVisit()
+        if (marked) {
+            if (!stillHere || r.plot !== marked || !jumpDifference(r)) paint()
+        } else if (seek) seekToVisit()
         else if (next !== null) scrubRail(r, next)
         else paint()
     }
@@ -978,6 +1053,10 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
             }
             e.preventDefault?.()
             visits.clear()
+            return
+        }
+        if (e.key === 'Enter' && e.shiftKey && painted?.ruler === 'visits') {
+            if (!e.repeat && !drag && !touch && jumpDifference(railReading())) e.preventDefault?.()
             return
         }
         if (e.key === 'Enter' && !e.shiftKey && painted?.ruler === 'visits') {

@@ -1,7 +1,9 @@
 import { inputLabel, procession, formatReading as number } from './series-reading.js'
+import { createVisitReel, paintReel } from './visit-reel.js'
+import { watchTarget } from './term-focus.js'
 export function createWitnessLens(
     { Decoration, EditorView, StateEffect, StateField, WidgetType } = {},
-    { watch = null, roll = null } = {},
+    { watch = null, transfer = null, roll = null, previewVisit = null } = {},
 ) {
     if (![Decoration, EditorView, StateEffect, StateField, WidgetType]
         .every(api => typeof api === "function" || (typeof api === "object" && api != null))) {
@@ -60,32 +62,7 @@ export function createWitnessLens(
     const sameReading = (a, b) => a === b || (!!a && !!b && a.old === b.old &&
         a.number === b.number && a.join === b.join && a.preview === b.preview && a.holding === b.holding &&
         a.refusal === b.refusal)
-    const rolled = new WeakSet()
-
-    function gripEmber(button, widget, event) {
-        if (event.button !== 0 || event.isPrimary === false) return
-        const { pointerId, clientX } = event
-        const { term, visitIndex, visitCount } = widget
-        const grip = { term, visitIndex, visitCount }
-        const pitch = Math.max(1, Math.min(18, 180 / visitCount))
-        let delta = 0
-        rolled.delete(button)
-        button.setPointerCapture(pointerId)
-        button.onpointermove = e => {
-            if (e.pointerId !== pointerId) return
-            const dx = e.clientX - clientX
-            const next = Math.abs(dx) < 6 ? 0 : Math.sign(dx) * (1 + Math.floor((Math.abs(dx) - 6) / pitch))
-            if (next === delta) return
-            delta = next
-            rolled.add(button)
-            roll(delta, grip)
-        }
-        button.onpointerup = button.onpointercancel = button.onlostpointercapture = e => {
-            if (e.pointerId !== pointerId) return
-            button.onpointermove = button.onpointerup = button.onpointercancel = button.onlostpointercapture = null
-            if (delta && (!widget.watching || e.type !== "pointerup")) roll(0, grip)
-        }
-    }
+    const reel = createVisitReel(roll, previewVisit)
 
     class WitnessLensWidget extends WidgetType {
         constructor(spec, badge) {
@@ -102,9 +79,15 @@ export function createWitnessLens(
             this.effect = badge.effect
             this.reading = badge.reading
             this.focused = badge.focused === true
+            this.offer = badge.offer
             this.term = watch && !spec.stale && (spec.watching || spec.phase !== "holding") ? spec.term : null
             this.watching = !!spec.watching
-            this.canRoll = !!roll && this.visitCount > 1 && !spec.following && spec.phase !== "holding"
+            this.canRoll = !!roll && this.visitCount > 1 && !spec.following && !this.reading?.preview && spec.phase !== "holding"
+            this.following = !!spec.following
+            this.samples = (this.canRoll || this.following) && this.visitCount > 1 &&
+                spec.samples?.length === this.visitCount ? spec.samples : null
+            this.loopPosition = spec.turn?.line !== this.line && spec.turnCount === this.visitCount &&
+                spec.turn?.index === this.visitIndex
         }
 
         eq(other) {
@@ -116,8 +99,9 @@ export function createWitnessLens(
                 other.stale === this.stale &&
                 other.truncated === this.truncated &&
                 other.omittedCount === this.omittedCount &&
-                other.focused === this.focused &&
+                other.focused === this.focused && other.offer === this.offer &&
                 other.term === this.term && other.watching === this.watching && other.canRoll === this.canRoll &&
+                other.following === this.following && other.samples === this.samples && other.loopPosition === this.loopPosition &&
                 other.text === this.text && other.effect === this.effect &&
                 sameReading(other.reading, this.reading) &&
                 sameSwatches(other.swatches, this.swatches)
@@ -134,14 +118,25 @@ export function createWitnessLens(
             if (this.term) {
                 span.type = "button"
                 span.title = (this.watching ? "Release " : "Watch ") + (this.term.label ?? this.term.text)
+                if (this.visitIndex == null && this.visitCount > 1)
+                    span.title += ` · ${this.visitCount}${this.truncated ? "+" : ""} visits`
+                if (this.samples && this.visitIndex != null)
+                    span.title += ` · visit ${this.visitIndex + 1}/${this.visitCount}`
+                span.setAttribute("aria-label", this.reading ? span.title + ": " + this.reading.number : span.title)
                 span.setAttribute("aria-pressed", String(this.watching))
                 span.onmousedown = e => e.preventDefault()
-                span.onpointerdown = this.canRoll ? e => gripEmber(span, this, e) : null
-                if (this.canRoll) span.dataset.roll = "true"
-                else delete span.dataset.roll
+                if (this.canRoll) {
+                    span.dataset.roll = "true"
+                    reel.bind(span, this)
+                } else {
+                    delete span.dataset.roll
+                    reel.unbind(span)
+                }
                 span.onclick = e => {
-                    if (rolled.delete(span) && e?.detail) return
-                    if (!view.destroyed) watch(this.term)
+                    if (reel.moved(span) && e?.detail) return
+                    if (view.destroyed) return
+                    if (this.offer) transfer(this.term, this.offer)
+                    else watch(this.term)
                 }
             }
             span.className = this.stale ? "cm-witness-lens cm-witness-lens-stale" : "cm-witness-lens"
@@ -161,14 +156,15 @@ export function createWitnessLens(
             if (this.reading) {
                 const { old, join, number, preview, holding } = this.reading
                 span.dataset.reading = "true"
-                if (preview) span.dataset.preview = "true"
-                else delete span.dataset.preview
+                if (preview) {
+                    span.dataset.preview = "true"
+                    if (this.term) span.title = "Preview"
+                } else delete span.dataset.preview
                 while (span.lastElementChild?.className === "cm-witness-swatch") span.lastElementChild.remove()
                 const parts = [
                     ["before", old],
                     ["join", join],
-                    ["try", preview ? "try " : ""],
-                    [holding ? "join" : "now", this.reading.refusal ?? number],
+                    [this.samples ? "reel" : holding ? "join" : "now", this.reading.refusal ?? number],
                     ["effect", this.effect && " " + this.effect],
                     ["input", this.text && " " + this.text],
                 ]
@@ -178,7 +174,10 @@ export function createWitnessLens(
                     const label = span.children[i++] ?? span.appendChild(doc.createElement("span"))
                     const style = "cm-witness-" + part
                     if (label.className !== style) label.className = style
-                    if (label.textContent !== text) label.textContent = text
+                    if (part === "reel") {
+                        if (!label.children.length) label.textContent = ""
+                        paintReel(label, this, doc)
+                    } else if (label.children.length || label.textContent !== text) label.textContent = text
                 }
                 while (span.children.length > i) span.lastElementChild.remove()
             } else {
@@ -209,6 +208,7 @@ export function createWitnessLens(
             this.render(dom, view, dom.ownerDocument)
             return true
         }
+        destroy(dom) { if (this.term) reel.unbind(dom) }
         ignoreEvent() { return true }
     }
 
@@ -222,7 +222,7 @@ export function createWitnessLens(
             }
             return next
         },
-        provide: f => EditorView.decorations.compute([f, "doc"], state => {
+        provide: f => EditorView.decorations.compute([f, "doc", "selection"], state => {
             const spec = state.field(f)
             if (spec?.afterglow) {
                 const { from, to } = spec.afterglow
@@ -256,6 +256,7 @@ export function createWitnessLens(
                 const effects = new Map()
                 for (const start of spec.starts ?? []) effects.set(start.line, procession(start.values))
                 for (const { line, values } of spec.effects ?? []) {
+                    if (line === spec.line && spec.visitCount === 1 && values.length === 1 && values[0] === spec.value) continue
                     const result = procession(values)
                     effects.set(line, effects.has(line) ? effects.get(line) + ", " + result : "→ " + result)
                 }
@@ -285,6 +286,12 @@ export function createWitnessLens(
                     add(spec.line, new WitnessLensWidget(spec, formatBadge(spec)))
                 }
             }
+            if (transfer && spec?.watchSource && !reading?.preview) {
+                const term = watchTarget(spec.watchSource, spec.term, state.doc, state.selection.main)
+                if (term) add(term.line, new WitnessLensWidget({ term, line: term.line }, {
+                    text: "Watch " + term.text, offer: spec.watchSource,
+                }), 2)
+            }
             return Decoration.set(widgets, true)
         }),
     })
@@ -310,9 +317,10 @@ export function createWitnessLens(
             (a.omittedCount ?? 0) === (b.omittedCount ?? 0) &&
             a.argument === b.argument && a.reached === b.reached && a.turn === b.turn &&
             a.phase === b.phase && a.caller === b.caller &&
-            a.watching === b.watching && a.following === b.following &&
+            a.watchSource === b.watchSource && a.watching === b.watching && a.following === b.following &&
             sameReading(a.reading, b.reading) &&
             a.term === b.term && a.value === b.value &&
+            a.samples === b.samples &&
             (a.previous ?? null) === (b.previous ?? null) &&
             a.supplier === b.supplier && a.termsTruncated === b.termsTruncated &&
             sameCompositeInput(a.compositeInput, b.compositeInput) &&

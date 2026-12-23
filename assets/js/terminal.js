@@ -168,72 +168,63 @@ const createTerminal = (element, cm6, options = {}) => {
     const createDoc = (content) =>
         editorView.createState(cm6, content, state.extensions);
 
-    const captureViewState = () => {
-        if (state.projectedId && shell) state.docs.set(state.projectedId, shell.state);
+    const captureViewState = (nextId) => {
+        const id = state.projectedId;
+        if (!id || !shell) return;
+        const passage = state.onBeforeSwitch?.(id, nextId);
+        if (id !== nextId && !state.projecting) state.docs.set(id, { editor: shell.state, passage });
     };
 
-    const docFor = (id) => {
-        const content = state.collection.items.get(id)?.content ?? '';
-        const cached = state.docs.get(id);
-        if (cached && cached.doc.toString() === content) return cached;
-        const doc = createDoc(content);
-        state.docs.set(id, doc);
-        return doc;
-    };
-
-    const landContent = (id, content, origin = undefined, base_id = undefined) => {
-        if (!state.collection?.items.has(id) || typeof content !== 'string') return;
+    const landContent = (id, { content, origin, base_id }) => {
         state.collection = buffers.updateContent(state.collection, id, content);
         state.collection = buffers.setBaseId(state.collection, id, base_id);
-        if (origin !== undefined) {
-            const items = new Map(state.collection.items);
-            const buf = items.get(id);
-            items.set(id, { ...buf, origin });
-            state.collection = { items, currentId: state.collection.currentId };
-        }
-        state.docs.set(id, createDoc(content));
-        state.projecting = false;
-        if (shell && state.projectedId === id && editorView.getContent(shell) !== content) {
-            editorView.setContent(shell, content);
-        }
+        const items = new Map(state.collection.items);
+        const buffer = items.get(id);
+        items.set(id, { ...buffer, attend: null, origin: origin ?? buffer.origin });
+        state.collection = { items, currentId: state.collection.currentId };
+        standingClaim = null;
         autosave();
-        triggerBridge();
     };
 
-    const doSelectBuffer = (id, { offset, announce = true } = {}) => {
+    const doSelectBuffer = (id, { offset, announce = true, land = null } = {}) => {
         if (!state.collection.items.has(id)) throw new Error(`Buffer '${id}' not found`);
 
-        const switching = state.projectedId !== id;
+        const switching = state.projectedId !== id || land != null;
 
-        if (switching) {
-            if (state.projectedId) state.onBeforeSwitch?.(state.projectedId, id);
-            captureViewState();
-        }
+        if (switching) captureViewState(id);
+        if (land) landContent(id, land);
 
         state.collection = buffers.selectCurrent(state.collection, id);
 
+        const selectedBuffer = state.collection.items.get(id);
+        const saved = switching && !land && state.docs.get(id);
+        const resident = saved && saved.editor.doc.toString() === selectedBuffer.content;
         if (switching) {
             state.projecting = false;
             state.projectedBase = null;
             state.pauseDiffOriginal = null;
-            editorView.swapState(shell, docFor(id));
+            state.docs.delete(id);
+            editorView.swapState(shell, resident ? saved.editor : createDoc(selectedBuffer.content));
             state.projectedId = id;
             reapplyCompartments(shell, state.compartments, cm6, opts.theme, themes);
             state.onAfterSwitch?.(id);
         }
 
-        const selectedBuffer = state.collection.items.get(id);
         syncMergeView();
 
         if (offset != null) {
             editorView.cursorTo(shell, cm6, offset);
-        } else if (switching) {
+        } else if (switching && !resident) {
             const target = selectedBuffer.attend ?? defaultAttend(shell.state.doc);
             if (target != null) editorView.cursorTo(shell, cm6, target);
         }
         shell.focus();
 
         if (announce) triggerBridge();
+        if (resident && offset == null && state.projectedId === id && shell.state.doc === saved.editor.doc) {
+            shell.dispatch({ scrollIntoView: true });
+            state.onReturn?.(id, saved.passage);
+        }
         tabs?.selectTab(id);
 
         return selectedBuffer;
@@ -286,9 +277,10 @@ const createTerminal = (element, cm6, options = {}) => {
         clearTabActive(id) { tabs?.clearActive(id) },
         clearAllTabActive() { tabs?.clearAllActive() },
 
-        inner({ onLineNumber, gutterMark, leadingExtensions, onDoc = null, onBeforeSwitch = null, onAfterSwitch = null } = {}) {
+        inner({ onLineNumber, gutterMark, leadingExtensions, onDoc = null, onBeforeSwitch = null, onAfterSwitch = null, onReturn = null } = {}) {
             state.onBeforeSwitch = onBeforeSwitch;
             state.onAfterSwitch = onAfterSwitch;
+            state.onReturn = onReturn;
             const { extensions, compartments } = buildExtensions(cm6, {
                 onLineNumber,
                 gutterMark,
@@ -349,7 +341,6 @@ const createTerminal = (element, cm6, options = {}) => {
                 : buffers.createCollection(mints);
 
             for (const [id, buffer] of state.collection.items) {
-                state.docs.set(id, createDoc(buffer.content));
                 tabs.addTab(id, buffer.name);
             }
 
@@ -475,11 +466,7 @@ const createTerminal = (element, cm6, options = {}) => {
             if (typeof content !== "string" || !state.collection) return;
             const id = state.collection.currentId;
             if (!id) return;
-            landContent(id, content);
-
-            if (shell && editorView.getContent(shell) !== content) {
-                editorView.setContent(shell, content);
-            }
+            doSelectBuffer(id, { land: { content } });
         },
 
         projecting() {
@@ -512,7 +499,6 @@ const createTerminal = (element, cm6, options = {}) => {
                 state.collection, { name: bufferName, content, origin, work_id, base_id }, mints
             );
             state.collection = collection;
-            state.docs.set(id, createDoc(content));
             tabs.addTab(id, bufferName);
             doSelectBuffer(id);
             saveToStorage();
@@ -546,7 +532,6 @@ const createTerminal = (element, cm6, options = {}) => {
             if (!work_id || !state.collection) return null;
             for (const [id, buffer] of state.collection.items) {
                 if (buffer.work_id === work_id) {
-                    doSelectBuffer(id);
                     const currentChoices = buffer.origin?.choices ?? null
                     const nextChoices = choices !== undefined ? choices : currentChoices
                     const choicesChanged = JSON.stringify(nextChoices ?? null) !== JSON.stringify(currentChoices ?? null)
@@ -555,8 +540,8 @@ const createTerminal = (element, cm6, options = {}) => {
 
                         const origin = { ...(buffer.origin ?? {}), source }
                         if (choices !== undefined) origin.choices = choices
-                        landContent(id, source, origin, base_id);
-                    }
+                        doSelectBuffer(id, { land: { content: source, origin, base_id } });
+                    } else doSelectBuffer(id);
                     return id;
                 }
             }
@@ -600,8 +585,7 @@ const createTerminal = (element, cm6, options = {}) => {
                         name: name ?? existingBuffer.origin?.name,
                         root: existingBuffer.origin?.root,
                     });
-                    landContent(existing, source, origin, base_id);
-                    selectFork(existing);
+                    doSelectBuffer(existing, { offset, land: { content: source, origin, base_id } });
                     return existing;
                 }
 
@@ -622,7 +606,6 @@ const createTerminal = (element, cm6, options = {}) => {
                         state.collection, { name: bufferName, content: forkContent, origin, base_id: existingBuffer.base_id ?? null }, mints
                     );
                     state.collection = collection;
-                    state.docs.set(id, createDoc(forkContent));
                     tabs.addTab(id, bufferName);
                     selectFork(id);
                     return id;
@@ -640,7 +623,6 @@ const createTerminal = (element, cm6, options = {}) => {
                 state.collection, { name: bufferName, content: source, origin, base_id }, mints
             );
             state.collection = collection;
-            state.docs.set(id, createDoc(source));
             tabs.addTab(id, bufferName);
             selectFork(id);
             return id;

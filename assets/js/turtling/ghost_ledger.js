@@ -72,11 +72,12 @@ function samplesOf(ghost, lo, hi, whole, count) {
             const start = Math.max(lo, run.t0 * 1000)
             const end = Math.min(hi, run.t1 * 1000)
             if (end < start) continue
-            const add = tMs => samples.push(Object.freeze({
-                tMs, reading: readingAt(run, tMs), breakBefore: tMs === start && samples.length > 0,
+            const add = (tMs, reading = readingAt(run, tMs), breakBefore = false) => samples.push(Object.freeze({
+                tMs, reading, breakBefore,
             }))
-            add(start)
-            for (const sec of run.knots) {
+            add(start, undefined, samples.length > 0)
+            if (run.visitInterior) run.visitInterior(start, end, add)
+            else for (const sec of run.knots) {
                 const tMs = sec * 1000
                 if (start < tMs && tMs < end) add(tMs)
             }

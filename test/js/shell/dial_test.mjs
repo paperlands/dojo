@@ -221,6 +221,59 @@ describe("teardown closes the controller", () => {
 
 // A paused edit is not an ordinary replacement: the surface that owns the pause
 // keeps its instant, while every other replacement still drops the hold.
+describe("a tab remembers an instant, never a lease", () => {
+    function away() {
+        const r = rig()
+        const original = { toString: () => "original" }
+        const changed = { toString: () => "changed" }
+        let doc = original, shown = null
+        const { dial, state } = dialFor(r, {
+            docOf: () => doc,
+            diff: { show: source => { shown = source }, clear: () => { shown = null } },
+        })
+        r.compositor.seekTo(300)
+        assert.equal(dial.read().pause(), true)
+        const old = dial.read()
+        assert.equal(old.scrubTo(700), true)
+        doc = changed
+        dial.leaveDocument("A")
+        dial.ended()
+        assert.equal(shown, null)
+        assert.equal(r.scheduler.held, false)
+        r.compositor.beginPlay()
+        r.scheduler.hotSwapChild("A", fork("A", "fw 15\nwait 2\nfw 4"))
+        r.scheduler.tick(0)
+        return { r, dial, state, old, original, shown: () => shown, change: () => { doc = { ...changed } } }
+    }
+
+    test("return seeks on a new incarnation and restores the reference independently of the scrub", () => {
+        const { dial, old, original, shown } = away()
+        assert.equal(dial.returnToDocument("A"), true)
+        assert.equal(old.resume(), false)
+        const reading = dial.read()
+        assert.equal(reading.phase, "paused")
+        assert.equal(reading.ms, 700)
+        assert.equal(reading.pinMs, 700)
+        assert.equal(reading.originMs, 300)
+        assert.equal(reading.dirty, true)
+        assert.equal(shown(), original)
+        assert.equal(reading.resume(), true)
+        assert.equal(dial.returnToDocument("A"), false)
+    })
+
+    test("neither a new document, a different tab nor a revoked admission can inherit the pause", () => {
+        for (const cause of ["revision", "tab", "authority", "other seat", "closed"]) {
+            const { dial, state, change, r, shown } = away()
+            if (cause === "revision") change()
+            if (cause === "authority") state.allowed = false
+            if (cause === "other seat") r.scheduler.hotSwapChild("B", fork("B", "wait 3"))
+            if (cause === "closed") dial.close()
+            assert.equal(dial.returnToDocument(cause === "tab" ? "B" : "A"), false, cause)
+            assert.equal(r.scheduler.held, false)
+            assert.equal(shown(), null)
+        }
+    })
+})
 describe("a paused local edit keeps its instant and its lease", () => {
     const walk = "loop 8 do\n  wait 0.1\n  fw 1\nend\nwait 1\nfw 1"
     const edit = "loop 8 do\n  wait 0.1\n  fw 1\nend\nwait 1\nfw 2"

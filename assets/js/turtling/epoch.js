@@ -1,4 +1,4 @@
-import { flowKnots, flowPoseAt, poseSource } from './flow.js'
+import { flowKnots, flowPoseAt, poseSource, visitFlowInterior } from './flow.js'
 import { prefixLength } from './timeline.js'
 import { cloneQuat, SE3 } from './se3.js'
 import { localPoseFromSamples, placementChain, worldTransform } from './frame_tree.js'
@@ -223,7 +223,7 @@ export function flowEpoch(member, tCutMs, tEndMs) {
     if (!member || !Number.isFinite(member.t0) || !Number.isFinite(member.t1)) return null
     const lo = Number.isFinite(tCutMs) ? Math.max(member.t0, tCutMs) : member.t0
     const hi = Number.isFinite(tEndMs) ? Math.min(member.t1, tEndMs) : member.t1
-    if (!(hi > lo + 1e-3)) return null
+    if (!(hi > lo)) return null
     return flowHistoryEpoch([captureInterval(member.target, member, lo, hi)])
 }
 
@@ -277,8 +277,15 @@ export function bakeFlowSamples(flow, loMs, hiMs, basisOf = null) {
     return Object.freeze(samples)
 }
 
+function localTime(span, t) {
+    if (t <= span.t0) return span.from
+    if (t >= span.t1) return span.to
+    if (!span.shift || span.samples) return t - span.shift
+    return span.from + (span.to - span.from) * ((t - span.t0) / (span.t1 - span.t0))
+}
+
 function spanWorldPose(span, tMs) {
-    const localMs = Math.min(span.to, Math.max(span.from, tMs - span.shift))
+    const localMs = localTime(span, tMs)
     return span.samples ? localPoseFromSamples(span.samples, localMs)
         : SE3.compose(span.parentWt, flowPoseAt(span.flow, localMs))
 }
@@ -286,11 +293,35 @@ function spanWorldPose(span, tMs) {
 function sampleSpans(spans, tSec) {
     const tMs = tSec * 1000
     const i = Math.max(0, prefixLength(spans, span => span.t0 <= tMs) - 1)
-    const at = spanWorldPose(spans[i], tMs)
+    return reading(spanWorldPose(spans[i], tMs))
+}
+
+function reading(at) {
     return Object.freeze({
         position: cloneVec3(at.position),
         rotation: isQuat(at.rotation) ? cloneQuat(at.rotation) : null,
     })
+}
+
+function visitInterior(spans, start, end, add) {
+    let previous = start
+    for (const span of spans) {
+        if (span.t1 <= start || span.t0 >= end) continue
+        if (span.t0 > previous) add(span.t0)
+        const lo = Math.max(start, span.t0), hi = Math.min(end, span.t1)
+        if (span.samples) {
+            for (const sample of span.samples) {
+                const t = sample.tMs + span.shift
+                if (t > lo && t < hi) add(t)
+            }
+        } else {
+            visitFlowInterior(span.flow, localTime(span, lo), localTime(span, hi), (t, pose) => {
+                add(t + span.shift, reading(SE3.compose(span.parentWt, pose)))
+            })
+        }
+        if (hi < end) add(hi)
+        previous = hi
+    }
 }
 
 function spanKnots(span, shiftMs) {
@@ -371,6 +402,8 @@ export function flowHistoryEpoch(entries, { shiftMs = 0 } = {}) {
             t1: runSpans[runSpans.length - 1].t1 / 1000,
             knots: Object.freeze(runKnots),
             sample: (tSec) => sampleSpans(runSpans, tSec),
+            visitInterior: runSpans.some(s => s.flow?.kind === 'screw' || s.flow?.atU)
+                ? (lo, hi, add) => visitInterior(runSpans, lo, hi, add) : null,
         })
     })
 

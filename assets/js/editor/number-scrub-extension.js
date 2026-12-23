@@ -297,12 +297,16 @@ export function createNumberScrubExtension(cm6, {
         if (target && !target.destroyed) {
             const docNow = target.state.doc.toString()
             const handle = shiftedHandleRange(state, change.insert.length)
+            const term = inspectedTerm?.()
+            const { selection } = target.state
+            const keep = term && term.from <= state.initialHandleFrom && term.to >= state.initialHandleTo &&
+                term.from <= selection.main.from && term.to >= selection.main.to
             if (changed) {
                 const nextDocLen = edit.toSnapshot.source.length
                 const caret = Math.min(nextDocLen, handle?.to ?? change.from + change.insert.length)
                 target.dispatch({
                     changes: change,
-                    selection: { anchor: caret },
+                    selection: keep ? selection.map(target.state.changes(change)) : { anchor: caret },
                     effects: setVisualEffect.of({ hover: null, active: null }),
                     userEvent: 'input.scrub',
                 })
@@ -312,7 +316,7 @@ export function createNumberScrubExtension(cm6, {
                     ? Math.max(0, Math.min(docNow.length, state.initialHandleTo))
                     : Math.max(0, Math.min(docNow.length, state.to))
                 target.dispatch({
-                    selection: { anchor: caret },
+                    selection: keep ? selection : { anchor: caret },
                     effects: setVisualEffect.of({ hover: null, active: null }),
                 })
             }

@@ -33,6 +33,7 @@ test('neither body planning nor matching can borrow a closer across a cell or fr
     for (const [tail, kind] of [
         [['end'], 'insert-body'],
         [['```', '```', 'end'], 'pair-end'],
+        [['###', 'end'], 'pair-end'],
         [[], 'pair-end'],
     ]) {
         const lines = [...base, ...tail]

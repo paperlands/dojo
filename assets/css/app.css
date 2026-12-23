@@ -151,6 +151,13 @@
 /* Make LiveView wrapper divs transparent for layout */
 [data-phx-session] { display: contents }
 
+:root,
+[data-theme] {
+  --paper-scrim: color-mix(in oklch, var(--color-base-100) 84%, transparent);
+  --paper-scrim-error: color-mix(in oklch, var(--color-base-100) 82%, rgba(140, 28, 30, 0.35));
+  --paper-scrim-draft: color-mix(in oklch, var(--color-base-100) 82%, color-mix(in oklch, var(--color-secondary-content) 18%, transparent));
+}
+
 @layer base {
   h1 {
     @apply text-3xl;

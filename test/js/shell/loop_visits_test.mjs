@@ -27,6 +27,81 @@ function inspect(source, line, maxSightings = 4096) {
     return { field, lens, paths, cue: () => cue }
 }
 
+test('a detached graph fits the complete pattern and points to the same visit at either end', () => {
+    const source = 'loop 50 do\n  fw mod(count*8, 12)\nend\nfw 100'
+    const field = createWitnessField()
+    const from = source.indexOf('mod'), to = source.indexOf(')') + 1
+    field.inspectSource(source, 2, { term: { from, to, text: source.slice(from, to) }, evalOpts: termInspection })
+    const controls = { read: () => field.state, stepVisit: field.stepVisit }
+    const axis = visitAxis(controls)
+    const first = visitLayout(axis, null)
+    assert.ok(first.trackEnd - first.trackStart >= 140)
+    assert.equal(first.cursor, first.trackStart)
+    assert.equal(first.y, 20)
+    axis.seek(7)
+    const eighth = visitAxis(controls)
+    const { lens, highlight } = projectWitnessView(field.state)
+    assert.equal(field.observe(), eighth.observation)
+    assert.equal(eighth.observation, lens.observation)
+    assert.equal(eighth.reading, lens.reading)
+    assert.equal(highlight.sighting, lens.observation.sighting)
+    assert.equal(lens.observation.value, 8)
+    assert.equal(lens.observation.index, 7)
+    assert.ok(Object.isFrozen(lens.observation))
+    const peak = visitLayout(eighth, null)
+    assert.equal(peak.y, 4)
+    assert.equal(peak.offset, first.offset)
+    assert.equal(peak.path, first.path)
+    assert.equal(Math.round(eighth.indexAt(peak.cursor)), 7)
+    assert.equal(visitLayout(axis, peak.cursor).hoverX, peak.cursor)
+    eighth.seek(49)
+    const last = visitLayout(visitAxis(controls), null)
+    assert.equal(last.cursor, first.trackEnd)
+    assert.equal(last.offset, first.offset)
+})
+test('each value in the inline reel borrows only its own stroke, including repeats and zero travel', () => {
+    const source = 'loop 5 do\n  fw mod(count*8, 12)\nend\nfw 100'
+    const { doc } = EditorState.create({ doc: source })
+    const head = source.indexOf(')') + 1
+    let cue
+    const field = createWitnessField({ turtle: { setCue: (_, value) => { cue = value } } })
+    createTermFocus().rest(field, { doc, head, context: { line: 2 } }, 1)
+    const overview = field.state
+    const glance = field.observe()
+    assert.equal(glance.kind, 'overview')
+    assert.equal(glance.sighting, null)
+    const { term } = overview
+    assert.deepEqual(projectWitnessView(overview).lens.samples, [0, 8, 4, 0, 8])
+    const full = cue
+    const check = index => {
+        const edge = [null, [0, 8], [8, 12], null, [12, 20]][index]
+        if (!edge) return assert.equal(cue, null)
+        assert.deepEqual(cue.layers.map(layer => layer.kind), ['stroke-layer'])
+        assert.deepEqual(cue.segments.map(s => [s.from[0], s.to[0]]), [edge])
+    }
+    for (const index of [1, 4, 3, 2, 0]) {
+        field.previewVisit(term, index)
+        check(index)
+        assert.equal(field.state, overview)
+        assert.equal(field.observe(), glance)
+    }
+    field.previewVisit(term, null)
+    assert.equal(cue, full)
+    const grip = { term, visitIndex: null, visitCount: 5 }
+    field.stepVisit(99, grip)
+    assert.equal(field.state.visitIndex, 4)
+    check(4)
+    field.previewVisit(term, 1)
+    check(1)
+    field.previewVisit(term, null)
+    check(4)
+    field.stepVisit(-99, { ...grip, visitIndex: 4 })
+    assert.equal(field.state.visitIndex, 0)
+    check(0)
+    field.clear()
+    field.previewVisit(term, 1)
+    assert.equal(cue, null)
+})
 test('loop header, fn and command share the exact turn and only project its movements', () => {
     const { field, lens, paths, cue } = inspect(`def half len rot do
   fn x 0
@@ -178,15 +253,23 @@ test('a numeric scrub previews one matched series, releases it on cancel and tra
     const tr = EditorState.create({ doc: source }).update({ changes: { from: to - 1, to, insert: '10' } })
     c.preview(next, candidate, tr.changes)
     const preview = visitAxis(visits)
+    assert.equal(preview.difference, null)
+    const projected = projectWitnessView(field.state, c.read(field.state))
+    assert.equal(preview.observation, projected.lens.observation)
+    assert.equal(preview.observation.kind, 'preview')
+    assert.equal(preview.observation.value, 30)
+    assert.equal(preview.observation.sighting, null)
+    assert.equal(projected.highlight, null)
     assert.deepEqual([preview.old, preview.number], ['3', '30'])
     const layout = visitLayout(preview, null)
-    assert.equal(layout.y, 6)
-    assert.equal(layout.oldY, 11.4)
+    const level = value => 20 - 16 * ((value - 1) / (40 - 1))
+    assert.equal(layout.y, level(30))
+    assert.equal(layout.oldY, level(3))
     assert.notEqual(layout.path, layout.ghost)
     assert.equal(projectWitnessView(field.state).lens.value, 6, 'a preview is not the document')
     c.preview(null)
     assert.equal(visitAxis(visits).number, '6')
-    c.edit(field, source, tr.newDoc, 2, tr.changes, run => run())
+    createTermFocus().edit(field, source, tr.newDoc, 2, tr.changes, run => run(), c.advance(source, tr.changes))
     c.select(field.state, next)
     assert.equal(field.state.visitIndex, 2)
     assert.equal(field.state.term.to, to + 1)
@@ -412,17 +495,16 @@ test('only the current document revision can answer; retiring a question cancels
     const state = EditorState.create({ doc: source })
     const from = source.indexOf('count')
     const term = { from, to: from + 7, text: 'count*2' }
-    const c = createVisitComparison()
+    const focus = createTermFocus()
     const field = createWitnessField()
     field.inspectSource(source, 2, { term, docRevision: 1, evalOpts: termInspection })
-    c.select(field.state, source)
     field.stepVisit(2)
     const tr = state.update({ changes: { from: from + 6, to: from + 7, insert: '3' } })
     let pending
     const queue = run => { pending = run }
-    assert.equal(c.edit(field, source, tr.newDoc, 3, tr.changes, queue), false)
-    assert.equal(c.edit(field, source.replace('2', '9'), tr.newDoc, 2, tr.changes, queue), false)
-    assert.equal(c.edit(field, source, tr.newDoc, 2, tr.changes, queue), true)
+    assert.equal(focus.edit(field, source, tr.newDoc, 3, tr.changes, queue), false)
+    assert.equal(focus.edit(field, source.replace('2', '9'), tr.newDoc, 2, tr.changes, queue), false)
+    assert.equal(focus.edit(field, source, tr.newDoc, 2, tr.changes, queue), true)
     assert.equal(field.state.visitIndex, 2)
     assert.equal(field.state.phase, 'holding')
     assert.equal(field.state.witness, null)

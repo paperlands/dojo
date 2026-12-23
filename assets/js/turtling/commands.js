@@ -18,32 +18,26 @@ const refuseBadPose = (ctx, pose, expr) => {
 }
 
 function fw(ctx, distance = 0) {
-    return relativeTravel(ctx, distance, true, "fw position")
+    return relativeTravel(ctx, distance, false, "fw position")
 }
 
-function relativeTravel(ctx, distance, ink, expr) {
+function relativeTravel(ctx, distance, jump, expr) {
     const transform = SE3.translateLocal(ctx.transform, distance, 0, 0)
-    const proposal = place(ctx, transform.position, ink, expr)
-    proposal.transform = transform
-    proposal.advance = distance
-    return proposal
+    refuseBadPose(ctx, transform.position, expr)
+    return { transform, travel: "segment", jump, advance: distance }
 }
 
-function place(ctx, position, ink = true, expr = "position") {
-    refuseBadPose(ctx, position, expr)
-    const transform = { position }
-    if (ink && ctx.style.down) {
-        return { transform, travel: "segment", stroke: "extend", point: position }
-    }
-    return { transform, travel: "segment", stroke: ink && ctx.lens ? "pass" : "break" }
+function place(ctx, position, jump = false) {
+    refuseBadPose(ctx, position, "position")
+    return { transform: { position }, travel: "segment", jump }
 }
 
-function goTo(ctx, target) { return place(ctx, target, true) }
+function goTo(ctx, target) { return place(ctx, target) }
 
-function jmpto(ctx, target) { return place(ctx, target, false) }
+function jmpto(ctx, target) { return place(ctx, target, true) }
 
 function jmp(ctx, distance = 0) {
-    return relativeTravel(ctx, distance, false, "jmp position")
+    return relativeTravel(ctx, distance, true, "jmp position")
 }
 
 function axialTurn(ctx, axis, degrees) {
@@ -93,11 +87,8 @@ export function screwTravel(ctx, { vDisp, omegaRad, axial = null }, steeringDeg 
     const segments = requireSegments(screwSegments(omegaRad, vDisp))
     const screw = { omegaRad, vDisp, distance, angleDeg, steeringDeg, segments, ...(axial ? { axial } : {}) }
     const transform = { rotation, position: q1 }
-    if (ctx.style.down || ctx.lens) {
-        const points = screwVertices(t.position, t.rotation, omegaRad, vDisp, 1, segments, q1)
-        return { transform, travel: "screw", screw, stroke: ctx.style.down ? "extend" : "pass", point: q1, points }
-    }
-    return { transform, travel: "screw", screw, stroke: "break" }
+    const points = screwVertices(t.position, t.rotation, omegaRad, vDisp, 1, segments, q1)
+    return { transform, travel: "screw", screw, points }
 }
 
 
@@ -139,14 +130,14 @@ const nonFiniteIn = (value) => {
 function label(ctx, text = ".", size = 1) {
     const pos = ctx.transform.position
 
-    const textSize = resultMeasure(ctx, size * (ctx.style.label ?? 5), "label size")
+    const textSize = resultMeasure(ctx, size * ctx.labelSize, "label size")
 
     const stray = nonFiniteIn(text)
     const shown = demand(stray ?? text, { as: "display", expr: "label" })
     const printing = {
         type: "label",
         position: [pos[0], pos[1], pos[2]],
-        color: ctx.style.color,
+        color: ctx.pen.color,
         text: format(text),
         textSize,
         rotation: ctx.transform.rotation
@@ -164,7 +155,7 @@ function grid(ctx, divisions = 100, unit = 10) {
         effects: [{
             type: "grid",
             position: [pos[0], pos[1], pos[2]],
-            color: ctx.style.color,
+            color: ctx.pen.color,
             size,
             divisions: divisions,
             rotation: gridRotation
@@ -172,29 +163,24 @@ function grid(ctx, divisions = 100, unit = 10) {
     }
 }
 
-function erase(ctx) {
-    return {
-        effects: [{ type: "clear" }],
-        stroke: "break"
-    }
+function erase() {
+    return { effects: [{ type: "clear" }] }
 }
 
-function fill(ctx) {
-    return { stroke: "fill" }
+function fill() {
+    return { fill: true }
 }
 
 function wait(ctx, duration = 1) {
     const milliseconds = resultMeasure(ctx, duration * 1000, "wait duration")
     return {
-
-        stroke: "break",
         effects: [{
             type: "wait",
             duration: milliseconds,
             position: [ctx.transform.position[0], ctx.transform.position[1], ctx.transform.position[2]],
-            color: ctx.style.color,
+            color: ctx.pen.color,
             rotation: ctx.transform.rotation,
-            headSize: ctx.style.showTurtle
+            headSize: ctx.headSize
         }]
     }
 }
@@ -210,21 +196,22 @@ function yieldCmd(ctx) {
 }
 
 function bold(ctx, x = 1) {
-    return { style: { thickness: resultMeasure(ctx, x * 2, "bold thickness") } }
+    return { pen: { thickness: resultMeasure(ctx, x * 2, "bold thickness") } }
+}
+
+function rateOf(ctx, rate, name) {
+    if (rate === Infinity) return rate
+    const value = resultMeasure(ctx, rate, name)
+    if (!(value > 0)) throw new Error(`${name}: rate must be positive (got ${value})`)
+    return value
 }
 
 function speed(ctx, rate = Infinity) {
-    if (rate === Infinity) return { style: { speed: Infinity } }
-    const value = resultMeasure(ctx, rate, "speed")
-    if (!(value > 0)) throw new Error(`speed: rate must be positive (got ${value})`)
-    return { style: { speed: value } }
+    return { pace: { speed: rateOf(ctx, rate, "speed") } }
 }
 
 function turnSpeed(ctx, rate = Infinity) {
-    if (rate === Infinity) return { style: { turnSpeed: Infinity } }
-    const value = resultMeasure(ctx, rate, "turnSpeed")
-    if (!(value > 0)) throw new Error(`turnSpeed: rate must be positive (got ${value})`)
-    return { style: { turnSpeed: value } }
+    return { pace: { turnSpeed: rateOf(ctx, rate, "turnSpeed") } }
 }
 
 function beColour(ctx, color = "silver") {
@@ -237,26 +224,22 @@ function beColour(ctx, color = "silver") {
         resolved = rgbToCss(...color.map(projected))
     }
     else if (typeof color === "string" && /^([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(color)) resolved = "#" + color
-    return {
-        style: { color: resolved },
-        stroke: "break"
-    }
+    return { pen: { color: resolved } }
 }
 
 function show(ctx, size = 10) {
-    return { style: { showTurtle: resultMeasure(ctx, size, "show size") } }
+    return { headSize: resultMeasure(ctx, size, "show size") }
 }
 
-function hide(ctx) {
-    return { style: { showTurtle: false } }
+function hide() {
+    return { headSize: false }
 }
 
-function home(ctx) {
-
+function home() {
     return {
         transform: { rotation: SE3.identity().rotation, position: [0, 0, 0] },
         travel: "jump",
-        stroke: "break",
+        jump: true,
     }
 }
 
@@ -322,13 +305,4 @@ for (const spec of SPECS) {
 }
 export const contractOf = (name) => CONTRACTS.get(name)
 
-export const DEFAULT_STYLE = Object.freeze({
-    down: true,
-    color: "silver",
-
-    label: 5,
-    thickness: 2,
-    showTurtle: 10,
-    speed: Infinity,
-    turnSpeed: Infinity,
-})
+export { DEFAULT_STYLE } from './instruments.js'

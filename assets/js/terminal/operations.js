@@ -86,7 +86,11 @@ const getContext = (view) => {
 
 const commands = {
 
-    undo: (view, _instruction, cm6) => cm6.undo(view),
+    undo: (view, _instruction, cm6) => {
+        const res = cm6.undo(view);
+        view?.focus?.();
+        return res;
+    },
 
     cmd: (view, { command: cmd, args = [], batch = true }, cm6) => {
         const { view: v, cursor, line, indent, structIndent } = getContext(view);
@@ -102,24 +106,32 @@ const commands = {
             body = insertionOf(form, 0, { values: instructions, prelude }).text;
         }
 
+        const rendered = body ?? `${cmd}${argText}`;
 
         if (currentCmd === cmd && batch) {
-            const newText = padBlock(body ?? `${cmd}${argText}`, indent);
+            const newText = padBlock(rendered, indent);
             const range = transform(v,
                 { from: { line: cursor.line, ch: 0 }, to: { line: cursor.line, ch: line.length } },
                 newText);
             flash(v, range, cm6);
         } else if ((currentCmd === "lt" || currentCmd === "rt") && (cmd === "lt" || cmd === "rt") && batch) {
-            const newText = padBlock(body ?? `${cmd}${argText}`, indent);
+            const newText = padBlock(rendered, indent);
+            const range = transform(v,
+                { from: { line: cursor.line, ch: 0 }, to: { line: cursor.line, ch: line.length } },
+                newText);
+            flash(v, range, cm6);
+        } else if (line.trim() === "") {
+            const newText = padBlock(rendered, structIndent);
             const range = transform(v,
                 { from: { line: cursor.line, ch: 0 }, to: { line: cursor.line, ch: line.length } },
                 newText);
             flash(v, range, cm6);
         } else {
-            const newText = `\n${padBlock(body ?? `${cmd}${argText}`, structIndent)}`;
+            const newText = `\n${padBlock(rendered, structIndent)}`;
             const range = transform(v, { from: { line: cursor.line, ch: line.length } }, newText);
             flash(v, { from: { line: cursor.line + 1, ch: 0 }, to: range.to }, cm6);
         }
+        v.focus?.();
     },
 
     ctrl: (view, { control: ctrl, args = [] }, cm6) => {
@@ -159,7 +171,7 @@ const formatArgs = (args = [], cmd) => {
         }
         return "";
     }
-    return args.reduce((acc, arg) => arg ? `${acc} ${arg}` : acc, "");
+    return args.reduce((acc, arg) => (arg === 0 || arg) ? `${acc} ${arg}` : acc, "");
 };
 
 const padBlock = (text, n) =>

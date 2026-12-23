@@ -1,113 +1,71 @@
+import { meets } from './ink.js'
+
 const CUES = new WeakMap()
 
-export const cuesOf = (event) => (event ? CUES.get(event) ?? null : null)
+export const cuesOf = event => CUES.get(event) ?? null
 
 export function attachCue(event, cue) {
-    if (!event || !cue) return event
     const cues = CUES.get(event)
     if (cues) cues.push(cue)
     else CUES.set(event, [cue])
-    return event
 }
 
-const carry = (stroke, event) => {
-    for (const cue of stroke.cues) attachCue(event, cue)
-    stroke.cues = []
-    return event
+export function createStroke(capacity) {
+    return { path: null, contour: null, strand: 0, capacity }
 }
 
-export function createStroke() {
-    return { path: null, contour: null, contourPaced: false, lastPos: [0, 0, 0], cues: [] }
-}
-
-export function strokeCue(stroke, cue) {
-    if (!cue) return
-    stroke.cues.push(cue)
-}
-
-export function extend(stroke, point, style, tag = 0) {
-    if (!stroke.path) {
-        stroke.path = {
-            type: "path",
-            color: style.color,
-            thickness: style.thickness,
-            points: [stroke.lastPos],
-            filled: false,
-        }
-    }
-    stroke.path.points.push(point)
-    if (tag !== 0 || stroke.path.tags) {
-        if (!stroke.path.tags) stroke.path.tags = new Array(stroke.path.points.length - 2).fill(0)
-        stroke.path.tags.push(tag)
-    }
-    if (!stroke.contour) {
-        stroke.contour = {
-            color: style.color,
-            thickness: style.thickness,
-            points: [stroke.lastPos],
-        }
-    }
-    stroke.contour.color = style.color
-    stroke.contour.thickness = style.thickness
-    stroke.contour.points.push(point)
-    stroke.lastPos = point
-    if (tag !== 0 || stroke.contour.tags) {
-        if (!stroke.contour.tags) stroke.contour.tags = new Array(stroke.contour.points.length - 2).fill(0)
-        stroke.contour.tags.push(tag)
-    }
-}
-
-export function extendContour(stroke, from, to, style, tag = 0) {
-    if (!stroke.contour) {
-        stroke.contour = {
-            color: style.color,
-            thickness: style.thickness,
-            points: [[from[0], from[1], from[2]]],
-        }
-    }
-    stroke.contour.color = style.color
-    stroke.contour.thickness = style.thickness
-    stroke.contour.points.push([to[0], to[1], to[2]])
-    if (tag !== 0 || stroke.contour.tags) {
-        if (!stroke.contour.tags) stroke.contour.tags = new Array(stroke.contour.points.length - 2).fill(0)
-        stroke.contour.tags.push(tag)
-    }
-    stroke.contourPaced = true
+export function inkPath(pen, points, strand = 0) {
+    return { type: 'path', color: pen.color, thickness: pen.thickness, points, strand }
 }
 
 export function flush(stroke) {
-    const event = stroke.path
-    if (!event) return null
+    const path = stroke.path
     stroke.path = null
-    return carry(stroke, event)
+    return path
 }
 
-export function breakStroke(stroke) {
+export function lift(stroke) {
     stroke.contour = null
-    stroke.contourPaced = false
+    stroke.strand++
     return flush(stroke)
 }
 
-export function fill(stroke) {
-    if (stroke.path && !stroke.contourPaced) {
-        stroke.path.filled = true
-        if (stroke.contour && stroke.contour.points.length > stroke.path.points.length) {
-            stroke.path.fillContour = stroke.contour.points
-        }
-        stroke.contour = null
-        return flush(stroke)
-    }
-    const contour = stroke.contour
-    stroke.path = null
+export function extendContour(stroke, from, to) {
+    if (!meets(stroke.contour?.at(-1), from)) stroke.contour = [from]
+    stroke.contour.push(to)
+}
+
+export function fill(stroke, color) {
+    const points = stroke.contour
+    if (!points) return null
     stroke.contour = null
-    stroke.contourPaced = false
-    if (!contour || contour.points.length < 2) return null
-    return carry(stroke, {
-        type: "path",
-        color: contour.color,
-        thickness: contour.thickness,
-        points: contour.points,
-        ...(contour.tags ? { tags: contour.tags } : null),
-        filled: true,
-    })
+    const face = { type: 'face', color, points }
+    return stroke.path ? [flush(stroke), face] : [face]
+}
+
+export function drawPassage(stroke, from, to, samples, pen, tag, cue) {
+    const { capacity } = stroke
+    let out = null
+    const open = stroke.path
+    if (open && (!meets(open.points.at(-1), from) || open.color !== pen.color || open.thickness !== pen.thickness)) {
+        out = [flush(stroke)]
+    }
+    const count = samples?.length ?? 1
+    for (let i = 0; i < count; i++) {
+        const next = samples ? samples[i] : to
+        const path = stroke.path ??= inkPath(pen, [from], stroke.strand)
+        if (cue && i === 0) {
+            cue.edge = path.points.length - 1
+            attachCue(path, cue)
+        } else if (cue && path.points.length === 1) attachCue(path, { ...cue, edge: 0, breakBefore: null })
+        if (tag || path.tags) {
+            path.tags ??= new Array(path.points.length - 1).fill(0)
+            path.tags.push(tag)
+        }
+        path.points.push(next)
+        extendContour(stroke, from, next)
+        from = next
+        if (capacity && path.points.length >= capacity) (out ??= []).push(flush(stroke))
+    }
+    return out
 }

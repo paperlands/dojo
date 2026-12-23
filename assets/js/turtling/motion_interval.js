@@ -51,7 +51,7 @@ export function remainderRecord(remainder, pose, flow, cohortCut = null, focusId
     const targetId = flow.target?.id ?? null
     const members = flow.group?.members ?? [flow]
     const carried = focusId != null && members.every(m => m.target && m.target.id !== focusId && m.kind !== 'curve')
-    const { kind, u0, advance, r1, draw, color, t0, t1, omegaBody, vBody, segments, walk, interval } = remainder
+    const { kind, u0, advance, r1, draw, color, t0, t1, omegaRad, vDisp, segments, walk, interval } = remainder
     return Object.freeze({
         kind, u0, from: remainder.q0, to: remainder.q1, advance, walk, interval,
         cutRotation: pose.rotation, rotation: r1 ?? pose.rotation,
@@ -59,6 +59,6 @@ export function remainderRecord(remainder, pose, flow, cohortCut = null, focusId
         coupled: Boolean(flow.group),
         projection: carried ? Object.freeze(members.map(m => Object.freeze({ id: m.target.id, flow: poseSource(m) }))) : null,
         cohortCut: cohortCut ?? (interval && Object.freeze({ [targetId]: Object.freeze(pose) })),
-        ...(kind === 'screw' ? { omegaBody, vBody, segments, axial: remainder.axial } : {}),
+        ...(kind === 'screw' ? { omegaRad, vDisp, segments, axial: remainder.axial } : {}),
     })
 }

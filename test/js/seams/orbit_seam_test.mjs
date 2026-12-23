@@ -39,6 +39,8 @@ const CALLED = [
     "_pointers",
     "_pointerPositions",
     "_lastTargetPosition",
+    "_panOffset",
+    "_sphericalDelta",
     // Own-property wheel binding. input.wheel substitutes this property instead of
     // overriding a method: the vendor's gate lives in the bound function and calls
     // preventDefault before the handler, so a method override would be dead code.

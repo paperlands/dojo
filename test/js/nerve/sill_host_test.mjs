@@ -98,6 +98,7 @@ class Host {
             '.sill-rail-hover': railHover, '.sill-rail-selection': railSelection, '.sill-rail-end': railEnd,
             '.sill-rail-origin': node(), '.sill-rail-values': node(), '.sill-rail-memory': node(),
             '.sill-rail-series': node(),
+            '.sill-difference': node(), '.sill-difference-hit': node(), '.sill-difference title': node(),
             '.sill-rail-value': railValue, '.sill-rail-prior': node(), '.sill-rail-sample': node(),
             '.sill-rail-probe': node(),
             '.sill-rail-before': before, '.sill-rail-join': join, '.sill-rail-now': now, '.sill-rail-thread': node(),
@@ -741,6 +742,58 @@ test('comparison at the fixed index: thread, reunion, unfinished spelling, then 
     assert.equal(part('value').textContent, '')
     sill.destroy()
 })
+test('a marked split reads the first unequal visit and returns without touching time or reviving stale comparisons', () => {
+    const host = new Host()
+    const field = createWitnessField()
+    const comparison = createVisitComparison()
+    const visits = { read: () => field.state, comparison: comparison.read, stepVisit: field.stepVisit }
+    const play = {
+        ms: 50, tMs: 50, phase: 'paused', key: 'one', canScrub: true,
+        scrubTo() { assert.fail('the difference is a visit, not a time') },
+    }
+    const sill = mountSill(host, { read: () => play, visits })
+    const now = 'loop 6 do\n  fw mod(count, 4)\nend'
+    const old = now.replace(', 4', ', 3')
+    const from = now.indexOf('mod')
+    const term = { from, to: now.lastIndexOf(')') + 1, text: 'mod(count, 4)' }
+    field.inspectSource(now, 2, { term, evalOpts: termInspection })
+    comparison.select(field.state, now)
+    comparison.reference(old)
+    sill.paint()
+    const rail = host.querySelector('.sill-rail')
+    const split = host.querySelector('.sill-difference')
+    const target = host.querySelector('.sill-difference-hit')
+    const jump = () => rail.dispatch('keydown', { key: 'Enter', shiftKey: true })
+    const tap = { pointerId: 1, clientX: 114, clientY: 10, target }
+    assert.match(rail.getAttribute('aria-description'), /First difference at visit 4/)
+    assert.match(rail.getAttribute('aria-keyshortcuts'), /Shift\+Enter/)
+    rail.dispatch('pointerdown', tap)
+    rail.dispatch('pointerup', tap)
+    assert.equal(field.state.visitIndex, 3)
+    assert.equal(host.querySelector('.sill-rail-value').textContent, '0 → 3')
+    assert.equal(split.getAttribute('data-return'), '')
+    assert.match(rail.getAttribute('aria-description'), /Return to visit 1/)
+    jump()
+    assert.equal(field.state.visitIndex, 0)
+    rail.dispatch('keydown', { key: 'End' })
+    jump()
+    assert.equal(field.state.visitIndex, 3)
+    jump()
+    assert.equal(field.state.visitIndex, 5)
+    rail.dispatch('pointerdown', tap)
+    comparison.reference(now.replace(', 4', ', 2'))
+    sill.paint()
+    rail.dispatch('pointerup', tap)
+    assert.equal(field.state.visitIndex, 5)
+    assert.match(rail.getAttribute('aria-description'), /First difference at visit 3/)
+    comparison.reference(null)
+    sill.paint()
+    assert.equal(split.getAttribute('hidden'), '')
+    jump()
+    assert.equal(field.state.visitIndex, 5)
+    assert.equal(play.tMs, 50)
+    sill.destroy()
+})
 test('visits borrow neither the pause magnet nor its clock, and retiring the old curve repaints the same visit', () => {
     const host = new Host()
     const field = createWitnessField()
@@ -811,6 +864,25 @@ test('one lunar ruler reads the selected expression and then returns to the unto
     assert.deepEqual(seeks, [])
     rail.dispatch('keydown', { key: 'ArrowLeft' })
     assert.deepEqual(seeks, [900])
+    sill.destroy()
+})
+test('the detached profile has no current value until a visit is chosen', () => {
+    const source = 'loop 5 do\n  fw count\nend'
+    const host = new Host(), field = createWitnessField()
+    const { result } = field.inspectSource(source, 2, { evalOpts: termInspection })
+    const from = source.indexOf('count')
+    const term = { from, to: from + 5, text: 'count' }
+    field.clear()
+    field.attend(result.witness, 2, from, 1, term)
+    field.watch(term)
+    const visits = { read: () => field.state, stepVisit: field.stepVisit }
+    const sill = mountSill(host, { read: () => null, visits })
+    sill.paint()
+    const value = host.querySelector('.sill-rail-value')
+    assert.equal(field.observe().kind, 'overview')
+    assert.equal(value.textContent, '')
+    host.querySelector('.sill-rail').dispatch('keydown', { key: 'ArrowRight' })
+    assert.equal(value.textContent, '0')
     sill.destroy()
 })
 test('an instantaneous loop can use the ruler without fabricating a play or clock', () => {

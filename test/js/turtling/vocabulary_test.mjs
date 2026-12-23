@@ -80,6 +80,17 @@ describe('classifyCursor', () => {
         assert.equal(at(doc, doc.indexOf('fw 10') + 3).kind, 'expression')
     })
 
+    test('inBlock resets at explicit and implicit cell boundaries and ignores stray leading end', () => {
+        const closed = ['###', '```', 'def a do', '```', '```', ''].join('\n')
+        assert.equal(at(closed, end(closed)).inBlock, false)
+
+        const implicit = ['###', '```', 'def a do', '###', ''].join('\n')
+        assert.equal(at(implicit, end(implicit)).inBlock, false)
+
+        const stray = 'end\nloop 3 do\n  '
+        assert.equal(at(stray, end(stray)).inBlock, true)
+    })
+
     test('strings are inert, interpolation is expression scope', () => {
         const quoted = "label 'hi' 10"
         assert.equal(at(quoted, quoted.indexOf('hi') + 1).kind, 'inert')
@@ -256,6 +267,11 @@ describe('buildBranchCompletions', () => {
         assert.equal(branch.items[1].applySpec.selectFrom, 7)
         const unplayed = buildBranchCompletions(doc, at)
         assert.equal(unplayed.items[1].readout, null)
+
+        const exactDoc = 'let size = 10 + 1/2^100\nwhen  do\n  \nend'
+        const exactAt = exactDoc.indexOf('when ') + 5
+        const exactBranch = buildBranchCompletions(exactDoc, exactAt, { getWitness })
+        assert.equal(find(exactBranch.items, 'size > 10').readout, '= true')
     })
 
     test('when collects literal shouts across siblings, not comments, duplicates or computed topics', () => {
@@ -300,6 +316,22 @@ describe('buildCompletions', () => {
         }
     })
 
+    test('an example names exactly the fields its snippet can visit', () => {
+        for (const source of ['', 'fw ', 'color ']) {
+            for (const item of buildCompletions(source, source.length)) {
+                if (!item.arguments || !item.applySpec?.snippet) continue
+                assert.equal(item.arguments.length, item.applySpec.snippet.match(/\$\{\d+:/g)?.length, item.label)
+            }
+        }
+        const forms = buildCompletions('', 0)
+        assert.deepEqual(find(forms, 'fw').arguments, ['distance'])
+        assert.deepEqual(find(forms, 'arc').arguments, ['radius', 'angle °'])
+        assert.deepEqual(find(forms, 'wait').arguments, ['seconds'])
+        assert.equal(find(forms, 'hide').arguments, undefined)
+        const calls = buildCompletions('fw ', 3)
+        assert.deepEqual(find(calls, 'sin').arguments, ['angle °'])
+        assert.deepEqual(find(calls, 'mod').arguments, ['dividend', 'divisor'])
+    })
     test('math parity with SCALAR_BUILTINS and constants', () => {
         const items = buildCompletions('fw ', 3)
         const found = labels(items)
@@ -391,20 +423,82 @@ describe('buildCompletions', () => {
         assert.equal(find(buildCompletions(inner, inner.length), 'fw').previewText, 'fw step')
     })
 
-    test('witness locals carry live readouts', () => {
+    test('witness locals carry live readouts at the exact caret line only', () => {
         const doc = 'let speed = 48\nlet A\nfw '
-        const witness = { sightings: [{ line: 1, endLine: 1, seq: 1, vars: { speed: 48, A: 2 } }] }
+        const witness = { sightings: [{ line: 3, endLine: 3, seq: 1, vars: { speed: 48, A: 2 } }] }
         const items = buildCompletions(doc, end(doc), { witness })
         const speed = find(items, 'speed')
         assert.equal(speed.section, 'Here now')
         assert.equal(speed.readout, '= 48')
         assert.ok(speed.boost >= 40)
         assert.equal(find(items, 'A').readout, '= 2')
+        const staleLine = buildCompletions(doc, end(doc), {
+            witness: { sightings: [{ line: 1, endLine: 1, seq: 1, vars: { speed: 48, secret: 9 } }] },
+        })
+        assert.equal(find(staleLine, 'speed').readout, null)
+        assert.equal(find(staleLine, 'secret'), undefined)
         const runtime = buildCompletions('fw ', 3, { witness: { sightings: [{ line: 1, endLine: 1, seq: 1, vars: { pulse: 7 } }] } })
         assert.equal(find(runtime, 'pulse').section, 'Here now')
         assert.equal(find(runtime, 'pulse').readout, '= 7')
         const supplied = at('fw ', 3)
         assert.ok(find(buildCompletions('fw ', 3, { context: supplied }), 'sin'))
+    })
+
+    test('opt-in empty-line witness joins exact dynamic environment without leaking across defs or beings', () => {
+        const blank = (source, line) => source.split('\n').map((row, i) => i + 1 === line ? '' : row).join('\n')
+        const observeLine = (source, line) => evaluateCandidate(blank(source, line), {
+            witness: { lines: [line], empty: true }, witnessOnly: true,
+        }).witness
+
+        const namesake = 'let len = 20\ndef petal len do\n  fw len\nend\nfw \npetal 7'
+        const atOuter = namesake.indexOf('fw \n') + 3
+        const outerItems = buildCompletions(namesake, atOuter, { witness: observeLine(namesake, 5) })
+        assert.equal(find(outerItems, 'len').readout, '= 20')
+
+        const secretDef = 'let len = 20\ndef petal secret do\n  fw secret\nend\nfw \npetal 7'
+        const atSecretOuter = secretDef.indexOf('fw \n') + 3
+        const secretOuter = buildCompletions(secretDef, atSecretOuter, { witness: observeLine(secretDef, 5) })
+        assert.equal(find(secretOuter, 'len').readout, '= 20')
+        assert.equal(find(secretOuter, 'secret'), undefined)
+
+        const beingDoc = 'as bird do\n  let secret = 42\n  fw secret\nend\nfw '
+        const afterBeing = buildCompletions(beingDoc, end(beingDoc), { witness: observeLine(beingDoc, 5) })
+        assert.equal(find(afterBeing, 'secret'), undefined)
+        const inBeingDoc = 'as bird do\n  let secret = 42\n  fw \nend'
+        const inBeing = buildCompletions(inBeingDoc, inBeingDoc.indexOf('fw \n') + 3, { witness: observeLine(inBeingDoc, 3) })
+        assert.equal(find(inBeing, 'secret').readout, '= 42')
+
+        const multiCall = 'def petal len do\n  let step = 10\n  fw \nend\npetal 7\npetal 13'
+        const atBody = multiCall.indexOf('fw \n') + 3
+        const multiItems = buildCompletions(multiCall, atBody, { witness: observeLine(multiCall, 3) })
+        assert.equal(find(multiItems, 'step').readout, '= 10')
+        assert.equal(find(multiItems, 'len').readout, null)
+
+        const sameCall = 'def petal len do\n  fw \nend\npetal 7\npetal 7'
+        const sameItems = buildCompletions(sameCall, sameCall.indexOf('fw \n') + 3, { witness: observeLine(sameCall, 2) })
+        assert.equal(find(sameItems, 'len').readout, '= 7')
+
+        const uncalled = 'let len = 20\ndef petal len do\n  fw \nend'
+        const uncalledItems = buildCompletions(uncalled, uncalled.indexOf('fw \n') + 3, { witness: observeLine(uncalled, 3) })
+        assert.equal(find(uncalledItems, 'len').readout, null)
+
+        const untaken = 'let len = 20\nwhen 0 do\n  fw \nend'
+        const untakenItems = buildCompletions(untaken, untaken.indexOf('fw \n') + 3, { witness: observeLine(untaken, 3) })
+        assert.equal(find(untakenItems, 'len').readout, null)
+
+        const fnShadow = 'let x = 99\nfn f(x) x + '
+        const fnItems = buildCompletions(fnShadow, end(fnShadow), { witness: observeLine(fnShadow, 2) })
+        assert.equal(find(fnItems, 'x').readout, null)
+
+        const truncated = buildCompletions('let x = 5\nfw ', 13, {
+            witness: { truncated: true, sightings: [{ line: 2, seq: 0, vars: { x: 5 } }] },
+        })
+        assert.equal(find(truncated, 'x').readout, null)
+
+        const normal = evaluateCandidate('let a = 1\n\nfw a', { witness: true, witnessOnly: true }).witness
+        assert.deepEqual(normal.sightings.map(s => [s.seq, s.line, s.nodeType]), [
+            [0, 1, 'Declaration'], [1, 3, 'Call'],
+        ])
     })
 
     test('math defaults evaluate to live readouts with autofilled preview tabstops', () => {
@@ -449,6 +543,7 @@ describe('buildCompletions', () => {
         const defs = buildCompletions(doc, end(doc))
         const petal = find(defs, 'petal')
         assert.equal(petal.section, 'Defined')
+        assert.deepEqual(petal.arguments, ['size', 'angle'])
         assert.equal(petal.snippet, 'petal ${1:50} ${2:30}${}')
         assert.equal(petal.previewText, 'petal 50 30')
 
@@ -456,6 +551,7 @@ describe('buildCompletions', () => {
         const fns = buildCompletions(exprDoc, end(exprDoc))
         const wave = find(fns, 'wave')
         assert.equal(wave.section, 'Defined')
+        assert.deepEqual(wave.arguments, ['t'])
         assert.equal(wave.snippet, 'wave(${1:20})${}')
         assert.match(wave.readout, /^→ /)
         assert.ok(Number.isFinite(Number(wave.readout.slice(2))))

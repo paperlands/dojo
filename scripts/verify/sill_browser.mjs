@@ -231,11 +231,45 @@ async function watchJourney(page, errors, mark) {
 const timed = 'fw 55\nwait 3\nrt 90\nfw 70'
 try {
     await verifyWatch()
-    if (!options.watch && !options.flow) await verifySill()
+    if (!options.watch && !options.flow) {
+        await verifyTabReturn()
+        await verifySill()
+    }
 } finally {
     await browser.close()
 }
 
+async function verifyTabReturn() {
+    const { page, errors } = await open({ viewport: { width: 1280, height: 840 } })
+    const sill = page.locator('#core-sill')
+    const time = () => sill.locator('.sill-time span').textContent()
+    const first = page.locator('.tab-instance:visible').first()
+    const pause = sill.getByRole('button', { name: 'Pause', exact: true })
+    const source = 'fw 50\nwait 60\nrt 90'
+    await edit(page, source)
+    await pause.waitFor()
+    await page.waitForFunction(() => Number(document.querySelector('#core-sill .sill-time span').textContent) >= 0.4)
+    await pause.click()
+    await page.locator('#core-sill.is-paused').waitFor()
+    const held = await time()
+    await edit(page, source.replace('50', '85'))
+    await page.locator('#core-sill.is-paused.is-dirty').waitFor()
+    await page.getByRole('button', { name: '+', exact: true }).click()
+    await page.locator('.tab-instance:visible').nth(1).waitFor()
+    await edit(page, 'wait 30')
+    await pause.waitFor()
+    await first.click()
+    await page.locator('#core-sill.is-paused.is-dirty').waitFor()
+    assert.equal(await time(), held)
+    await sill.getByRole('button', { name: 'Revert to baseline' }).click()
+    await page.waitForFunction(() => document.querySelector('#runenv .cm-line')?.textContent === 'fw 50')
+    assert.equal(await time(), held)
+    await sill.getByRole('button', { name: 'Play', exact: true }).click()
+    await pause.waitFor()
+    assert.deepEqual(errors, [])
+    await page.close()
+    console.log('Returning to a paused tab restored its time and editable baseline.')
+}
 async function verifySill() {
     const { page, errors } = await open({ viewport: { width: 1440, height: 900 } })
     const sill = page.locator('#core-sill')
@@ -503,7 +537,7 @@ async function verifySill() {
         }), 20)
     })
     await edit(page, 'fw 1\nwait 0.2\nnope')   // B runs a beat, then faults: the dial must say so
-    await page.waitForTimeout(600)
+    await page.waitForFunction(() => window.__dialSamples.length > 5 && window.__dialSamples.at(-1).phase === 'fault')
     const dialAcross = await page.evaluate(() => {
         clearInterval(window.__dialTimer)
         return window.__dialSamples

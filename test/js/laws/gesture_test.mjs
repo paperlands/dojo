@@ -84,7 +84,7 @@ test("only a free point can be touched; attaching as A cancels an ongoing grab",
 
     // A body arriving mid-capture withdraws the free-point privilege before
     // another pointer move. Joining through `as` is fenced in declaration_test.
-    a.actorState = { style: { showTurtle: 10 } }
+    a.actorState = { headSize: 10 }
     assert.equal(h.move({ x: 200, y: 0 }).cancelled, true)
     assert.deepEqual(a.transform.deref().position.slice(0, 2), [1, 0],
         "the last accepted point stays; the head gets no pointer request")

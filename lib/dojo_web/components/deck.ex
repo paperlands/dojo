@@ -177,7 +177,7 @@ defmodule DojoWeb.DeckLive do
                   </div>
                   <div class="grow">
                     <%!-- Description --%>
-                    <code class="text-sm text-secondary-content">{desc}</code>
+                    <code class="relative z-[2] block text-sm text-secondary-content mb-0.5">{desc}</code>
                     <%!-- Sample code --%>
                     <p class="deck-cmd text-xs text-lint-commands flex items-baseline flex-wrap">
                       {cmd}

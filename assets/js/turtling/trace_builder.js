@@ -18,6 +18,21 @@ function placedChunk(prev, startIndex, local, project, spans, counters) {
     })
 }
 
+export function recordAcceptedSegment(state, from, to, continuous) {
+    state.traceBuilder.recordSegment(from, to, continuous, state.traceSpan, state.rebased)
+    state.rebased = false
+}
+
+export function retainTravel(state, from, to, samples, draw, convert, fromWorld) {
+    const basis = convert ?? state.deps.space.sample()
+    const start = draw && (state.rebased || !state.traceBuilder.pointCount)
+        ? fromWorld ?? basis.toWorldPoint(from) : null
+    if (!samples) return recordAcceptedSegment(state, start, basis.toWorldPoint(to), draw)
+    for (let i = 0; i < samples.length; i++) {
+        recordAcceptedSegment(state, i ? null : start, basis.toWorldPoint(samples[i]), draw)
+    }
+}
+
 export class TraceBuilder {
     #head = null
     #tail = []

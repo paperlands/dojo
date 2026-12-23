@@ -9,8 +9,8 @@ const steps = {
     pack: (e, n) => [`let pair${n}=(${e},mod(M.x,1))`, `pair${n}.x`],
 }
 
-export function exploration(expression, xs) {
-    const { questions, image, point, form } = readingSeed(expression, xs)
+export function exploration(expression, xs, start) {
+    const { questions, image, point, form } = readingSeed(expression, xs, start)
     const program = sequence => {
         const lines = []
         let value = image('M')

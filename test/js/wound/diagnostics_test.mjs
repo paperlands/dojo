@@ -13,9 +13,29 @@ import { test, describe } from "node:test"
 import assert from "node:assert/strict"
 import { docFrom } from "../editor/doc_fixture.mjs"
 
-import { toDiagnostics, mountDiagnosticsInk } from "../../../assets/js/editor/diagnostics.js"
+import { toDiagnostics, mountDiagnosticsInk, visibleDiagnostics } from "../../../assets/js/editor/diagnostics.js"
 import { readWounds } from "../../../assets/js/weave/wounds.js"
 import { worldChanged } from "../../../assets/js/weave/world.js"
+
+test("a stale diagnosis does not transfer to new words on the same line", () => {
+    const found = [1, 2, 3].map(line => ({ kind: 'walk', span: { line } }))
+    const prior = docFrom("bad\nwrong\ngone")
+    const next = docFrom("bad\nlo")
+    assert.deepEqual(visibleDiagnostics(found, null, prior, next), [found[0]])
+})
+test("a draft only defers local wording on the invited line, never the recorded verdict", () => {
+    const found = [
+        { kind: 'parse', span: { line: 2 } },
+        { kind: 'walk', span: { line: 2, endLine: 2 } },
+        { kind: 'walk', span: { line: 1 } },
+        { kind: 'parse', span: { line: 2, endLine: 4 } },
+        { kind: 'contradiction', span: { line: 2 } },
+        { kind: 'walk' },
+    ]
+    assert.deepEqual(visibleDiagnostics(found, 2), found.slice(2))
+    assert.equal(visibleDiagnostics(found, null), found)
+    assert.equal(found.length, 6)
+})
 
 // A DOM-free CM6 `state.doc` stand-in (the lit_tokenizer_test shape).
 

@@ -1,16 +1,31 @@
 import { RAIL_CENTER, RAIL_WIDTH, railEndMs, snapOrigin } from './sill-rail.js'
 import { encounterIndex, isTimeCompatible, matchesPlayback, visitIndexAtTime } from '../turtling/witness.js'
 import { canKeepWatch } from '../editor/witness-field.js'
-import { magnitude, formatReading as format, inputLabel, seriesReading } from '../editor/series-reading.js'
+import { magnitude, formatReading as format, inputLabel, observeVisit, seriesReading } from '../editor/series-reading.js'
 import { finiteScalar } from '../turtling/mafs/number.js'
 
 const histories = new WeakMap()
 
-function history(values, ghost, unit, peak, visits = null) {
+function levelOf(peak, profile) {
+    if (!profile) return v => !finiteScalar(v) ? null : peak ? 12 - 8 * (Number(v) / peak) : 12
+    let low = Infinity, high = -Infinity
+    for (const series of profile) {
+        for (const value of series ?? []) {
+            if (!finiteScalar(value)) continue
+            low = Math.min(low, Number(value))
+            high = Math.max(high, Number(value))
+        }
+    }
+    if (low === high) return v => finiteScalar(v) ? 12 : null
+    const scale = Number.isFinite(high - low) ? 1 : 2
+    const range = high / scale - low / scale
+    return v => !finiteScalar(v) ? null : 20 - 16 * ((Number(v) / scale - low / scale) / range)
+}
+function history(values, ghost, unit, peak, visits = null, written = null) {
     const cached = histories.get(values)
-    if (cached && cached.visits === visits && cached.ghost === ghost && cached.unit === unit && cached.peak === peak) return cached
+    if (cached && cached.visits === visits && cached.written === written && cached.ghost === ghost && cached.unit === unit && cached.peak === peak) return cached
     const ends = visits ? [] : null
-    const level = v => !finiteScalar(v) ? null : peak ? 12 - 8 * (Number(v) / peak) : 12
+    const level = levelOf(peak, written && [values, ghost, written])
     function curve(levels, stops = null) {
         let path = '', join = false
         for (let i = 0; i < levels.length; i++) {
@@ -23,7 +38,7 @@ function history(values, ghost, unit, peak, visits = null) {
         return path
     }
     const current = values.map(level), oldLevels = ghost?.map(level)
-    const result = { visits, ends, ghost, unit, peak, levels: current, oldLevels,
+    const result = { visits, written, ends, ghost, unit, peak, levels: current, oldLevels,
         path: curve(current, ends), memory: oldLevels ? curve(oldLevels) : '' }
     histories.set(values, result)
     return result
@@ -63,23 +78,28 @@ function timeProjection(state, play, preview) {
 }
 
 
-export function seriesAxis({ key, at, end, values, ghost, first, origin, written }) {
-    const peak = Math.max(magnitude(values), magnitude(ghost), magnitude(written))
-    const power = 10 ** Math.floor(Math.log10(Math.max(1, end / 2)))
-    const major = power * [1, 2, 5, 10].find(n => n * power >= end / 2)
-    const unit = major / 44
+export function seriesAxis({ key, at, end, values, ghost, first, origin, written, profile = false }) {
+    const peak = profile ? null : Math.max(magnitude(values), magnitude(ghost), magnitude(written))
+    const interval = Math.max(1, end / (profile ? 4 : 2))
+    const power = 10 ** Math.floor(Math.log10(interval))
+    const major = power * [1, 2, 5, 10].find(n => n * power >= interval)
+    const unit = profile ? end / (RAIL_WIDTH - 32) : major / 44
+    const middle = profile ? end / 2 : at
     return {
-        key, at, end, first, limit: end, origin, unit, minor: 1, major,
-        number: format(values[at]), old: format(ghost?.[at]), plot: history(values, ghost, unit, peak),
+        key, at, end, first, profile, middle, limit: end, origin, unit, minor: 1, major,
+        indexAt: x => middle + (x - RAIL_CENTER) * unit,
+        number: format(values[at]), old: format(ghost?.[at]), plot: history(values, ghost, unit, peak, null, profile ? written ?? values : null),
     }
 }
 export function visitAxis(field, play = null) {
     const state = field?.read()
     const key = seriesKey(state)
     if (!key) return null
-    const { visitIndex, term, caller, selectedSighting } = state
-    const at = visitIndex ?? -1
     const series = field.comparison?.(state) ?? state
+    const observation = observeVisit(state, series)
+    const { index: visitIndex, count: length, term, reading, sighting: selectedSighting } = observation
+    const { caller } = state
+    const at = visitIndex ?? -1
     const { values, ghost = null, preview } = series
     if (state.following || (state.watching && state.question?.onTime)) {
         const linked = state.following && play?.caughtUp !== false && matchesPlayback(state.witness, play)
@@ -89,7 +109,7 @@ export function visitAxis(field, play = null) {
             : play?.phase === 'finished' && play.can?.replay ? 'pinFinish' : null
         const catchTime = confirmed && method && typeof play[method] === 'function' ? method : null
         return {
-            key, catchTime, hasWitness: !!selectedSighting, reading: selectedSighting ? seriesReading(series, at) : null,
+            key, catchTime, observation, hasWitness: !!selectedSighting, reading: selectedSighting ? reading : null,
             adjacent(direction) {
                 if (!ready || (direction !== 1 && direction !== -1)) return null
                 const here = encounterIndex(state.visits, play.tMs)
@@ -113,20 +133,23 @@ export function visitAxis(field, play = null) {
             },
         }
     }
-    const time = selectedSighting ? timeProjection(state, play, preview)
+    const time = state.selectedSighting ? timeProjection(state, play, preview)
         : { timeLinked: false, pinAt: null, canSeekVisit: false, selectedAtMs: null }
     const isLoopPass = !!selectedSighting && state.line === selectedSighting.turn?.line
     const label = term?.label || term?.text || (isLoopPass ? 'loop' : selectedSighting?.nodeValue)
-    const length = selectedSighting ? state.visits.length : state.values.length
     const count = visitIndex === null ? `${length} visits`
         : caller ? inputLabel(caller, at) : `${at + 1}/${length}${state.witness?.truncated ? '+' : ''}`
     const kind = preview ? 'Preview' : state.phase === 'holding' ? 'Editing' : caller ? 'Trial' : 'Detached'
     const end = length - 1
-    const axis = seriesAxis({ key, at, end, values, ghost, first: caller ? 0 : 1, origin: time.pinAt, written: state.values })
-    const reading = seriesReading(series, at)
+    const axis = seriesAxis({
+        key, at, end, values, ghost, first: caller ? 0 : 1, origin: time.pinAt, written: state.values,
+        profile: !play && !caller && length > 1,
+    })
     const { number, old } = reading
+    const difference = series.firstDifference ?? null
     return {
-        reading,
+        observation, reading: visitIndex == null ? null : reading,
+        difference,
         ...axis,
         domain: caller?.domain,
         count, isLoopPass, hasWitness: !!selectedSighting,
@@ -143,20 +166,22 @@ export function visitAxis(field, play = null) {
 }
 
 export function visitLayout(axis, hoverX) {
-    const { at, major, end, unit, plot } = axis
-    const x = i => Math.round((RAIL_CENTER + (i - at) / unit) * 100) / 100
-    const first = Math.max(0, Math.floor(at - RAIL_CENTER * unit))
-    const last = Math.min(end, Math.ceil(at + RAIL_CENTER * unit))
+    const { at, middle, major, end, unit, plot } = axis
+    const x = i => Math.round((RAIL_CENTER + (i - middle) / unit) * 100) / 100
+    const first = Math.max(0, Math.floor(middle - RAIL_CENTER * unit))
+    const last = Math.min(end, Math.ceil(middle + RAIL_CENTER * unit))
     const stride = Math.max(1, Math.round(major / 5))
     const ticks = []
     for (let i = Math.ceil(first / stride) * stride; i <= last; i += stride) {
         ticks.push({ x: x(i), major: i % major === 0, label: axis.domain ? format(axis.domain[i]) : String(i + axis.first) })
     }
-    const rawHover = hoverX === null ? null : at + (hoverX - RAIL_CENTER) * unit
+    const rawHover = hoverX === null ? null : axis.indexAt(hoverX)
     const hover = rawHover === null ? null : Math.round(snapOrigin(rawHover, axis.origin, unit))
     const originX = Number.isInteger(axis.origin) && axis.origin >= 0 && axis.origin !== at ? x(axis.origin) : null
     return {
         ticks, path: plot.path, ghost: plot.memory, offset: x(0),
+        cursor: at < 0 ? RAIL_CENTER : x(at),
+        differenceX: axis.difference == null ? null : x(axis.difference),
         ...beads(plot, at),
         trackStart: Math.max(0, x(0)), trackEnd: Math.min(RAIL_WIDTH, x(end)),
         hoverX: hover !== null && hover >= 0 && hover <= end ? x(hover) : null,

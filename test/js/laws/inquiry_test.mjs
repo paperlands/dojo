@@ -490,3 +490,17 @@ let ink=path(rule,0..1)`)
     assert.ok(original[1][0][0] < 0.14)
     assert.ok(runs(w)[1][0][0] > 0.67)
 })
+
+test('play inquiry CLI preserves exact wide integers and scientific targets without Number rounding', async () => {
+    const { execFileSync } = await import('node:child_process')
+    const { fileURLToPath } = await import('node:url')
+    const cli = fileURLToPath(new URL('../../../scripts/play/inquiry.mjs', import.meta.url))
+    const wide = execFileSync(process.execPath, [cli, '1/(x-9007199254740993)', 'x', '9007199254740993', '0'], { encoding: 'utf8' })
+    assert.match(wide, /At 9007199254740993: undefined/)
+    assert.match(wide, /At 9007199254740993: 9007199254740993/)
+
+    const neg = execFileSync(process.execPath, [cli, 'x', '1/(x+9007199254740993)', '-9007199254740993', '1e20'], { encoding: 'utf8' })
+    assert.match(neg, /At -9007199254740993: -9007199254740993/)
+    assert.match(neg, /At -9007199254740993: undefined/)
+    assert.match(neg, /Inputs giving 100000000000000000000: \{100000000000000000000\}/)
+})

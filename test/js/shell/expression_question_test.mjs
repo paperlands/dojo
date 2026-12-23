@@ -9,10 +9,9 @@ import { projectWitnessView } from '../../../assets/js/editor/witness-field.js'
 import { visitAxis, visitLayout } from '../../../assets/js/nerve/visit-rail.js'
 import { projectAttention } from '../../../assets/js/nerve/sill-attention.js'
 
-function editor(t, doc, play = null) {
+function editor(t, doc, play = null, comparison = createVisitComparison()) {
     t.mock.timers.enable({ apis: ['setTimeout'] })
     const view = { dispatch(spec) { this.state = this.state.update(spec).state } }
-    const comparison = createVisitComparison()
     const cues = new Map()
     const frames = new Set()
     const clearing = createClearing({
@@ -63,6 +62,40 @@ const paused = (source = walk, tMs = 1251) => ({
     admittedSource: source, tMs, caughtUp: true,
 })
 
+test('resting on a timed expression follows confirmed visits without pinning or seeking', t => {
+    const source = 'loop 50 do\n  fw mod(count*8, 12)\n  wait 1/2\nend'
+    const clock = { ...paused(source, 0), phase: 'running', canScrub: false }
+    const e = editor(t, source, clock)
+    const head = source.indexOf(')') + 1
+    e.view.hasFocus = true
+    e.select(head)
+    t.mock.timers.tick(300)
+    const reading = () => projectWitnessView(e.field.read()).lens?.reading.number
+    assert.equal(reading(), '0')
+    assert.equal(e.field.read().watching, false)
+    assert.equal(e.axis(), null)
+    e.play({ tMs: 499 })
+    assert.equal(reading(), '0')
+    e.play({ tMs: 500 })
+    assert.equal(reading(), '8')
+    const visit = e.field.observe()
+    assert.equal(visit.atMs, 500)
+    assert.equal(visit.term.text, 'mod(count*8, 12)')
+    assert.equal(visit.value, 8)
+    assert.equal(visit.sighting.turn.index, 1)
+    assert.deepEqual(e.cues.get('witness').segments.map(s => [s.from[0], s.to[0]]), [[0, 8]])
+    e.play({ tMs: 1000, caughtUp: false })
+    assert.equal(reading(), '8')
+    assert.equal(e.field.observe(), visit)
+    e.play({ caughtUp: true })
+    assert.equal(reading(), '4')
+    e.play({ phase: 'finished', tMs: 25000 })
+    assert.equal(e.field.read().visitIndex, 49)
+    assert.equal(reading(), '8')
+    assert.equal(e.view.state.selection.main.head, head)
+    e.select(0)
+    assert.equal(e.field.read().phase, 'idle')
+})
 test('pause reveals the innermost completed reading without claiming the ruler or the caret', t => {
     const clock = paused()
     const e = editor(t, walk, clock)
@@ -157,7 +190,7 @@ test('the button stays under the hand; its quiet echo follows the write, not the
     view.dom = { ownerDocument: doc }
     const button = widget().toDOM(view)
     const [answer, input] = button.children
-    assert.deepEqual([button.tagName, button['aria-pressed'], answer.textContent, input.textContent], ['BUTTON', 'false', '0', ' x = 0'])
+    assert.deepEqual([button.tagName, button['aria-pressed'], answer.children[1].textContent, input.textContent], ['BUTTON', 'false', '0', ' x = 0'])
     assert.deepEqual(echo(), [])
     button.onclick()
     assert.deepEqual(echo(), [walk.indexOf('x 0')])
@@ -165,7 +198,8 @@ test('the button stays under the hand; its quiet echo follows the write, not the
     assert.equal(widget().updateDOM(button, view), true)
     assert.equal(button.children[0], answer)
     assert.equal(button.children[1], input)
-    assert.deepEqual([button['aria-pressed'], answer.textContent, input.textContent], ['true', '25', ' x = 30'])
+    assert.deepEqual([button['aria-pressed'], answer.children[1].textContent, input.textContent], ['true', '25', ' x = 30'])
+    assert.equal(answer.children[2].textContent, '', 'no next value before its time')
     assert.deepEqual(echo(), [walk.indexOf('x x+1')])
     button.onclick()
     assert.deepEqual(echo(), [])
@@ -242,6 +276,79 @@ test('a late running frame keeps the last confirmed visit, cue and trace without
     }
 })
 
+test('a watch needs no comparison: edits, missing evidence and new visits leave it in place', t => {
+    const e = editor(t, 'loop 3 do\n  fw mod(count, 2)\nend', null, null)
+    const read = e.field.read
+    e.focus('mod(count, 2)')
+    e.field.watch(read().term)
+    e.replace('2)', ')')
+    e.settle()
+    assert.equal(read().phase, 'holding')
+    assert.equal(read().watching, true)
+    e.replace(')', '4)')
+    e.settle()
+    assert.deepEqual(read().values, [0, 1, 2])
+    e.replace('3 do', '6 do')
+    e.settle()
+    assert.equal(read().visitIndex, null)
+    assert.deepEqual(read().values, [0, 1, 2, 3, 0, 1])
+    assert.equal(read().watching, true)
+    e.field.watch(read().term)
+    assert.equal(read().phase, 'idle')
+})
+test('a watched expression outlives its visit count, but the ordinal comparison does not', t => {
+    const e = editor(t, 'loop 5 do\n  fw mod(count, 3)\nend')
+    const read = e.field.read
+    e.focus('mod(count, 3)')
+    e.field.watch(read().term)
+    e.axis().seek(4)
+    e.replace('5', '2')
+    e.settle()
+    assert.equal(read().watching, true)
+    assert.equal(read().visitIndex, null)
+    assert.deepEqual(read().values, [0, 1])
+    assert.equal(e.comparison.read(read()).ghost, null)
+    e.replace('3', '4')
+    assert.equal(projectWitnessView(read()).lens.reading.number, '…')
+    e.settle()
+    assert.equal(read().term.text, 'mod(count, 4)')
+    assert.equal(read().watching, true)
+    e.replace('2', '6')
+    e.field.watch(read().term)
+    e.settle()
+    assert.equal(read().phase, 'idle')
+})
+
+test('a new line beside a watch is not part of its spelling', t => {
+    const e = editor(t, 'fn x 20\nfw x')
+    const read = e.field.read
+    e.select(11, 12)
+    e.field.watch(read().term)
+    e.edit({ from: 12, insert: '\nrt 90' }, 18)
+    e.settle()
+    assert.equal(read().term.text, 'x')
+    assert.equal(read().watching, true)
+    e.edit({ from: 0, insert: 'rt 30\n' }, 6)
+    e.settle()
+    assert.equal(read().line, 3)
+    assert.equal(read().values[0], 20)
+    assert.equal(read().watching, true)
+})
+
+test('a watch between runs can be edited before the first encounter', t => {
+    const source = 'wait 1\nfw 25\nwait 1'
+    const e = editor(t, source, paused(source, 1100))
+    e.select(source.indexOf('fw'))
+    const read = e.field.read
+    e.field.watch(read().term)
+    e.play({ phase: 'running', tMs: 0, key: 'again' })
+    assert.equal(read().visitIndex, -1)
+    e.replace('25', '45')
+    e.settle()
+    assert.equal(read().watching, true)
+    e.play({ admittedSource: e.source(), tMs: 1100 })
+    assert.equal(read().values[read().visitIndex], 45)
+})
 test('a watch keeps the original answer through editing and follows the admitted replacement', t => {
     const clock = paused()
     const e = editor(t, walk, clock)
@@ -297,6 +404,23 @@ test('a deferred random value has no stand-in at pause', t => {
     assert.equal(random.field.read().phase, 'idle')
 })
 
+test('the first different reading is about the selected expression, not the final position', t => {
+    const e = editor(t, 'loop 6 do\n  fw mod(10, 3)\nend')
+    e.focus('mod(10, 3)')
+    e.axis().seek(5)
+    e.replace('10', 'count')
+    assert.equal(e.axis().difference, null, 'no claim during the edit')
+    e.settle()
+    const axis = e.axis()
+    assert.equal(axis.difference, 0)
+    assert.equal(e.field.read().visitIndex, 5, 'discovering a difference does not move attention')
+    assert.ok(visitLayout(axis, null).differenceX < 88)
+    axis.seek(axis.difference)
+    assert.deepEqual([e.axis().old, e.axis().number], ['1', '0'])
+    e.replace('count', '10')
+    e.settle()
+    assert.equal(e.axis().difference, null, 'equal walks have no marked visit')
+})
 test('a loop without elapsed time remains explorable from its written keyword', t => {
     const e = editor(t, 'loop 3 do\n fw 2\nend')
     e.focus('loop')
@@ -388,6 +512,64 @@ test('same pass with different inputs is not labelled as a shared x', t => {
     assert.equal(lens.sharedInput, null)
 })
 
+test('the dragged operand is already visible; the lens previews the enclosing command argument at that visit', t => {
+    const e = editor(t, 'loop 3 do\n  arc 50 sin(59 + count)\nend')
+    e.focus('59')
+    const from = e.source().indexOf('59')
+    const change = { from, to: from + 2, insert: '101' }
+    const changes = e.view.state.changes(change)
+    const lens = () => {
+        const state = e.field.read()
+        return projectWitnessView(state, e.comparison.read(state)).lens
+    }
+    const source = changes.apply(e.view.state.doc).toString()
+    assert.equal(lens().reading.number, '0.857167')
+    assert.equal(e.axis().number, '59')
+    e.comparison.preview(source, undefined, changes)
+    assert.equal(lens().reading.number, '101')
+    e.comparison.preview(source, undefined, changes, change)
+    assert.equal(lens().reading.number, '0.981627')
+    assert.equal(lens().reading.preview, true)
+    assert.equal(lens().reading.old, '')
+    assert.equal(e.axis().number, '101')
+    e.axis().seek(1)
+    assert.equal(lens().reading.number, '0.978148')
+    e.comparison.preview(null)
+    assert.equal(lens().reading.number, '0.866025')
+    assert.equal(e.axis().number, '59')
+    e.field.watch(e.field.read().term)
+    assert.equal(lens().reading.number, '59')
+    assert.equal(e.field.read().visitIndex, 1)
+})
+test('release keeps the verified remainder immediately, but never borrows a different candidate', t => {
+    const e = editor(t, 'fw mod(18, 33)')
+    e.focus('33')
+    const preview = insert => {
+        const from = e.source().lastIndexOf(', ') + 2
+        const change = { from, to: from + 2, insert }
+        const changes = e.view.state.changes(change)
+        e.comparison.preview(changes.apply(e.view.state.doc).toString(), undefined, changes, change)
+    }
+    const lens = () => {
+        const state = e.field.read()
+        return projectWitnessView(state, e.comparison.read(state)).lens
+    }
+    preview('19')
+    assert.equal(lens().reading.number, '18')
+    preview('18')
+    assert.equal(lens().reading.number, '0')
+    e.replace('33', '18')
+    assert.equal(e.field.read().phase, 'active')
+    assert.equal(lens().reading.number, '0')
+    assert.equal(lens().reading.old, '')
+    assert.equal(e.axis().number, '18')
+    assert.equal(e.axis().reading.old, '33')
+    preview('19')
+    e.edit({ from: 11, to: 13, insert: '17' }, 13)
+    assert.equal(e.field.read().phase, 'holding')
+    e.settle()
+    assert.equal(lens().reading.number, '1')
+})
 test('a smaller rehearsal does not magnify the remembered curve and cancellation restores the scale', t => {
     const e = editor(t, 'fn wave[x] 50sin[x]')
     e.focus('50sin[x]')

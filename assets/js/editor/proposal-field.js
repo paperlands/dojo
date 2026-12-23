@@ -174,6 +174,8 @@ export function projectProposalView(state) {
         ? Object.freeze({
             anchor: proposal.anchor,
             ghostText: proposal.ghostText,
+            ...(proposal.meta?.layout ? { layout: proposal.meta.layout } : {}),
+            ...(!stale && proposal.meta?.caption ? { caption: proposal.meta.caption } : {}),
             stale,
             optional: Boolean(proposal.meta?.optional),
             armed: proposal.meta?.pointerArmed === true,

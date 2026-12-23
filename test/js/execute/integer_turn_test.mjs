@@ -55,7 +55,8 @@ test('a turn keeps its sweep for the clock and its phase for the landing', () =>
     const events = run('turnSpeed 90\nrt 720\nfw 10')
     const flow = events.find(e => e.type === 'flow')
     assert.equal(flow.duration, 8000)
-    assert.equal(flow.omegaBody[2], -Math.PI / 2)
+    assert.equal(flow.omegaRad[2], -4 * Math.PI)
+    assert.equal(paceMotion(flow, { t0: 0, t1: flow.duration })[0].omegaBody[2], -Math.PI / 2)
     assert.deepEqual(events.at(-1).position, [10, 0, 0])
     const source = 'turnSpeed 14472334024676221\nrt 14472334024676221'
     const step = run(source).find(e => e.type === 'flow')

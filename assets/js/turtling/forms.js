@@ -1,5 +1,5 @@
 import FORMS_DATA from "../../../priv/lang/forms.json" with { type: "json" }
-import { blockDelta, classify, isBalancedBlockRange, ROLE, splitLines } from "./parse.js"
+import { blockDelta, classify, isBalancedBlockRange, ROLE, splitLines, statementHeads } from "./parse.js"
 import { blockAround } from "./line_span.js"
 import { CANONICAL_ALIAS } from "./command_words.js"
 
@@ -18,7 +18,7 @@ const freezeForm = (form) => Object.freeze({
 export const LAW_ATTRS = Object.freeze([...FORMS_DATA.law_attrs])
 export const FORM_LIST = Object.freeze(FORMS_DATA.forms.map(freezeForm))
 export const FORM_BY_ID = Object.freeze(
-    Object.fromEntries(FORM_LIST.map((form) => [form.id, form]))
+    Object.assign(Object.create(null), Object.fromEntries(FORM_LIST.map((form) => [form.id, form])))
 )
 export const FORMS = Object.freeze({
     version: FORMS_DATA.version,
@@ -41,7 +41,26 @@ export const POINT_COMMANDS = Object.freeze(new Set(["goto", "jmpto", "faceto"])
 
 export function formOf(id) {
     if (typeof id !== "string" || !id) return null
-    return FORM_BY_ID[id] ?? LOWER_TO_FORM.get(id.toLowerCase()) ?? null
+    return (Object.hasOwn(FORM_BY_ID, id) ? FORM_BY_ID[id] : null) ?? LOWER_TO_FORM.get(id.toLowerCase()) ?? null
+}
+
+const SLOT_LABELS = Object.freeze({ length: "distance", angle: "angle °", time: "seconds", times: "repeats", "→": "x", "↑": "y" })
+
+const ARGUMENT_NAMES = new Map(FORM_LIST.map(form => {
+    const slots = form.statement || form.shape === "law" ? [] : requiredSlotsOf(form)
+    return [form, Object.freeze(slots.map(({ name }) => SLOT_LABELS[name] ?? name))]
+}))
+
+export function argumentNames(form) {
+    return ARGUMENT_NAMES.get(form) ?? []
+}
+
+export function slotCaption(open, fillsAll) {
+    if (!open || open.optional) return null
+    if (open.form?.shape === "law") return open.slot?.name
+    const names = argumentNames(open.form)
+    if (fillsAll && !open.argIndex && POINT_COMMANDS.has(open.command)) return "position"
+    return fillsAll ? names.slice(open.argIndex).join(" · ") : names[open.argIndex]
 }
 
 export function requiredSlotsOf(form) {
@@ -445,14 +464,15 @@ export function openSlotOnLine(info, allowBareCommand = false) {
                 isBranching: form.branching === true,
             })
         }
-        if (filled.length === 1 && IDENT_TOKEN.test(filled[0])) {
-            if (trailingSpace && /^[A-Z]/.test(filled[0])) return null
+        const binding = /^[ \t]+[A-Za-z_][\w-]*[ \t]*=[ \t]*$/.test(parsed.argSlice)
+        if (binding || (filled.length === 1 && IDENT_TOKEN.test(filled[0]))) {
+            if (!binding && trailingSpace && /^[A-Z]/.test(filled[0])) return null
             return Object.freeze({
                 form,
                 command: form.id,
                 argIndex: 1,
                 filled: Object.freeze(filled),
-                slot: form.slots[1] ?? null,
+                slot: binding ? Object.freeze({ name: "value", kind: "scalar", seed: form.slots.at(-1).seed }) : form.slots[1],
                 isLastSlot: true,
                 inBlockHeader: false,
                 inline: parsed.inline,
@@ -460,7 +480,7 @@ export function openSlotOnLine(info, allowBareCommand = false) {
                 line: info.line,
                 from: info.at,
                 to: info.at,
-                optional: true,
+                optional: !binding,
                 needsLeadingSpace: !trailingSpace,
                 isBranching: false,
             })
@@ -656,6 +676,27 @@ function blockOpening(info, text) {
     return bodyJumpBelow(text, info, baseIndent, null)
 }
 
+export function finishBlockHeader(doc, info) {
+    const before = info.lineText.slice(0, info.col)
+    const match = /^\s*([\w-]+)\s+.*\S\s+d$/.exec(before)
+    if (!match || !formOf(match[1])?.wrap || /\bdo\s/.test(before)) return null
+    const after = /^(?:[ \t]+do|o)?([ \t]*(?:#.*)?)$/.exec(info.lineText.slice(info.col))
+    if (!after || /[=+*/^%<>&|~,(-]\s+d$/.test(before)) return null
+    const header = before + "o"
+    if (!statementHeads(header, new Set()).heads.length) return null
+    const lineText = header + after[1]
+    const lineEnd = info.lineStart + lineText.length
+    const block = blockOpening({ ...info, doc, lineText, lineEnd, col: header.length }, doc)
+    if (!block) return null
+    const from = info.at - 1
+    const pad = block.kind === "pad-body" ? "\n" + info.nextLine : ""
+    const text = "do" + after[1] + pad + (block.insert ?? "")
+    return Object.freeze({
+        from, to: info.lineEnd + pad.length,
+        tail: info.lineEnd - after[1].length,
+        text, cursorOffset: (block.cursorOffset ?? block.targetOffset) - from,
+    })
+}
 export function blockScaffoldAt(docText, offset) {
     const info = blockLine(docText, offset)
     if (info.at !== info.lineEnd) return null
@@ -717,6 +758,8 @@ export function controlWrapTarget(docText, from, to) {
     const start = lineInfoAt(docText, from)
     const end = lineInfoAt(docText, Math.max(from, to))
     if (!docText.slice(start.at, end.at).trim()) return null
+    if (start.lineText.slice(0, start.col).trim()) return null
+    if (end.col && !/^[ \t]*(?:#.*)?$/.test(end.lineText.slice(end.col))) return null
     return checkedWrapTarget(start.lines, start, end)
 }
 
@@ -786,16 +829,19 @@ export function applyControlWrap(docText, selection, formOrId, values = []) {
     if (form.wrap?.callTail && argList.length > 0) {
         structure.push(`${pad}${argList.join(" ")}`)
     }
-    const insert = `\n${structure.join("\n")}`
-    const bodyCursor = selFrom + 1 + head.length + 1 + emptyBody.length
+    const blank = selFrom === selTo && !fromInfo.lineText.trim()
+    const from = blank ? fromInfo.lineStart : selFrom === selTo ? fromInfo.lineEnd : selFrom
+    const lead = blank ? "" : "\n"
+    const insert = lead + structure.join("\n")
+    const flashFromLine = fromInfo.lineIndex + lead.length
     return Object.freeze({
-        from: selFrom,
-        to: selTo,
+        from,
+        to: selFrom === selTo ? fromInfo.lineEnd : selTo,
         insert,
-        cursorOffset: bodyCursor,
+        cursorOffset: from + lead.length + head.length + 1 + emptyBody.length,
         hasBody: false,
-        flashFromLine: fromInfo.lineIndex + 1,
-        flashToLine: fromInfo.lineIndex + structure.length,
+        flashFromLine,
+        flashToLine: flashFromLine + structure.length - 1,
     })
 }
 

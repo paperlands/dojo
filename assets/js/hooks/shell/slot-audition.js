@@ -1,3 +1,4 @@
+import { slotCaption } from "../../turtling/forms.js"
 import { sameViewProjection } from "../../turtling/view_snapshot.js"
 import { makeAuditionCue } from "../../turtling/play_cue_paint.js"
 import { solveRayOnOccurrencePose, supportsRayOccurrence } from "../../turtling/pointer_field.js"
@@ -47,6 +48,10 @@ export function createSlotAudition({
         if ((event.buttons ?? 0) !== 0) return
         if (shouldYield?.() === true) return
         if (!Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return
+        if (session.waiting) {
+            session.point = { x: event.clientX, y: event.clientY, view: displayedView() }
+            return
+        }
         queueClientSample(event.clientX, event.clientY)
     }
 
@@ -76,10 +81,15 @@ export function createSlotAudition({
         attachedWindow = win
     }
 
+    const keepCaret = event => {
+        if (session?.waiting) session.point = null
+        if (event.button === 0 && session && !shouldYield?.() && canPropose?.(session)) event.preventDefault()
+    }
     const detachCanvas = () => {
         detachWindow()
         if (!attachedCanvas) return
         attachedCanvas.removeEventListener?.("pointermove", onPointerMove)
+        attachedCanvas.removeEventListener?.("mousedown", keepCaret)
         attachedCanvas = null
     }
 
@@ -89,6 +99,7 @@ export function createSlotAudition({
         if (attachedCanvas === canvas) return
         detachCanvas()
         canvas.addEventListener("pointermove", onPointerMove, { passive: true })
+        canvas.addEventListener("mousedown", keepCaret)
         attachedCanvas = canvas
     }
 
@@ -155,6 +166,12 @@ export function createSlotAudition({
         ok: true, entryPose: session.reference.pivotPose, generation: session.generation,
     })
 
+    const listen = (site, bufferId, docRevision) => {
+        if (!alive || (session?.site === site && session.bufferId === bufferId && session.docRevision === docRevision)) return
+        if (session) retire()
+        session = { site, bufferId, docRevision, head: site.head, generation, waiting: true }
+        attachCanvas()
+    }
     const arm = ({
         site = null, bufferId = null, docRevision = 0, occurrenceIndex = 0,
         head = site?.head, open = site?.inline, docText = site?.doc.toString(),
@@ -170,6 +187,8 @@ export function createSlotAudition({
             session.head === head && session.docText === docText &&
             session.open.command === open.command && session.open.line === open.line) return armed()
 
+        const point = session?.site === site && session.bufferId === bufferId && session.docRevision === docRevision
+            ? session.point : null
         retire()
         const snapshot = createSourceSnapshot(docText, { revision: docRevision })
         if (!snapshot) return Object.freeze({ ok: false, reason: "invalid-snapshot" })
@@ -194,6 +213,7 @@ export function createSlotAudition({
             if (session === owner) refreshView(view)
         })
         attachCanvas()
+        if (point && sameViewProjection(view, point.view)) queueClientSample(point.x, point.y)
         return armed()
     }
 
@@ -262,11 +282,12 @@ export function createSlotAudition({
                     mode: "audition",
                     advance,
                     optional: false,
+                    caption: slotCaption(session.open, true),
                     variadic: false,
                     pointerArmed: true,
                     auditionGeneration: session.generation,
                     expectedText: "",
-                    witnessLabel: solved.readout,
+                    sample: solved.readout,
                 },
             }) === true
             : true
@@ -329,6 +350,7 @@ export function createSlotAudition({
                 docRevision: session?.docRevision ?? null,
             })
         },
+        listen,
         arm,
         sampleRay: ray => ready() && applyRay(ray),
         sampleClient: (x, y) => ready() && sampleClient(x, y),

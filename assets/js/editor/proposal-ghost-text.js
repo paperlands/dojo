@@ -1,3 +1,25 @@
+export function createArgumentNote({ Decoration, WidgetType }) {
+    if (!Decoration || !WidgetType) return null
+    class Note extends WidgetType {
+        constructor(caption) {
+            super()
+            this.caption = caption
+        }
+
+        eq(other) { return other instanceof Note && other.caption === this.caption }
+
+        toDOM(view) {
+            const note = view.dom.ownerDocument.createElement("span")
+            note.className = "cm-argument-note"
+            const label = view.dom.ownerDocument.createElement("span")
+            label.textContent = this.caption
+            note.append(label)
+            return note
+        }
+    }
+
+    return (at, caption) => Decoration.widget({ widget: new Note(caption), side: 100 }).range(at)
+}
 export function createProposalGhostText(
     { Decoration, EditorView, StateEffect, StateField, WidgetType, keymap } = {},
     { onTab = null, onEscape = null } = {},
@@ -8,6 +30,7 @@ export function createProposalGhostText(
     }
 
     const setGhost = StateEffect.define()
+    const note = createArgumentNote({ Decoration, WidgetType })
 
     class ProposalGhostWidget extends WidgetType {
         constructor(spec) {
@@ -56,10 +79,39 @@ export function createProposalGhostText(
         ignoreEvent() { return true }
     }
 
+    class WrapEdge extends WidgetType {
+        constructor(text, caption) {
+            super()
+            this.caption = caption
+            this.text = text
+        }
+
+        eq(other) { return other instanceof WrapEdge && other.text === this.text && other.caption === this.caption }
+
+        toDOM(view) {
+            const edge = view.dom.ownerDocument.createElement("div")
+            edge.className = "cm-wrap-edge"
+            if (this.caption) edge.dataset.caption = this.caption
+            edge.textContent = this.text
+            return edge
+        }
+    }
+
+    function wrapGhost(doc, from, to, insert, caption) {
+        const first = doc.lineAt(from).number
+        const last = doc.lineAt(to).number
+        const edges = insert.split("\n")
+        const edge = (text, side) => Decoration.widget({ widget: new WrapEdge(text, side < 0 ? caption : null), block: true, side })
+        const items = [edge(edges[0], -1).range(from)]
+        const body = Decoration.line({ class: "cm-wrap-body" })
+        for (let n = first; n <= last; n++) items.push(body.range(doc.line(n).from))
+        items.push(edge(edges.slice(last - first + 2).join("\n"), 1).range(to))
+        return Decoration.set(items, true)
+    }
     const field = StateField.define({
         create: () => null,
         update(value, tr) {
-            let next = value
+            let next = value?.layout && (tr.docChanged || tr.selection) ? null : value
             for (const effect of tr.effects) {
                 if (effect.is(setGhost)) next = effect.value ?? null
             }
@@ -70,6 +122,11 @@ export function createProposalGhostText(
             if (!spec || typeof spec.ghostText !== "string" || !spec.anchor) return Decoration.none
             const from = Math.max(0, Math.min(state.doc.length, spec.anchor.from))
             const to = Math.max(from, Math.min(state.doc.length, spec.anchor.to ?? from))
+            if (spec.layout === "wrap") return wrapGhost(state.doc, from, to, spec.ghostText, spec.caption)
+            if (spec.layout === "suffix" && from < to) {
+                const widget = new ProposalGhostWidget(spec)
+                return Decoration.set([Decoration.replace({ widget }).range(from, to)])
+            }
             const items = []
             if (to > from && typeof Decoration.mark === "function") {
                 items.push(Decoration.mark({
@@ -77,6 +134,7 @@ export function createProposalGhostText(
                 }).range(from, to))
             }
             items.push(Decoration.widget({ widget: new ProposalGhostWidget(spec), side: 1 }).range(to))
+            if (spec.caption && to === state.doc.lineAt(to).to) items.push(note(to, spec.caption))
             return Decoration.set(items)
         }),
     })
@@ -92,11 +150,13 @@ export function createProposalGhostText(
         if (a === b) return true
         if (!a || !b) return false
         return a.ghostText === b.ghostText &&
+            a.layout === b.layout &&
             Boolean(a.stale) === Boolean(b.stale) &&
             Boolean(a.optional) === Boolean(b.optional) &&
             Boolean(a.armed) === Boolean(b.armed) &&
             (a.computedDigest ?? null) === (b.computedDigest ?? null) &&
             (a.staleReason ?? null) === (b.staleReason ?? null) &&
+            a.caption === b.caption &&
             (a.witnessLabel ?? null) === (b.witnessLabel ?? null) &&
             (a.anchor?.from ?? null) === (b.anchor?.from ?? null) &&
             (a.anchor?.to ?? null) === (b.anchor?.to ?? null)

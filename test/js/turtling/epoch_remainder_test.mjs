@@ -234,9 +234,7 @@ const heading = (rotation, distance, from = [0, 0, 0]) => {
 }
 
 function runWalk({ first, bend = null, before }) {
-    const state = createActorState({ traceGeometry: true })
-    state.motionProtocol = true
-    state.style = { ...state.style, speed: 100 }
+    const state = createActorState({ traceGeometry: true, motionProtocol: true, style: { speed: 100 } })
     const gen = execute([call("fw", 100)], mockDeps(), { actorState: state })
     const flows = []
     const traceCounts = []
@@ -260,7 +258,7 @@ function runWalk({ first, bend = null, before }) {
                 traceCounts.push(state.traceBuilder.pointCount)
             }
             if (bend) bend(state)
-            input = queue.shift() ?? { position: [...value.to], durationMs: value.duration, traceRecorded: false, cueRecorded: false }
+            input = queue.shift() ?? { position: [...value.to], durationMs: value.duration }
             continue
         }
         input = undefined
@@ -269,11 +267,30 @@ function runWalk({ first, bend = null, before }) {
 }
 
 describe("producer-owned continuation reads the cut's remainder", () => {
+    test("a flight takes one pen, pace and head reading across a cut", () => {
+        const { flows, state } = runWalk({
+            first: {
+                position: [30, 0, 0], durationMs: 300, split: true,
+                remainder: { to: [100, 0, 0], rotation: SE3.identity().rotation, draw: true },
+            },
+            before(actor) {
+                actor.pen = { ...actor.pen, color: "red", thickness: 20 }
+                actor.pace = { ...actor.pace, speed: 50 }
+                actor.headSize = false
+            },
+        })
+        assert.deepEqual(flows.map(f => [f.duration, f.color, f.thickness, f.headSize]), [
+            [1000, "silver", 2, 10], [700, "silver", 2, 10],
+        ])
+        assert.equal(state.pen.color, "red")
+        assert.equal(state.pace.speed, 50)
+        assert.equal(state.headSize, false)
+    })
     test("the remainder leg targets the realized remainder endpoint, not a chord extrapolation", () => {
         const rotation = SE3.identity().rotation
         const { flows } = runWalk({
             first: {
-                position: [30, 0, 0], durationMs: 300, split: true, traceRecorded: true, cueRecorded: true,
+                position: [30, 0, 0], durationMs: 300, split: true,
                 remainder: { to: [90, 10, 0], rotation, draw: true },
             },
         })
@@ -287,13 +304,13 @@ describe("producer-owned continuation reads the cut's remainder", () => {
         const rotation = SE3.identity().rotation
         const zero = runWalk({
             first: {
-                position: [0, 0, 0], durationMs: 0, split: true, traceRecorded: false, cueRecorded: false,
+                position: [0, 0, 0], durationMs: 0, split: true,
                 remainder: { to: [100, 0, 0], rotation, draw: true },
             },
         })
         const full = runWalk({
             first: {
-                position: [30, 0, 0], durationMs: 300, split: true, traceRecorded: false, cueRecorded: false,
+                position: [30, 0, 0], durationMs: 300, split: true,
                 remainder: { to: [100, 0, 0], rotation, draw: true },
             },
         })
@@ -324,7 +341,7 @@ describe("producer-owned continuation reads the cut's remainder", () => {
         const rotation = SE3.identity().rotation
         const { flows } = runWalk({
             first: {
-                position: [30, 0, 0], durationMs: 300, split: true, traceRecorded: true, cueRecorded: true,
+                position: [30, 0, 0], durationMs: 300, split: true,
                 remainder: { from: [30, 0, 0], to: [100, 0, 0], cutRotation: rotation, advance: 70 },
             },
             bend: (state) => { state.transform = { rotation, position: [30, 20, 0] } },

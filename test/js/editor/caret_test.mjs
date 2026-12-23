@@ -189,6 +189,33 @@ test('a repeatable invitation returns after a name, never over matching choices'
     assert.notEqual(caretAt(at('as moon world| do')).phase, 'invite')
 })
 
+test('only a complete control header can lend its next d to do', () => {
+    for (const source of ['loop 5 d|', 'loop 5 d| do\n  \nend', 'loop 5 d| do\n\nend',
+        'loop 5 d|\nend', 'when side > 4 d|', 'as bird d|', 'def wing size d|']) {
+        const state = at(source)
+        const { finish } = caretAt(state)
+        assert.ok(finish, source)
+        const { from, to, text, cursorOffset } = finish
+        const result = state.update({ changes: { from, to, insert: text }, selection: { anchor: from + cursorOffset } }).state
+        assert.equal(result.doc.toString(), source.split('|')[0] + 'o\n  \nend')
+        assert.equal(result.selection.main.head, result.doc.line(2).to)
+    }
+    for (const source of ['fw d|', 'loop d|', 'when d| do', 'loop 2 + d|', 'when a > d| do',
+        'loop 2 do d|', 'loop 2 d|elta', 'loop 2 # d|', '###\nloop 2 d|']) {
+        assert.equal(caretAt(at(source)).finish, undefined, source)
+    }
+})
+test('only the immediately waiting closer of this block can absorb a typed end', () => {
+    const site = caretAt(at('loop 4 do\n  when 2>1 do\n    en|\n  end # keep\nend'))
+    const { change, cursorOffset } = site.closer
+    const doc = site.doc.replace(change.from, change.to, cm.Text.empty)
+    assert.equal(doc.toString(), 'loop 4 do\n  when 2>1 do\n  end # keep\nend')
+    assert.equal(doc.sliceString(change.from, change.from + cursorOffset), '  end')
+    for (const src of ['en|\nend', 'loop 4 do\n  en|\n  fw 10\nend', 'loop 4 do\n  when 2>1 do\n    en|\nend',
+        'loop 4 do\n  fw en|\nend', 'loop 4 do\n  en|\nend loop 2 do', 'loop 4 do\n  en|d\nend']) {
+        assert.equal(caretAt(at(src)).closer, null, src)
+    }
+})
 test('retirement is by edit effect, before any surface can choose a default', () => {
     const word = label => Object.freeze({ label, kind: 'local' })
     const site = caretAt(at('fw len|'))
@@ -199,4 +226,17 @@ test('retirement is by edit effect, before any surface can choose a default', ()
     assert.equal(caretCommand('enter', site, { offer, item: len }), 'decline')
     const snippet = { ...len, applySpec: { snippet: 'len(${1:1})' } }
     assert.ok(menuOffer(site, [snippet]))
+})
+
+test('inBlock follows cell-bounded openers and Object.prototype words never crash caretAt', () => {
+    const explicit = ['###', '```', 'def a do', '```', '```', '|', '```', '###'].join('\n')
+    assert.equal(caretAt(at(explicit)).context.inBlock, false)
+    const implicit = ['###', '```', 'def a do', '###', '|'].join('\n')
+    assert.equal(caretAt(at(implicit)).context.inBlock, false)
+    assert.equal(caretAt(at('end\nloop 3 do\n  |')).context.inBlock, true)
+    for (const word of ['constructor', 'toString', 'valueOf', '__proto__']) {
+        const site = caretAt(at(`${word} 1\nfw |`))
+        assert.equal(site.phase, 'required')
+        assert.equal(caretAt(at(`${word} |`)).form, null)
+    }
 })

@@ -52,37 +52,35 @@ function run(refusalStroke) {
     })
     scheduler.hotSwapChild("w", fork("w", SOURCE))
 
-    const paths = []
+    const paths = [], faces = []
     for (let i = 0; i < 20 && !scheduler.done; i++) {
         scheduler.tick(i * 1000)
         for (const frame of scheduler.registry.values()) {
             if (frame === scheduler.root) continue
             for (const event of frame.channel.drain()) {
-                if (event.type === "path") paths.push({ points: event.points, filled: event.filled })
+                if (event.type === "path") paths.push(event.points)
+                if (event.type === "face") faces.push(event.points)
             }
         }
     }
-    return { scheduler, paths, final: scheduler.root.children.get("w").transform.deref().position }
+    return { scheduler, paths, faces, final: scheduler.root.children.get("w").transform.deref().position }
 }
 
 test("refusal with break splits the figure: fill covers only the segment after it", () => {
-    const { paths, final } = run("break")
+    const { paths, faces, final } = run("break")
 
     assert.equal(paths.length, 2, "the refused move flushed a boundary")
-    assert.deepEqual(paths[0], { points: [[0, 0, 0], [5, 0, 0]], filled: false })
-    assert.deepEqual(paths[1], { points: [[5, 0, 0], [8, 0, 0]], filled: true },
-        "fill covered only the second segment — the first is left open")
+    assert.deepEqual(paths, [[[0, 0, 0], [5, 0, 0]], [[5, 0, 0], [8, 0, 0]]])
+    assert.deepEqual(faces, [paths[1]], "only the second segment bounds the face")
     assert.deepEqual([...final], [8, 0, 0], "refusal still prevented the over-long move")
 })
 
 test("refusal with continue holds the pose and joins the trail: fill covers both segments", () => {
-    const { paths, final } = run("continue")
+    const { paths, faces, final } = run("continue")
 
     assert.equal(paths.length, 1, "no boundary was invented at the refusal")
-    assert.deepEqual(paths[0], {
-        points: [[0, 0, 0], [5, 0, 0], [5, 0, 0], [8, 0, 0]],
-        filled: true,
-    }, "one filled figure; the refused move contributed no geometry")
+    assert.deepEqual(paths[0], [[0, 0, 0], [5, 0, 0], [8, 0, 0]], "refusal contributes no edge")
+    assert.deepEqual(faces, paths, "the whole walk bounds one face")
     assert.deepEqual([...final], [8, 0, 0])
 })
 

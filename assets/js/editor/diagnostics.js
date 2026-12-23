@@ -2,6 +2,17 @@ import { describe, sourceOf } from "../weave/wound-view.js"
 import { severityOf, everyWound } from "../weave/queries.js"
 import { temporal } from "../utils/temporal.js"
 
+export function visibleDiagnostics(found, draftLine, recorded, current) {
+    const changed = recorded && current && recorded !== current
+    if (!draftLine && !changed) return found
+    return found.filter(({ span, kind }) => {
+        const line = span?.line
+        if (!line) return true
+        if (changed && (line > current.lines || line > recorded.lines ||
+            recorded.line(line).text !== current.line(line).text)) return false
+        return line !== draftLine || (span.endLine ?? line) !== line || (kind !== "parse" && kind !== "walk")
+    })
+}
 export function toDiagnostics(doc, errors) {
     const out = []
 

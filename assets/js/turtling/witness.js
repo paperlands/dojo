@@ -137,7 +137,7 @@ export function createWitnessCollector({ basisDigest = null, lines = null, maxSi
         const rotation = rotationOf(raw.rotation)
         const displaced = raw.displaced === true
         const endPosition = displaced ? null : freezeVec(raw.endPosition)
-        const ink = raw.stroke == null ? raw.penDown === true : raw.stroke === 'extend'
+        const ink = raw.draw ?? raw.penDown === true
         const drew = ink && endPosition !== null && !sameVec3(position, endPosition)
         const endLine = Number.isInteger(raw.endLine) && raw.endLine >= raw.line ? raw.endLine : raw.line
         const { vars, omittedVars: omitted } = freezeVars(raw.scope)
@@ -472,41 +472,62 @@ export function collectSightingSwatches(sighting) {
     return out.length > 0 ? Object.freeze(out) : EMPTY_SWATCHES
 }
 
-export function hasDistinctTimes(visits) {
-    if (!Array.isArray(visits) || visits.length < 2) return false
-    let first = null
+const clocks = new WeakMap()
+
+function clockOf(visits) {
+    const cached = clocks.get(visits)
+    if (cached) return cached
+    let stable = Object.isFrozen(visits)
+    let ordered = true
+    let last = -Infinity
     for (const row of visits) {
-        const t = row?.atMs
-        if (!Number.isFinite(t)) continue
-        if (first === null) first = t
-        else if (t !== first) return true
+        stable &&= Object.isFrozen(row)
+        if (!Number.isFinite(row?.atMs) || row.atMs < last) ordered = false
+        last = row?.atMs
     }
-    return false
+
+    const order = ordered ? null : Array.from(visits.keys())
+        .filter(i => Number.isFinite(visits[i]?.atMs))
+        .sort((a, b) => visits[a].atMs - visits[b].atMs)
+    const size = order ? order.length : visits.length
+    const index = i => order ? order[i] : i
+    const time = i => visits[index(i)].atMs
+    const clock = {
+        distinct: size > 1 && time(0) !== time(size - 1),
+        at(tMs, preferred) {
+            if (!Number.isFinite(tMs)) return -1
+            let lo = 0, hi = size
+            while (lo < hi) {
+                const mid = Math.floor((lo + hi) / 2)
+                if (time(mid) <= tMs) lo = mid + 1
+                else hi = mid
+            }
+            if (!lo) return -1
+            const end = lo - 1
+            if (preferred && preferred.atMs === time(end)) {
+                for (let i = end; i >= 0 && time(i) === preferred.atMs; i--)
+                    if (visits[index(i)] === preferred) return index(i)
+            }
+            return index(end)
+        },
+    }
+    if (stable) clocks.set(visits, clock)
+    return clock
+}
+
+export function hasDistinctTimes(visits) {
+    return Array.isArray(visits) && visits.length > 1 && clockOf(visits).distinct
 }
 
 export function visitIndexAtTime(visits, tMs, preferred = null) {
-    if (!hasDistinctTimes(visits)) return -1
-    return encounterIndex(visits, tMs, preferred)
+    if (!Array.isArray(visits) || visits.length < 2) return -1
+    const clock = clockOf(visits)
+    return clock.distinct ? clock.at(tMs, preferred) : -1
 }
 
 export function encounterIndex(visits, tMs, preferred = null) {
     if (!Number.isFinite(tMs)) return -1
-    let bestMs = -Infinity
-    let bestIndex = -1
-    let preferredIndex = -1
-    for (let i = 0; i < visits.length; i++) {
-        const t = visits[i]?.atMs
-        if (!Number.isFinite(t) || t > tMs) continue
-        if (t > bestMs) {
-            bestMs = t
-            bestIndex = i
-            preferredIndex = visits[i] === preferred ? i : -1
-        } else if (t === bestMs) {
-            bestIndex = i
-            if (visits[i] === preferred) preferredIndex = i
-        }
-    }
-    return preferredIndex >= 0 ? preferredIndex : bestIndex
+    return clockOf(visits).at(tMs, preferred)
 }
 
 export function matchesPlayback(witness, play) {

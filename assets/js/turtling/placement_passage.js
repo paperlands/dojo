@@ -1,4 +1,4 @@
-import { flowKnots, flowPoseAt, sweepGrid } from './flow.js'
+import { flowKnots, flowPoseAt, fullSweep, sweepGrid } from './flow.js'
 import { historyLocalPoseAt, localPoseFromSamples, movingBases, placementHeads } from './frame_tree.js'
 import { cloneQuat } from './se3.js'
 import { cloneVec3 } from './vec3.js'
@@ -22,8 +22,7 @@ export function localSample(tMs, pose, copyRotation = true) {
 }
 
 function addKnots(times, flow, from, to) {
-    const seconds = (flow.t1 - flow.t0) / (1000 * ((flow.u1 ?? 1) - (flow.u0 ?? 0)))
-    const grid = flow.kind === 'screw' ? sweepGrid([flow.omegaBody.map(x => x * seconds)], flow.segments) : flow
+    const grid = flow.kind === 'screw' ? sweepGrid([fullSweep(flow)], flow.segments) : flow
     if (grid.undersampled) return false
     for (const t of flowKnots(flow, from, to, grid.segments)) times.add(t)
     return true
@@ -37,7 +36,7 @@ export function clockKnots(flow, spans, t1 = flow.t1, t0 = flow.t0, parameters =
         if (seen.has(part)) return true
         seen.add(part)
         if (part.kind === 'screw') {
-            const rate = Math.hypot(...part.omegaBody) / 1000
+            const rate = Math.hypot(...part.omegaRad) / (part.t1 - part.t0)
             rates.set(from, (rates.get(from) ?? 0) + rate)
             rates.set(to, (rates.get(to) ?? 0) - rate)
         }

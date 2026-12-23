@@ -78,6 +78,7 @@ export {
   selectedCompletionIndex,
   moveCompletionSelection,
   snippetCompletion,
+  snippetKeymap,
   hasNextSnippetField,
   hasPrevSnippetField,
   nextSnippetField,

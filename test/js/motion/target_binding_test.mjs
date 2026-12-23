@@ -112,9 +112,9 @@ test('a word hole is not a position: only the display consumer projects a being'
     // The display consumer reads a bound being as its location (positive control).
     assert.deepEqual(labels(run('let bob = (7, 8, 9)\nlabel bob').trace), ['[7, 8, 9]'])
     // A colour input keeps the value; a "word" hole is not permission to project.
-    const colour = run('let bob = (7, 8, 9)\nbeColour bob').host.actorState.style.color
+    const colour = run('let bob = (7, 8, 9)\nbeColour bob').host.actorState.pen.color
     assert.equal(Array.isArray(colour), false, 'a colour is not a coordinate tuple')
-    assert.equal(run('let bob = (7, 8, 9)\nbeColour "bob"').host.actorState.style.color, 'bob', 'a quoted colour stays a word')
+    assert.equal(run('let bob = (7, 8, 9)\nbeColour "bob"').host.actorState.pen.color, 'bob', 'a quoted colour stays a word')
     // A message input keeps the value; a "word" hole is not permission to project.
     const shouts = []
     const scheduler = buildWorld({ onShout: (from, name) => shouts.push(name) })

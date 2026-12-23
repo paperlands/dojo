@@ -218,6 +218,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
 
             const camOn = ambient.isLens ? inFocusedSubtree(ambient) : focus.isFocused(ambient)
             const childCtx = {
+                layer,
                 materials: stage.materials,
                 shapist: layer.shapist,
                 labels: layer.labels,
@@ -250,9 +251,6 @@ export function createCompositor(scheduler, stage, opts = {}) {
                 }
                 if (event.type === 'clear') {
                     clearChildLayer(layer, { keepLabels: willPrint })
-                } else if (event.type === 'label') {
-
-                    materialize(event, childGroups, childCtx)
                 } else if (event.type === 'path') {
                     const ownerFrame = typeof event.sourceId === 'number'
                         ? scheduler.registry.get(event.sourceId)
@@ -264,6 +262,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
                     inkRevision += 1
                 } else {
                     materialize(event, childGroups, childCtx)
+                    if (event.type === 'face') inkRevision += 1
                 }
             }
             if (willPrint) layer.labels.trim()

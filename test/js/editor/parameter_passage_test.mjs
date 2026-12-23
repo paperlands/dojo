@@ -285,9 +285,9 @@ function reading(t, source) {
             return byLine
         },
         ruler: () => projectAttention({ axis: axis(), play }).ruler,
-        rest(head, anchor = head) {
+        rest(head, anchor = head, edited = false) {
             view.dispatch({ selection: { anchor, head } })
-            shell.onSelection(view.state.selection)
+            shell.onSelection(view.state.selection, edited)
             t.mock.timers.tick(180)
         },
         move(patch) { Object.assign(play, patch); shell.onPlay() },
@@ -303,6 +303,72 @@ const spiral = `def spiral len do
 end
 spiral 100`
 
+test('a finished expression, its inputs and its command share the recorded result', t => {
+    const source = 'fw mod(10, 3)'
+    const e = reading(t, source)
+    e.rest(source.length, source.length, true)
+    const { witness, term, glance } = e.field.read()
+    assert.equal(glance, true)
+    assert.equal(term.text, 'mod(10, 3)')
+    assert.equal(e.widgets().get(1).reading.number, '1')
+    for (const [head, input] of [[8, '10'], [11, '3']]) {
+        e.rest(head)
+        const badge = e.widgets().get(1)
+        assert.equal(e.field.read().term.text, input)
+        assert.equal(badge.reading.join, '→ ')
+        assert.equal(badge.reading.number, '1')
+        assert.equal(badge.effect, undefined)
+        assert.equal(e.field.read().witness, witness)
+    }
+    for (const head of [1, 4, source.length]) {
+        e.rest(head)
+        assert.equal(e.widgets().get(1).reading.number, '1')
+        assert.equal(e.widgets().get(1).effect, undefined)
+        assert.equal(e.field.read().witness, witness)
+    }
+})
+
+test('a computed operand ends on its result, not the last literal, and keeps its own slot', t => {
+    const source = 'arc mod(10, 3) 3+4'
+    const e = reading(t, source)
+    e.rest(source.length)
+    assert.equal(e.field.read().term.text, '3+4')
+    assert.equal(e.widgets().get(1).reading.number, '7')
+    e.rest(source.indexOf('10'))
+    assert.equal(e.widgets().get(1).reading.number, '1')
+    assert.equal(e.widgets().get(1).reading.join, '→ ')
+})
+
+test('a top-level read and a loop expression report the values actually encountered', t => {
+    const source = 'let side = 50\nfw side\nloop 4 do\n  fw mod(count, 3)\nend'
+    const e = reading(t, source)
+    e.rest(source.indexOf('fw side') + 4)
+    assert.equal(e.widgets().get(2).reading.number, '50')
+    e.rest(source.indexOf(')') + 1)
+    assert.equal(e.field.read().visitIndex, null)
+    assert.deepEqual(e.field.read().values, [0, 1, 2, 0])
+    assert.equal(e.widgets().get(4).reading.number, '0 · 1 · 2 …')
+})
+
+test('a repeated remainder is one answer; its input is not a second copy of the same series', t => {
+    const source = 'loop 5 do\n  fw mod(18, 33)\nend'
+    const e = reading(t, source)
+    e.rest(source.indexOf('18') + 1)
+    assert.equal(e.widgets().get(2).reading.number, '18')
+    assert.equal(e.widgets().get(2).effect, undefined)
+    e.rest(source.indexOf(')') + 1)
+    assert.equal(e.widgets().get(2).reading.number, '18')
+    assert.equal(e.field.read().visits.length, 5)
+    assert.equal(e.axis(), null)
+})
+test('rest never echoes a bare literal or invents a value for an unvisited call', t => {
+    const source = 'fw 10\nwhen 1>2 do\n  fw mod(10, 3)\nend'
+    const e = reading(t, source)
+    for (const head of [5, source.indexOf(')') + 1]) {
+        e.rest(head)
+        assert.equal(e.field.read().phase, 'idle')
+    }
+})
 test('a family has no first answer until stepped; releasing the ember restores the whole recording', t => {
     const e = reading(t, spiral)
     e.rest(spiral.indexOf('len'))

@@ -559,10 +559,13 @@ function reparseConverged(text, prevText, prevAst) {
     const lines = tokenizeRange(rawLines, restartLine - 1, tokenizeEnd,
                                 stateAt(rawLines, restartLine)).lines;
     const locations = new WeakMap();
+    const truncated = tokenizeEnd < rawLines.length;
     const state = new ParserState(lines, true);
+    state.truncated = truncated;
 
     const middle = [];
     while (state.hasMore() && lines[state.pos].line < stopLine) middle.push(locatedUnit(state, locations));
+    if (state.uncertain) return decline('peek');
 
     if (kept.length) {
         const at = lines[state.pos];
@@ -570,7 +573,9 @@ function reparseConverged(text, prevText, prevAst) {
         const peek = new ParserState(lines);
         peek.pos = state.pos;
         peek.last = null;
-        if (!sameContent(parseUnit(peek), kept[0])) return decline('peek');
+        peek.truncated = truncated;
+        const peeked = parseUnit(peek);
+        if (peek.uncertain || !sameContent(peeked, kept[0])) return decline('peek');
     }
     if (delta) for (const unit of kept) shiftSpan(unit, delta);
     const head = reconcile(prevAst.slice(k, q), middle, locations);
@@ -834,15 +839,55 @@ export function readArguments(source) {
     return argumentRuns(tokenizeLine(source), source).map((arg) => arg.text)
 }
 
+const opensBlockLine = (text) => {
+    const raw = tokenizeLine(text ?? '');
+    if (raw.length === 0) return false;
+    const chunks = openHead(raw);
+    return Boolean(BLOCK_KW[chunks[0].text] && chunks[chunks.length - 1].text === DO);
+};
+
+export const isBrokenOpen = (node) =>
+    node?.type === 'Error' && node.meta?.found !== 'end of program' && opensBlockLine(node.value);
+
+export const isStrayEnd = (node) =>
+    node?.type === 'Error' && node.meta?.expected === 'an open block to close' && node.meta?.found === `'${END}'`;
+
+function hasOuterEnd(state, depth) {
+    let rem = depth;
+    let hitFence = false;
+    for (let i = state.pos; i < state.len; i++) {
+        const line = state.lines[i];
+        if (line.meadow !== undefined) continue;
+        if (line.cellFence) { hitFence = true; break; }
+        const raw = tokenizeLine(line.text);
+        if (raw.length === 0) continue;
+        if (raw.length === 1 && raw[0].text === END) {
+            rem--;
+            if (rem === 0) return true;
+            continue;
+        }
+        const chunks = openHead(raw);
+        if (BLOCK_KW[chunks[0].text] && chunks[chunks.length - 1].text === DO) rem++;
+    }
+    if (!hitFence && state.truncated) state.uncertain = true;
+    return false;
+}
+
 function parseBlock(state, kind = null) {
 
     const prevKind = state.blockKind ?? null
+    const prevDepth = state.blockDepth ?? 0
     state.blockKind = kind
-    try { return parseBlockLines(state) } finally { state.blockKind = prevKind }
+    state.blockDepth = prevDepth + 1
+    try { return parseBlockLines(state) } finally {
+        state.blockKind = prevKind
+        state.blockDepth = prevDepth
+    }
 }
 
 function parseBlockLines(state) {
     const block = [];
+    let brokenOpens = 0;
 
     while (state.hasMore()) {
         const line = state.next();
@@ -855,6 +900,11 @@ function parseBlockLines(state) {
         const comment = line.comment;
 
         if (tokens.length === 1 && tokens[0].text === END) {
+            if (brokenOpens > 0 && hasOuterEnd(state, state.blockDepth)) {
+                brokenOpens--;
+                block.push(attachComment(errorNode(line, 'an open block to close', `'${END}'`), comment));
+                continue;
+            }
             return { block, terminated: true, endComment: comment };
         }
 
@@ -867,6 +917,7 @@ function parseBlockLines(state) {
 
         const node = parseStatement(tokens, state, line);
         attachComment(node, comment);
+        if (isBrokenOpen(node)) brokenOpens++;
         block.push(node);
     }
 
@@ -1541,19 +1592,28 @@ export function stripCells(ast) {
 
 export function collectErrors(ast) {
     const out = [];
-    const visit = (node) => {
-        if (!node) return;
-        if (node.type === 'Error') {
-            out.push({
-                message: `looking for ${node.meta?.expected ?? 'something'}, found ${node.meta?.found ?? 'something else'}`,
-                span: node.span ?? null,
-                expected: node.meta?.expected ?? null,
-                found: node.meta?.found ?? null,
-                kind: node.meta?.kind ?? 'parse',
-            });
+    const walk = (list) => {
+        let brokenOpens = 0;
+        for (const node of list ?? []) {
+            if (!node) continue;
+            if (node.meta?.cellFence) { brokenOpens = 0; continue; }
+            if (node.type === 'Error') {
+                if (isStrayEnd(node) && brokenOpens > 0) {
+                    brokenOpens--;
+                    continue;
+                }
+                if (isBrokenOpen(node)) brokenOpens++;
+                out.push({
+                    message: `looking for ${node.meta?.expected ?? 'something'}, found ${node.meta?.found ?? 'something else'}`,
+                    span: node.span ?? null,
+                    expected: node.meta?.expected ?? null,
+                    found: node.meta?.found ?? null,
+                    kind: node.meta?.kind ?? 'parse',
+                });
+            }
+            if (node.children?.length) walk(node.children);
         }
-        (node.children ?? []).forEach(visit);
     };
-    (ast ?? []).forEach(visit);
+    walk(ast);
     return out;
 }

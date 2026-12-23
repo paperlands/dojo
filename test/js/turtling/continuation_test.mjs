@@ -112,7 +112,7 @@ describe('Continuation — the remainder the program will walk when Space is pre
             kind: 'screw', from: [0, 0, 0], to: [0, 0, 0],
             cutRotation: identity(), rotation: identity(), draw: true, color: 'coral',
             t1: 1000, durationMs: 1000, targetId: null, coupled: false,
-            omegaBody: omega, vBody: velocity, segments: 12,
+            omegaRad: omega, vDisp: velocity, segments: 12,
         })
         const [continuation] = collectFlowContinuations(scheduler, 500)
         assert.equal(continuation.segments.length, 12)

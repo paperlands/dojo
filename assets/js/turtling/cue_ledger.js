@@ -1,6 +1,6 @@
 import { cloneQuat, SE3 } from './se3.js'
 import { bindWorld, relationSpans } from './laws/authored.js'
-import { flowPolyline, flowPoseAt, turnSweepAt, axialCue } from './flow.js'
+import { flowPassage, turnSweepAt, axialCue } from './flow.js'
 import { frameAt, liveIn, ownedFrames } from './frame.js'
 import { allDone, hasFlyingAncestor, inkBasisOf, inkWorldTransform, worldTransform } from './frame_tree.js'
 import { readTerminalPose } from './walk_diff.js'
@@ -505,6 +505,56 @@ export function createCueLedger(provenance, opts = {}) {
     }
 }
 
+function cueLedgerIn(state, basis) {
+    const ledger = state.cueLedger
+    if (!ledger) return null
+    if (state.cueBasis === undefined) state.cueBasis = basis
+    if (basis === state.cueBasis) return ledger
+    const hosted = state.hostedCueLedgers ??= new Map()
+    if (!hosted.has(basis)) hosted.set(basis, createCueLedger(ledger.provenance))
+    return hosted.get(basis)
+}
+
+// ink lands at sink admission while turns land where they happen: the step is the walk clock both share
+const cueWalkStep = (state) => (state.cueStep = (state.cueStep ?? 0) + 1)
+
+export function inkCue(state, rot) {
+    if (!state?.cueLedger) return null
+    const breakBefore = state.cueBreak
+    state.cueBreak = null
+    return { edge: 0, rot, breakBefore, step: cueWalkStep(state) }
+}
+
+export function recordCueTravel(state, points, draw, rot, tag = state.stmtTag,
+    basis = state.cueSink, projection = state.cueTransform) {
+    const ledger = cueLedgerIn(state, basis)
+    if (!ledger) return
+    if (projection) {
+        rot = projection.rotation.multiply(rot)
+        points = points.map(p => SE3.apply(projection, p))
+    }
+    ledger.recordPolyline(points, tag, rot, draw, state.cueBreak, cueWalkStep(state))
+    state.cueBreak = draw ? null : 'lift'
+}
+
+export function recordCueTurn(state, position, omegaRad, from, to, tag = state.stmtTag,
+    basis = state.cueSink, projection = state.cueTransform, axial = null) {
+    const ledger = cueLedgerIn(state, basis)
+    if (!ledger) return
+    if (projection) {
+        position = SE3.apply(projection, position)
+        from = projection.rotation.multiply(from)
+        to = projection.rotation.multiply(to)
+    }
+    ledger.recordTurn(position, omegaRad, from, to, tag, cueWalkStep(state), axial)
+}
+export function recordFlightCue(state, passage, sink = state.cueSink) {
+    const { flow, pose, tEnd } = passage
+    const turn = turnSweepAt(flow, tEnd)
+    if (turn) recordCueTurn(state, flow.q0, turn, flow.r0, pose.rotation, flow.tag, sink, flow.frameTransform, axialCue(flow, tEnd))
+    else recordCueTravel(state, passage.points, flow.draw, pose.rotation, flow.tag, sink, flow.frameTransform)
+}
+
 const liveFlowOf = (entry) => entry.flow === undefined ? entry.frame?.inFlight : entry.flow
 
 const maskHit = (mask, tag, whole) => whole || Boolean(mask?.[tag ?? 0])
@@ -516,7 +566,8 @@ function liveCueAt(entry, mask, glideMask, t, worldTransformOf, includeSegments,
     const basis = worldTransformOf?.(target)
     const wt = basis && flow.frameTransform ? SE3.compose(basis, flow.frameTransform) : basis ?? flow.frameTransform
     const identity = !wt
-    const pose = flowPoseAt(flow, Math.min(t, flow.t1))
+    const passage = flowPassage(flow, Math.min(t, flow.t1))
+    const { pose } = passage
     const rotation = pose.rotation
     const head = poseFromRawQuat(pose.position, rotation.x, rotation.y, rotation.z, rotation.w, wt, identity)
     const segments = []
@@ -527,7 +578,7 @@ function liveCueAt(entry, mask, glideMask, t, worldTransformOf, includeSegments,
         return { head, segments, draw: false, turn: { turn, wt, identity } }
     }
     if (!flow.draw || includeSegments) {
-        const points = flow.kind === 'linear' ? [flow.q0, pose.position] : flowPolyline(flow, Math.min(t, flow.t1))
+        const { points } = passage
         let from = applyPos(wt, identity, points[0])
         for (let i = 1; i < points.length; i++) {
             const to = applyPos(wt, identity, points[i])
@@ -614,7 +665,6 @@ export function querySubtreeCues(frames, selection, worldTransformOf, opts = {})
     const matchMask = whole
         ? new Uint8Array(Math.max(1, provenance?.size ?? 1)).fill(1)
         : provenance.resolveMask(selection.coveredLines)
-    // one authority: the closure elects ink, travel and turns alike
     const turnMask = matchMask
     const glideMask = matchMask
     const runOf = whole ? null : runIndexByTag(provenance, selection.runs)

@@ -1,13 +1,7 @@
 import { LineMaterial } from '../../../utils/three-addons/lines/LineMaterial.js'
-import { INK } from '../../ink.js'
+import { INK, quantizeOpacity } from '../../ink.js'
 import { colorToThreeHex } from '../../color_ink.js'
 import { createCueMaterial } from './cue-material.js'
-
-const quantizeOpacity = (opacity) => {
-    if (opacity == null || opacity >= 0.995) return 1
-    if (opacity <= 0) return 0
-    return Math.round(opacity * 100) / 100
-}
 
 export function createMaterialCache(opts = {}) {
     const cache = new Map()

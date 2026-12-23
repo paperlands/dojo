@@ -3,13 +3,20 @@ import { finiteScalar } from '../turtling/mafs/number.js'
 import { readingsOf, resolveSample } from './witness-field.js'
 import { functionTrial } from './function-trial.js'
 
-function mappedTerm(term, changes, source) {
+function mappedTerm(term, changes, source, watching = false) {
     let crossed = false
     changes.iterChangedRanges((from, to) => {
         if (from < term.from && to > term.from || from < term.to && to > term.to) crossed = true
     })
     if (crossed) return null
-    const from = changes.mapPos(term.from, -1), to = changes.mapPos(term.to, 1)
+    let from = changes.mapPos(term.from, -1), to = changes.mapPos(term.to, 1)
+    if (watching && term.text) {
+        const start = changes.mapPos(term.from, 1), end = changes.mapPos(term.to, -1)
+        if (source.slice(start, end) === term.text) {
+            if (/\s$/.test(source.slice(from, start))) from = start
+            if (/^\s/.test(source.slice(end, to))) to = end
+        }
+    }
     const text = source.slice(from, to)
     if (text.includes('\n') || text.length > 256) return null
     return Object.freeze({ from, to, text })
@@ -86,7 +93,7 @@ export function alignedReadings(state, source, other, witness, changes = null, m
 
 export function mapQuestion(state, source, other, changes, baseline) {
     if (!state.term || changes?.length !== source.length || changes.newLength !== other.length) return null
-    const term = mappedTerm(state.term, changes, other)
+    const term = mappedTerm(state.term, changes, other, state.watching)
     if (!term) return null
     const prior = state.question
     if (!prior && !state.caller && !eligible(state.witness, source, true)) return null
@@ -108,12 +115,12 @@ export function mapQuestion(state, source, other, changes, baseline) {
 export function answer(state, source, other, changes, record) {
     const base = state.question?.base ?? state
     const original = state.question?.source ?? source
-    const term = changes && state.term ? mappedTerm(state.term, changes, other) : state.term
+    const term = changes && state.term ? mappedTerm(state.term, changes, other, state.watching) : state.term
     if (state.term && !term?.text) return null
     if (base.caller) return functionTrial(lineAt(other, term.from), term, { caller: base.caller })
     const map = state.question?.changes
     const combined = map && changes ? map.composeDesc(changes) : map ?? changes
     const witness = record()
     const aligned = alignedReadings(base, original, other, witness, combined, term)
-    return aligned && { ...aligned, witness }
+    return aligned && { ...aligned, witness, term }
 }

@@ -1,11 +1,10 @@
-import { evaluateCandidate } from '../turtling/detached_eval.js'
-import { termInspection } from './term-focus.js'
-import { answer, mapQuestion } from './expression-question.js'
+import { keepsAttention, recordTerms } from './term-focus.js'
+import { answer } from './expression-question.js'
 import { sameReading } from './series-reading.js'
+import { enclosingValues } from './witness-field.js'
 
 export { alignedReadings } from './expression-question.js'
 
-const record = source => evaluateCandidate(source, termInspection).witness ?? null
 
 export function createVisitComparison() {
     let reference = null, captured = null, sincePause = null
@@ -13,17 +12,20 @@ export function createVisitComparison() {
 
     function project() {
         if (!selected) return null
-        const values = preview ?? selected.values
+        const values = preview?.values ?? selected.values
         const old = baseline ?? (preview ? selected.values : null)
-        const ghost = old && old.some((v, i) => !sameReading(v, values[i])) ? old : null
-        return { values, ghost, preview: !!preview, holding: selected.phase === 'holding' }
+        const changed = old?.findIndex((v, i) => !sameReading(v, values[i])) ?? -1
+        const ghost = changed < 0 ? null : old
+        const firstDifference = ghost && !preview && selected.phase === 'active' && selected.term &&
+            !selected.following && values.length > 1 ? changed : null
+        return Object.freeze({ values, ghost, firstDifference, output: preview?.output, preview: !!preview, holding: selected.phase === 'holding' })
     }
 
     function compare() {
         baseline = selected?.question?.baseline ?? null
-        if (!baseline && selected && reference && reference !== source) {
+        if (!baseline && selected && keepsAttention(selected) && reference && reference !== source) {
             baseline = answer(selected, source, reference, sincePause?.invertedDesc,
-                () => captured ??= record(reference) ?? false)?.values ?? null
+                () => captured ??= recordTerms(reference) ?? false)?.values ?? null
         }
         plot = project()
     }
@@ -38,10 +40,15 @@ export function createVisitComparison() {
             compare()
             return baseline !== previous
         },
-        select(state, doc) {
-            const active = !state.family && state.visitIndex != null && (!state.glance || state.watching) &&
-                ['active', 'trial', 'holding'].includes(state.phase) && state.values.length
-            if (active && selected?.values === state.values) return
+        select(state, doc, scrubbing = false) {
+            const active = !state.family && state.values.length &&
+                (keepsAttention(state) || (scrubbing && state.phase === 'active'))
+            if (active && selected?.values === state.values && selected.watching === state.watching) {
+                const followChanged = selected.following !== state.following
+                selected = state
+                if (followChanged) plot = project()
+                return
+            }
             if (!active || !state.question || state.question !== selected?.question) preview = null
             selected = active ? state : null
             source = selected ? doc?.toString() : null
@@ -49,39 +56,27 @@ export function createVisitComparison() {
             compare()
         },
         get active() { return !!selected },
-        edit(field, before, doc, revision, changes, schedule) {
-            if (!reference && !selected) return false
+        advance(before, changes) {
+            if (!reference && !selected) return null
             const previous = before?.toString()
             if (reference) {
                 if (previous === reference) sincePause = changes?.desc ?? null
                 else sincePause = sincePause && changes && sincePause.newLength === changes.length
                     ? sincePause.composeDesc(changes) : null
             }
-            const state = field.state
-            if (!selected || selected.values !== state.values || previous !== source || state.visitIndex < 0 ||
-                state.docRevision + 1 !== revision || !doc || !changes?.desc) return false
-            if (before.sliceString && (before.length !== changes.length || !changes.apply(before).eq(doc))) return false
-            const next = doc.toString()
-            const held = mapQuestion(state, source, next, changes, baseline)
-            if (!held) return false
-            const { question, term, line } = held
-            field.showSeries(held, revision, state.visitIndex, question)
-            if (term.text) schedule(() => {
-                const current = field.state
-                if (current.question !== question || current.phase !== 'holding') return
-                const result = answer(current, next, next, null, () => record(next))
-                if (!result || field.state !== current) return
-                const at = current.visitIndex
-                if (result.caller) field.showSeries(result, revision, at, question)
-                else field.inspectWitness(result.witness, line, revision, term, result.rows[at], question)
-            })
-            return true
+            return selected && previous === source ? { baseline, witness: preview?.scrubWitness } : null
         },
-        preview(candidate, witness, changes = null) {
+        preview(candidate, witness, changes = null, scrub = null) {
             const prior = preview
-            preview = candidate && selected
-                ? answer(selected, source, candidate, changes, () => witness === undefined ? record(candidate) : witness)?.values ?? null
+            const result = candidate && selected
+                ? answer(selected, source, candidate, changes, () => witness === undefined ? recordTerms(candidate) : witness)
                 : null
+            const operand = scrub && selected?.term && selected.term.from === scrub.from && selected.term.to === scrub.to
+            preview = result ? {
+                values: result.values,
+                output: operand ? enclosingValues(result.rows, result.term) : null,
+                scrubWitness: scrub ? result.witness : null,
+            } : null
             plot = project()
             return preview !== prior
         },

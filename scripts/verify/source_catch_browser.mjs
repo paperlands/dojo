@@ -47,7 +47,7 @@ try {
         const world = window.__probe.read()
         const root = world.ambients.find(a => a.address === world.children[0])
         const b = world.ambients.find(a => a.name === 'B')
-        return { id: root?.id, head: root?.transform.pos[0], b: b?.transform.pos[0], simMs: world.simMs, done: world.done }
+        return { id: root?.id, head: root?.transform.pos[0], turn: root?.transform.rot.w, b: b?.transform.pos[0], simMs: world.simMs, done: world.done }
     })
     const stopped = await read()
     await page.locator('.cm-line.cm-catch-flash').waitFor()
@@ -153,12 +153,16 @@ try {
         document.execCommand('selectAll')
         document.execCommand('insertText', false, 'wait 1\nrt 90\nfw 100')
     })
-    await page.waitForFunction(() => window.__probe.read().done)
+    await page.waitForFunction(id => {
+        const world = window.__probe.read()
+        const root = world.ambients.find(a => a.address === world.children[0])
+        return root && root.id !== id && world.done
+    }, restarted.id)
     await number(2).click()
     await page.locator('.cm-catchNumbers .cm-catch-armed').filter({ hasText: /^2$/ }).waitFor()
     await page.locator('#core-sill').getByRole('button', { name: 'Restart from beginning' }).click()
     await page.locator('.cm-catchNumbers .cm-catch-hit').filter({ hasText: /^2$/ }).waitFor()
-    const turn = () => page.evaluate(() => window.__probe.read().ambients[0].transform.rot.w)
+    const turn = async () => (await read()).turn
     assert.equal(await turn(), 1, 'rt 90 has not run at the breakpoint')
     await page.locator('.cm-catchNumbers .cm-catch-hit').filter({ hasText: /^2$/ }).click()
     await page.waitForFunction(() => window.__probe.read().done)

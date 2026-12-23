@@ -2,11 +2,11 @@ import { classify, ROLE, blockDelta, splitLines } from './parse.js'
 import { scopeAtSlot, scopeBefore } from './scope.js'
 import { SCALAR_BUILTINS, COLOR_BUILTINS } from './mafs/tower.js'
 import { Evaluator } from './mafs/evaluate.js'
-import { finiteScalar } from './mafs/number.js'
-import { tupleText } from './mafs/value.js'
+import { compare as compareScalar, finiteScalar } from './mafs/number.js'
+import { tupleText, valueKey } from './mafs/value.js'
 import { Parser } from './mafs/parse.js'
 import { elevationOf, headingOf } from './laws/relations.js'
-import { FORM_LIST, previewTextOf, insertionOf, branchSlotAt, pickMatchingParam, requiredSlotsOf } from './forms.js'
+import { FORM_LIST, argumentNames, previewTextOf, insertionOf, branchSlotAt, pickMatchingParam, requiredSlotsOf } from './forms.js'
 import { ALL_TRAY_INKS } from './color_ink.js'
 import { colorSwatchOf } from './witness.js'
 
@@ -35,19 +35,32 @@ const VISIT_FACETS = Object.freeze([['start','first point of a stroke',10],
 
 const COLOR_WORDS = Object.freeze(ALL_TRAY_INKS.map((ink) => ink.name))
 
-const MATH_SEEDS = Object.freeze({
-    sin: '30', cos: '60', tan: '45', asin: '0.5', acos: '0.5', atan: '1',
-    sqrt: '16', log: '1', exp: '1', abs: '-3', atan2: '10, 10', round: '3.7', mod: '10, 3',
+const example = slots => Object.freeze({
+    names: Object.freeze(Object.keys(slots)),
+    args: Object.freeze(Object.values(slots)),
 })
 
-const COLOR_FN_SEEDS = Object.freeze({
-    mix: 'coral, indigo, 0.5',
-    rgb: '249, 112, 102',
-    rgba: '249, 112, 102, 0.6',
-    hsl: '12, 92, 68',
-    hsla: '12, 92, 68, 0.6',
-    oklch: '0.71, 0.17, 26',
-    oklcha: '0.71, 0.17, 26, 0.6',
+const CALL_EXAMPLES = Object.freeze({
+    sin: example({ 'angle °': '30' }),
+    cos: example({ 'angle °': '60' }),
+    tan: example({ 'angle °': '45' }),
+    asin: example({ ratio: '0.5' }),
+    acos: example({ ratio: '0.5' }),
+    atan: example({ ratio: '1' }),
+    sqrt: example({ number: '16' }),
+    log: example({ number: '1' }),
+    exp: example({ power: '1' }),
+    abs: example({ number: '-3' }),
+    atan2: example({ y: '10', x: '10' }),
+    round: example({ number: '3.7' }),
+    mod: example({ dividend: '10', divisor: '3' }),
+    mix: example({ from: 'coral', to: 'indigo', amount: '0.5' }),
+    rgb: example({ red: '249', green: '112', blue: '102' }),
+    rgba: example({ red: '249', green: '112', blue: '102', alpha: '0.6' }),
+    hsl: example({ hue: '12', saturation: '92', lightness: '68' }),
+    hsla: example({ hue: '12', saturation: '92', lightness: '68', alpha: '0.6' }),
+    oklch: example({ lightness: '0.71', chroma: '0.17', hue: '26' }),
+    oklcha: example({ lightness: '0.71', chroma: '0.17', hue: '26', alpha: '0.6' }),
 })
 
 const stripSnippet = (snippet) => String(snippet ?? '').replace(/\$\{(\d+:)?([^{}]*)\}/g, (_, __, value) => value)
@@ -146,7 +159,9 @@ export function classifyCursor(docText, offset) {
     const role = rows[at.line - 1]?.role ?? ROLE.code
     let depth = 0
     for (let i = 0; i < at.line - 1; i++) {
-        if (rows[i]?.role === ROLE.code) depth += blockDelta(rows[i].text)
+        const row = rows[i]
+        if (row?.role === ROLE.cellOpen || row?.role === ROLE.cellClose || row?.closesCell) depth = 0
+        else if (row?.role === ROLE.code) depth = Math.max(0, depth + blockDelta(row.text))
     }
     return classifyLineCursor(lineText, at, role, depth)
 }
@@ -326,20 +341,31 @@ const ambientFacetReadout = (entry, label) => {
     return null
 }
 
+const witnessKey = value => JSON.stringify(value, valueKey)
+
 const witnessVars = (witness, line, scope) => {
-    const sightings = Array.isArray(witness?.sightings) ? witness.sightings : []
-    let best = null
+    if (!witness || witness.truncated) return null
+    const sightings = Array.isArray(witness.sightings) ? witness.sightings : []
+    let vars = null
+    let keys = null
     for (const sighting of sightings) {
-        if (!Number.isInteger(sighting.line) || sighting.line < scope.start || sighting.line > line) continue
+        if (sighting.line !== line) continue
         if (!sighting.vars || typeof sighting.vars !== 'object') continue
-        if (!best || sighting.line > best.line || (sighting.line === best.line && (sighting.seq ?? 0) > (best.seq ?? 0))) {
-            best = sighting
+        if (vars === null) {
+            vars = { ...sighting.vars }
+            keys = new Map()
+            for (const name of Object.keys(vars)) keys.set(name, witnessKey(vars[name]))
+            continue
+        }
+        for (const name of Object.keys(vars)) {
+            if (!Object.hasOwn(sighting.vars, name) || witnessKey(sighting.vars[name]) !== keys.get(name)) {
+                delete vars[name]
+            }
         }
     }
-    if (!best) return null
-    const vars = { ...best.vars }
+    if (!vars) return null
     for (const local of scope.locals) {
-        if (local.kind !== 'local' && best.line <= local.line) delete vars[local.name]
+        if (local.kind !== 'local' && line <= local.line) delete vars[local.name]
     }
     return vars
 }
@@ -351,6 +377,7 @@ const makeItem = (item) => Object.freeze({
     section: item.section,
     detail: item.detail ?? '',
     param: item.param ?? null,
+    ...(item.arguments?.length ? { arguments: item.arguments } : {}),
     snippet: item.snippet,
     previewText: item.previewText ?? stripSnippet(item.snippet),
     readout: item.readout ?? null,
@@ -533,6 +560,7 @@ export function buildCompletions(docText, offset, {
                     : form.deck === true ? 5 : 0) + (SECTION_BOOST[form.section] ?? 0)
             add({
                 label: form.id,
+                arguments: form.prelude && pointAt < 0 ? null : argumentNames(form),
                 kind: isStructural ? 'keyword' : 'verb',
                 role: form.role ?? null,
                 section: form.section,
@@ -565,6 +593,7 @@ export function buildCompletions(docText, offset, {
             })
             add({
                 label: def.name,
+                arguments: def.params,
                 kind: 'def',
                 section: 'Defined',
                 detail: 'your own command',
@@ -614,7 +643,11 @@ export function buildCompletions(docText, offset, {
                 boost: swatch && inColorCommand ? 45 : 40,
             })
         }
+        if (scope.inLoop && !scope.locals.some(local => local.name === 'count')) {
+            add({ label: 'count', kind: 'local', section: 'Here now', detail: 'loop index · 0, 1, 2, …', snippet: 'count', boost: 35 })
+        }
         for (const [name, value] of Object.entries(liveVars)) {
+            if (name === 'count' && scope.inLoop) continue
             if (scope.locals.some((local) => local.name === name)) continue
             const swatch = colorSwatchOf(value)
             add({
@@ -664,8 +697,7 @@ export function buildCompletions(docText, offset, {
         }
 
         for (const builtin of SCALAR_BUILTINS) {
-            const seed = MATH_SEEDS[builtin.name] ?? '1'
-            const args = seed.split(',').map((part) => part.trim()).filter(Boolean)
+            const { args, names } = CALL_EXAMPLES[builtin.name]
             const preview = `${builtin.name}(${args.join(', ')})`
             const snippet = callSnippet(builtin.name, args)
             const applySpec = Object.freeze({
@@ -677,6 +709,7 @@ export function buildCompletions(docText, offset, {
             const value = evaluate(preview)
             add({
                 label: builtin.name,
+                arguments: names,
                 kind: 'function',
                 section: 'Math',
                 detail: 'math builtin',
@@ -689,8 +722,7 @@ export function buildCompletions(docText, offset, {
         }
 
         for (const name of COLOR_BUILTINS) {
-            const seed = COLOR_FN_SEEDS[name] ?? ''
-            const args = seed.split(',').map((part) => part.trim()).filter(Boolean)
+            const { args, names } = CALL_EXAMPLES[name]
             const preview = `${name}(${args.join(', ')})`
             const snippet = args.length > 0 ? callSnippet(name, args) : null
             const applySpec = Object.freeze({
@@ -704,6 +736,7 @@ export function buildCompletions(docText, offset, {
                 kind: 'function',
                 section: 'Style',
                 detail: 'color mix',
+                arguments: names,
                 snippet: snippet ?? preview,
                 previewText: preview,
                 applySpec,
@@ -738,6 +771,7 @@ export function buildCompletions(docText, offset, {
             const value = evaluate(preview)
             add({
                 label: fn.name,
+                arguments: fn.params,
                 kind: 'function',
                 section: 'Defined',
                 detail: 'defined function',
@@ -837,8 +871,8 @@ const addConditions = (add, scope, { ambients, getBeings, readVars }) => {
         const value = vars?.[name]
         if (typeof value === 'boolean' || isPredicate(source)) {
             offer(name, 'if true', { readout: truth(value) })
-        } else if (Number.isFinite(value) || Number.isFinite(Number(source)) || kind === 'parameter') {
-            compare(`${name} > `, 10, Number.isFinite(value) ? truth(value > 10) : null)
+        } else if (finiteScalar(value) || Number.isFinite(Number(source)) || kind === 'parameter') {
+            compare(`${name} > `, 10, finiteScalar(value) ? truth(compareScalar(value, 10) > 0) : null)
         } else continue
         if (++comparisons === 2) break
     }

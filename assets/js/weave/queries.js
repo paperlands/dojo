@@ -1,4 +1,4 @@
-import { collectErrors, phaseCells, phaseAt, cellAtLine, cellIdentities, dependentsOf, outlineFromAst } from "../turtling/parse.js"
+import { collectErrors, isBrokenOpen, isStrayEnd, phaseCells, phaseAt, cellAtLine, cellIdentities, dependentsOf, outlineFromAst } from "../turtling/parse.js"
 import { cellKey, isSeatOf, rebase } from "../turtling/address.js"
 
 const unitMemo = new WeakMap()
@@ -35,8 +35,22 @@ export function standingAilments({ frames = [], seats = [], rehearsals = [] } = 
     return out
 }
 
-const parseWounds = (nodes, key) =>
-    nodes.flatMap((node) => nodeDiagnostics(node).map((d) => ({ ...d, address: key })))
+const parseWounds = (nodes, key) => {
+    const wounds = []
+    const suppressed = new Set()
+    let brokenOpens = 0
+    for (const node of nodes) {
+        if (node?.meta?.cellFence) { brokenOpens = 0; continue }
+        if (isStrayEnd(node) && brokenOpens > 0) {
+            brokenOpens--
+            if (node.span?.line > 0) suppressed.add(node.span.line)
+            continue
+        }
+        if (isBrokenOpen(node)) brokenOpens++
+        for (const d of nodeDiagnostics(node)) wounds.push({ ...d, address: key })
+    }
+    return { wounds, suppressed }
+}
 
 const ailmentWounds = (ailments, key) =>
     (ailments ?? []).map((a) => ({
@@ -48,18 +62,18 @@ const ailmentWounds = (ailments, key) =>
     }))
 
 const spanEnd = (s) => s?.endLine ?? s?.line ?? null
-const isParseEcho = (treeWounds, a, key) =>
+const isParseEcho = (treeWounds, a, key, suppressed) =>
     a?.kind === "parse" &&
     a.span?.line > 0 &&
     a.address != null && key != null && isSeatOf(a.address, key) &&
-    treeWounds.some((w) =>
+    (suppressed.has(a.span.line) || treeWounds.some((w) =>
         w.kind === "parse" &&
         w.span?.line === a.span.line &&
-        spanEnd(w.span) === spanEnd(a.span))
+        spanEnd(w.span) === spanEnd(a.span)))
 
-const dropParseEcho = (treeWounds, ailments, key) => {
-    if (!treeWounds.length || !ailments.length) return ailments
-    return ailments.filter((a) => !isParseEcho(treeWounds, a, key))
+const dropParseEcho = (treeWounds, ailments, key, suppressed) => {
+    if ((!treeWounds.length && !suppressed.size) || !ailments.length) return ailments
+    return ailments.filter((a) => !isParseEcho(treeWounds, a, key, suppressed))
 }
 
 const nameWounds = (cells, ids, key) =>
@@ -118,8 +132,8 @@ const anyNamed = (nodes) => nodes.some((n) => n?.meta?.cellFence && n.meta.info?
 
 export function diagnostics(ast, ailments = [], key = null) {
     const nodes = ast ?? []
-    const treeWounds = parseWounds(nodes, key)
-    const gathered = [...treeWounds, ...ailmentWounds(dropParseEcho(treeWounds, ailments ?? [], key), key)]
+    const { wounds: treeWounds, suppressed } = parseWounds(nodes, key)
+    const gathered = [...treeWounds, ...ailmentWounds(dropParseEcho(treeWounds, ailments ?? [], key, suppressed), key)]
     if (!gathered.length && !anyNamed(nodes)) return gathered
 
     const marks = outlineFromAst(nodes)

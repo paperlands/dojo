@@ -1,4 +1,5 @@
 import { bindName } from '../box.js'
+import { mountRoomEscape, setOuterOpen, syncDeckToggle } from './room-chrome.js'
 import { sessionName } from './session-name.js'
 
 export function showRecording(doc, state) {
@@ -16,8 +17,14 @@ export function showRecording(doc, state) {
 export function mountToolbar(box, arena) {
     if (!box) return
     bindName(box, arena)
-    const byId = id => box.ownerDocument.getElementById(id)
+    const doc = box.ownerDocument
+    const byId = id => doc.getElementById(id)
     const send = (name, detail) => box.dispatchEvent(new CustomEvent(`phx:${name}`, { bubbles: true, detail }))
+
+    syncDeckToggle(doc)
+    mountRoomEscape(doc, arena, {
+        closeOuter: () => send('outerClose', { local: true }),
+    })
 
     function camera(command) {
         send('relayCamera', { command })
@@ -54,11 +61,24 @@ export function mountToolbar(box, arena) {
         const button = event.target.closest('button')
         if (!button) return
         if (button.id === 'toggle-deck') {
-            const open = byId('deck-state').classList.toggle('deck-open')
-            button.title = open ? 'close command deck' : 'open command deck'
-            button.setAttribute('aria-label', button.title)
+            const outerOpen = byId('outer-open')
+            const deckState = byId('deck-state')
+            if (outerOpen?.classList.contains('is-open')) {
+                deckState.classList.add('deck-open')
+                setOuterOpen(doc, false)
+                send('outerClose', { local: true })
+            } else {
+                deckState.classList.toggle('deck-open')
+                syncDeckToggle(doc)
+            }
         }
-        if (button.id === 'riverbutton') byId('river-state').classList.toggle('is-open')
+        if (button.id === 'riverbutton') {
+            const flag = byId('river-state')
+            if (flag) {
+                const open = flag.classList.toggle('is-open')
+                if (open) flag.dataset.openEpoch = String((Number(flag.dataset.openEpoch) || 0) + 1)
+            }
+        }
         if (button.dataset.camera) camera(button.dataset.camera)
     })
 

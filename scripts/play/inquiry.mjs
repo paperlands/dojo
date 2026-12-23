@@ -1,6 +1,7 @@
 import { study, at, fibre, compareRules, graph, exclusions, excludedCount } from '../../test/js/laws/inquiry.mjs'
 import { intersectSections, guideSection } from '../../assets/js/turtling/laws/section.js'
 import { line } from '../../assets/js/turtling/laws/meet.js'
+import { finiteScalar, readNumber } from '../../assets/js/turtling/mafs/number.js'
 
 function set(values, count) {
     if (count === Infinity) return 'ℝ'
@@ -54,11 +55,22 @@ function garden() {
     }
 }
 
+const DECIMAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/
+const parseScalar = text => {
+    const trimmed = String(text ?? '').trim()
+    if (!DECIMAL.test(trimmed)) return NaN
+    const value = readNumber(trimmed.startsWith('+') ? trimmed.slice(1) : trimmed)
+    return finiteScalar(value) ? value : NaN
+}
+
 const [left,right,x = '1',y = '2'] = process.argv.slice(2)
 try {
     if (!left) garden()
-    else if (right && [x,y].every(v => Number.isFinite(Number(v)))) compare(left,right,Number(x),Number(y))
-    else throw new Error("Usage: node scripts/play/inquiry.mjs 'expression in x' 'other expression' [input] [output]")
+    else {
+        const parsedX = parseScalar(x), parsedY = parseScalar(y)
+        if (right && finiteScalar(parsedX) && finiteScalar(parsedY)) compare(left,right,parsedX,parsedY)
+        else throw new Error("Usage: node scripts/play/inquiry.mjs 'expression in x' 'other expression' [input] [output]")
+    }
 } catch (error) {
     console.error(error.message)
     process.exitCode = 1

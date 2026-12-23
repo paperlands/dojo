@@ -10,6 +10,23 @@ const atEnd = source => scopeBefore(source, source.split('\n').length)
 const names = rows => rows.map(row => row.name)
 const item = (source, name, options) => buildCompletions(source, source.length, options).find(row => row.label === name)
 
+test('count belongs to the nearest loop body, not every block or an observed first value', () => {
+    const outer = 'loop 6 do\n'
+    const expression = '  fw mod(co'
+    for (const body of ['', '  when true do\n', '  loop 3 do\n', '  loop 3 do\n  end\n']) {
+        const source = outer + body + expression
+        const options = { witness: { sightings: [{ line: source.split('\n').length, vars: { count: 0 } }] } }
+        const rows = buildCompletions(source, source.length, options).filter(row => row.label === 'count')
+        assert.equal(rows.length, 1)
+        assert.equal(rows[0].snippet, 'count')
+        assert.match(rows[0].detail, /0, 1, 2/)
+        assert.equal(rows[0].readout, null)
+    }
+    for (const before of ['', 'when true do\n', 'loop  do\n', outer + 'end\n', outer + 'def move do\n']) {
+        assert.equal(item(before + expression, 'count'), undefined, before)
+    }
+    assert.equal(item('def move count do\n' + outer + expression, 'count').detail, 'parameter')
+})
 test('a valid head binds in its body without asking the unwritten suffix for permission', () => {
     const source = 'def petal len do\n  let amount = 2\n  fw l'
     assert.equal(parseProgram(source)[0].type, 'Error')

@@ -1,5 +1,6 @@
 import { ASTNode } from './ast.js'
 import { COMMANDS } from './commands.js'
+import { inheritedStyle } from './instruments.js'
 import { readArguments } from './parse.js'
 import { SE3 } from './se3.js'
 import { isBeing } from './frame.js'
@@ -137,10 +138,10 @@ function vectorEffect(name, source, owner, state) {
         return notice({ kind: 'vector',
             message: `a displacement needs at least one finite component, not ${spellingOf(value)}`, span: owner })
     }
-    const pose = state.transform, style = state.style
+    const { transform: pose, pen, labelSize } = state
     return { type: 'scalar', name, owner, initial: displacement, use: source.use ?? null,
-        vector: { name, from: [...pose.position], rotation: pose.rotation, color: style.color,
-            thickness: style.thickness, textSize: style.label ?? 5, ...cueTag(state) },
+        vector: { name, from: [...pose.position], rotation: pose.rotation, color: pen.color,
+            thickness: pen.thickness, textSize: labelSize, ...cueTag(state) },
         read: source.read ?? (() => value) }
 }
 
@@ -148,7 +149,7 @@ function valueEffect(name, source, owner, state) {
     const value = source.initial.value
     if (isPath(value)) {
         return { type: 'parameter', name, owner, value, read: source.read, use: source.use ?? null,
-            path: { name, color: state.style.color, thickness: state.style.thickness, ...cueTag(state) } }
+            path: { name, color: state.pen.color, thickness: state.pen.thickness, ...cueTag(state) } }
     }
     return source.read
         ? { type: 'scalar', name, owner, read: source.read, use: source.use ?? null }
@@ -195,7 +196,7 @@ export function* declareValue(node, scope, state) {
 
 export function* declareTrace(name, args, node, scope, state) {
     const mark = { type: 'trace', name, owner: node.span,
-        color: state.style.color, thickness: state.style.thickness, ...cueTag(state) }
+        color: state.pen.color, thickness: state.pen.thickness, ...cueTag(state) }
     if (args.length < 1 || args.length > 2) throw new Error('trace needs a point and optionally a receiving frame')
     const target = yield* evalOrBlock(args[0], scope, state.deps, 'word')
     const sink = args.length === 2 ? yield* evalOrBlock(args[1], scope, state.deps, 'word') : null
@@ -367,7 +368,7 @@ export function spawnEvent(state, scope, name, body, functions, extra = {}) {
         type: 'spawn', name, ...extra,
         frame: extra.frame ?? null, profile: extra.profile ?? null, question: extra.question ?? null,
         receiver: extra.receiver ?? null, site: extra.site ?? null,
-        origin: SE3.clone(state.transform), style: { ...state.style },
+        origin: SE3.clone(state.transform), style: inheritedStyle(state),
         code: { ast: body, functions: { ...(functions ?? state.functions) } },
         env: {
             limits: state.authoredLimits, userspace: new Map(state.deps.mathParser.userspace),

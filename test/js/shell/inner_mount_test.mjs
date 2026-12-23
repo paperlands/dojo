@@ -282,6 +282,7 @@ const mock = {
     world: () => null,
     watchWorld: stops,
     mountDiagnosticsInk: stops,
+    visibleDiagnostics: found => found,
     nerve: () => nerveSink,
     nerveSeat: { get: () => null, watch: stops },
     signals: {
@@ -359,7 +360,7 @@ const exportsByFile = {
     "/weave/wounds.js": ["readWounds"],
     "/turtling/vitals.js": ["frameVitals", "livingFamily", "worldProgress"],
     "/editor/reach.js": ["mountReach"],
-    "/editor/diagnostics.js": ["mountDiagnosticsInk"],
+    "/editor/diagnostics.js": ["mountDiagnosticsInk", "visibleDiagnostics"],
     "/turtling/parse.js": ["printAST"],
     "/editor/code-cell-activation.js": ["setPeerCell"],
     "/editor/peer-attention.js": ["follow", "haltFollow", "mountChase"],

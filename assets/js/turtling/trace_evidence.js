@@ -3,13 +3,14 @@ import { metaRootFrame, worldTransform } from './frame_tree.js'
 import { paperPassage } from './paper_passage.js'
 import { unavailable } from './trace_passage.js'
 import { SE3 } from './se3.js'
-import { flowPolyline } from './flow.js'
+import { flowPassage } from './flow.js'
 import { recordPlace } from './geometry.js'
 import { argumentRange } from './parse.js'
-import { tracePoints } from './trace_builder.js'
+import { tracePoints, recordAcceptedSegment } from './trace_builder.js'
 import { createProvenanceTable } from './provenance.js'
 
-export function worldWalk(target, flow, t, state, local = flowPolyline(flow, t)) {
+function worldWalk(target, passage, state) {
+    const { flow, tEnd: t } = passage
     const { continuous, fromWorld } = flow.trace
     const projection = continuous && paperPassage(flow, { target, paper: metaRootFrame(target) }, t)
     let runs
@@ -20,7 +21,7 @@ export function worldWalk(target, flow, t, state, local = flowPolyline(flow, t))
         if (!runs.length) runs.push([path.from])
     } else {
         const wt = worldTransform(target, t)
-        const points = local.map(p => SE3.apply(wt, p))
+        const points = passage.points.map(p => SE3.apply(wt, p))
         if (fromWorld) points[0] = fromWorld
         runs = [points]
     }
@@ -29,12 +30,24 @@ export function worldWalk(target, flow, t, state, local = flowPolyline(flow, t))
     return { runs, continuous, start }
 }
 
+export function recordFlowTrace(state, target, passage) {
+    if (!passage.flow.trace || !state?.traceBuilder) return null
+    const first = state.traceBuilder.pointCount
+    const { runs, continuous, start } = worldWalk(target, passage, state)
+    if (start) state.rebased = true
+    for (const [i, points] of runs.entries()) {
+        if (i) state.rebased = true
+        for (let j = 1; j < points.length; j++) recordAcceptedSegment(state, points[j - 1], points[j], continuous)
+    }
+    return state.traceBuilder.coverage(first)
+}
+
 export function walkRunsAt(frame, state, t) {
     const builder = state.traceBuilder
     const runs = builder.materializeRuns()
     const flow = frame.awaitingFlow ?? frame.inFlight
     if (!flow?.trace || !(t > flow.t0)) return runs
-    const walk = worldWalk(flow.target ?? frame, flow, t, state)
+    const walk = worldWalk(flow.target ?? frame, flowPassage(flow, t), state)
     const result = runs.slice()
     for (const [i, points] of walk.runs.entries()) {
         if (walk.continuous && (i || walk.start)) recordPlace(result, points[0], false)

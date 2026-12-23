@@ -117,12 +117,13 @@ test('settled pin differences include later derived changes, never a pending or 
 
 test('world ink applies the sheet placement once to points and fills, never the moving head', () => {
     const s = buildWorld()
-    const host = s.hotSwapChild('host', fork('host', 'jmpto 10 20\nlt 90\nas A do\n fw 5\nend'))
+    const host = s.hotSwapChild('host', fork('host', 'jmpto 10 20\nlt 90\nas A do\n fw 5\n fill\nend'))
     const events = drive(s).get('A')
     const path = events.find(e => e.type === 'path')
-    const [placed] = worldPaths(host.children.get('A'), [{ ...path, fillContour: path.points }])
+    const [placed, face] = worldPaths(host.children.get('A'), events)
     assert.deepEqual(placed.points, [[10, 20, 0], [10, 25, 0]])
-    assert.deepEqual(placed.fillContour, placed.points)
+    assert.equal(face.type, 'face')
+    assert.deepEqual(face.points, placed.points)
     assert.equal(placed.sourceId, host.children.get('A').id)
     assert.deepEqual(path.points, [[0, 0, 0], [5, 0, 0]])
 })

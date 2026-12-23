@@ -51,7 +51,7 @@ function worldToClient(worldX, worldY, rect = CANVAS_RECT) {
     }
 }
 
-function makeAuditionHarness(initialDoc, cursor = initialDoc.length, { bufferId: initBuffer = 'buf-a', admit = true } = {}) {
+function makeAuditionHarness(initialDoc, cursor = initialDoc.length, { bufferId: initBuffer = 'buf-a', admit = true, scheduleWorld } = {}) {
     let docText = initialDoc
     let bufferId = initBuffer
     const lines = docText.split('\n')
@@ -279,6 +279,7 @@ function makeAuditionHarness(initialDoc, cursor = initialDoc.length, { bufferId:
 
     let playCues = null
     const clearing = createClearing({
+        scheduleWorld,
         cm6,
         turtle,
         viewOf: () => view,
@@ -439,6 +440,34 @@ describe('slot audition (Cut 3A + 3B)', () => {
         assert.equal(hEnter.pressKey('Enter'), true, 'real Enter keymap binding must commit displayed audition sample in place')
         assert.equal(hEnter.docChanges.length, 1, 'Enter accept must produce exactly one undoable CM6 edit')
         assert.equal(hEnter.view.state.doc.toString(), 'loop 5 do\n  fw 100\n  rt 72\nend')
+    })
+
+    test('external Escape owners cause zero side effects on visible audition or its proposal', () => {
+        const src = 'fw 100\nrt '
+        const h = makeAuditionHarness(src, src.length)
+        h.clearing.faces.spatial.refresh()
+        h.clearing.faces.audition.sampleRay({ origin: [150, -50, 50], direction: [0, 0, -1] })
+        assert.equal(h.clearing.faces.audition.read().visible, true)
+        assert.equal(h.clearing.faces.proposal.read().phase, 'proposed')
+
+        const extInput = { tagName: 'INPUT', closest() { return this } }
+        assert.equal(h.clearing.handleEscape(extInput), false)
+        assert.equal(h.clearing.faces.audition.read().armed, true)
+        assert.equal(h.clearing.faces.audition.read().visible, true)
+        assert.equal(h.clearing.faces.proposal.read().phase, 'proposed')
+
+        h.turtle.moonState = { grabbing: true }
+        assert.equal(h.clearing.handleEscape(h.view.dom, { inEditor: true }), false)
+        assert.equal(h.clearing.faces.audition.read().visible, true)
+
+        h.turtle.moonState = { comparing: true }
+        assert.equal(h.clearing.handleEscape(null), false)
+        assert.equal(h.clearing.faces.audition.read().visible, true)
+
+        h.turtle.moonState = {}
+        assert.equal(h.clearing.faces.proposal.handleTab(), true)
+        assert.equal(h.view.state.doc.toString(), 'fw 100\nrt 45')
+        h.clearing.dispose()
     })
 
 
@@ -829,6 +858,37 @@ describe('slot audition (Cut 3A + 3B)', () => {
         assert.ok(near3(cue.anchors[0].position, [1, 0, 0]))
     })
 
+    test('a live slot keeps keyboard focus through a canvas pan, but never borrows focus from another input', () => {
+        const h = makeAuditionHarness('fw ')
+        h.view.hasFocus = true
+        h.clearing.faces.spatial.refresh()
+        const press = (button = 0) => {
+            let kept = false
+            h.canvas.emit('mousedown', { button, preventDefault: () => { kept = true } })
+            return kept
+        }
+        assert.equal(press(), true)
+        assert.equal(press(2), false)
+        h.view.hasFocus = false
+        assert.equal(press(), false)
+        h.view.hasFocus = true
+        h.clearing.dispose()
+        assert.equal(press(), false)
+    })
+    test('a pointer arriving before the first world reading keeps just its last position', () => {
+        let project
+        const h = makeAuditionHarness('rt ', 3, { scheduleWorld: job => { project = job } })
+        h.clearing.faces.spatial.refresh()
+        for (const degrees of [45, 72]) {
+            const pt = h.clientForRightTurn(degrees, 80, [0, 0, 0])
+            h.canvas.emit('pointermove', { target: h.canvas, clientX: pt.x, clientY: pt.y, buttons: 0 })
+        }
+        assert.equal(h.clearing.faces.audition.read().visible, false)
+        project()
+        h.flushFrames()
+        assert.equal(h.clearing.faces.audition.read().lastText, '72')
+        h.clearing.dispose()
+    })
     test('entry requires canvas target, but once sweeping stays live across overlays and retires on external pointerdown', () => {
         const src = 'loop 5 do\n  fw 100\n  rt \nend'
         const cursor = src.indexOf('rt ') + 3
@@ -884,5 +944,23 @@ describe('slot audition (Cut 3A + 3B)', () => {
         assert.equal(h.cues.has('slot-audition'), false)
         assert.equal(h.clearing.faces.proposal.read().phase, 'idle')
         assert.equal(win.listenerCount(), 0, 'retire must detach all window sweep listeners')
+    })
+
+    test('literal ray auditions keep sample metadata without echoing a duplicate witnessLabel', () => {
+        const turn = makeAuditionHarness('lt ')
+        turn.clearing.faces.spatial.refresh()
+        assert.equal(turn.clearing.faces.audition.sampleRay({ origin: [50, 50, 50], direction: [0, 0, -1] }), true)
+        const turnProposal = turn.clearing.faces.proposal.read().proposal
+        assert.equal(turnProposal.ghostText, '45')
+        assert.equal(turnProposal.meta.sample, '→ 45°')
+        assert.equal(turnProposal.meta.witnessLabel, undefined)
+
+        const dist = makeAuditionHarness('fw ')
+        dist.clearing.faces.spatial.refresh()
+        assert.equal(dist.clearing.faces.audition.sampleRay({ origin: [80, 0, 50], direction: [0, 0, -1] }), true)
+        const distProposal = dist.clearing.faces.proposal.read().proposal
+        assert.equal(distProposal.ghostText, '80')
+        assert.equal(distProposal.meta.sample, '→ 80')
+        assert.equal(distProposal.meta.witnessLabel, undefined)
     })
 })
