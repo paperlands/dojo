@@ -504,10 +504,9 @@ function settledThrough(registry, root, H, pump) {
         if (frame.inFlight && frame.inFlight.t1 <= H) return false
         if (frame === root || atRest(frame)) continue
 
-        if (!pump.execution.permits(frame) && !ownsInstant(frame)) continue
-        if (frame.suspension) return false
-        if (frame.midInstant) return false
-        if (frame.resumeAt <= H) return false
+        if (frame.suspension || frame.midInstant || frame.resumeAt <= H) {
+            if (ownsInstant(frame) || pump.execution.permits(frame)) return false
+        }
     }
     return true
 }
@@ -657,6 +656,7 @@ function resolveFacet(frame, target, reference, property, args) {
         if (reference !== 'parent' && (frame.inlineAdvancing || (frame.parent && !frame.parent.done))) {
             const err = new Error(`Blocked on assistant: ${reference}`)
             err.blocked = true
+            err.blockedRef = reference
             throw err
         }
         throw new Error(`Undefined assistant: ${reference}`)
@@ -679,7 +679,30 @@ function resolveFacet(frame, target, reference, property, args) {
     const isOrigin = reference === 'origin'
     const contains = target !== frame && isAncestorOf(target, frame)
     const ground = isWorld ? false : (isOrigin ? true : !contains)
-    return resolveProperty(target, property, args, frame, ground)
+    const active = (frame.batch ?? frame.actorState)?.activeWitness
+    const reader = active && !args && (POSITION[property] || ORIENTATION[property] || property === 'distance')
+        ? frame.deps?.mathEvaluator : null
+    const sample = reader?.site ? {
+        property, step: target !== frame ? target._lastWitnessStep : null, atMs: frameTimeMs(frame),
+    } : null
+    const result = resolveProperty(target, property, args, frame, ground, true, null, sample)
+    if (sample) reader.facet = sample
+    if (active?.blockedOn && !active.blockedOn.resolved) {
+        const targetRun = (target.batch ?? target.actorState)?.witnessRun ?? null
+        const targetName = target.name ?? reference ?? null
+        const matched = active.blockedOn.target
+            ? active.blockedOn.target === targetRun
+            : (active.blockedOn.name != null &&
+                (active.blockedOn.name === reference || active.blockedOn.name === targetName))
+        if (matched) {
+            active.blockedOn.target = targetRun
+            if (targetName) active.blockedOn.name = targetName
+            active.blockedOn.wakeMs = frameTimeMs(frame)
+            active.blockedOn.wakeStep = target._lastWitnessStep ?? null
+            active.blockedOn.resolved = true
+        }
+    }
+    return result
 }
 
 function resolveBeingFacet(frame, being, property, args) {
@@ -810,7 +833,14 @@ const TEMPORAL = {
 }
 
 const RELATIONAL = {
-    distance: (target, observer, t) => measure("distance", target, observer, (f) => worldReading(f, observer, null, t)),
+    distance: (target, observer, t, sample) => measure("distance", target, observer, frame => {
+        const world = worldReading(frame, observer, null, t)
+        if (sample) {
+            if (frame === target) captureWitnessSample(sample, target, world)
+            if (frame === observer) sample.observer = world.position
+        }
+        return world
+    }),
     bearing: (target, observer, t) => measure("bearing", target, observer, (f) => worldReading(f, observer, null, t)),
     sync: (target, observer, t) => measure("sync", target, observer, (f) => worldReading(f, observer, null, t)),
 }
@@ -828,7 +858,14 @@ function readsAxis(frame) {
 }
 
 const hasOrientation = frame => !freePoint(frame) || facingOf(frame) != null || readsAxis(frame)
-function resolveProperty(target, property, args, observer, ground = false, frozen = true, interpretation = null) {
+function captureWitnessSample(sample, target, world) {
+    if (!sample) return
+    sample.position = world?.position
+    if (world?.rotation && hasOrientation(target)) sample.rotation = world.rotation
+    const actor = target.batch ?? target.actorState
+    if (actor) sample.headSize = actor.headSize
+}
+function resolveProperty(target, property, args, observer, ground = false, frozen = true, interpretation = null, sample = null) {
 
     const root = metaRootFrame(observer ?? target)
     root._readouts?.readsink?.(target, axisMask(!args && !target?.isAmbient && property))
@@ -858,7 +895,9 @@ function resolveProperty(target, property, args, observer, ground = false, froze
         throw new Error(`No ${property}: ${target.name} is a free point`)
     }
     if (!args && POSITION[property]) {
-        const read = POSITION[property](readWorldTransform(target, observer, frozen, t))
+        const world = readWorldTransform(target, observer, frozen, t)
+        captureWitnessSample(sample, target, world)
+        const read = POSITION[property](world)
         if (frozen) recordQuestionRead(observer, target, property, args, ground, read)
         return readable(property, read, target)
     }
@@ -866,6 +905,7 @@ function resolveProperty(target, property, args, observer, ground = false, froze
         for (const input of facingOf(target)?.frames ?? []) root._readouts?.readsink?.(input)
         const birth = ground ? interpretation ?? (observer ? observerBirth(observer, frozen, t) : null) : null
         const world = readWorldTransform(target, observer, frozen, t, true)
+        captureWitnessSample(sample, target, world)
         const read = world && ORIENTATION[property](birth ? SE3.compose(SE3.invert(birth), world) : world)
         if (frozen) recordQuestionRead(observer, target, property, args, ground, read, birth)
         return readable(property, read, target)
@@ -896,7 +936,7 @@ function resolveProperty(target, property, args, observer, ground = false, froze
         return readable(property, snapshotPath(walkRunsAt(target, state, t)), target)
     }
     if (!args && observer && RELATIONAL[property]) {
-        return readable(property, RELATIONAL[property](target, observer, t), target)
+        return readable(property, RELATIONAL[property](target, observer, t, sample), target)
     }
 
     const arity = args ? args.length : 0
@@ -1276,6 +1316,8 @@ function createChildGenerator(value, createDeps, execOpts) {
         random: execOpts.random,
         frameName: value.name ?? null,
         witnessObserver: execOpts.witnessObserver ?? null,
+        witnessReturn: execOpts.witnessReturn,
+        readingsOnly: execOpts.readingsOnly === true,
         observeEmpty: execOpts.observeEmpty === true,
         launchedBy: value.launchedBy,
         lens: value.lens ?? isLensName(value.name),
@@ -1506,7 +1548,7 @@ function withdrawPlace(parent, place, pump) {
     retireFrames([place], pump)
 }
 
-function wireRun(child, deps, mailbox, executionState, code, relationshipBatch, pump = null) {
+function wireRun(child, deps, mailbox, executionState, code, relationshipBatch, pump = null, birthCut = null) {
     child.deps = deps
 
     if (executionState) child.runIncarnation = (child.runIncarnation ?? 0) + 1
@@ -1526,11 +1568,19 @@ function wireRun(child, deps, mailbox, executionState, code, relationshipBatch, 
         executionState.reuseStroke = true
         executionState.previousStroke = child.actorState?.localStroke
     }
-    if (executionState?.witnessObserver) {
+    child._lastWitnessStep = null
+    if (executionState?.witnessObserver && !executionState.readingsOnly) {
         const innerObserver = executionState.witnessObserver
         const root = metaRootFrame(child)
         let seat = child
         while (seat.parent && seat.parent !== root) seat = seat.parent
+        const seatBirth = Number.isFinite(seat.logicalBirth) ? seat.logicalBirth : 0
+        if (executionState.witnessRun) {
+            const birth = Number.isFinite(birthCut) ? birthCut : child.logicalBirth
+            const birthMs = Number.isFinite(birth)
+                ? Math.max(0, birth - seatBirth) : 0
+            executionState.witnessRun = Object.freeze({ ...executionState.witnessRun, birthMs })
+        }
         executionState.witnessObserver = (entry) => {
             const cut = root._causalCut
             if (Number.isFinite(cut)) {
@@ -1539,7 +1589,11 @@ function wireRun(child, deps, mailbox, executionState, code, relationshipBatch, 
             } else {
                 entry.atMs = null
             }
-            return innerObserver(entry)
+            const stepToken = Object.freeze({})
+            entry.stepToken = stepToken
+            const recorded = innerObserver(entry)
+            if (recorded) child._lastWitnessStep = stepToken
+            return recorded
         }
     }
 
@@ -1601,7 +1655,7 @@ function replaceChildRun(child, value, pump, cut = pump.now ?? 0) {
     child.closed = value.closed === true
     child.generator = re.generator
     child.done = false
-    wireRun(child, re.deps, re.mailbox, re.batch, value.code, re.relationshipBatch, pump)
+    wireRun(child, re.deps, re.mailbox, re.batch, value.code, re.relationshipBatch, pump, cut)
     child.seed = seedOf(value)
     root._evidence?.cut(child)
 
@@ -1643,8 +1697,36 @@ function breath(ctx, value, _route, pump) {
     return { verdict: 'continue' }
 }
 
+function frameTimeMs(frame) {
+    const root = metaRootFrame(frame)
+    let seat = frame
+    while (seat.parent && seat.parent !== root) seat = seat.parent
+    const seatBirth = Number.isFinite(seat.logicalBirth) ? seat.logicalBirth : 0
+    const cut = root._causalCut
+    return Number.isFinite(cut) ? Math.max(0, cut - seatBirth) : null
+}
+
 function blocked(ctx, value) {
     const on = value.target
+    const entry = (ctx.batch ?? ctx.actorState)?.activeWitness
+    if (entry) {
+        const targetRun = (on?.batch ?? on?.actorState)?.witnessRun ?? null
+        const targetName = on?.name ?? value.ref ?? null
+        if (targetRun || targetName) {
+            if (!entry.blockedOn || entry.blockedOn.resolved) {
+                entry.blockedOn = {
+                    target: targetRun,
+                    name: targetName,
+                    startMs: frameTimeMs(ctx),
+                    wakeMs: null,
+                    wakeStep: null,
+                    resolved: false,
+                }
+            } else if (!entry.blockedOn.target && targetRun && (!entry.blockedOn.name || entry.blockedOn.name === targetName)) {
+                entry.blockedOn.target = targetRun
+            }
+        }
+    }
     if (on?.isAmbient) closeInstant(ctx)
     suspend(ctx, on?.isAmbient ? 'presence' : 'dataflow', { on: on ?? null })
     return { verdict: 'paused' }
@@ -3357,8 +3439,15 @@ function bindFacing(ctx, value, pump) {
     for (const child of head.children.values()) {
         if (!child.origin) return refuse('a standing direction cannot yet carry a child')
     }
-    retainFacing(root, head, reading, refresh)
+    retainFacing(root, head, reading, refresh, value.cue ?? null)
+    markLawSettled(ctx, 'facing:' + head.id)
     return { verdict: 'continue', produced: true }
+}
+function markLawSettled(ctx, address = null) {
+    const lawEntry = (ctx.batch ?? ctx.actorState)?.activeWitness?.law
+    if (!lawEntry) return
+    lawEntry.settled = true
+    if (address != null) lawEntry.address = address
 }
 function law(ctx, value, _route, pump) {
 
@@ -3371,6 +3460,7 @@ function law(ctx, value, _route, pump) {
         const issue = ctx.installation ? 'declare turns inside the drawing that owns the joints'
             : linkTurns(ctx, frames, value.weights)
         if (issue) return woundRelation(ctx, issue, 'relation', value.owner)
+        markLawSettled(ctx, 'turn:' + frames.map(f => f?.id ?? '').join(','))
         return { verdict: 'continue', produced: true }
     }
     const boundTarget = isBeing(value.target) ? value.target : null
@@ -3479,6 +3569,7 @@ function law(ctx, value, _route, pump) {
         ctx.transform.swap(() => SE3.clone(ctx.batch.transform))
     const outcome = applyLaw({ feature: value.feature, target, participants, observer: ctx,
         value: value.value, expression: value.expression, axis: value.axis ?? null, op: value.op, owner: value.owner,
+        cue: value.cue ?? null,
         references, reference,
         sources: [...sources],
         witnesses: [...witnesses].map(f => f.id),
@@ -3531,6 +3622,7 @@ function law(ctx, value, _route, pump) {
         if (born) withdrawPlace(ctx, born, pump)
         return settled
     }
+    markLawSettled(ctx, outcome.address ?? null)
     return { verdict: 'continue', produced: true }
 }
 
@@ -4609,8 +4701,13 @@ export function createScheduler(generator, opts = {}) {
             if (Number.isFinite(t)) root._obsTime = t
             withPlayhead(root, playheadOf(root), () => {
                 const failures = []
-                for (const { id, spec } of readouts.displayMarks()) {
-                    try { redrawVector(spec, readouts.sample(id)) }
+                const moving = frame => {
+                    if (frame.inFlight) return true
+                    for (const head of placementHeads(frame)) if (head.inFlight) return true
+                    return false
+                }
+                for (const { id, kind, spec } of readouts.displayMarks(moving)) {
+                    try { REDRAWN[kind](spec, readouts.sample(id)) }
                     catch (error) { if (!error?.blocked) failures.push(error) }
                 }
                 raiseFailures(failures)
@@ -5121,7 +5218,7 @@ export function createScheduler(generator, opts = {}) {
                     }
 
                     withPlayhead(root, frontier, () => visitPostOrderMotionFirst(root, (ctx) => {
-                        if (parked || driveBlocked(pump) || atRest(ctx) || !pump.execution.permits(ctx) || ctx.resumeAt > frontier) return
+                        if (parked || driveBlocked(pump) || atRest(ctx) || ctx.resumeAt > frontier || !pump.execution.permits(ctx)) return
 
                         const deferredShouts = []
 

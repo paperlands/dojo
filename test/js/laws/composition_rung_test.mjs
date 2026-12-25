@@ -10,6 +10,7 @@
 // (id:laws-decl-point-agent, id:laws-activation-order, D058)
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 
 import { buildWorld, fork, drive } from "./harness.mjs"
 import { frameWorldTransform, worldTransform, lawWorld } from "../../../assets/js/turtling/scheduler.js"
@@ -67,6 +68,30 @@ const rig = (scheduler, framesOf) => {
         up: () => gesture.pointerUp({ pointerId: 1 }),
     }
 }
+
+test("a movable elbow does not pre-clamp the reverse grip to its old circle", () => {
+    const source = readFileSync(new URL('../../../scripts/play/rungs/invisible-rail.plang', import.meta.url), 'utf8')
+    for (const name of ['P','X']) {
+        const s = buildWorld({ breathEvery: 0 })
+        const host = s.hotSwapChild('host',fork('host',source))
+        drive(s)
+        const grip = host.children.get(name)
+        const state = pointStateOf(grip,s)
+        assert.ok(state.truth.distances.some(d => !d.held))
+        assert.equal(state.locus.kind,name === 'P' ? 'circle' : 'plane')
+        const gestures = rig(s,() => [grip])
+        assert.equal(gestures.down(world(grip)).claimed,true)
+        for (const y of [-5,-10,-15,-10,-5,0,5,10,15]) {
+            const x = name === 'P' ? 30+Math.sqrt(900-y*y) : 125
+            gestures.move([x,y,0])
+            const tip = world(host.children.get('X'))
+            assert.equal(measurement(s).status,'valid')
+            assert.ok(Math.abs(tip[0]-120)<1e-6)
+            assert.ok(Math.abs(world(grip)[1]-y)<0.01)
+        }
+        gestures.up()
+    }
+})
 
 test("CI composition rung: construct, agree, grab, drag, then a lawful source revision", () => {
     // The revision is a SECOND declaration, staged behind a `wait` — so the drag below happens

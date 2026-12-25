@@ -253,7 +253,30 @@ function makeScrubEditorHarness(initialDoc, {
     let fieldValue = null
     let fieldConfig = null
 
+    const frames = new Map()
+    let frameId = 0, cue = null
     const win = {
+        innerWidth: 200,
+        document: {
+            createElement: () => ({ style: {}, setAttribute() {}, remove() { cue = null } }),
+            body: { appendChild(el) { cue = el } },
+        },
+        get cue() { return cue },
+        requestAnimationFrame(fn) {
+            frames.set(++frameId, fn)
+            return frameId
+        },
+        cancelAnimationFrame(id) { frames.delete(id) },
+        get pending() { return frames.size },
+        tick(ms) {
+            for (let i = 0; i < ms; i += 16) {
+                clock += 16
+                for (const [id, fn] of [...frames]) {
+                    frames.delete(id)
+                    fn(clock)
+                }
+            }
+        },
         addEventListener(type, fn, capture = false) {
             const key = `${type}:${Boolean(capture)}`
             if (!winListeners.has(key)) winListeners.set(key, new Set())
@@ -455,6 +478,94 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
         assert.deepEqual(commits[0].changes, { from: 3, to: 5, insert: '55.2' })
     })
 
+    function holdAt(x, doc = 'fw 50') {
+        const h = makeScrubEditorHarness(doc, { posAtCoords: () => doc.length - 1 })
+        h.handlers.pointerdown({ pointerId: 7, button: 0, clientX: 40, clientY: 18, preventDefault() {} }, h.view)
+        h.win.emit('pointermove', { pointerId: 7, clientX: x, clientY: 18 })
+        return h
+    }
+
+    test('hold left beyond the available pixels, then brake inside the edge and commit once', () => {
+        const h = holdAt(0)
+        const { win, changes } = h
+        assert.match(win.cue.className, /left/)
+        win.tick(144)
+        assert.equal(changes.at(-1).value, 40)
+        win.tick(640)
+        const low = changes.at(-1).value
+        assert.ok(low < 25)
+        assert.equal(h.doc, 'fw 50')
+        win.emit('pointermove', { pointerId: 7, clientX: 8, clientY: 18 })
+        win.tick(800)
+        assert.equal(changes.at(-1).value, low + 2)
+        assert.equal(win.pending, 0)
+        assert.equal(win.cue, null)
+        win.emit('pointerup', { pointerId: 7 })
+        assert.equal(h.doc, `fw ${low + 2}`)
+        assert.equal(h.dispatches.filter(d => d.changes).length, 1)
+    })
+
+    test('right hold responds to modifier keys without pointer motion and releases the displayed sample', () => {
+        const h = holdAt(199)
+        const { win, changes } = h
+        assert.match(win.cue.className, /right/)
+        const first = changes.at(-1).value
+        win.emit('keydown', { key: 'Shift', shiftKey: true }, true)
+        win.tick(800)
+        const fine = changes.at(-1)
+        assert.ok(fine.value > first && fine.value < first + 5)
+        h.scrubber.present(fine.edit, true)
+        win.emit('keyup', { key: 'Shift', shiftKey: false }, true)
+        win.tick(320)
+        assert.ok(changes.at(-1).value > fine.value + 10)
+        win.emit('pointerup', { pointerId: 7 })
+        assert.equal(h.doc, fine.candidateDoc)
+        assert.equal(win.pending, 0)
+        assert.equal(win.cue, null)
+        assert.equal(win.listenerCount(), 0)
+    })
+
+    test('edge hold stops at a command bound and cannot survive cancellation', () => {
+        const loop = holdAt(0, 'loop 5')
+        loop.win.tick(800)
+        assert.equal(loop.changes.at(-1).value, 1)
+        assert.equal(loop.win.pending, 0)
+        assert.equal(loop.win.cue, null)
+        loop.win.emit('pointerup', {})
+        for (const reason of ['blur', 'pointercancel', 'Escape', 'dispose']) {
+            const h = holdAt(0)
+            h.win.tick(480)
+            if (reason === 'dispose') h.scrubber.dispose()
+            else if (reason === 'Escape') h.win.emit('keydown', {
+                key: 'Escape', preventDefault() {}, stopPropagation() {},
+            }, true)
+            else h.win.emit(reason, {})
+            assert.equal(h.doc, 'fw 50')
+            assert.equal(h.win.pending, 0)
+            assert.equal(h.win.cue, null)
+            assert.equal(h.win.listenerCount(), 0)
+        }
+    })
+    test('the observed value belongs to the displayed edit, never the source or the next gesture', () => {
+        const source = 'speed 50\nfw beacon.x'
+        const h = makeScrubEditorHarness(source, { posAtCoords: () => 6 })
+        h.handlers.pointerdown({ pointerId: 7, button: 0, clientX: 40, clientY: 18, preventDefault() {} }, h.view)
+        h.win.emit('pointermove', { pointerId: 7, clientX: 70, clientY: 18 })
+        const { edit } = h.changes.at(-1)
+        h.scrubber.present(edit, true, { at: source.length, value: 104 })
+        const observation = h.decor.items.at(-1)
+        assert.equal(observation.kind, 'widget')
+        assert.equal(observation.from, source.length)
+        assert.equal(observation.widget.text, '104')
+        assert.equal(h.doc, source)
+        h.win.emit('pointermove', { pointerId: 7, clientX: 100, clientY: 18 })
+        assert.equal(h.decor.items.at(-1).widget.text, '104')
+        h.scrubber.present(h.changes.at(-1).edit, true)
+        assert.equal(h.decor.items.length, 1)
+        h.win.emit('pointercancel', {})
+        assert.equal(h.doc, source)
+        assert.equal(h.decor.items.length, 0)
+    })
     test('the inline number and release follow the displayed sample, not a queued movement', () => {
         const h = makeScrubEditorHarness('fw 50')
         h.handlers.pointerdown({ pointerId: 7, button: 0, clientX: 40, clientY: 18, preventDefault() {} }, h.view)

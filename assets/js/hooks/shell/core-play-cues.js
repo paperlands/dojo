@@ -76,6 +76,16 @@ export function createPlayCues({
         turtle.setCue?.(flashKey, null)
     }
 
+    function playClock({ slot, frameId }) {
+        const { scheduler } = turtle
+        const frame = scheduler?.root?.children.get(slot)
+        if (!frame || frame.id !== frameId) return null
+        const { run } = frame
+        return () => {
+            if (turtle.scheduler !== scheduler || scheduler.root.children.get(slot) !== frame || frame.run !== run) return null
+            return (scheduler.end ?? scheduler.lastTickTime) - (frame.logicalBirth ?? 0)
+        }
+    }
     function endLanding(next = null) {
         landing?.cancel()
         landing = null
@@ -180,7 +190,8 @@ export function createPlayCues({
                 const { cue, id, source } = landing
                 const live = readLiveDoc()
                 const accepted = live?.id === id && live.text === source && admittedFor(live)
-                endLanding(accepted ? cue.yieldLight?.(now()) : null)
+                const clock = accepted && cue.passage?.measure?.startMs != null ? playClock(accepted) : null
+                endLanding(accepted ? cue.yieldLight?.(now(), clock) : null)
             } else resolveTicket()
             refreshLamp()
         },

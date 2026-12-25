@@ -58,12 +58,12 @@ export function affineResidual(term, read) {
 
 const dot = (a, b) => a.reduce((sum, x, i) => sum + x * b[i], 0)
 
-export function minimumNorm(equations, width, { skip = 0, tolerance = ACCEPT_TOL } = {}) {
+export function minimumNorm(equations, width, { skip = 0, tolerance = ACCEPT_TOL, reorthogonalize = false } = {}) {
     const basis = []
     for (const row of equations) {
         const a = row.slice(skip, -1)
         let b = row.at(-1)
-        for (const [u, v] of basis) {
+        for (let pass = 0; pass < (reorthogonalize ? 2 : 1); pass++) for (const [u, v] of basis) {
             const k = dot(a, u)
             for (let i = 0; i < a.length; i++) a[i] -= k * u[i]
             b -= k * v

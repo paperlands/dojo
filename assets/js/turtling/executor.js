@@ -44,6 +44,10 @@ function chargeCommand(state) {
     state.commandCount++
 }
 
+function atBreath(state) {
+    return state.breathEvery !== 0 && state.reductions % state.breathEvery === 0
+}
+
 function chargeReductions(state) {
     state.reductions++
     const budget = state.trialBudget
@@ -53,7 +57,7 @@ function chargeReductions(state) {
         error.kind = 'budget'
         throw error
     }
-    return state.breathEvery !== 0 && state.reductions % state.breathEvery === 0
+    return atBreath(state) || (budget?.pollEvery && state.reductions % budget.pollEvery === 0)
 }
 
 function positiveCeiling(value, what = "command ceiling") {
@@ -170,6 +174,8 @@ export function createActorState(opts = {}, inheritedLimits = null) {
         stmtTag: 0,
         frameName: opts.frameName ?? null,
         witnessObserver: typeof opts.witnessObserver === "function" ? opts.witnessObserver : null,
+        witnessReturn: opts.witnessReturn ?? null,
+        readingsOnly: opts.readingsOnly === true,
         observeEmpty: opts.observeEmpty === true,
         witnessRun: opts.witnessObserver ? Object.freeze({ name: opts.frameName, launchedBy: opts.launchedBy ?? null }) : null,
         touch: null,
@@ -319,7 +325,9 @@ function guardLoop(expr, reading, state, decision = null) {
     else state.deps.guardConstruction?.({ frames: useFrames(use) })
 }
 
-function* conditionHolds(expr, scope, state, span, node = null, onLive = null) {
+function* conditionHolds(expr, scope, state, span, node = null, onLive = null, entry = null) {
+    const reader = entry && state.deps.mathEvaluator.beginArgument ? state.deps.mathEvaluator : null
+    if (reader) reader.beginArgument(state.sourceAdmission?.argumentSite(node, 0)?.range, entry, 0)
     let value
     if (onLive && state.deps.inFigure) {
         const reading = yield* readOrBlock(expr, scope, state.deps, node)
@@ -330,6 +338,10 @@ function* conditionHolds(expr, scope, state, span, node = null, onLive = null) {
         value = yield* evalOrBlock(expr, scope, state.deps)
     }
     const asked = demand(value, { as: 'condition', expr, span })
+    if (reader) {
+        reader.endArgument(value)
+        if (asked.verdict === 'take') entry.condition = asked.value !== 0
+    }
     if (asked.notice) yield asked.notice
     return asked.verdict === 'take' && asked.value !== 0
 }
@@ -343,20 +355,32 @@ function restoreLoop(frame, state) {
 
 const EMPTY_PATH = Object.freeze([])
 
-function turnContext(parent, line, index) {
+function turnContext(parent, line, index, readingsOnly) {
     const mark = Object.freeze({ line, index, parent: parent?.mark ?? null })
+    if (readingsOnly) return { mark, turn: mark }
     return {
         mark, turn: mark, callStack: parent?.callStack ?? EMPTY_PATH,
         loopPath: Object.freeze([...(parent?.loopPath ?? EMPTY_PATH), Object.freeze([line, index])]),
     }
 }
 
-function callContext(parent, line, name) {
+function callContext(parent, line, name, readingsOnly) {
+    const mark = Object.freeze({ name, line, parent: parent?.mark ?? null })
+    if (readingsOnly) return { mark, turn: null }
     return {
-        mark: Object.freeze({ name, line, parent: parent?.mark ?? null }), turn: null,
+        mark, turn: null,
         callStack: Object.freeze([...(parent?.callStack ?? EMPTY_PATH), name]), loopPath: EMPTY_PATH,
     }
 }
+function definitionScope(scope, evaluator) {
+    const captured = project(scope)
+    for (const key of Object.keys(evaluator.constants)) {
+        if (evaluator.deferred?.has(key) || key in captured || isLocal(scope, key)) continue
+        captured[key] = evaluator.constants[key]()
+    }
+    return captured
+}
+
 function witnessScopeOf(scope, state) {
     const locals = scope?.[LOCAL]
     const evaluator = state.deps?.mathEvaluator
@@ -379,8 +403,25 @@ function witnessScopeOf(scope, state) {
     return merged
 }
 
+function finishSighting(entry, state, scope, displaced) {
+    const endWorld = state.deps.space.sample().toWorld(state.transform)
+    entry.endPosition = endWorld.position
+    entry.endRotation = endWorld.rotation
+    entry.displaced = displaced
+    entry.color = state.pen.color
+    if (entry.draw) entry.thickness = state.pen.thickness
+    if (entry.draw != null) entry.durationMs = state.elapsedTime - entry.departureMs
+    entry.scope = witnessScopeOf(scope, state)
+    const trace = state.traceBuilder
+    if (entry.firstPoint === 0 && entry.draw) entry.firstPoint++
+    if (trace && trace.pointCount > entry.firstPoint + 1 && !displaced) {
+        entry.afterPoint = trace.pointCount
+        entry.readTrace = state.readWitnessTrace ??= trace.seal.bind(trace)
+    }
+}
+
 function* breathe(state, stroke) {
-    if (state.flushOnBreath) {
+    if (state.flushOnBreath && atBreath(state)) {
         const path = strokeFlush(stroke)
         if (path) yield path
     }
@@ -427,7 +468,7 @@ function* walkBody(body, rootScope, state, stroke) {
                     if (chargeReductions(state)) yield* breathe(state, stroke)
                     state.loopCounter = i
                     if (state.witnessObserver) {
-                        top.bodyFrame.context = turnContext(top.context, top.node.span?.line, i)
+                        top.bodyFrame.context = turnContext(top.context, top.node.span?.line, i, state.readingsOnly)
                     }
                     if (!top.rehearsal && top.node.meta?.until != null) {
                         adoptRebase(state)
@@ -452,6 +493,7 @@ function* walkBody(body, rootScope, state, stroke) {
                     if (visit) {
                         const name = top.node.meta.visit
                         const child = extend(top.scope, [name])
+                        if (state.witnessObserver) state.deps.mathEvaluator.inheritParameters?.(top.scope, child, [name])
                         bindParameter(child, name, visit.value.place)
                         child[name + '.start'] = visit.value.start ? 1 : 0
                         top.bodyFrame.scope = child
@@ -482,6 +524,9 @@ function* walkBody(body, rootScope, state, stroke) {
 
             if (state.close || top.i >= top.body.length) {
                 const popped = stack.pop()
+                if (popped.returnTo && !state.close && state.rebase === undefined && !state.rebased) {
+                    state.witnessReturn(popped.returnTo, state.deps.space.sample().toWorld(state.transform))
+                }
                 if ('prevCallTag' in popped) state.callTag = popped.prevCallTag
                 continue
             }
@@ -511,9 +556,7 @@ function* walkBody(body, rootScope, state, stroke) {
                 state.observeEmpty && !node.meta?.meadow && !node.meta?.cellFence && node.meta?.comment == null
             ))
             if (state.witnessObserver && node.span?.line != null && observeNode) {
-                const entryWorld = state.deps.space.sample().toWorld(state.transform)
-                const startP = entryWorld.position
-                const startR = entryWorld.rotation
+                const entryWorld = state.readingsOnly ? null : state.deps.space.sample().toWorld(state.transform)
                 witnessEntry = {
                     departureMs: state.elapsedTime,
                     context: top.context ?? null,
@@ -527,10 +570,11 @@ function* walkBody(body, rootScope, state, stroke) {
                     callDepth: scope["__depth__"] || 0,
                     stmtTag: state.stmtTag,
                     penDown: state.pen.down === true,
-                    position: [startP[0], startP[1], startP[2]],
-                    rotation: startR,
+                    position: entryWorld?.position,
+                    rotation: entryWorld?.rotation,
                 }
             }
+            state.activeWitness = witnessEntry
             try {
             switch (node.type) {
 
@@ -612,27 +656,16 @@ function* walkBody(body, rootScope, state, stroke) {
             case 'Call': {
 
                 if (node.value === "fn" || node.value === "func") {
-                    const rawArgs = node.children.map(arg => arg.value)
-
-                    if (rawArgs.length > 2) {
-                        throw new Error(`fn takes a signature and a body, but ${rawArgs.length} arguments were given`)
+                    if (node.children.length > 2) {
+                        throw new Error(`fn takes a signature and a body, but ${node.children.length} arguments were given`)
                     }
-                    const signature = rawArgs[0]
-                    let expression = rawArgs[1] || 0
+                    const signature = node.children[0]?.value
+                    let expression = node.children[1]?.value || 0
                     let writtenName
-                    const fnScope = project(scope)
-                    const ec = state.deps.mathEvaluator.constants
-                    const deferred = state.deps.mathEvaluator.deferred
-                    for (const key of Object.keys(ec)) {
-                        if (deferred?.has(key)) continue
-                        if (key in fnScope) continue
-
-                        if (isLocal(scope, key)) continue
-                        fnScope[key] = ec[key]()
-                    }
                     const parser = state.deps.mathParser
                     if (typeof parser.parseSignature === "function") {
-                        const { name, params } = parser.extractSignature(parser.parseSignature(signature))
+                        const { name, params } = parser.signatureOf?.(signature) ??
+                            parser.extractSignature(parser.parseSignature(signature))
                         if (params.length === 0) {
                             const tree = parseMemo(parser, String(expression), null, scope)
                             if (!readsDeferred(tree, state.deps.mathEvaluator, scope)) {
@@ -656,11 +689,14 @@ function* walkBody(body, rootScope, state, stroke) {
                             }
                         }
                     }
-                    parser.defineFunction(signature, expression, fnScope)
+                    const capture = finiteScalar(expression) && parser.signatureOf
+                        ? undefined : definitionScope(scope, state.deps.mathEvaluator)
+                    parser.defineFunction(signature, expression, capture)
                     state.deps.bindingsChanged?.()
                     if (witnessEntry) {
                         state.deps.mathEvaluator.endArgument?.(witnessEntry.scalar)
                         if (writtenName) witnessEntry.writes = parser.recordDefinition?.(writtenName, witnessEntry.line)
+                        else parser.recordRule?.(signature, node, state.sourceAdmission, state.deps.mathEvaluator.parameters?.get(scope))
                     }
                     break
                 }
@@ -738,7 +774,9 @@ function* walkBody(body, rootScope, state, stroke) {
                             break
                         } catch (error) {
                             if (!error.blocked) throw error
-                            yield { type: 'blocked', target: error.blockedFrame ?? null }
+                            yield error.blockedRef != null
+                                ? { type: 'blocked', target: error.blockedFrame ?? null, ref: error.blockedRef }
+                                : { type: 'blocked', target: error.blockedFrame ?? null }
                         }
                     }
                 }
@@ -805,8 +843,9 @@ function* walkBody(body, rootScope, state, stroke) {
                     if (prevCallTag !== undefined) nextFrame.prevCallTag = prevCallTag
                     if (witnessEntry) {
                         witnessEntry.writes = state.deps.mathEvaluator.bindParameters?.(childScope, userFn.parameters, witnessEntry.line)
-                        nextFrame.context = callContext(top.context, witnessEntry.line, userFn.name ?? (bound || node.value))
+                        nextFrame.context = callContext(top.context, witnessEntry.line, userFn.name ?? (bound || node.value), state.readingsOnly)
                         witnessEntry.invocation = nextFrame.context.mark
+                        if (state.witnessReturn) nextFrame.returnTo = witnessEntry.invocation
                     }
                     stack.push(nextFrame)
                 } else if (!target && !state.motionProtocol && !state.touch && instant(state.pace)) {
@@ -848,6 +887,7 @@ function* walkBody(body, rootScope, state, stroke) {
                             const boundCaptures = node.meta.binding
                                 ? [...Object.keys(captures), node.meta.binding] : Object.keys(captures)
                             const childScope = extend(scope, boundCaptures)
+                            if (witnessEntry) state.deps.mathEvaluator.inheritParameters?.(scope, childScope, boundCaptures)
                             Object.assign(childScope, captures)
                             if (node.meta.binding) {
                                 childScope[node.meta.binding] = event.payload
@@ -859,7 +899,7 @@ function* walkBody(body, rootScope, state, stroke) {
                 } else {
                     if (!top.matched) {
                         const holds = yield* conditionHolds(node.value, scope, state, node.span ?? null, node,
-                            state.deps.inFigure ? guard => (top.guards ??= []).push(guard) : null)
+                            state.deps.inFigure ? guard => (top.guards ??= []).push(guard) : null, witnessEntry)
                         if (holds) {
                             top.matched = true
                             stack.push({ kind: 'block', body: node.children, i: 0, scope, matched: false })
@@ -884,7 +924,10 @@ function* walkBody(body, rootScope, state, stroke) {
                 const event = spawnEvent(state, scope, ambientName, node.children, state.functions,
                     { frame: node.meta?.frame || null, receiver,
                         site: node.span?.line != null ? String(node.span.line) : null, parentTag: state.stmtTag })
-                if (witnessEntry) event.launchedBy = witnessEntry.launch = Object.freeze({ line: witnessEntry.line })
+                if (witnessEntry) {
+                    event.launchedBy = witnessEntry.launch = Object.freeze({ line: witnessEntry.line })
+                    state.deps.mathEvaluator.inheritParameters?.(scope, event.env.scope)
+                }
                 yield event
                 if (state.loop) state.loop.ambientAt = state.elapsedTime
                 break
@@ -902,11 +945,11 @@ function* walkBody(body, rootScope, state, stroke) {
                 break
 
             case 'Law':
-                yield* declareLaw(node, scope, state)
+                yield* declareLaw(node, scope, state, witnessEntry)
                 break
 
             case 'Declaration':
-                yield* declareValue(node, scope, state)
+                yield* declareValue(node, scope, state, witnessEntry)
                 break
 
             case 'Empty':
@@ -935,22 +978,9 @@ function* walkBody(body, rootScope, state, stroke) {
             if (witnessEntry) {
                 const displaced = state.rebase !== undefined || state.rebased === true
                 adoptRebase(state)
-                const endWorld = state.deps.space.sample().toWorld(state.transform)
-                const endP = endWorld.position
                 if (witnessEntry.terms) Object.freeze(witnessEntry.terms)
-                witnessEntry.endPosition = endP
-                witnessEntry.endRotation = endWorld.rotation
-                witnessEntry.displaced = displaced
-                witnessEntry.color = state.pen.color
-                if (witnessEntry.draw) witnessEntry.thickness = state.pen.thickness
-                if (witnessEntry.draw != null) witnessEntry.durationMs = state.elapsedTime - witnessEntry.departureMs
-                witnessEntry.scope = witnessScopeOf(scope, state)
-                const trace = state.traceBuilder
-                if (witnessEntry.firstPoint === 0 && witnessEntry.draw) witnessEntry.firstPoint++
-                if (trace && trace.pointCount > witnessEntry.firstPoint + 1 && !displaced) {
-                    witnessEntry.afterPoint = trace.pointCount
-                    witnessEntry.readTrace = state.readWitnessTrace ??= trace.seal.bind(trace)
-                }
+                if (witnessEntry.applications) Object.freeze(witnessEntry.applications)
+                if (!state.readingsOnly) finishSighting(witnessEntry, state, scope, displaced)
                 state.witnessObserver(witnessEntry)
             }
             } catch (error) {
@@ -974,6 +1004,8 @@ function* walkBody(body, rootScope, state, stroke) {
                     continue
                 }
                 throw error
+            } finally {
+                state.activeWitness = null
             }
         }
     } finally {
@@ -1094,7 +1126,14 @@ function commitInstant(state, stroke, from, result, draw, basis, fromWorld, atom
     if (!effects) return null
     const out = []
     for (const event of effects) {
-        if (event.type === "wait") {
+        if (event.type === "label" && state.sourceAdmission) {
+            const admission = state.sourceAdmission
+            event.tagSpace = admission.provenance
+            event.inscription = Object.freeze({
+                index: ++admission.labelCount, tag: state.stmtTag, line: state.traceSpan?.line, text: event.text,
+            })
+            if (state.activeWitness) state.activeWitness.inscription = event.inscription
+        } else if (event.type === "wait") {
             measure(state.elapsedTime + event.duration, { as: consumerOf(state), expr: "elapsed time" })
             const path = strokeFlush(stroke)
             if (path) out.push(path)

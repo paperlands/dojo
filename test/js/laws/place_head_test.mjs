@@ -7,7 +7,10 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { SE3 } from "../../../assets/js/turtling/se3.js"
 import { frameWorldTransform, worldTransform, takeSync } from "../../../assets/js/turtling/scheduler.js"
+import { worldHeadAt } from "../../../assets/js/turtling/frame_tree.js"
+import { facingOf } from "../../../assets/js/turtling/facing.js"
 import { buildWorld, fork, drive } from "./harness.mjs"
+import { walk } from "./walk.mjs"
 
 const close = (actual, expected) => actual.forEach((n, i) =>
     assert.ok(Math.abs(n - expected[i]) < 1e-6, `${actual} != ${expected}`))
@@ -62,8 +65,6 @@ test("the canvas offers a hand only to an unanchored place", () => {
     const turtle = readFileSync(new URL("../../../assets/js/turtling/turtle.js", import.meta.url), "utf8")
     assert.match(turtle, /pinOf\(frame, \{ world: worldTransform\(frame(?:, t)?\), head/,
         "a derived figure's pin marks its birth, and an ordinary place's its accepted world pose")
-    assert.match(turtle, /const head = frameWorldTransform\(frame(?:, t)?\)/,
-        "the head it measures against is where the place walked to")
     assert.match(turtle, /head\.rotation\.rotateVec\(FACING_STEP, 0, 0\)/,
         "the arm is the place's own heading, not the paper's north")
     assert.match(turtle, /pointCandidates\(scheduler\.registry\.values\(\), frame =>\s*exposed\(frame\) && read\(frame\)\.interaction\.offered\)/,
@@ -72,5 +73,16 @@ test("the canvas offers a hand only to an unanchored place", () => {
     assert.doesNotMatch(turtle, /\bfreePoint\(/, "the pin loop reads the state, not a second predicate")
     assert.match(turtle, /this\._handle = \{[\s\S]{0,600}?handle\.grabbed/,
         "the canvas wrapper forwards the gesture's holding — the seam crosses the canvas")
+})
+
+test("a birth heading is measured while a singular standing facing has no measured pose", () => {
+    const w = walk("let A\nlet needle\nlet needle.facing = (1/A.x, 1)")
+    const a = w.point("A"), needle = w.point("needle")
+    assert.equal(facingOf(a), undefined)
+    close(worldHeadAt(a).rotation.rotateVec(1, 0, 0), [1, 0, 0])
+    close(worldHeadAt(a).position, frameWorldTransform(a).position)
+    assert.ok(facingOf(needle), "the standing rule remains")
+    assert.equal(worldHeadAt(needle), null, "no measured direction")
+    close(frameWorldTransform(needle).position, worldTransform(needle).position)
 })
 

@@ -1,4 +1,5 @@
-import { formatReading } from './series-reading.js'
+import { paintText } from '../kernel/motion.js'
+import { formatReading, REEL_SIZE } from './series-reading.js'
 import { visitDrag, visitWheel, withinGrip } from './visit-motion.js'
 
 const indexAt = event => {
@@ -13,22 +14,26 @@ export function paintReel(reel, { samples, visitIndex: at, visitCount: count, re
     const slide = at != null && at !== previous && Number.isFinite(previous) &&
         !reel.parentElement?.dataset.winding && motion(doc.defaultView)
     reel.dataset.center = at ?? ''
-    reel.dataset.progress = at == null ? count > 3 ? '…' : '' : `${at + 1}/${count}`
+    reel.dataset.progress = at == null ? count > REEL_SIZE ? '…' : '' : `${at + 1}/${count}`
     if (loopPosition) reel.dataset.loopPosition = 'true'
     else delete reel.dataset.loopPosition
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < REEL_SIZE; i++) {
         const index = first + i
-        const cell = reel.children[i] ?? reel.appendChild(doc.createElement('span'))
-        cell.className = index === at ? 'cm-witness-now' : 'cm-witness-neighbor'
-        cell.style?.setProperty('--slot', i + 1)
-        cell.style?.setProperty('--side', i - 1)
+        let cell = reel.children[i]
+        if (!cell) {
+            cell = reel.appendChild(doc.createElement('span'))
+            cell.style?.setProperty('--slot', i + 1)
+            cell.style?.setProperty('--side', i - 1)
+        }
+        const role = index === at ? 'cm-witness-now' : 'cm-witness-neighbor'
+        if (cell.className !== role) cell.className = role
         if (index < 0 || index >= count || (following && index > at)) {
             delete cell.dataset.visit
-            cell.textContent = ''
+            paintText(cell, '')
             cell.title = ''
         } else {
             cell.dataset.visit = String(index)
-            cell.textContent = index === at ? reading.number : formatReading(samples[index])
+            paintText(cell, index === at ? reading.number : formatReading(samples[index]))
             cell.title = following ? '' : `Visit ${index + 1}/${count} · click to focus, drag or scroll to scrub`
         }
         if (slide) cell.animate([{ translate: `${Math.sign(at - previous) * 80}%` }, { translate: '0%' }],
@@ -36,12 +41,36 @@ export function paintReel(reel, { samples, visitIndex: at, visitCount: count, re
     }
 }
 
+function sparkPath(button) {
+    const owner = button.parentElement?.className === 'cm-witness-group' ? button.parentElement : button
+    const spark = owner.nextElementSibling
+    const name = spark?.dataset?.source
+    if (!name) return
+    const source = button.closest('.cm-content')?.querySelector('.cm-observed')
+    if (!source) return
+    const from = source.getBoundingClientRect(), to = spark.getBoundingClientRect()
+    const dx = from.left - to.left
+    const dy = (from.top + from.bottom - to.top - to.bottom) / 2
+    return distance => {
+        const current = owner.nextElementSibling
+        if (current?.dataset?.source !== name) return
+        if (distance) {
+            current.dataset.winding = 'true'
+            current.style.setProperty('--flight', `${dx * distance}px ${dy * distance}px`)
+        } else {
+            delete current.dataset.winding
+            current.style.removeProperty('--flight')
+        }
+    }
+}
 function settle(button, hand) {
     if (!hand) return
     if (hand.frame != null) hand.win.cancelAnimationFrame(hand.frame)
     hand.frame = null
     delete button.dataset.winding
     button.style?.removeProperty('--wind')
+    hand.spark?.(0)
+    hand.spark = null
 }
 
 function coast(button, hand, trajectory, wind) {
@@ -69,17 +98,30 @@ export function createVisitReel(roll, preview, focus) {
         if (restore) preview?.(hand.term, null)
     }
 
+    function gripOf({ term, visitIndex, visitCount, walk, walkIndex }) {
+        const origin = walk ? walkIndex ?? walk.outward[visitIndex] : visitIndex
+        const entry = walk && !walk.retracing && walkIndex == null && visitIndex != null
+        const grip = { term, visitIndex, visitCount }
+        if (walk) Object.assign(grip, { walk, walkIndex, origin: origin ?? -1, entry })
+        return {
+            grip, origin,
+            range: walk ? { visitIndex: origin, visitCount: walk.steps.length + (entry ? 1 : 0) } : grip,
+            target: index => walk ? walk.outward[index] ?? null : index,
+        }
+    }
+
     function gripEmber(button, widget, event, hand) {
         if (event.button !== 0 || event.isPrimary === false || hand.down) return
         settle(button, hand)
         const { pointerId, clientX, clientY } = event
-        const { term, visitIndex, visitCount } = widget
-        const grip = { term, visitIndex, visitCount }
-        const hit = indexAt(event)
-        const drag = visitDrag(grip, atFocus(hand, event) ? visitIndex : hit, event.timeStamp)
+        const { grip, origin, range, target } = gripOf(widget)
+        const tapped = indexAt(event)
+        const hit = atFocus(hand, event) ? origin : target(tapped)
+        const drag = visitDrag(range, hit, event.timeStamp, grip.walk ? 8 : 1)
         hand.tap = null
         const animate = motion(hand.win)
-        let last = visitIndex
+        if (animate) hand.spark = sparkPath(button)
+        let last = origin
         moved.delete(button)
         hand.down = true
         button.setPointerCapture(pointerId)
@@ -87,9 +129,14 @@ export function createVisitReel(roll, preview, focus) {
         function wind({ index: next, offset }) {
             if (animate) button.style.setProperty('--wind', offset)
             clearProbe(hand, last === next)
-            if (last === next) return
-            last = next
-            roll(next == null ? 0 : next - (visitIndex ?? -1), grip)
+            if (last !== next) {
+                last = next
+                roll(next == null ? 0 : next - (origin ?? -1), grip)
+            }
+            if (hand.spark) {
+                const between = next != null && next + offset > 0 && next + offset < range.visitCount - 1
+                hand.spark(between ? (offset > 0 ? 1 : 0) - offset : 0)
+            }
         }
 
         button.onpointermove = e => {
@@ -107,17 +154,17 @@ export function createVisitReel(roll, preview, focus) {
             button.onpointermove = hand.hover
             button.onpointerup = button.onpointercancel = button.onlostpointercapture = null
             if (!moved.has(button)) {
-                if (e.type === 'pointerup') hand.tap = hit
+                if (e.type === 'pointerup') hand.tap = tapped
                 if (e.type !== 'pointerup' || !button.matches?.(':hover')) clearProbe(hand, true)
                 return
             }
             if (e.type !== 'pointerup' || (!widget.watching && !button.matches?.(':hover'))) {
                 settle(button, hand)
-                roll(0, grip)
+                roll(0, { ...grip, restore: true })
                 return
             }
             if (!widget.watching) hand.restore ??= grip
-            coast(button, hand, animate && drag.release(e.timeStamp), wind)
+            coast(button, hand, !grip.walk && animate && drag.release(e.timeStamp), wind)
         }
     }
 
@@ -151,8 +198,8 @@ export function createVisitReel(roll, preview, focus) {
             hand = { term: widget.term, wheel: visitWheel(), win: button.ownerDocument?.defaultView }
             hands.set(button, hand)
         }
-        const { term, visitIndex, visitCount } = widget
-        const grip = { term, visitIndex, visitCount }
+        const { term, visitIndex } = widget
+        const { grip, origin, range, target } = gripOf(widget)
         if (hand.at != null && (hand.center !== visitIndex || hand.watching !== widget.watching))
             clearProbe(hand, false)
         hand.center = visitIndex
@@ -177,7 +224,7 @@ export function createVisitReel(roll, preview, focus) {
             clearProbe(hand, true)
             if (hand.restore && !widget.watching) {
                 settle(button, hand)
-                roll(0, hand.restore)
+                roll(0, { ...hand.restore, restore: true })
             }
             hand.restore = null
         }
@@ -189,13 +236,13 @@ export function createVisitReel(roll, preview, focus) {
             e.preventDefault()
             e.stopPropagation()
             settle(button, hand)
-            const hit = atFocus(hand, e) ? visitIndex : indexAt(e)
-            const next = hand.wheel(distance, e.deltaMode, e.timeStamp, grip, hit)
+            const hit = atFocus(hand, e) ? origin : target(indexAt(e))
+            const next = hand.wheel(distance, e.deltaMode, e.timeStamp, range, hit)
             if (next == null) return
-            clearProbe(hand, visitIndex === next)
-            if (next === visitIndex) return
+            clearProbe(hand, origin === next)
+            if (next === origin) return
             if (!widget.watching) hand.restore ??= grip
-            roll(next - (visitIndex ?? -1), grip)
+            roll(next - (origin ?? -1), grip)
         }
     }
 

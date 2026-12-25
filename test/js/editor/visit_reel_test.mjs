@@ -61,6 +61,31 @@ test('a wheel burst begins on the pointed visit, then steps from the new center'
     assert.equal(wheel(-36, 0, 280, grip(5), 4), 3)
 })
 
+test('a spark retraces the same fraction of a scrub, with no independent clock', () => {
+    for (const reduced of [false, true]) {
+        const r = reel({ reduced })
+        const style = new Map()
+        r.button.nextElementSibling = {
+            dataset: { source: 'beacon' },
+            getBoundingClientRect: () => ({ left: 240, top: 10, bottom: 30 }),
+            style: { setProperty: (k, v) => style.set(k, v), removeProperty: k => style.delete(k) },
+        }
+        r.button.closest = () => ({ querySelector: () => ({
+            getBoundingClientRect: () => ({ left: 120, top: 70, bottom: 90 }),
+        }) })
+        r.press()
+        r.wind(9, 100)
+        const middle = style.get('--flight')
+        assert.equal(middle, reduced ? undefined : '-60px 30px')
+        r.wind(18, 200)
+        assert.equal(style.has('--flight'), false)
+        r.wind(9, 300)
+        assert.equal(style.get('--flight'), middle)
+        assert.equal(r.frames.size, 0)
+        r.release(400)
+        assert.equal(style.has('--flight'), false)
+    }
+})
 test('a captured click focuses the pressed visit; a drag there starts from the new center', () => {
     const r = reel()
     r.press(2)

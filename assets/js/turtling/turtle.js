@@ -14,6 +14,7 @@ import { createViewSnapshot, pointProjector, segmentProjector, reframeCamera, ap
 import { createObservation, reflectView } from "./optics.js"
 import { createSightCue } from "./sight_cue.js"
 import { createScheduler, metaRoot, sumCounts, frameWorldTransform, worldTransform, localPoseAt } from "./scheduler.js"
+import { worldHeadAt } from "./frame_tree.js"
 import { formatAmbientSnapshot } from "./ambient_beings.js"
 import { SE3 } from "./se3.js"
 import { pointStateOf, preparePointRead } from "./laws/point_state.js"
@@ -22,6 +23,7 @@ import { labInputs } from "./lab.js"
 import { createFocus, resolveAddress, resolveBeing } from "./focus.js"
 import { isBeing } from "./frame.js"
 import { hatchVerdict } from "./hatch.js"
+import { handTrace } from "./profile/hand_trace.js"
 import { createGesture, moveGesture } from "./laws/gesture.js"
 import { exposed, pointCandidates } from "./laws/batch.js"
 import { viewMapping, snapshotViewMapping, hitTest } from "./laws/handle.js"
@@ -513,6 +515,7 @@ export class Turtle {
             if (this._cues.get(key) === cue) return
             this._cues.set(key, cue)
         }
+        handTrace?.cue(this, key)
         this.requestRender()
     }
 
@@ -781,13 +784,8 @@ export class Turtle {
         const vectors = this.compositor?.vectorNames?.() ?? []
 
         const pinLamps = new Map()
-        for (const cue of this._cues?.values() ?? []) {
-            const lamps = cue.pinState?.(now)
-            if (!lamps) continue
-            for (const id of lamps.fading ?? []) pinLamps.set(id, lamps.fade)
-            for (const id of lamps.pins ?? []) pinLamps.set(id, lamps.intensity)
-        }
-        const lampColor = pinLamps.size ? readCuePalette().sun : null
+        for (const cue of this._cues?.values() ?? []) cue.lightPins?.(pinLamps, now)
+        const lampPalette = pinLamps.size ? readCuePalette() : null
         let drew = false
         const drawCtx = () => {
             if (!drew) {
@@ -898,16 +896,17 @@ export class Turtle {
             if (state.private) continue
 
             const v = getView()
-            const head = frameWorldTransform(frame, t)
-            const pin = pinOf(frame, { world: worldTransform(frame, t), head,
-                withHead: this.compositor?.renderOf(frame.id)?.visible ?? false })
+            const measured = worldHeadAt(frame, t)
+            const head = measured ?? SE3.compose(worldTransform(frame, t), localPoseAt(frame, t))
+            const visibleHead = this.compositor?.renderOf(frame.id)?.visible ?? false
+            const pin = pinOf(frame, { world: worldTransform(frame, t), head, withHead: visibleHead })
             const at = v.project(pin.pose.position)
             if (!at) continue
 
             const [fx, fy, fz] = head.rotation.rotateVec(FACING_STEP, 0, 0)
-            const facing = v.project([
+            const facing = measured ? v.project([
                 head.position[0] + fx, head.position[1] + fy, head.position[2] + fz,
-            ])
+            ]) : null
             const touchable = state.interaction.offered
 
             if (touchable) offerable.push({ name: frame.name, frame, at: v.project(state.at) })
@@ -919,29 +918,23 @@ export class Turtle {
             if (held) drawHeldSpokes(drawCtx(), v.project, state.truth.spokes,
                 worldTransform(frame.parent, t).position, pin.pose.position)
             const ctx = drawCtx()
-            const cue = gestureCue(readout ?? undefined)
-            const visibleHead = this.compositor?.renderOf(frame.id)?.visible ?? false
-            const label = pinLabelGeometry({
-                cx: at.x, cy: at.y, name: frame.name, kind: pin.kind, active: frame.done !== true,
-                withHead: visibleHead, touchable, held, accepted: frame.transform.deref().position,
-                cue, ghost: held ? null : ghost,
-            })
-            const box = nameBox(ctx, {
-                cx: at.x, cy: label.cy, right: overlay.right, lines: label.lines, gap: label.gap,
-            })
-            const labelDy = clearance.freeSlot(box, { step: 13, tries: 2, kinds: ['guide', 'pin', 'pin-label'] })
-            drawPin(ctx, {
+            const piece = {
                 cx: at.x, cy: at.y, right: overlay.right, name: frame.name,
                 ink: this._inkOf(frame),
-                lampIntensity: pinLamps.get(frame.id), lampColor,
+                lampIntensity: pinLamps.get(frame.id), palette: lampPalette,
                 kind: pin.kind, active: frame.done !== true,
                 withHead: visibleHead,
                 touchable, held, accepted: frame.transform.deref().position,
                 facing: facing ? { x: facing.x - at.x, y: facing.y - at.y } : null,
-                cue,
+                cue: gestureCue(readout ?? undefined),
                 ghost: held ? null : ghost,
-                labelDy,
+            }
+            const label = pinLabelGeometry(piece)
+            const box = nameBox(ctx, {
+                cx: at.x, cy: label.cy, right: overlay.right, lines: label.lines, gap: label.gap,
             })
+            const labelDy = clearance.freeSlot(box, { step: 13, tries: 2, kinds: ['guide', 'pin', 'pin-label'] })
+            drawPin(ctx, { ...piece, labelDy }, label)
             clearance.reserveCircle({ x: at.x, y: at.y, r: label.radius, kind: 'pin' })
             clearance.reserveBox(
                 { x0: box.x0, y0: box.y0 + labelDy, x1: box.x1, y1: box.y1 + labelDy },
@@ -1067,6 +1060,18 @@ export class Turtle {
         let segProj = null, pointProj = null
         const getSegProj = () => (segProj ??= segmentProjector(view))
         const ox = overlay.left, oy = overlay.top
+        const visibleHeadAt = (frameId, worldPos) => {
+            if (frameId == null || !worldPos) return null
+            const info = this.compositor?.renderOf?.(frameId)
+            if (!info?.visible || !(info.headScale > 0)) return null
+            const frame = scheduler.registry.get(frameId)
+            if (!frame) return null
+            const live = frameWorldTransform(frame, this.compositor?.playhead)
+            if (!live?.position) return null
+            const [x, y, z] = live.position
+            const d2 = (x - worldPos[0]) ** 2 + (y - worldPos[1]) ** 2 + (z - worldPos[2]) ** 2
+            return d2 <= 1e-4 ? { scale: info.headScale, rotation: live.rotation } : null
+        }
         const baseEnv = {
             scheduler,
             overlay,
@@ -1079,17 +1084,8 @@ export class Turtle {
                 const frame = frameId != null ? scheduler.registry.get(frameId) : null
                 return frame ? this._inkOf(frame) : null
             },
-            headScaleOf: (frameId, worldPos) => {
-                if (frameId == null || !worldPos) return null
-                const info = this.compositor?.renderOf?.(frameId)
-                if (!info?.visible || !(info.headScale > 0)) return null
-                const frame = scheduler.registry.get(frameId)
-                if (!frame) return null
-                const live = frameWorldTransform(frame, this.compositor?.playhead)?.position
-                if (!live) return null
-                const dx = live[0] - worldPos[0], dy = live[1] - worldPos[1], dz = live[2] - worldPos[2]
-                return dx * dx + dy * dy + dz * dz <= 1e-4 ? info.headScale : null
-            },
+            visibleHeadAt,
+            headScaleOf: (id, at) => visibleHeadAt(id, at)?.scale ?? null,
             project: (from, to) => {
                 const line = getSegProj()(from, to)
                 if (!line) return null
@@ -1595,6 +1591,7 @@ export class Turtle {
     onFrame(t) {
         this._renderRequested = false
         let controlsChanged = false
+        let labelsBreathing = false
         const now = performance.now()
         const walking = !!this.scheduler && !this.scheduler.done
 
@@ -1609,6 +1606,7 @@ export class Turtle {
             this._syncEye()
             controlsChanged = this._activeEye == null ? this.stage.controls.update() : false
             if (this._activeEye) this._lastView = this._readEye(this._activeEye, { frame: ++this._frameSeq })
+            labelsBreathing = this.compositor.lightLabels?.(this._cues, now) === true
             this._renderCompositorFrame()
 
             const rec = this.stage.recorder
@@ -1660,7 +1658,10 @@ export class Turtle {
         }
 
         try {
-            if (!unavailable) this._drawCues(now, pinsDrew, this._clearance)
+            if (!unavailable) {
+                this._drawCues(now, pinsDrew, this._clearance)
+                handTrace?.submitted(this)
+            }
         } catch (error) {
             console.error('cue draw error:', error)
         }
@@ -1673,7 +1674,7 @@ export class Turtle {
             if (cue.focusLight) focusLight = Math.max(focusLight, cue.focusLight(now))
         }
 
-        this._keepRendering = (walking && !this.compositor?.held) || recording || controlsChanged || controlsSettling
+        this._keepRendering = (walking && !this.compositor?.held) || recording || controlsChanged || controlsSettling || labelsBreathing
             || verdict.owed || this._snapOwed || this.stage.hatching || !!this._ghost || !!this._handFlash || cueAnimating
 
         this._sayProgress(now)

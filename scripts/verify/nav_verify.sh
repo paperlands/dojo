@@ -32,7 +32,7 @@ untracked=$(grep -E '^[[:space:]]*:PATH:' navigation.org | sed -E 's/^[[:space:]
     case "$file" in
       specs/*)
         if [ -d specs/.git ] || git -C specs rev-parse --git-dir >/dev/null 2>&1; then
-          if [ -z "$(git -C specs ls-files -- "$file" | head -1)" ]; then
+          if [ -z "$(git -C specs ls-files -- "${file#specs/}" | head -1)" ]; then
             echo "UNTRACKED navigation.org hotpath (specs repo): $file"
           fi
         fi

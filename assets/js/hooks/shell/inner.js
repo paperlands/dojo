@@ -115,6 +115,7 @@ function mountInner(hook, { term, cm6 }) {
         viewOf: () => term.shell,
         bufferIdOf: () => term.currentBufferId?.() ?? null,
         readPlay: () => dial?.read?.() ?? null,
+        admitted: live => core.admitted(live),
         onVisitChange: () => sill?.paint(),
         visitComparison,
         onAuditionVisibilityChange: event => playCues?.onAttentionChange(event),

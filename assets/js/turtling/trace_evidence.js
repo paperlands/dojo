@@ -71,11 +71,14 @@ export function sourceAdmission(ast, basis) {
         const children = node.children ?? []
         if (node.type === 'Call' || node.type === 'Define')
             sites.set(node, { statementSite, children: node.type === 'Define' ? node.meta.args : children, args: null })
+        else if (node.type === 'When' && !node.meta?.event)
+            sites.set(node, { statementSite, children: [node], args: null })
         for (let i = children.length - 1; i >= 0; i--) pending.push(children[i])
     }
     return {
         source, spanTable,
         provenance: createProvenanceTable(),
+        labelCount: 0,
         argumentSite: (node, index) => {
             if (!Number.isSafeInteger(index)) return null
             const site = sites.get(node)

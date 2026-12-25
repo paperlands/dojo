@@ -55,8 +55,12 @@ defmodule Dojo.Cluster.NetworkMonitor do
   def handle_info(:poll, state) do
     state =
       case read_ips() do
-        {:ok, new_ips} -> debounce_ip_change(new_ips, state)
-        :unavailable -> state
+        {:ok, new_ips} ->
+          Dojo.Desktop.network(new_ips)
+          debounce_ip_change(new_ips, state)
+
+        :unavailable ->
+          state
       end
 
     schedule_poll()

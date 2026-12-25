@@ -1,0 +1,82 @@
+hide
+let p = 3
+let q = -2
+let rA = 90
+let rB = 60
+let hidden = 1/4
+
+fn unit(t) [cos(t), sin(t), 0]
+fn blend(a, b, t) a + t*(b - a)
+
+color silver
+let ringA = path(rA*unit, 0..360)
+let ringB = path(rB*unit, 0..360)
+let rail = path((-80,-120),(80,-120))
+
+jmpto 0 -120
+let dial
+let dial.y = -120
+let dial.z = 0
+let dial.x >= -80
+let dial.x <= 80
+let u = (dial.x + 80)/160
+color coral
+bold 4
+let grip = path((dial.x,-126),(dial.x,-114))
+bold 1
+jmpto 0 0
+
+as motor do
+end
+
+as armA do
+  as pin do
+    color teal
+    bold 2
+    fw rA
+  end
+  fn tip pin.position
+  as rider do
+    jmp ((1-hidden)*rA)
+    as link do
+      color steelblue
+      bold 2
+      fw (hidden*rB)
+      as nib do
+        color gold
+        bold 2
+        let onWheel = trace me rider
+        color coral
+        bold 3
+        let onFloor = trace me world
+        show 6
+      end
+    end
+  end
+  let rider.turn = ((q-p)/p)*my.turn
+end
+
+as armB do
+  as pin do
+    color tomato
+    bold 2
+    fw rB
+  end
+  fn tip pin.position
+end
+
+let armA.turn = p*motor.turn
+let armB.turn = q*motor.turn
+
+color steelblue
+bold 2
+let bar = path(armA.tip,armB.tip)
+let bead = blend(armA.tip,armB.tip,u)
+color gold
+bold 4
+let marker = path(bead + [-4,0,0], bead + [4,0,0])
+
+as motor do
+  turnSpeed 45
+  lt 360
+end

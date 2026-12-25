@@ -1,0 +1,44 @@
+hide
+jmpto -40 -122
+let dial
+let dial.y = -122
+let dial.z = 0
+let dial.x >= -100
+let dial.x <= 100
+jmpto 0 0
+
+fn unit(t) [cos(t),sin(t),0]
+fn forward(t) 90*unit(t)
+fn counter(t) 60*unit(-t)
+fn blend(a,b,u) a+u*(b-a)
+
+let u = (dial.x+100)/200
+let bead = blend(forward,counter,u)
+let mate = blend(counter,forward,u)
+let middle = blend(bead,mate,1/2)
+
+let turns = steps(0..360,48)
+
+def ties a b do
+  hide
+  loop t in steps(0..330,11) do
+    jmpto a(t)
+    goto b(t)
+  end
+end
+
+color silver
+let rail = path((-100,-122),(100,-122))
+let threads = ties bead mate
+let guide = path(middle,turns)
+color coral
+bold 5
+let grip = path((dial.x,-129),(dial.x,-115))
+bold 2
+color steelblue
+let echo = path(mate,turns)
+color teal
+let ink = path(bead,turns)
+color gold
+bold 4
+let tip = path(bead,steps(0..60,8))

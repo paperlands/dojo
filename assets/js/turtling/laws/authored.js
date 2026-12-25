@@ -544,6 +544,18 @@ export function makeAffineTerm(references, value, source, sections, live = null)
     return term
 }
 
+export function freeAxes(laws, ids) {
+    const axes = new Map(ids.map((id) => [id, new Set([0, 1, 2])]))
+    for (const law of laws) {
+        const id = law.endpoints[0]
+        if (law.feature === 'coordinate' && coordinateOp(law) === '=') axes.get(id)?.delete(AXIS_IDX[law.axis])
+        if (law.feature === 'position') axes.delete(id)
+    }
+    for (const [id, free] of axes) {
+        if (!free.size) axes.delete(id)
+    }
+    return axes
+}
 export function affinePlan(laws, seeds, movable) {
     const pending = laws.filter((law) => law.feature === 'affine').map((law) => [affineTerm(law), law.endpoints, law.witnesses ?? []])
     const island = new Set(seeds), rows = []
@@ -562,15 +574,7 @@ export function affinePlan(laws, seeds, movable) {
         }
     }
     if (!rows.length) return null
-    const axes = new Map([...island].filter(movable).map((id) => [id, new Set([0, 1, 2])]))
-    for (const law of laws) {
-        const id = law.endpoints[0]
-        if (law.feature === 'coordinate' && coordinateOp(law) === '=') axes.get(id)?.delete(AXIS_IDX[law.axis])
-        if (law.feature === 'position') axes.delete(id)
-    }
-    for (const [id, free] of axes) {
-        if (!free.size) axes.delete(id)
-    }
+    const axes = freeAxes(laws, [...island].filter(movable))
     const project = (ctx, responds) => affineProject(rows, ctx.worldOf,
         id => responds && !responds(id) ? [] : [...(axes.get(id) ?? [])], witnesses)
     return { axes, project }

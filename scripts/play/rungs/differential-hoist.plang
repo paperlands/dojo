@@ -1,0 +1,73 @@
+hide
+let left = 36
+let right = 18
+let pen = 9
+
+fn mean(a,b) (a+b)/2
+fn split(a,b) (b-a)/2
+let wheel = mean(left,right)
+let mid = split(left,right)
+let stop = pi*left
+
+let A = (-left,0)
+let B = (right,0)
+let O = (mid,-135)
+jmpto (-left) left
+let L
+jmpto right (-right)
+let R
+jmpto mid (-135-mid)
+let M
+let L.x = -left
+let L.z = 0
+let R.x = right
+let R.z = 0
+let L.y >= -stop
+let L.y <= stop
+let R.y >= -stop
+let R.y <= stop
+
+let (L.position-A.position)+(R.position-B.position) = 2*(M.position-O.position)
+let (L.position-A.position)/left = (B.position-R.position)/right
+
+fn turnOf(d,r) 180*d/(pi*r)
+fn ink(h,s) (pen*cos(turnOf(s,wheel)),h+pen*sin(turnOf(s,wheel)))
+fn enlarge(p) (150+4*p.x,4*p.y)
+let mark = ink(M.y-O.y,split(L.y,R.y))
+let nib = (M.x+mark.x,O.y+mark.y)
+let copy = enlarge(mark)
+
+fn take(t) left*t
+fn give(t) -right*t
+let lift = mean(take,give)
+let roll = split(take,give)
+fn forecast(t) enlarge(ink(lift(t),roll(t)))
+color silver
+let paper = path(forecast,steps(-pi..pi,96))
+
+fn drum(r,t) (r*cos(t),135+r*sin(t))
+fn outer(t) drum(left,t)
+fn inner(t) drum(right,t)
+fn pulley(t) (M.x+wheel*cos(t),M.y+wheel*sin(t))
+let rim = path(outer,0..360)
+let hub = path(inner,0..360)
+let sheave = path(pulley,0..360)
+color teal
+let strand = path((-left,135),(-left,M.y))
+let returnSide = path((right,M.y),(right,135))
+bold 2
+let winding = path((0,135),outer(-turnOf(L.y,left)))
+let sling = path(pulley,180..360)
+color gold
+let unwinding = path((0,135),inner(180+turnOf(R.y,right)))
+let arm = path((M.x,M.y),(nib.x,nib.y))
+bold 4
+color coral
+fn grip(p) path((p.x-5,p.y),(p.x+5,p.y))
+let pull = grip(L)
+let feed = grip(R)
+let axle = grip(M)
+color gold
+let dot = grip(copy)
+bold 2
+let record = trace copy world

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
-    encounterIndex, hasDistinctTimes, visitIndexAtTime,
+    encounterIndex, hasDistinctTimes, instantSlice, stepEncounter, visitIndexAtTime,
     collectSightingSwatches, createWitnessCollector, formatSightingLabel, nearestSighting,
     sightingEpoch, sightingsAtLine, summarizeLine,
 } from '../../../assets/js/turtling/witness.js'
@@ -36,6 +36,31 @@ test('the clock returns original visit ordinals across gaps, ties and out-of-ord
     assert.equal(encounterIndex(sameTime, 500), 1)
 })
 
+test('instantSlice and stepEncounter walk causal (atMs, seq) order inside zero-dt instants', () => {
+    const rows = Object.freeze([
+        Object.freeze({ atMs: 500, seq: 12 }),
+        Object.freeze({ atMs: 0, seq: 2 }),
+        Object.freeze({ atMs: 500, seq: 9 }),
+        Object.freeze({ atMs: 500, seq: 15 }),
+        Object.freeze({ atMs: 1000, seq: 20 }),
+    ])
+    // Sorted (atMs, seq) order is: [1@0(seq2), 2@500(seq9), 0@500(seq12), 3@500(seq15), 4@1000(seq20)]
+    assert.equal(instantSlice(rows, 1), null, 'singleton instant returns null')
+    assert.deepEqual(instantSlice(rows, 2), { pos: 0, size: 3, first: 1, last: 3 })
+    assert.deepEqual(instantSlice(rows, 0), { pos: 1, size: 3, first: 1, last: 3 })
+    assert.deepEqual(instantSlice(rows, 3), { pos: 2, size: 3, first: 1, last: 3 })
+    assert.deepEqual(stepEncounter(rows, 1, 1), { index: 2, atMs: 500, sameInstant: false })
+    assert.deepEqual(stepEncounter(rows, 2, 1), { index: 0, atMs: 500, sameInstant: true })
+    assert.deepEqual(stepEncounter(rows, 0, 1), { index: 3, atMs: 500, sameInstant: true })
+    assert.deepEqual(stepEncounter(rows, 3, 1), { index: 4, atMs: 1000, sameInstant: false })
+    assert.equal(stepEncounter(rows, 4, 1), null)
+    assert.deepEqual(stepEncounter(rows, 4, -1), { index: 3, atMs: 500, sameInstant: false })
+    assert.deepEqual(stepEncounter(rows, 3, -1), { index: 0, atMs: 500, sameInstant: true })
+    assert.deepEqual(stepEncounter(rows, 0, -1), { index: 2, atMs: 500, sameInstant: true })
+    assert.deepEqual(stepEncounter(rows, 2, -1), { index: 1, atMs: 0, sameInstant: false })
+    assert.equal(stepEncounter(rows, 1, -1), null)
+})
+
 test('only sealed visits reuse a clock and a warm lookup does not scan the recording', () => {
     let reads = 0
     const visits = Object.freeze(Array.from({ length: 4096 }, (_, index) =>
@@ -54,6 +79,26 @@ test('witness.js imports only its own tree, so it cannot reach a host', () => {
     const specifiers = [...src.matchAll(/from\s+["']([^"']+)["']/g)].map(match => match[1])
     assert.ok(specifiers.length >= 3, 'the module really has imports to check')
     for (const specifier of specifiers) assert.match(specifier, /^\.\/[a-z0-9_.-]+\.js$/, specifier)
+})
+
+test('consecutive equal poses share snapshots, not the mutable inputs or the occurrence', () => {
+    const collector = createWitnessCollector()
+    const position = [3, 4, 5]
+    const rotation = { w: 2, x: 0, y: 0, z: 0 }
+    const entry = raw({ position, rotation, endPosition: position, endRotation: rotation })
+    collector.observe(entry)
+    collector.observe(entry)
+    position[0] = 7
+    rotation.x = 2
+    collector.observe(entry)
+    const [a, b, c] = collector.seal().sightings
+    assert.notEqual(a, b)
+    assert.equal(a.endPosition, b.position)
+    assert.equal(a.endRotation, b.rotation)
+    assert.deepEqual(a.position, [3, 4, 5])
+    assert.equal(a.rotation.w, 1)
+    assert.equal(c.position[0], 7)
+    assert.notEqual(c.rotation, a.rotation)
 })
 
 test('a sighting is frozen, carries both positions, and draws only when it travelled', () => {

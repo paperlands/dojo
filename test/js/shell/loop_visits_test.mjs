@@ -6,8 +6,8 @@ import { projectWitnessView } from '../../../assets/js/editor/witness-field.js'
 import { visitAxis, visitLayout } from '../../../assets/js/nerve/visit-rail.js'
 import { createTermFocus, termInspection } from '../../../assets/js/editor/term-focus.js'
 import { visitCue } from '../../../assets/js/turtling/visit_cue.js'
-import { directVisits, visitMovements } from '../../../assets/js/turtling/witness.js'
-import { createVisitComparison, alignedReadings } from '../../../assets/js/editor/visit-comparison.js'
+import { directVisits, visitMovements, matchesPlayback } from '../../../assets/js/turtling/witness.js'
+import { createVisitComparison, alignedReadings, scrubWitness } from '../../../assets/js/editor/visit-comparison.js'
 import { evaluateCandidate } from '../../../assets/js/turtling/detached_eval.js'
 
 function inspect(source, line, maxSightings = 4096) {
@@ -310,6 +310,53 @@ test('a numeric scrub previews one matched series, releases it on cancel and tra
     assert.equal(visitAxis(visits).old, '3', 'the question inherited its baseline; resuming cannot evict it')
 })
 
+test('a mounted but unread input lends its recording to a scrub, never to playback', () => {
+    const source = 'loop 4 do\n fw (count+1)*2\n wait 1/2\nend'
+    const from = source.indexOf('('), to = source.indexOf('\n wait')
+    const term = { from, to, text: source.slice(from, to) }
+    const field = createWitnessField()
+    field.inspectSource(source, 2, { term, docRevision: 1, evalOpts: termInspection })
+    field.stepVisit(2)
+    const comparison = createVisitComparison()
+    comparison.select(field.state, source)
+    const change = { from: to - 1, to, insert: '10' }
+    const tr = EditorState.create({ doc: source }).update({ changes: change })
+    const next = tr.newDoc.toString()
+    const trial = evaluateCandidate(next, { witness: termInspection.witness, ambients: { pointer: false } })
+    const play = { authorized: true, tMs: 500, admittedSource: next }
+    assert.equal(matchesPlayback(trial.witness, play), false)
+    assert.ok(comparison.preview(next, scrubWitness(trial), tr.changes, change))
+    const series = comparison.read(field.state)
+    assert.deepEqual(series.values, [10, 20, 30, 40])
+    assert.equal(series.scrub.witness, trial.witness)
+    const evidence = comparison.advance(source, tr.changes)
+    const focus = createTermFocus()
+    focus.edit(field, source, tr.newDoc, 2, tr.changes, () => assert.fail('lost the held visit'), evidence)
+    assert.equal(field.state.visitIndex, 2)
+    assert.notEqual(field.state.witness, trial.witness)
+    assert.equal(matchesPlayback(field.state.witness, play), true)
+    assert.equal(field.state.witness.basisDigest, evaluateCandidate(next, termInspection).basis.digest)
+    field.dispose()
+})
+
+test('an ambient lookup, even an absent name or a spawn, keeps the standalone fallback', () => {
+    const beacon = { position: [10, 0, 0], rotation: { w: 1, x: 0, y: 0, z: 0 } }
+    for (const input of [false, beacon]) {
+        for (const source of ['fw beacon.x', 'let beacon = (1,2,3)\nfw beacon.x',
+            'when beacon do\n fw 1\nend', 'as beacon do\n fw 10\nend', 'fn beacon 5\nfw beacon']) {
+            const trial = evaluateCandidate(source, { ...termInspection, ambients: { beacon: input } })
+            assert.equal(trial.status, 'ready', source)
+            assert.equal(trial.witness.experiment.ambientIndependent, false, source)
+            assert.equal(scrubWitness(trial), undefined, source)
+        }
+        const source = 'fn angle\nloop 5 do\n fw 1\n rt angle\n fn angle angle+38\nend\nas child do\n fw 3\nend'
+        const blind = evaluateCandidate(source, { ...termInspection, ambients: { beacon: input } })
+        assert.equal(blind.witness.experiment.standalone, false)
+        assert.equal(scrubWitness(blind), blind.witness)
+        assert.deepEqual(blind.witness.sightings, evaluateCandidate(source, termInspection).witness.sightings)
+    }
+})
+
 test('never align by ordinal across a changed loop, missing term, cap, or ambiguous invocation', () => {
     const src = 'def step n do\n loop 3 do\n  fw n*count\n end\nend\nstep 10'
     const field = createWitnessField()
@@ -487,6 +534,19 @@ test('a cut or a filtered recording still has its own parent chain, never a gues
     assert.notEqual(capped.sightings.at(-1).context.parent, outer)
 })
 
+test('resting on fw keeps the arrival head when the command lens replaces the line lamp', () => {
+    const { doc } = EditorState.create({ doc: 'speed 60\nfw 130' })
+    let cue
+    const field = createWitnessField({ turtle: { setCue(_, value) { cue = value } } })
+    const site = { doc, head: doc.line(2).from + 1, context: { kind: 'statement', line: 2 }, form: { slots: [{}] } }
+    createTermFocus().rest(field, site, 1)
+    assert.equal(field.state.glance, true)
+    assert.equal(cue.heads.length, 1)
+    assert.deepEqual(cue.heads[0].position, [130, 0, 0])
+    assert.deepEqual(cue.heads[0].position, cue.segments[0].to)
+    field.clear()
+    assert.equal(cue, null)
+})
 test('a resting turn keeps all 500 sweeps, lends one to the reel and exhales only on leaving', () => {
     const source = 'fn angle\nloop 500 do\n  fw 1\n  rt angle\n  fn angle angle+29\nend'
     const { doc } = EditorState.create({ doc: source })
@@ -581,15 +641,16 @@ test('the write on pass 46 lights the turn on pass 47; the final write has no re
     assert.equal(cue, null)
 })
 
-test('one scalar definition reaches its direct reads, not an equal-valued overwrite or a later derivation', () => {
+test('one scalar definition reaches its derived turn but not an equal-valued overwrite', () => {
     const source = 'fn x 7\nfw x+x\nfn y x+1\nrt y\nfn x 7\nfw x'
     const field = createWitnessField()
     const term = { from: 3, to: 4, text: 'x' }
     field.inspectSource(source, 1, { term, evalOpts: termInspection })
     const { lens, highlight } = projectWitnessView(field.state)
-    assert.deepEqual(lens.effects.map(e => [e.line, e.values]), [[2, [14]], [3, [8]]])
+    assert.deepEqual(lens.effects.map(e => [e.line, e.values]), [[2, [14]], [3, [8]], [4, [8]]])
     assert.equal(lens.effects[0].reads.length, 2)
-    assert.deepEqual(highlight.moves.map(row => row.line), [2, 3])
+    assert.deepEqual(highlight.moves.map(row => row.line), [2, 3, 4])
+    assert.equal(visitCue(highlight).turns.length, 1)
     assert.equal(visitCue(highlight).segments.length, 1)
     field.follow(0, { key: 'play', tMs: 0 })
     assert.deepEqual(projectWitnessView(field.state).lens.effects, [])

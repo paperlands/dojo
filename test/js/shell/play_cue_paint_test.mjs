@@ -53,6 +53,12 @@ test("envelopes rise gently, settle to zero RAF, and respect reduced motion", ()
     assert.equal(kReduced.intensity(100), 1)
     assert.equal(kReduced.animating(100), false)
 
+    const fractional = exhaleEnvelope(300.000012)
+    const end = fractional.startedAt + fractional.durationMs
+    assert.equal(fractional.active(end - .001), true)
+    assert.equal(fractional.active(end), false)
+    assert.equal(fractional.intensity(end), 0)
+
     const e = exhaleEnvelope(100, { fadeMs: 220, from: 0.8 })
     assert.equal(e.active(100), true)
     assert.equal(e.animating(100), true)
@@ -400,6 +406,19 @@ test("one head per stop: turns stacked on an arrival vertex bloom once, facing t
     const len = Math.hypot(heading[0], heading[1])
     assert.ok(Math.abs(heading[0] / len - 1) < 1e-6 && Math.abs(heading[1] / len) < 1e-6,
         "the head wears the arrival pose, past the last turn at that vertex")
+})
+
+test("a witnessed read keeps the response visible without outshining the spark", () => {
+    const heads = [{ position: [0, -65, 0], forward: [0, -1, 0], up: [0, 0, 1] }]
+    const segments = [{ from: [0, 0, 0], to: heads[0].position }]
+    const spark = { position: [65, 0, 0], atMs: 1300 }
+    const visit = makeWalkHighlightCue({ heads, segments, spark, reducedMotion: true })
+    const plain = makeWalkHighlightCue({ heads, segments, reducedMotion: true })
+    for (const kind of ['head-layer', 'stroke-layer']) {
+        const level = cue => cue.layers.find(layer => layer.kind === kind).envelope.intensity(0)
+        assert.ok(level(visit) > 0 && level(visit) < visit.focusLight(0))
+        assert.equal(level(plain), plain.focusLight(0))
+    }
 })
 
 test("peer tone paints calm diaphanous tint with zero bloom on paper and full GPU cue-sink parity", () => {

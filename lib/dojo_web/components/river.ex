@@ -111,12 +111,9 @@ defmodule DojoWeb.RiverComponent do
   def river_state(assigns) do
     ~H"""
     <div id="river-state" phx-update="ignore" class="hidden"></div>
-    <%!-- Share reflow-bloom + open paint. Flag is placement-agnostic;
-         :has reads it from anywhere. Who shows .river-sky stays at the
-         call site (id:kr-place). diagrams/share-mass · reflow-bloom. --%>
     <style :type={DojoWeb.ColocatedCSS}>
       /* deck idiom: secondary + soft glow while the river is open */
-      :has(#river-state.is-open) #riverbutton {
+      .rightpane:has(#river-state.is-open) #riverbutton {
         color: var(--color-secondary-content);
         border-color: var(--color-secondary-content);
         filter: drop-shadow(0 1px 1px var(--color-secondary-content));
@@ -156,33 +153,33 @@ defmodule DojoWeb.RiverComponent do
           transform 900ms cubic-bezier(0.16, 1, 0.3, 1) 280ms,
           filter 900ms cubic-bezier(0.16, 1, 0.3, 1) 280ms;
       }
-      :has(#river-state.is-open) #riverbutton .share-shell {
+      .rightpane:has(#river-state.is-open) #riverbutton .share-shell {
         stroke-dashoffset: 1;
         opacity: 0;
       }
-      :has(#river-state.is-open) #riverbutton .share-flow {
+      .rightpane:has(#river-state.is-open) #riverbutton .share-flow {
         stroke-dashoffset: 0;
         stroke-width: 6.4;
         opacity: 1;
       }
-      :has(#river-state.is-open) #riverbutton .share-glow {
+      .rightpane:has(#river-state.is-open) #riverbutton .share-glow {
         opacity: 0.38;
         transform: scale(1.22);
         filter: blur(1.6px);
       }
       /* close: rim redraws; glow dies quick so no stick */
-      body:not(:has(#river-state.is-open)) #riverbutton .share-flow {
+      .rightpane:not(:has(#river-state.is-open)) #riverbutton .share-flow {
         transition:
           stroke-dashoffset 520ms cubic-bezier(0.4, 0, 0.2, 1),
           stroke-width 320ms cubic-bezier(0.4, 0, 0.2, 1),
           opacity 120ms linear 400ms;
       }
-      body:not(:has(#river-state.is-open)) #riverbutton .share-shell {
+      .rightpane:not(:has(#river-state.is-open)) #riverbutton .share-shell {
         transition:
           stroke-dashoffset 520ms cubic-bezier(0.4, 0, 0.2, 1),
           opacity 180ms ease;
       }
-      body:not(:has(#river-state.is-open)) #riverbutton .share-glow {
+      .rightpane:not(:has(#river-state.is-open)) #riverbutton .share-glow {
         transition-duration: 280ms;
         transition-delay: 0ms;
       }
@@ -193,15 +190,15 @@ defmodule DojoWeb.RiverComponent do
         #riverbutton .share-glow {
           transition: opacity 200ms ease !important;
         }
-        :has(#river-state.is-open) #riverbutton .share-shell {
+        .rightpane:has(#river-state.is-open) #riverbutton .share-shell {
           stroke-dashoffset: 0;
           opacity: 0;
         }
-        :has(#river-state.is-open) #riverbutton .share-flow {
+        .rightpane:has(#river-state.is-open) #riverbutton .share-flow {
           stroke-dashoffset: 0;
           opacity: 0;
         }
-        :has(#river-state.is-open) #riverbutton .share-glow {
+        .rightpane:has(#river-state.is-open) #riverbutton .share-glow {
           transform: none;
           filter: none;
           opacity: 0.22;

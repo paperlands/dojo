@@ -2,7 +2,8 @@ export function createExecution({ current, depends, onRelease = () => {} }) {
     const revisions = new Map()
 
     const permits = owner => {
-        if (!current(owner)) return false
+        if (!revisions.size) return current(owner)
+        if (revisions.has(owner) || !current(owner)) return false
         for (const input of revisions.keys()) {
             if (current(input) && depends(owner, input)) return false
         }

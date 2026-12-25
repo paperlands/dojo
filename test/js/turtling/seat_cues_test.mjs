@@ -4,6 +4,7 @@ import { at, buildWorld, drive, fork, IDENT } from '../laws/harness.mjs'
 import { SE3 } from '../../../assets/js/turtling/se3.js'
 import { createLinearFlow, createScrewFlow, flowPolyline } from '../../../assets/js/turtling/flow.js'
 import { createSeatCueObserver } from '../../../assets/js/turtling/cue_ledger.js'
+import { facingOf } from '../../../assets/js/turtling/facing.js'
 import { inkWorldTransform, worldTransform } from '../../../assets/js/turtling/scheduler.js'
 import { indexWalkCursor, resolveSelection } from '../../../assets/js/hooks/shell/walk-cursor.js'
 
@@ -289,5 +290,66 @@ test('a drawn flow split by cutEpochAt with remainder continuation records each 
     assert.equal(segs.length, 2)
     assert.ok(near(segs[0].from, [0, 0, 0]) && near(segs[0].to, [10, 0, 0]))
     assert.ok(near(segs[1].from, [10, 0, 0]) && near(segs[1].to, [20, 0, 0]))
+})
+
+test('a standing facing select lights its head and current target; replacement retires the old claim', () => {
+    const s = world()
+    const text = 'let needle\njmpto 100 75\nlet sun\njmpto -20 0\nlet moon\nlet needle.facing = sun\nwait 1\nlet needle.facing = moon'
+    const { frame, observe } = seat(s, text)
+    drive(s)
+    const needle = frame.children.get('needle')
+    const sun = frame.children.get('sun')
+    const moon = frame.children.get('moon')
+    assert.equal(facingOf(needle).frames[0], moon)
+    assert.deepEqual([...observe(6).read().pins], [], 'the replaced facing line claims nothing')
+    assert.deepEqual(observe(8).read().pins, new Set([needle.id, moon.id]))
+    assert.equal(observe(8).read().pins.has(sun.id), false, 'the old target is no longer claimed')
+    assert.deepEqual([...observe(1).read().pins], [needle.id], 'the head keeps its own declaration role')
+    assert.deepEqual(observe([1, 8]).read().pins, new Set([needle.id, moon.id]))
+})
+
+test('a selected facing lets go when its target retires or its live input is invalidated; reset/mismatch claims none', () => {
+    const s = world()
+    const target = s.hotSwapChild('sun', fork('sun', 'jmpto (0,30)'))
+    const { frame, observe } = seat(s, 'let needle\nlet needle.facing = sun')
+    drive(s)
+    const needle = frame.children.get('needle')
+    const observer = observe(2)
+    assert.deepEqual(observer.read().pins, new Set([needle.id, target.id]))
+    s.removeChild('sun')
+    assert.deepEqual([...observer.read().pins], [], 'a retired target vanishes with its link')
+
+    const live = world()
+    const inval = (() => {
+        const text = 'let A\nlet needle\nlet k = A.x\nlet needle.facing = (k, 4)\nwait 1\nlet k = A.heading'
+        const spec = fork('seat', text)
+        const f = live.hotSwapChild('seat', { ...spec, source }, { deferStart: true })
+        const index = indexWalkCursor(spec.code.ast)
+        return { frame: f, observe: line => createSeatCueObserver(live, 'seat', source, resolveSelection(index, line)) }
+    })()
+    live.tick(0)
+    const needleI = inval.frame.children.get('needle')
+    const aI = inval.frame.children.get('A')
+    const facingLine = inval.observe(4)
+    assert.deepEqual(facingLine.read().pins, new Set([needleI.id, aI.id]))
+    live.tick(1000)
+    assert.equal(facingOf(needleI), undefined)
+    assert.deepEqual([...facingLine.read().pins], [], 'a released facing claim disappears')
+
+    const reset = world()
+    const text = 'let needle\nlet sun\nlet needle.facing = sun'
+    const { observe: oldObserve } = seat(reset, text)
+    drive(reset)
+    const old = oldObserve(3)
+    assert.equal(old.read().pins.size, 2)
+    const nextSource = { docId: 'observer-test', sourceRev: 2 }
+    const spec = fork('seat', text)
+    const fresh = reset.hotSwapChild('seat', { ...spec, source: nextSource })
+    const index = indexWalkCursor(spec.code.ast)
+    const liveObserve = line => createSeatCueObserver(reset, 'seat', nextSource, resolveSelection(index, line))
+    drive(reset)
+    assert.equal(old.read(), null, 'a mismatched source claim disappears')
+    assert.deepEqual(liveObserve(3).read().pins,
+        new Set([fresh.children.get('needle').id, fresh.children.get('sun').id]))
 })
 

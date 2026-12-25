@@ -1,0 +1,33 @@
+hide
+jmpto 0 100 -20
+let A
+jmpto -75 0 -20
+let B
+jmpto 75 0 -20
+let C
+
+let B.x = -75
+let B.y = 0
+let B.z <= 0
+let C.x = 75
+let C.y = 0
+let C.z <= 0
+let distance(A,B) = 125
+let distance(C,A) = 125
+let A.z = -20
+color silver
+let rails = path((-75,0,-140),(-75,0,0),(75,0,0),(75,0,-140))
+color teal
+let arch = path((B.x,B.y,B.z),(A.x,A.y,A.z),(C.x,C.y,C.z))
+color gold
+let shadow = path((-75,0),(A.x,A.y),(75,0))
+let opening = A.y
+
+wait 1
+let A.z = 80
+wait 1
+let A.z = 100
+wait 1
+let A.z = 80
+wait 1
+let A.z = -20

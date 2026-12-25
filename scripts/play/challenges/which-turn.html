@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Three pegs, one peg · Dojo</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+:root{--paper:#fffbf2;--ink:#203c46;--teal:#007973;--silver:#637f93;--blue:#3d70a5;--gold:#e39c0b;--red:#d9503d;--rule:#e1dccb}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{width:min(990px,94%);margin:clamp(16px,5vh,55px) auto}
+header{text-align:center}
+h1,h2{font-family:Georgia,serif;font-weight:400;margin:0;line-height:1.2}
+h1{font-size:clamp(32px,5vw,52px);letter-spacing:-.035em}
+p{margin:.5em auto}
+article{display:grid;grid-template-columns:1.36fr 1fr;align-items:center;gap:4%;margin:1.2em 0}
+#field{display:block;width:100%;max-height:59vh;touch-action:none;stroke-linecap:round;stroke-linejoin:round;cursor:pointer}
+button,summary{cursor:pointer;color:inherit;font:inherit}
+button{border:0;background:none;padding:0;border-radius:9px}
+button:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+button:hover{background:#e9e8dc}
+button[aria-pressed=true]{background:#fbebc5;box-shadow:0 0 0 1.5px #d0a752}
+#score{margin:0 auto;width:min(100%,390px)}
+#grid{display:grid;grid-template-columns:1.15fr repeat(3,1fr);align-items:center;gap:6px}
+#grid button{height:clamp(52px,7.3vw,76px);display:flex;align-items:center;justify-content:center}
+#grid .peg{height:44px}
+.peg span{background:var(--blue);color:white;border-radius:50%;width:29px;line-height:29px;font-weight:650}
+.walk{font:21px Georgia,serif}
+#grid svg,#whole svg{width:100%;height:100%;display:block;max-height:76px;overflow:visible;stroke-linecap:round;stroke-linejoin:round}
+#whole{margin-top:13px;display:grid;align-items:center;grid-template-rows:100%;grid-template-columns:1.15fr 3fr;gap:6px;width:100%;font:21px Georgia,serif;height:78px}
+#grid{border-bottom:1px solid var(--rule);padding-bottom:13px}
+#answer{font:21px/1.35 Georgia,serif;text-align:center;min-height:2.8em;margin:1.1em auto 0;text-wrap:balance}
+footer{border-top:1px solid var(--rule);padding-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+footer button{border:1px solid #bac6be;padding:.55em 1em;font-size:15px;border-radius:22px}
+#meet{color:var(--paper);background:var(--teal);border-color:var(--teal)}
+#meet:hover{background:#035853}
+#clear{margin-right:auto}
+details{margin-top:1em}
+summary{color:var(--teal);width:fit-content}
+#source{max-width:100%;overflow-x:auto;padding:8px 2px}
+#source button{display:block;font:15px/1.8 monospace;text-align:left;padding:3px 8px;white-space:pre}
+#source button+button{margin-top:3px}
+#source a{display:block;margin-top:.8em;color:var(--teal)}
+.handle{cursor:grab;outline:none}.handle:active{cursor:grabbing}
+.handle:focus-visible{outline:none}.handle:focus-visible circle:nth-child(2){stroke:var(--ink);stroke-width:3}
+@media(max-width:740px){main{max-width:486px;margin-top:12px}article{display:block;margin:.25em 0 .6em}header p{font-size:14px;margin-bottom:0}#field{height:clamp(245px,41vh,355px)}#grid{gap:3px;padding-bottom:5px}#grid button{height:56px}#grid .peg{height:38px}.peg span{width:25px;line-height:25px;font-size:14px}#whole{height:49px;margin-top:5px}.walk,#whole{font-size:18px}#answer{font-size:18px;min-height:2.6em;margin-top:.6em}footer{gap:5px;padding-top:9px}footer button{padding:.55em .85em;font-size:14px}}
+</style>
+<main>
+<header><h1>Three pegs, one peg</h1><p>Drag a red bead. Which peg takes you to the other bead in one turn?</p></header>
+<article>
+<svg id="field" viewBox="0 0 510 440" aria-label="Two walks through the same three pegs. Drag either red bead or use its arrow keys.">
+<defs><pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="15" cy="4" r="1.1" fill="#dcd6c4"/></pattern></defs>
+<rect width="510" height="440" fill="url(#dots)"/>
+<g id="ink"></g>
+<g class="handle" id="X" tabindex="0" role="button" aria-label="Start bead. Arrow keys move it; Enter brings the walks together."></g>
+<g class="handle" id="W" tabindex="0" role="button" aria-label="Finish bead. Arrow keys move it; Enter brings the walks together."></g>
+</svg>
+<section id="score" aria-label="The same turns, one at a time">
+<div id="grid"></div>
+<button id="whole" aria-pressed="false" aria-label="One turn through the gold peg"><span>Shortcut</span><svg viewBox="0 0 244 72"></svg></button>
+<p id="answer" role="status">Finding the walks…</p>
+</section>
+</article>
+<footer><button id="meet">Bring together</button><button id="clear">Clear light</button><button id="reset">Start over</button></footer>
+<details><summary>See the recipe</summary><div id="source"></div></details>
+</main>
+<script type="module">
+import { play } from './turns.js'
+try {
+    const response = await fetch('../rungs/one-peg.plang')
+    if (!response.ok) throw Error('Could not load One Peg')
+    play(await response.text())
+} catch (error) {
+    document.getElementById('answer').textContent = error.message
+}
+</script>
+</html>

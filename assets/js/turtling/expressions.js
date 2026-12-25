@@ -10,7 +10,9 @@ export function* retryBlocked(attempt) {
         try { return attempt() }
         catch (error) {
             if (!error.blocked) throw error
-            yield { type: 'blocked', target: error.blockedFrame ?? null }
+            yield error.blockedRef != null
+                ? { type: 'blocked', target: error.blockedFrame ?? null, ref: error.blockedRef }
+                : { type: 'blocked', target: error.blockedFrame ?? null }
         }
     }
 }

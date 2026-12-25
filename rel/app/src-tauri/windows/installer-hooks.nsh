@@ -135,33 +135,33 @@
   ;    data channels, and the mDNS socket all belong to erl.exe.
   FileWrite $9 'advfirewall firewall delete rule name="${DOJO_FW_ERTS}"$\r$\n'
   FileWrite $9 'advfirewall firewall delete rule name="${DOJO_FW_ERTS} Out"$\r$\n'
-  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_ERTS}" dir=in action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\erl.exe" protocol=any profile=any description="PaperLand Dojo (Phoenix, Partisan, mDNS)"$\r$\n'
-  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_ERTS} Out" dir=out action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\erl.exe" protocol=any profile=any description="PaperLand Dojo outbound"$\r$\n'
+  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_ERTS}" dir=in action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\erl.exe" protocol=any profile=domain,private remoteip=localsubnet description="PaperLand Dojo (Phoenix, Partisan, mDNS)"$\r$\n'
+  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_ERTS} Out" dir=out action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\erl.exe" protocol=any profile=domain,private description="PaperLand Dojo outbound"$\r$\n'
 
   ; 2. EPMD, if distribution ever asks for it.
   FileWrite $9 'advfirewall firewall delete rule name="${DOJO_FW_EPMD}"$\r$\n'
   FileWrite $9 'advfirewall firewall delete rule name="${DOJO_FW_EPMD} Out"$\r$\n'
-  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_EPMD}" dir=in action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\epmd.exe" protocol=any profile=any description="PaperLand Dojo EPMD"$\r$\n'
-  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_EPMD} Out" dir=out action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\epmd.exe" protocol=any profile=any description="PaperLand Dojo EPMD outbound"$\r$\n'
+  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_EPMD}" dir=in action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\epmd.exe" protocol=any profile=domain,private remoteip=localsubnet description="PaperLand Dojo EPMD"$\r$\n'
+  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_EPMD} Out" dir=out action=allow program="$INSTDIR\rel\${DOJO_ERTS_DIR}\bin\epmd.exe" protocol=any profile=domain,private description="PaperLand Dojo EPMD outbound"$\r$\n'
 
   ; 3. The fixed ports by number, as a belt for a Group Policy that ignores
   ;    program-scoped rules.
   FileWrite $9 'advfirewall firewall delete rule name="${DOJO_FW_EPMD_PORT}"$\r$\n'
-  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_EPMD_PORT}" dir=in action=allow protocol=TCP localport=4369 profile=any description="PaperLand Dojo EPMD port"$\r$\n'
+  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_EPMD_PORT}" dir=in action=allow protocol=TCP localport=4369 profile=domain,private remoteip=localsubnet description="PaperLand Dojo EPMD port"$\r$\n'
 
   FileWrite $9 'advfirewall firewall delete rule name="${DOJO_FW_UI}"$\r$\n'
-  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_UI}" dir=in action=allow protocol=TCP localport=4000 profile=any description="PaperLand Dojo endpoint (default port)"$\r$\n'
+  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_UI}" dir=in action=allow protocol=TCP localport=4000 profile=domain,private remoteip=localsubnet description="PaperLand Dojo endpoint (default port)"$\r$\n'
 
   ; Partisan picks a port in 53528..53627 at boot (config/runtime.exs).
   FileWrite $9 'advfirewall firewall delete rule name="${DOJO_FW_MESH}"$\r$\n'
-  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_MESH}" dir=in action=allow protocol=TCP localport=53528-53627 profile=any description="PaperLand Dojo Partisan mesh"$\r$\n'
+  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_MESH}" dir=in action=allow protocol=TCP localport=53528-53627 profile=domain,private remoteip=localsubnet description="PaperLand Dojo Partisan mesh"$\r$\n'
 
   ; mDNS peer discovery: the socket is erl.exe's (covered above), but multicast
   ; reception wants the port opened as well.
   FileWrite $9 'advfirewall firewall delete rule name="${DOJO_FW_MDNS}"$\r$\n'
   FileWrite $9 'advfirewall firewall delete rule name="${DOJO_FW_MDNS} Out"$\r$\n'
-  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_MDNS}" dir=in action=allow protocol=UDP localport=5454 profile=any description="PaperLand Dojo mDNS peer discovery"$\r$\n'
-  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_MDNS} Out" dir=out action=allow protocol=UDP remoteport=5454 profile=any description="PaperLand Dojo mDNS multicast"$\r$\n'
+  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_MDNS}" dir=in action=allow protocol=UDP localport=5454 profile=domain,private remoteip=localsubnet description="PaperLand Dojo mDNS peer discovery"$\r$\n'
+  FileWrite $9 'advfirewall firewall add rule name="${DOJO_FW_MDNS} Out" dir=out action=allow protocol=UDP remoteport=5454 profile=domain,private description="PaperLand Dojo mDNS multicast"$\r$\n'
 
   FileClose $9
   nsExec::ExecToLog 'netsh -f "$PLUGINSDIR\dojo-firewall.txt"'

@@ -2,6 +2,7 @@ import { sightingsAtLine } from '../turtling/witness.js'
 import { finiteScalar } from '../turtling/mafs/number.js'
 import { readingsOf, resolveSample } from './witness-field.js'
 import { functionTrial } from './function-trial.js'
+import { familyAt } from './parameter-passage.js'
 
 function mappedTerm(term, changes, source, watching = false) {
     let crossed = false
@@ -51,44 +52,75 @@ function correspondence(source, other, changes) {
     }
 }
 
-function address(row, map) {
-    const path = []
-    for (let mark = row.context; mark; mark = mark.parent) {
-        path.push([map(mark.line), mark.index ?? mark.name])
+function sameAddress(before, after, map) {
+    if (before.frameName !== after.frameName || map(before.line) !== after.line ||
+        before.nodeType !== after.nodeType || before.nodeValue !== after.nodeValue) return false
+    let a = before.context, b = after.context
+    while (a && b) {
+        if (map(a.line) !== b.line || (a.index ?? a.name) !== (b.index ?? b.name)) return false
+        a = a.parent
+        b = b.parent
     }
-    return JSON.stringify([row.frameName, map(row.line), row.nodeType, row.nodeValue, path])
+    return !a && !b
 }
 
-function eligible(recording, source, term) {
+function uniqueAddresses(rows) {
+    if (rows.every((row, i) => row.context?.index === i)) return true
+    const keys = new Set()
+    for (const row of rows) {
+        const path = []
+        for (let mark = row.context; mark; mark = mark.parent) path.push([mark.line, mark.index ?? mark.name])
+        const key = JSON.stringify([row.frameName, row.line, row.nodeType, row.nodeValue, path])
+        if (keys.has(key)) return false
+        keys.add(key)
+    }
+    return true
+}
+
+export function scrubWitness({ witness, readings }) {
+    const evidence = witness ?? readings
+    if (evidence?.experiment?.standalone || evidence?.experiment?.ambientIndependent) return evidence
+}
+
+function eligible(recording, source, term, candidate = false) {
     const trial = recording?.experiment
-    return !recording?.truncated && !recording?.filtered && trial?.kind === 'detached' && trial.source === source &&
-        trial.standalone && trial.ageMs === null && trial.extent === 'finished' && (!term || trial.terms)
+    const kind = trial?.kind
+    const accepted = kind === 'detached' || (candidate && kind === 'readings')
+    return accepted && !recording.truncated && !recording.filtered && trial.source === source &&
+        (trial.standalone || (candidate && trial.ambientIndependent === true)) && trial.ageMs === null &&
+        trial.extent === 'finished' && (!term || trial.terms)
 }
 
 export function alignedReadings(state, source, other, witness, changes = null, mapped = state.term) {
     const { line, visits, term } = state
-    if (!eligible(witness, other, term) || !eligible(state.witness, source, term)) return null
+    if (!eligible(witness, other, term, true) || !eligible(state.witness, source, term)) return null
     if (!state.values.length || !state.values.every(finiteScalar) || (term && !mapped)) return null
     const map = correspondence(source, other, changes)
     const target = map(line)
     if (!target) return null
-    const rows = sightingsAtLine(witness, target)
-    if (rows.length !== visits.length) return null
-    const keys = new Set()
+    if (state.family?.rule) return null
+    const series = state.family && familyAt(witness, target, mapped.from)
+    if (state.family && (!series || series.term.label !== term.label ||
+        series.term.from !== mapped.from || series.term.to !== mapped.to ||
+        map(state.family.site.line) !== series.family.site.line)) return null
+    const rows = series ? series.visits : sightingsAtLine(witness, target)
+    if (rows.length !== visits.length || !uniqueAddresses(rows)) return null
     for (let i = 0; i < rows.length; i++) {
-        const key = address(rows[i], n => n)
         if (rows[i].owner !== witness.experiment.root || visits[i].owner !== state.witness.experiment.root) return null
         if (term && (rows[i].termsTruncated || visits[i].termsTruncated)) return null
-        if (rows[i].line !== target || keys.has(key) || key !== address(visits[i], map)) return null
-        if (term) {
+        if ((!series && rows[i].line !== target) || !sameAddress(visits[i], rows[i], map)) return null
+        if (series) {
+            const a = state.family.members[i], b = series.family.members[i]
+            if (a.write.slot !== b.write.slot || a.parents.length !== b.parents.length ||
+                a.parents.some((index, j) => index !== b.parents[j])) return null
+        } else if (term) {
             const a = resolveSample(visits[i], term)
             const b = resolveSample(rows[i], mapped)
             if (!a || !b || a.role !== b.role || a.slot !== b.slot || a.name !== b.name) return null
         }
-        keys.add(key)
     }
-    const values = readingsOf(rows, target, mapped)
-    return values.every(finiteScalar) ? { rows, values } : null
+    const values = series ? series.values : readingsOf(rows, target, mapped)
+    return values.every(finiteScalar) ? { rows, values, family: series?.family } : null
 }
 
 export function mapQuestion(state, source, other, changes, baseline) {

@@ -1,0 +1,83 @@
+def turn p a q do
+  let a.position-p.position = q.position-a.position
+end
+
+def watch start tip base grip do
+  let grip.position = base.position+(tip.position-start.position)
+end
+
+def share start tip base grip do
+  let tip.position-start.position = grip.position-base.position
+end
+
+def close start tip base grip do
+  let grip.position = base.position
+  share start tip base grip
+end
+
+def walk seam start a b c d o g do
+  hide
+  let p
+  let q
+  let r
+  let t
+  turn start a p
+  turn p b q
+  turn q c r
+  turn r d t
+  seam start t o g
+  fn elbow p.position
+  fn bend q.position
+  fn heel r.position
+  fn tip t.position
+end
+
+hide
+let A = (-85,0)
+let C = (85,0)
+jmpto 0 60
+let B
+let B.z = 0
+jmpto 0 -60
+let D
+let D.z = 0
+jmpto -55 -43
+let X
+let X.z = 0
+let O = (0,-110)
+jmpto 0 -110
+let G
+
+jmpto 0 0
+let ribbon = walk share X A B C D O G
+
+color teal
+bold 2
+let fence = path(X.position,ribbon.elbow,ribbon.bend,ribbon.heel,ribbon.tip)
+
+fn tab(p) path((p.x-5,p.y),(p.x+5,p.y))
+fn notch(p) path((p.x,p.y-5),(p.x,p.y+5))
+
+color steelblue
+bold 4
+let fixedLeft = notch(A.position)
+let fixedRight = notch(C.position)
+color coral
+let north = tab(B.position)
+let south = tab(D.position)
+
+color gold
+bold 2
+let opening = path(X.position,ribbon.tip)
+let measure = path(O.position,G.position)
+bold 4
+let needle = notch(ribbon.tip)
+let bead = tab(G.position)
+
+color slategray
+let start = tab(X.position)
+let rest = notch(O.position)
+
+bold 1
+color silver
+let target = path((-10,-100),(10,-100))

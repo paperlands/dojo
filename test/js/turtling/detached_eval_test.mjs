@@ -555,6 +555,22 @@ test("witness sightings capture frozen world entry SE3 across loops and rotated 
     assert.ok(near3(forwardOf(childRt.rotation), [0, -1, 0]))
 })
 
+test("hidden work can pause inside a stroke without moving a packet boundary", () => {
+    const source = "fn angle\nloop 500 do\n fw 1\n rt angle\n fn angle angle+38\nend\nfill"
+    const options = { witness: { terms: true, maxSightings: 4096 }, caps: { maxTicks: 1 } }
+    const whole = evaluateCandidate(source, { ...options, epochs: false })
+    assert.equal(whole.status, "ready")
+    let work = 0, pauses = 0
+    const run = observeCandidate(source, options, { prefixes: false, clock: () => ++work, sliceMs: 0 })
+    let step
+    while (!(step = run.next()).done) {
+        assert.equal(step.value, null)
+        pauses++
+    }
+    assert.ok(pauses > 4, 'poll more often than the ordinary 512 reductions')
+    assert.deepEqual(step.value, whole)
+})
+
 test("a sliced drawing resumes across breaths and waits without replaying or spending extra logical ticks", () => {
     const source = "loop 800 do\n fw 1\n rt 3\nend\nfill\nwait 1\nrt 90\nfw 2"
     const options = { caps: { maxTicks: 2 }, witness: true }

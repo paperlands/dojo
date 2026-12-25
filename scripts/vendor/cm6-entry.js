@@ -21,6 +21,7 @@ export {
   scrollPastEnd,
   gutter,
   GutterMarker,
+  gutterLineClass,
 } from "@codemirror/view"
 
 export {

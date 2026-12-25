@@ -655,10 +655,15 @@ export function createReadouts({ permits = () => true } = {}) {
             }
         },
 
-        displayMarks() {
+        displayMarks(moving) {
             const out = []
             for (const node of nodes.values()) {
-                if (node.drives?.kind === 'vector') out.push({ id: node.id, spec: node.drives.spec })
+                if (!node.drives) continue
+                const { kind, spec } = node.drives
+                if (kind === 'vector' || (kind === 'path' && spec.trace?.onPaper &&
+                    projectable(node) && this.framesOf(node.id).some(moving))) {
+                    out.push({ id: node.id, kind, spec })
+                }
             }
             return out
         },

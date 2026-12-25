@@ -27,7 +27,7 @@
    Make sure to look at the daisyUI changelog: https://daisyui.com/docs/changelog/ */
 @plugin "../vendor/daisyui" {
   themes: false;
-  exclude: rootscrolllock, rootscrollgutter;
+  exclude: rootscrolllock, rootscrollgutter, diff, tab, toggle, input, card, select, textarea, filter;
 }
 
 /* daisyUI theme plugin. You can update this file by fetching the latest version with:
@@ -917,4 +917,30 @@
 .cm-number-scrubbing-active * {
     cursor: ew-resize !important;
     user-select: none !important;
+}
+
+.cm-scrub-edge {
+    position: fixed;
+    z-index: 1000;
+    pointer-events: none;
+    width: 28px;
+    height: 32px;
+}
+
+.cm-scrub-edge.left { left: 0; }
+.cm-scrub-edge.right { right: 0; scale: -1 1; }
+
+.cm-scrub-edge::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+        radial-gradient(circle at 4px 50%, var(--helios-moon) 1px, var(--helios-sun) 2px, transparent 3px),
+        radial-gradient(ellipse 21px 1.5px at 4px 50%, var(--helios-glow-80), transparent),
+        radial-gradient(ellipse 14px 10px at 4px 50%, var(--helios-glow-35), transparent),
+        radial-gradient(ellipse 2px 16px at 0 50%, var(--helios-glow-50), transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .cm-scrub-edge::before { animation: helios-arrive var(--helios-light-in) both; }
 }

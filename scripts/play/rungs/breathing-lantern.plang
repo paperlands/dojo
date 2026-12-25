@@ -1,0 +1,45 @@
+hide
+let A
+jmpto 100 0
+let E
+jmpto 0 100
+let N
+jmpto -100 0
+let W
+jmpto 0 -100
+let S
+
+let A.x = 0
+let A.y = 0
+let E.y = 0
+let E.z = 0
+let E.x >= 0
+let W.y = 0
+let W.z = 0
+let W.x <= 0
+let N.x = 0
+let N.z = 0
+let N.y >= 0
+let S.x = 0
+let S.z = 0
+let S.y <= 0
+
+let distance(E,A) = 100
+let distance(A,W) = 100
+let distance(N,A) = 100
+let distance(A,S) = 100
+let A.z = 60
+
+color teal
+let belt = path((E.x,0,0),(0,N.y,0),(W.x,0,0),(0,S.y,0),(E.x,0,0))
+color gold
+let arch = path((E.x,0,0),(0,0,A.z),(W.x,0,0),(0,0,-A.z),(E.x,0,0))
+color tomato
+let bow = path((0,N.y,0),(0,0,A.z),(0,S.y,0),(0,0,-A.z),(0,N.y,0))
+
+wait 1
+let A.z = 80
+wait 1
+let A.z = 28
+wait 1
+let A.z = 60

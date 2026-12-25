@@ -68,10 +68,12 @@ export class Parser {
         this.lexer = new Lexer();
     }
 
+    tokensFor(expression) {
+        return this.lexer.tokenize(expression)
+    }
     parse(expression, options = {}) {
         try {
-            const tokens = this.lexer.tokenize(expression);
-            this.tokens = tokens;
+            this.tokens = this.tokensFor(expression)
             this.position = 0;
 
             const ast = this.parseExpression(0, options);
@@ -175,6 +177,7 @@ export class Parser {
         if (entry) {
             const body = this.cloneAST(entry[0])
             if (!options.capture) body.meta.expansion = { name, entry }
+            else this.captureScalar?.(body, entry)
             return body
         }
 
@@ -271,16 +274,28 @@ export class Parser {
         return new Error(`Missing closing '${glyphOf(expected)}'`);
     }
 
-    defineFunction(signature, expression, ctx = {}) {
-        const signatureAST = this.parseSignature(signature);
-        const { name, params } = this.extractSignature(signatureAST);
+    signatureOf(signature) {
+        if (this.lastSignature && this.lastSignature.text === signature) return this.lastSignature
+        const { name, params } = this.extractSignature(this.parseSignature(signature))
+        return this.lastSignature = Object.freeze({ text: signature, name, params: Object.freeze(params) })
+    }
+
+    defineFunction(signature, expression, ctx) {
+        const { name, params } = this.signatureOf(signature)
 
         if (this.builtins.has(name) && !this.shadowable.has(name)) {
             throw new Error(`Cannot override built-in function ${name}`);
         }
 
         const body = finiteScalar(expression) ? new ASTNode('literal', expression)
-            : this.parse(expression, { capture: true, params, scope: ctx })
+            : this.captureBody(expression, params, ctx ?? {})
+        this.userspace.set(this.makeKey(name, params.length), [body, params])
+
+        this.epoch++;
+    }
+
+    captureBody(expression, params, ctx) {
+        const body = this.parse(expression, { capture: true, params, scope: ctx })
         const referenced = operandNames(body)
         const values = new Map()
         for (const key of Object.keys(ctx)) {
@@ -289,11 +304,8 @@ export class Parser {
             }
         }
         bindOperands(body, values, ctx, params)
-        this.userspace.set(this.makeKey(name, params.length), [body, params])
-
-        this.epoch++;
+        return body
     }
-
     parseSignature(signature) {
         try {
             return this.parse(signature, { skipValidation: true });
@@ -381,15 +393,100 @@ export class Parser {
 
     reset() {
         this.userspace = new Map();
+        this.lastSignature = null
         this.epoch++;
     }
 }
 export class ReadingParser extends Parser {
-    positions = new WeakMap()
+    signatures = new WeakMap()
 
-    constructor(definitions = new WeakMap()) {
+    constructor(definitions = new WeakMap(), positions = new WeakMap()) {
         super()
         this.definitions = definitions
+        this.positions = positions
+        this.lexemes = new Map()
+    }
+
+    tokensFor(expression) {
+        const cached = this.lexemes.get(expression)
+        // Token array identity ties the reading to this parse, not just this spelling.
+        if (cached) return cached.slice()
+        const tokens = super.tokensFor(expression)
+        if (this.lexemes.size >= 64) this.lexemes.clear()
+        for (const token of tokens) Object.freeze(token)
+        this.lexemes.set(expression, Object.freeze(tokens))
+        return tokens
+    }
+
+    rebindScalar(node, depth = 0) {
+        if (depth > 64) return null
+        const expansion = node.meta.expansion
+        let next
+        if (expansion) {
+            const { name } = expansion
+            const entry = this.userspace.get(this.makeKey(name, 0))
+            if (node.type !== 'literal' || !finiteScalar(node.value) ||
+                entry?.[0].type !== 'literal' || !finiteScalar(entry[0].value)) return null
+            if (entry === expansion.entry) return node
+            next = new ASTNode('literal', entry[0].value, [], { expansion: { name, entry } })
+        } else if (node.type === 'operand') {
+            return this.userspace.has(this.makeKey(node.value, 0)) ? null : node
+        } else if (node.type === 'literal') {
+            return node
+        } else {
+            if (node.type !== 'operator' && node.type !== 'unary_operator') return null
+            let changed
+            for (let i = 0; i < node.children.length; i++) {
+                const child = this.rebindScalar(node.children[i], depth + 1)
+                if (!child) return null
+                if (child !== node.children[i]) (changed ??= node.children.slice())[i] = child
+            }
+            if (!changed) return node
+            next = new ASTNode(node.type, node.value, changed)
+        }
+        this.positions.set(next, this.positions.get(node))
+        return next
+    }
+
+    writeOf(node) {
+        const expansion = node.meta.expansion
+        return expansion && this.definitions.get(expansion.entry)
+    }
+
+    extractSignature(ast) {
+        const signature = super.extractSignature(ast)
+        if (signature.params.length)
+            this.signatures.set(signature.params, ast.children.map(child => this.positions.get(child)?.spans[0]))
+        return signature
+    }
+
+    captureScalar(body, entry) {
+        const write = this.definitions.get(entry)
+        if (write) this.positions.set(body, { write })
+    }
+
+    recordRule(signature, node, admission, bindings) {
+        if (!admission || !signature) return
+        const { name, params } = this.signatureOf(signature)
+        const spans = this.signatures.get(params)
+        const head = admission.argumentSite(node, 0)?.range
+        const body = admission.argumentSite(node, 1)?.range
+        if (!head || !body || !spans || spans.some(span => !span)) return
+        const inputs = spans.map(({ from, to }, i) => Object.freeze({
+            from: head.from + from, to: head.from + to, name: params[i],
+        }))
+        const rule = Object.freeze({ name, head, body, inputs: Object.freeze(inputs) })
+        const root = this.getUserFunction(name, params.length)[0]
+        this.definitions.set(root, rule)
+        if (bindings) {
+            const capture = part => {
+                const position = this.positions.get(part)
+                if (part.type === 'literal' && position?.operand && bindings.has(position.operand))
+                    position.write = bindings.get(position.operand)
+                for (const child of part.children) capture(child)
+            }
+            capture(root)
+        }
     }
 
     recordDefinition(name, line) {
@@ -404,8 +501,10 @@ export class ReadingParser extends Parser {
         const span = { from: first.position, to: last.position + last.value.length }
         if (prior?.tokens === this.tokens) prior.spans.push(span)
         else {
-            const write = this.definitions.get(node.meta.expansion?.entry)
-            this.positions.set(node, { tokens: this.tokens, spans: [span], write })
+            const position = { tokens: this.tokens, spans: [span] }
+            if (prior?.write) position.write = prior.write
+            if (node.type === 'operand') position.operand = node.value
+            this.positions.set(node, position)
         }
     }
 }

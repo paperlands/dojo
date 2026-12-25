@@ -1,0 +1,124 @@
+hide
+let longArm = 90
+let shortArm = 36
+let rim = 48
+let shaft = 16
+let run = 120
+let rise = 40
+let lead = 30
+let sheave = 24
+let slope = sqrt(run^2+rise^2)
+
+fn travel(s) s
+fn exchange(a,b) travel*b/a
+let lever = exchange(longArm,-shortArm)
+let axle = exchange(rim,shaft)
+let pulley = -travel
+let incline = exchange(slope,rise)
+let face = exchange(run,rise)
+let wedge = face+face
+let screw = exchange(2*pi*shaft,lead)
+
+let press = wedge(screw(axle))
+fn inputFor(f) travel/f(1)
+fn advantage(f) 1/abs(f(1))
+let gain = advantage(press)
+
+fn separate(stage) travel
+fn linked(stage) stage
+let feed = separate
+let spin = feed(axle)
+let advance = feed(screw)
+
+color silver
+let track = path((-60,-175),(60,-175))
+color coral
+jmpto 30 -175
+let hand
+let hand.y = -175
+let hand.z = 0
+let hand.x >= -60
+let hand.x <= 60
+bold 4
+let grip = path((hand.x,-181),(hand.x,-169))
+bold 1
+let stroke = hand.x+60
+let wind = spin(stroke)
+let opening = press(stroke)
+
+fn degreesOf(r,s) 180*s/(pi*r)
+fn spoke(a,b,r,s) (a+r*cos(degreesOf(r,s)),b+r*sin(degreesOf(r,s)))
+fn weight(a,b) path((a-9,b),(a+9,b),(a+9,b-14),(a-9,b-14),(a-9,b))
+
+color silver
+let fulcrum = path((-177,65),(-165,86),(-153,65),(-177,65))
+color teal
+bold 3
+let tip = spoke(-165,86,shortArm,lever(hand.x))
+let beam = path(spoke(-165,86,-longArm,hand.x),(tip.x,tip.y))
+bold 2
+color gold
+let load = weight(tip.x,tip.y)
+
+fn wheel(t) (rim*cos(t),106+rim*sin(t))
+fn drum(t) (shaft*cos(t),106+shaft*sin(t))
+bold 1
+color silver
+let outside = path(wheel,0..360)
+let inside = path(drum,0..360)
+bold 2
+color teal
+let handle = path(spoke(0,106,shaft,axle(stroke)),spoke(0,106,rim,stroke))
+color gold
+let hub = path((0,106),spoke(0,106,shaft,axle(stroke)))
+let winch = path((shaft,106),(shaft,19+axle(stroke)))
+let box = weight(shaft,19+axle(stroke))
+
+fn groove(t) (194+sheave*cos(t),138+sheave*sin(t))
+bold 1
+color silver
+let guide = path(groove,0..360)
+let pointer = path((194,138),spoke(194,138,sheave,-hand.x))
+bold 2
+color teal
+let rope = path((194-sheave,68+hand.x),(194-sheave,138))
+let wrap = path(groove,180..0)
+color gold
+let fall = path((194+sheave,138),(194+sheave,68+pulley(hand.x)))
+let bucket = weight(194+sheave,68+pulley(hand.x))
+
+fn rail(s) (-258+run*s/slope,-120+incline(s))
+fn top(s) rail(s)+[-17*rise/slope,17*run/slope]
+color silver
+let ramp = path(rail(0),rail(slope),(-258+run,-120),rail(0))
+color gold
+let level = path((-258+run*stroke/slope,-120),rail(stroke))
+color teal
+let cargo = path(rail(stroke-10),top(stroke-10),top(stroke+10),rail(stroke+10),rail(stroke-10))
+
+let depth = advance(wind)
+let gap = wedge(depth)
+color teal
+let blade = path((depth,-85),(depth-run,-85+rise),(depth-run,-85-rise),(depth,-85))
+color gold
+fn jaw(h) path((0,-85+h),(20,-85+h),(20,-85+h+18),(0,-85+h+18),(0,-85+h))
+let upper = jaw(gap/2)
+let lower = jaw(-gap/2-18)
+
+let lift = screw(wind)
+fn helix(h) (194+shaft*cos(360*h/lead),-109+h,shaft*sin(360*h/lead))
+color silver
+bold 1
+let core = path((194-shaft,-139),(194-shaft,-34),(194+shaft,-34),(194+shaft,-139),(194-shaft,-139))
+color teal
+bold 2
+let thread = path(helix,-30..75)
+let angle = degreesOf(shaft,wind)
+fn knob(h) (194+44*cos(angle),-109+lift+h,44*sin(angle))
+color gold
+fn collar(t) (194+(shaft+5)*cos(t),-109+lift,(shaft+5)*sin(t))
+let nut = path(collar,0..360)
+bold 3
+let crank = path(helix(lift),knob(0))
+color coral
+let pin = path(knob(-5),knob(5))

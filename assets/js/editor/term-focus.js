@@ -1,8 +1,11 @@
 import { evaluateCandidate } from '../turtling/detached_eval.js'
 import { finiteScalar, isNumericLiteral } from '../turtling/mafs/number.js'
-import { encounterIndex, loopVisits, matchesPlayback, sightingsAtLine } from '../turtling/witness.js'
+import { encounterIndex, loopVisits, sightingsAtLine } from '../turtling/witness.js'
+import { readsFacet } from '../turtling/reading_figure.js'
 import { functionTrial, trialSite } from './function-trial.js'
-import { canKeepWatch, resolveSample } from './witness-field.js'
+import { ruleInlet } from './rule-passage.js'
+import { canAdoptPlayback, canAskPlayback, pausedTie, playbackEligible, playbackEvidence } from './playback-evidence.js'
+import { resolveSample } from './witness-field.js'
 import { answer, mapQuestion } from './expression-question.js'
 
 export const termInspection = Object.freeze({ witnessOnly: true, witness: Object.freeze({ maxSightings: 4096, terms: true }) })
@@ -12,7 +15,7 @@ export function keepsAttention(state) {
     return state.watching || (!state.glance && state.visitIndex != null && state.visitIndex >= 0)
 }
 export function recordTerms(source) {
-    const result = evaluateCandidate(source, termInspection)
+    const result = evaluateCandidate(source, { ...termInspection, caps: { maxAgeMs: Number.MAX_SAFE_INTEGER } })
     return result.status === 'ready' ? result.witness : null
 }
 
@@ -37,7 +40,7 @@ function atCaret(row, line, head) {
     return part
 }
 
-export function watchTarget(witness, current, doc, selection) {
+export function watchTarget(witness, current, doc, selection, site = null) {
     if (!witness || !current || !selection) return null
     const { head, from, to } = selection
     const line = doc.lineAt(head)
@@ -48,15 +51,11 @@ export function watchTarget(witness, current, doc, selection) {
     if (!part || (part.from === current.from && part.to === current.to)) return null
     const sample = resolveSample(row, part)
     if (!sample || (from === to && !sample.write && sample.role !== 'write')) return null
+    if (site && sample.write?.site === site) return null
     const text = doc.sliceString(part.from, part.to)
     if (!text || isNumericLiteral(text)) return null
     return { line: line.number, from: part.from, to: part.to, text }
 }
-function canRead(play) {
-    return play?.authorized === true && play.alone !== false && play.caughtUp !== false &&
-        (play.phase === 'paused' ? play.canScrub : play.phase === 'running' || play.phase === 'finished')
-}
-
 export function followPlay(field, play) {
     const { watching, following, phase, witness, visits, glance, timed } = field.state
     if (phase !== 'active' || (!watching && !following && !glance)) return
@@ -67,13 +66,19 @@ export function followPlay(field, play) {
         return
     }
     if (!following && glance && (!timed || !['paused', 'running'].includes(play.phase))) return
-    if (play?.caughtUp === false && canKeepWatch(field.state, play)) return
-    const confirmed = canRead(play) && matchesPlayback(witness, play)
+    const evidence = playbackEvidence(field.state, play)
+    if (evidence.held) return
+    const confirmed = evidence.adopt
     if (!watching && !confirmed) return field.clear()
-    const index = confirmed ? encounterIndex(visits, play.tMs) : -1
-    if (field.state.family || !following || field.state.visitIndex !== index || (index >= 0 && field.state.followKey !== play.key))
-        return field.follow(index, play)
+    const nextKey = confirmed ? play?.key ?? null : null
+    const preferred = confirmed ? pausedTie(field.state, play) : null
+    const index = confirmed ? encounterIndex(visits, play.tMs, preferred) : -1
+    if (field.state.family || !following || field.state.visitIndex !== index ||
+        field.state.followKey !== nextKey)
+        return field.follow(index, confirmed ? play : null)
 }
+
+const reusable = witness => witness.experiment.kind === 'detached' && witness.experiment.standalone
 
 export function createTermFocus() {
     const recordings = new WeakMap()
@@ -89,7 +94,7 @@ export function createTermFocus() {
 
     focus.binding = (field, doc, revision, handle, baseline) => {
         if (!doc || baseline.experiment?.source !== doc.toString()) return null
-        const witness = baseline.experiment.standalone ? baseline : record(doc, revision).witness
+        const witness = reusable(baseline) ? baseline : record(doc, revision).witness
         if (!witness || witness.truncated || witness.filtered) return null
         const row = sightingsAtLine(witness, handle.handleLine)[0]
         if (!row?.nameRange || row.termsTruncated) return null
@@ -112,10 +117,11 @@ export function createTermFocus() {
         const at = state.visitIndex < 0 ? null : state.visitIndex
         const preview = evidence?.witness
         if (at != null && preview?.experiment?.source === next) {
-            const result = answer(state, source, next, changes, () => preview)
+            const witness = reusable(preview) ? preview : record(doc, revision).witness
+            const result = answer(state, source, next, changes, () => witness)
             if (result?.rows) {
-                recordings.set(doc, { revision, witness: preview })
-                return field.inspectWitness(preview, line, revision, term, result.rows[at], question)
+                recordings.set(doc, { revision, witness })
+                return field.inspectWitness(witness, line, revision, term, result.rows[at], question)
             }
         }
         field.showSeries(held, revision, at, question)
@@ -125,7 +131,7 @@ export function createTermFocus() {
             const fresh = current.caller ? null : record(doc, revision).witness
             const index = current.visitIndex
             const family = question.base.family
-            const result = !family && index != null && answer(current, next, next, null, () => fresh)
+            const result = index != null && answer(current, next, next, null, () => fresh)
             if (field.state !== current) return
             if (result?.caller) field.showSeries(result, revision, index, question)
             else if (result) field.inspectWitness(fresh, line, revision, term, result.rows[index], question)
@@ -135,12 +141,15 @@ export function createTermFocus() {
     }
     focus.rest = (field, site, revision, play = null) => {
         const { doc, head, context } = site
-        if (play && (!canRead(play) || play.admittedSource !== doc.toString())) return false
+        if (play && (play.admittedSource !== doc.toString() || !doc.line(context.line).text.trim() || !playbackEligible(play))) return false
         const witness = record(doc, revision).witness
         if (!witness) return false
+        if (play && !canAskPlayback(witness, play)) return false
         const row = sightingsAtLine(witness, context.line)[0]
         const command = context.kind === 'statement' && site.form?.slots.length === 1
-        if (row?.invocation || site.form?.id === 'def')
+        if (!command && ruleInlet(row, head))
+            return field.attend(witness, context.line, head, revision, null, play)
+        if (row?.invocation || site.form?.id === 'def' || trialSite(doc.line(context.line)))
             return field.attend(witness, context.line, head, revision, null, play)
         if (!row || row.termsTruncated) return false
         const line = doc.line(context.line)
@@ -149,7 +158,7 @@ export function createTermFocus() {
         if (!command && part.write?.site) return field.attend(witness, context.line, head, revision, null, play)
         const { from, to } = part
         const text = doc.sliceString(from, to)
-        if (!command && part.argument && isNumericLiteral(text)) return false
+        if (!command && part.argument && !row.nameRange && isNumericLiteral(text)) return false
         return field.attend(witness, context.line, head, revision, Object.freeze({ from, to, text }), play)
     }
     return focus
@@ -158,18 +167,24 @@ export function createTermFocus() {
         const { from, to, head } = selection
         const line = doc.lineAt(head)
         const { phase, term: prior, witness, selectedSighting, visitIndex, caller, watching, following } = field.state
-        if (watching) return
+        if (watching) {
+            if (!following && from === to && field.state.family && field.state.docRevision === revision &&
+                line.number === field.state.family.site.line) field.switchParameter(head)
+            return
+        }
         const active = phase === 'active'
         const inside = prior && !field.state.glance && field.state.docRevision === revision && phase !== 'stale' &&
             from >= prior.from && to <= prior.to
-        const paused = play?.phase === 'paused' && canRead(play) && typeof play.admittedSource === 'string'
+        const pausedShape = play?.phase === 'paused' && typeof play.admittedSource === 'string' &&
+            doc.toString() === play.admittedSource && line.text.trim().length > 0 && playbackEligible(play)
+        const pausedWitness = pausedShape ? record(doc, revision).witness : null
+        const paused = pausedWitness != null && canAdoptPlayback(pausedWitness, play)
         if (paused && from === to && !trialSite(line)) {
-            if (!line.text.trim() || doc.toString() !== play.admittedSource) return field.clear()
-            const w = record(doc, revision).witness
-            if (!matchesPlayback(w, play)) return field.clear()
-            const rows = following && !field.state.family && field.state.line === line.number && witness === w
-                ? field.state.visits : sightingsAtLine(w, line.number)
-            const index = encounterIndex(rows, play.tMs)
+            const w = pausedWitness
+            const sameRows = following && !field.state.family && field.state.line === line.number && witness === w
+            const rows = sameRows ? field.state.visits : sightingsAtLine(w, line.number)
+            const preferred = pausedTie(field.state, play, sameRows)
+            const index = encounterIndex(rows, play.tMs, preferred)
             const part = atCaret(rows[index], line, head)
             if (!part) {
                 field.clear()
@@ -204,6 +219,16 @@ export function createTermFocus() {
         if (trial) return field.showSeries(trial, revision, retain ? visitIndex : 0)
         if (inside && !resolveSample(selectedSighting, term)) return
         if (trialSite(line)) return field.clear()
+        if (play) {
+            const w = record(doc, revision).witness
+            if (w && readsFacet(sightingsAtLine(w, line.number)[0], term) && w.sightings.some(row => row.atMs > 0)) {
+                if (!canAskPlayback(w, play)) return field.clear()
+                if (play.phase === 'running') {
+                    if (active) field.clear()
+                    return field.attend(w, line.number, head, revision, term, play)
+                }
+            }
+        }
         if (active && !paused && !following) {
             field.focusLine(line.number, term)
             if (field.state.phase === 'idle')
@@ -213,12 +238,11 @@ export function createTermFocus() {
         const recorded = record(doc, revision)
         if (!recorded.witness) return field.clear()
         let anchor = recorded.anchor ?? null
-        const linked = paused && matchesPlayback(recorded.witness, play)
-        if (linked) {
+        if (paused) {
             const rows = sightingsAtLine(recorded.witness, line.number)
             anchor = rows[encounterIndex(rows, play.tMs)]
             if (!resolveSample(anchor, term)) return field.clear()
         }
-        if (!field.inspectWitness(recorded.witness, line.number, revision, term, anchor, null, linked ? play : null)) field.clear()
+        if (!field.inspectWitness(recorded.witness, line.number, revision, term, anchor, null, paused ? play : null)) field.clear()
     }
 }

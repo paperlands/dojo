@@ -3,6 +3,16 @@ import assert from 'node:assert/strict'
 import { createWalkPreview } from '../../../assets/js/hooks/shell/walk-preview.js'
 import { createWalkDisplay } from '../../../assets/js/hooks/shell/walk-display.js'
 import { applyCheckedSplice, createSourceSnapshot } from '../../../assets/js/turtling/trial_reading.js'
+import { EditorState } from '../../../priv/static/vendor/cm6.js'
+import { findScrubTargetAt } from '../../../assets/js/editor/numeric-scrubber.js'
+import { createTermFocus, termInspection } from '../../../assets/js/editor/term-focus.js'
+import { createVisitComparison, scrubWitness } from '../../../assets/js/editor/visit-comparison.js'
+import { projectWitnessView } from '../../../assets/js/editor/witness-field.js'
+import { createWitnessField } from '../../../assets/js/hooks/shell/witness-field-bind.js'
+import { visitCue } from '../../../assets/js/turtling/visit_cue.js'
+import { matchesPlayback, readersOf } from '../../../assets/js/turtling/witness.js'
+import { startHandTrace } from '../../../assets/js/turtling/profile/hand_trace.js'
+import { evaluateCandidate } from '../../../assets/js/turtling/detached_eval.js'
 
 const source = () => createSourceSnapshot('loop 3 do\n fw 5\n wait 1\nend\nfw 2')
 const edit = (snapshot, insert) => applyCheckedSplice(snapshot, { from: 5, to: 6, expectedText: '3', insert }).edit
@@ -115,6 +125,130 @@ test('a held form advances in whole samples, coalesces the hand and drops work o
     preview.clear()
     assert.equal(frames.size, 0)
     assert.equal(seen.at(-1).result, null)
+})
+
+test('a whole preview can give way once, then must complete even under continuous input', t => {
+    const trace = startHandTrace(null)
+    t.after(trace.stop)
+    const { preview, frames, seen, tick } = rig()
+    const snapshot = source()
+    const move = n => preview.replace(edit(snapshot, String(n)), { whole: true })
+    const drain = () => {
+        for (let i = 0; frames.size && i < 100; i++) tick()
+        assert.equal(frames.size, 0)
+    }
+    move(0)
+    drain()
+    seen.length = 0
+    move(7)
+    tick()
+    move(4)
+    tick()
+    move(1)
+    move(2)
+    drain()
+    assert.deepEqual(seen.map(({ edit }) => edit.change.insert), ['4', '2'])
+    const rows = trace.read().rows
+    assert.deepEqual(rows.slice(1).map(r => r.outcome), ['cancelled', 'behind', 'coalesced', 'ready'])
+    assert.equal(rows[1].slices, 1)
+    assert.equal(rows[1].publishMs, undefined)
+    assert.ok(rows[4].publishMs >= rows[4].startMs)
+    assert.ok(rows[4].computeMs >= rows[4].longestMs)
+    assert.ok(rows[4].ticks > 0)
+    assert.ok(rows[4].inspected >= rows[4].ticks)
+    assert.ok(rows[4].drained <= rows[4].inspected)
+    move(6)
+    tick()
+    move(5)
+    move(2)
+    assert.equal(frames.size, 0)
+    preview.clear()
+})
+function dragLiteral(source, line, occurrence = 0) {
+    const { preview, frames, seen, tick } = rig()
+    const snapshot = createSourceSnapshot(source)
+    const from = source.indexOf('38')
+    const handle = findScrubTargetAt(source, from)
+    const open = { whole: true, line, handle, occurrence }
+    return {
+        move(insert) {
+            const { edit } = applyCheckedSplice(snapshot, { from, to: from + 2, expectedText: '38', insert })
+            preview.replace(edit, open, termInspection.witness)
+            for (let i = 0; frames.size && i < 200; i++) tick()
+            assert.equal(frames.size, 0)
+            assert.equal(seen.at(-1).edit, edit)
+            return seen.at(-1).result
+        },
+        clear: preview.clear,
+    }
+}
+
+test('only a witnessed binding borrows a smaller capture on later samples', () => {
+    for (const [source, measure] of [
+        ['fn x 38\nfw x', null], ['func x 38\nfw x', null],
+        ['fw 38', 'distance'], ['rt 38', 'heading'], ['arc 38 90', 'radius'], ['bold 38\nfw 1', 'width'],
+    ]) {
+        const drag = dragLiteral(source, 1)
+        assert.ok(drag.move('39').witness)
+        const result = drag.move('40')
+        assert.equal(result.measure?.kind ?? null, measure, source)
+        assert.equal(!!result.readings, !measure, source)
+        assert.equal(!!result.witness, !!measure, source)
+        drag.clear()
+    }
+})
+
+test('the write on visit 200 lights turn 201 through preview, cancellation and release', () => {
+    const source = 'fn angle\nloop 500 do\n fw 1\n rt angle/2\n fn angle angle+38\nend'
+    const state = EditorState.create({ doc: source })
+    const field = createWitnessField()
+    const focus = createTermFocus(), comparison = createVisitComparison()
+    const from = source.indexOf('38'), to = from + 2
+    focus.rest(field, { doc: state.doc, head: to, context: { line: 5 } }, 1)
+    field.focusVisit(field.state.term, 199)
+    comparison.select(field.state, state.doc, true)
+    const drag = dragLiteral(source, 5, 199)
+    drag.move('39')
+    const candidate = drag.move('41')
+    const change = { from, to, insert: '41' }
+    const tr = state.update({ changes: change })
+    const next = tr.newDoc.toString()
+    const complete = evaluateCandidate(next, { witness: termInspection.witness })
+    assert.deepEqual(candidate.cue, complete.cue)
+    assert.deepEqual(candidate.terminalPose, complete.terminalPose)
+    assert.equal(candidate.witness, null)
+    const readings = scrubWitness(candidate)
+    assert.equal(readings.experiment.kind, 'readings')
+    assert.equal(readings.sightings.length, 1502)
+    assert.ok(readings.sightings.every(r => Object.isFrozen(r) && !('position' in r) && !('vars' in r)))
+    assert.equal(matchesPlayback(readings, { authorized: true, tMs: 0, admittedSource: next }), false)
+    assert.equal(field.inspectWitness(readings, 5), false)
+    const show = () => comparison.preview(next, readings, tr.changes, change)
+    const check = (value, turns) => {
+        const { highlight, lens } = projectWitnessView(field.state, comparison.read(field.state))
+        assert.equal(field.state.visitIndex, 199)
+        assert.equal(lens.observation.value, value)
+        assert.equal(lens.effects[0].pass, 201)
+        assert.deepEqual(lens.effects[0].values, [value / 2])
+        assert.equal(visitCue(highlight)?.turns.length ?? 0, turns)
+    }
+    show()
+    check(8200, 0)
+    comparison.preview(null)
+    check(7600, 1)
+    show()
+    const evidence = comparison.advance(source, tr.changes)
+    focus.edit(field, state.doc, tr.newDoc, 2, tr.changes, () => assert.fail('lost the visit'), evidence)
+    assert.notEqual(field.state.witness, readings)
+    assert.equal(field.state.witness.experiment.kind, 'detached')
+    check(8200, 1)
+    field.focusVisit(field.state.term, 499)
+    const last = projectWitnessView(field.state)
+    assert.equal(last.lens.observation.value, 20500)
+    assert.deepEqual(last.lens.effects, [])
+    assert.deepEqual(readersOf(readings, readings.sightings.at(-1).writes[0]), [])
+    drag.clear()
+    field.dispose()
 })
 
 test('a known whole walk need not paint its first sample in pieces', () => {

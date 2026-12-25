@@ -1,5 +1,6 @@
 const clamp01 = v => Math.max(0, Math.min(1, v))
-const progressFrom = (start, duration) => now => duration <= 0 ? 1 : clamp01((now - start) / duration)
+const progressFrom = (start, duration) => now =>
+    duration <= 0 || now >= start + duration ? 1 : clamp01((now - start) / duration)
 const fade = t => (1 - t) ** 1.85
 
 export function kindleEnvelope(startedAt, { riseMs = 240, reducedMotion = false } = {}) {
@@ -9,7 +10,10 @@ export function kindleEnvelope(startedAt, { riseMs = 240, reducedMotion = false 
         startedAt, durationMs, progress,
         active: () => true,
         animating: now => progress(now) < 1,
-        intensity: now => .18 + .82 * (1 - (1 - progress(now)) ** 3),
+        intensity: (now, from = .18) => {
+            const start = Number.isFinite(from) ? Math.max(.18, Math.min(1, from)) : .18
+            return start + (1 - start) * (1 - (1 - progress(now)) ** 3)
+        },
     })
 }
 

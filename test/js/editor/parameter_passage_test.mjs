@@ -10,6 +10,7 @@ import { projectWitnessView } from '../../../assets/js/editor/witness-field.js'
 import { createWitnessField } from '../../../assets/js/hooks/shell/witness-field-bind.js'
 import { evaluateCandidate } from '../../../assets/js/turtling/detached_eval.js'
 import { visitCue } from '../../../assets/js/turtling/visit_cue.js'
+import { createViewSnapshot } from '../../../assets/js/turtling/view_snapshot.js'
 
 function recording(source) {
     const result = evaluateCandidate(source, termInspection)
@@ -263,12 +264,12 @@ end
 arc 80
 arc 40`
 
-function reading(t, source) {
+function reading(t, source, turtle = null) {
     t.mock.timers.enable({ apis: ['setTimeout'] })
     const view = { hasFocus: true, dispatch(spec) { this.state = this.state.update(spec).state } }
     const play = { phase: 'idle', key: 'run', admittedSource: source, authorized: true, caughtUp: true,
         tMs: 0, canScrub: true, scrubTo() { assert.fail('inspection must not seek') } }
-    const shell = createClearing({ cm6: cm, viewOf: () => view, onVisitChange() {}, readPlay: () => play })
+    const shell = createClearing({ cm6: cm, turtle, viewOf: () => view, onVisitChange() {}, readPlay: () => play })
     t.after(() => shell.dispose())
     view.state = cm.EditorState.create({ doc: source, extensions: shell.extensions })
     const field = shell.faces.witness
@@ -280,7 +281,8 @@ function reading(t, source) {
             const byLine = new Map()
             for (const set of view.state.facet(cm.EditorView.decorations))
                 set.between?.(0, source.length, (_, __, { spec }) => {
-                    if (spec.widget) byLine.set(spec.widget.line, spec.widget)
+                    const widget = spec.widget
+                    if (widget && !byLine.get(widget.line)?.reading) byLine.set(widget.line, widget)
                 })
             return byLine
         },
@@ -373,30 +375,41 @@ test('a family has no first answer until stepped; releasing the ember restores t
     const e = reading(t, spiral)
     e.rest(spiral.indexOf('len'))
     const { term, visits, values, witness } = e.field.read()
-    const whole = () => {
+    const whole = (pinned = false) => {
         assert.equal(e.field.read().visitIndex, null)
         assert.equal(e.field.read().selectedSighting, null)
         assert.equal(e.widgets().get(1).reading.number, '100 · 50 · 25 …')
-        assert.equal(e.widgets().get(2).text, '→ 100 · 50 · 25 …')
-        assert.equal(e.widgets().get(5).text, '→ 50 · 25 · 25/2 …')
+        assert.equal(e.widgets().get(2).text, pinned ? '→ 100 · 50 · 25 …' : '')
+        assert.equal(e.widgets().get(5).text, pinned ? '→ 50 · 25 · 25/2 …' : '')
         assert.equal(e.see().highlight.moves.filter(row => row.drew).length, 5)
         assert.ok(visitCue(e.see().highlight))
     }
     whole()
+    const { button } = dial(e)
+    const room = () => [2, 4, 5].map(line => e.widgets().get(line).reserve)
+    const reserved = room()
+    for (const index of [2, 0, 1]) {
+        button.onpointermove({ target: { dataset: { visit: String(index) } } })
+        assert.deepEqual(room(), reserved)
+        assert.equal(e.widgets().get(2).text, '→ ' + values[index])
+        assert.equal(e.field.read().visitIndex, null)
+    }
+    button.onpointerleave()
+    whole()
     assert.equal(e.axis(), null)
     assert.ok(e.field.watch(term))
-    whole()
+    whole(true)
     const axis = e.axis()
     assert.equal(axis.count, '5 visits')
     assert.equal(axis.canSeekVisit, false)
     assert.ok(axis.seek(0))
     assert.equal(e.field.read().selectedSighting, visits[0])
     assert.equal(e.widgets().get(1).reading.number, '100')
-    assert.equal(e.widgets().get(5).text, '→ 50')
+    assert.equal(e.widgets().get(5).text, '↓ 50')
     assert.equal(e.see().highlight.moves.filter(row => row.drew).length, 1)
     assert.ok(axis.seek(2))
     assert.equal(e.widgets().get(1).reading.number, '25')
-    assert.equal(e.widgets().get(5).text, '→ 25/2')
+    assert.equal(e.widgets().get(5).text, '↓ 25/2')
     assert.ok(e.field.watch(term))
     whole()
     assert.equal(e.field.read().witness, witness)
@@ -501,6 +514,293 @@ test('a command uses the same quiet glance and watch as its parameter', t => {
     assert.equal(e.axis().reading.number, '80')
 })
 
+const split = twig.replace('0.62', '1/2').replace('0.80', '3/4').replace('5 80', '5 100')
+
+test('at the fork both n-1 expressions read the same 5, even though the second runs first at the tip', t => {
+    const e = reading(t, split)
+    for (const pos of [split.indexOf('n-1'), split.lastIndexOf('n-1')]) {
+        e.rest(pos + 2)
+        const { witness, line, term, visitIndex } = e.field.read()
+        assert.equal(line, 1)
+        assert.equal(term.text, 'n')
+        assert.equal(visitIndex, 0)
+        assert.equal(e.see().lens.reading.number, '5')
+        assert.deepEqual(e.see().lens.links.map(l => [l.line, l.index, l.value]), [[5, 1, 4], [7, 32, 4]])
+        assert.equal(e.widgets().get(5).text, '↓ 4')
+        assert.equal(e.widgets().get(7).text, '↓ 4')
+        assert.equal(e.widgets().get(3).text, 'n = 5 · true')
+        assert.equal(visitCue(e.see().highlight).anchors[0].position, witness.sightings[2].endPosition)
+        assert.equal(familyAt(witness, 7, split.lastIndexOf('n-1')).values[0], 0)
+    }
+})
+
+test('coincident tips cycle on a press, never on hover or drag', t => {
+    const source = `def fork n len do
+ fw len
+ when n>0 do
+  loop 2 do
+   fork n-1 len/2
+  end
+ end
+ jmp -len
+end
+fork 1 80`
+    let hand
+    const e = reading(t, source, {
+        lastView: () => ({ project: ([x, y]) => [x, y] }),
+        setGhostPickHandler(voice, handler) { if (voice === 'witness') hand = handler },
+    })
+    e.rest(source.indexOf('len') + 1)
+    const { family } = e.field.read()
+    const tip = hand.pick([120, 0], 2)
+    const middle = hand.pick([100, 0], 2)
+    assert.deepEqual(tip.seqs, [1, 2].map(i => family.walk.stroke(i).seq))
+    hand.onDown(tip)
+    assert.equal(e.field.read().visitIndex, 1)
+    hand.onDown(tip)
+    const held = e.field.read()
+    assert.equal(held.visitIndex, 2)
+    hand.onHover(middle)
+    assert.equal(e.field.probe(), null)
+    hand.onMove(middle, null, tip)
+    assert.equal(e.field.read(), held)
+    hand.onDown(middle)
+    assert.equal(e.field.read().visitIndex, 1)
+})
+test('the camera lets the hand walk between two fours without treating n as the length', t => {
+    const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    const projection = identity.map((v, i) => i === 0 || i === 5 ? v / 300 : v)
+    let view = createViewSnapshot({ status: 'ready', width: 600, height: 600, worldToView: identity, projection })
+    let hand
+    const e = reading(t, split, {
+        lastView: () => view,
+        stage: { contentRect: () => ({ left: 30, top: 20 }) },
+        setGhostPickHandler(voice, handler) { if (voice === 'witness') hand = handler },
+    })
+    e.rest(split.indexOf(' n ') + 1)
+    const { term } = e.field.read()
+    assert.equal(e.field.read().visitIndex, 0)
+    assert.ok(e.field.watch(term))
+    const upper = hand.pick([451, 307], 2)
+    const lower = hand.pick([464, 336], 2)
+    assert.ok(upper && lower)
+    assert.equal(hand.pick([432, 320], 7).sighting.seq, e.field.read().witness.sightings[2].seq)
+    hand.onDown(upper)
+    assert.equal(e.field.read().visitIndex, 1)
+    const first = visitCue(e.see().highlight)
+    assert.equal(first.measure.name, 'n')
+    assert.equal(first.measure.value, 4)
+    assert.equal(first.measure.to, first.anchors[0].position)
+    hand.onMove(lower, null, upper)
+    assert.equal(e.field.read().visitIndex, 32)
+    assert.equal(e.see().lens.reading.number, '4')
+    assert.notDeepEqual(visitCue(e.see().highlight).segments, first.segments)
+    assert.ok(!e.see().lens.effects.some(effect => effect.line === 2))
+    e.rest(split.indexOf('len') + 1)
+    assert.equal(e.field.read().visitIndex, 32)
+    assert.equal(e.see().lens.reading.number, '75')
+    assert.equal(e.widgets().get(3).text, 'n = 4 · true')
+    assert.equal(visitCue(e.see().highlight).measure.value, 75)
+    assert.equal(visitCue(e.see().highlight).measure.name, undefined)
+    view = createViewSnapshot({ status: 'unavailable' })
+    assert.equal(hand.pick([451, 307], 2), null)
+})
+
+test('the drag follows every stroke, pivot and return in either direction without inventing visits', () => {
+    const field = createWitnessField()
+    field.attend(recording(split), 12, split.length, 1)
+    const { family, term, visits } = field.state
+    const { walk } = family
+    assert.equal(visits.length, 63)
+    assert.equal(walk.steps.length, 219)
+    assert.deepEqual(walk.steps.map(s => s.move), field.state.witness.sightings.filter(s => s.sweep || s.drew || s.nodeValue === 'jmp'))
+    assert.ok(field.focusVisit(term, 2))
+    const grip = { term, visitIndex: 2, visitCount: visits.length, walk, origin: walk.outward[2] }
+    const at = i => {
+        assert.ok(field.stepVisit(i - grip.origin, grip))
+        const { lens, highlight } = projectWitnessView(field.state)
+        assert.equal(lens.links, undefined)
+        assert.equal(lens.frame, undefined)
+        assert.deepEqual(lens.effects, [])
+        assert.deepEqual(highlight.moves, [walk.steps[i].move])
+        const cue = visitCue(highlight)
+        const { kind, line, value, resume } = lens.action
+        assert.equal(cue.measure.value, value)
+        assert.equal(cue.measure.back, kind === 'back')
+        const fork = family.members[field.state.visitIndex].children.length > 0
+        assert.deepEqual(lens.tests.map(t => t.condition), kind === 'draw' ? [] : [fork])
+        assert.equal(cue.segments.length, kind === 'draw' ? 1 : 0)
+        assert.equal(cue.glides.length, kind === 'back' ? 1 : 0)
+        assert.equal(cue.turns.length, kind === 'turn' ? 1 : 0)
+        if (kind === 'turn') {
+            assert.equal(cue.measure.turn, cue.turns[0])
+            assert.equal(cue.anchors.length, 0)
+            assert.equal(resume, null)
+            assert.equal(cue.turns[0].axial.degrees, line === 6 ? -value : value)
+            assert.equal(highlight.trail.at(-1), walk.steps[walk.outward[field.state.visitIndex]].move)
+        }
+        if (kind === 'back') {
+            assert.equal(cue.heads.length, 0)
+            assert.deepEqual(cue.anchors[0].position, walk.steps[i].move.endPosition)
+        }
+        assert.equal(field.state.visits, visits)
+        return [field.state.visitIndex, line, Number(value), resume == null ? null : Number(resume)]
+    }
+    const fork = [
+        [4, 2, 25/4, null],
+        [4, 4, 31, null],
+        [5, 2, 25/8, null],
+        [5, 10, -25/8, 25/4],
+        [4, 6, 57, null],
+        [6, 2, 75/16, null],
+        [6, 10, -75/16, 25/4],
+        [4, 8, 26, null],
+        [4, 10, -25/4, 25/2],
+    ]
+    for (const i of [...fork.keys(), ...[...fork.keys()].reverse()]) assert.deepEqual(at(8 + i), fork[i])
+    assert.deepEqual(at(108), [1, 10, -50, 100])
+    assert.deepEqual(at(109), [0, 6, 57, null])
+    assert.deepEqual(at(110), [32, 2, 75, null])
+    assert.deepEqual(at(218), [0, 10, -100, null])
+    assert.ok(field.stepVisit(0, { ...grip, restore: true }))
+    assert.equal(field.state.visitIndex, 2)
+    assert.equal(projectWitnessView(field.state).lens.action, undefined)
+    assert.equal(projectWitnessView(field.state).lens.links[0].line, 1)
+})
+
+function walkLights(state) {
+    const lights = []
+    for (const set of state.facet(cm.EditorView.decorations))
+        set.between?.(0, state.doc.length, (from, _, d) => {
+            const phase = d.spec.attributes?.['data-call-flow']
+            if (phase) lights.push([state.doc.lineAt(from).number, phase])
+        })
+    return lights
+}
+
+test('resuming a true arm never wakes the whole block between two leaf calls', t => {
+    const e = reading(t, split)
+    e.rest(split.length)
+    const { term, family, visits } = e.field.read()
+    e.field.watch(term)
+    const grip = { term, walk: family.walk, visitCount: visits.length, visitIndex: null, origin: -1 }
+    for (const [delta, current, guard] of [
+        [11, 2, null], [12, 10, false], [13, 6, true], [14, 2, null],
+        [15, 10, false], [16, 8, true], [15, 10, false], [14, 2, null], [13, 6, true],
+    ]) {
+        assert.ok(e.field.stepVisit(delta, grip))
+        const { state } = e.view
+        const quiet = new Set()
+        for (const set of state.facet(cm.EditorView.decorations))
+            set.between?.(0, state.doc.length, (from, to, d) => {
+                if (d.spec.class !== 'cm-sleeping-code') return
+                for (let n = state.doc.lineAt(from).number; n <= state.doc.lineAt(to).number; n++) quiet.add(n)
+            })
+        assert.deepEqual([2, 4, 5, 6, 7, 8, 10].filter(line => !quiet.has(line)), [current])
+        assert.equal(e.widgets().get(3)?.text ?? null, guard == null ? null : guard ? 'n = 1 · true' : 'n = 0 · false')
+    }
+})
+test('a helper above the call moves the gutter, not the light at the call', t => {
+    const source = 'def hinge x do\n  rt x\nend\n' + split.replace('rt 57', 'hinge 57')
+    const e = reading(t, source)
+    e.rest(source.length)
+    const { term, family, visits } = e.field.read()
+    e.field.watch(term)
+    const grip = { term, walk: family.walk, visitCount: visits.length, visitIndex: null, origin: -1 }
+    for (const [delta, line, phase, movement] of [
+        [11, 8, 'in', 5], [12, 8, 'wait', 13], [13, 8, 'down', 2], [14, 10, 'in', 5],
+        [13, 8, 'down', 2], [12, 8, 'wait', 13],
+    ]) {
+        assert.ok(e.field.stepVisit(delta, grip))
+        assert.equal(e.see().lens.action.line, movement)
+        assert.deepEqual(walkLights(e.view.state), [[line, phase]])
+    }
+})
+test('the movement rail can stop on a return without changing the family of 63 visits', t => {
+    const e = reading(t, split)
+    e.rest(split.length)
+    const { term, family, visits } = e.field.read()
+    e.field.watch(term)
+    const walk = family.walk
+    assert.ok(e.field.stepVisit(12, { term, walk, visitCount: visits.length, visitIndex: null, origin: -1 }))
+    const axis = e.axis()
+    assert.equal(axis.count, '12/219')
+    assert.equal(axis.label, 'Back')
+    assert.equal(e.widgets().get(5).text, '25/4')
+    assert.equal(e.widgets().get(5).ready, true)
+    assert.equal(e.widgets().get(5).hook.target, 12)
+    const light = () => walkLights(e.view.state)
+    assert.deepEqual(light(), [[5, 'wait']])
+    assert.equal(e.widgets().has(10), false)
+    assert.ok(axis.seek(12))
+    assert.equal(e.axis().label, 'Turn right')
+    assert.equal(e.axis().reading.number, '25/4')
+    assert.equal(e.widgets().get(5).text, '25/2')
+    assert.equal(e.widgets().get(5).ready, false)
+    assert.equal(e.see().lens.action.line, 6)
+    assert.deepEqual(light(), [[5, 'down']])
+    assert.ok(axis.seek(13))
+    assert.equal(e.axis().label, 'Draw')
+    assert.equal(e.see().lens.action.line, 2)
+    assert.equal(e.field.read().visitIndex, 6)
+    assert.equal(e.widgets().get(7).text, '25/4')
+    assert.equal(e.widgets().get(7).hook.target, 15)
+    assert.equal(e.widgets().get(7).ready, false)
+    assert.deepEqual(light(), [[7, 'in']])
+    assert.ok(axis.seek(14))
+    assert.equal(e.widgets().get(7).ready, true)
+    assert.deepEqual(light(), [[7, 'wait']])
+    assert.ok(axis.seek(15))
+    assert.deepEqual(light(), [[7, 'down']])
+    assert.equal(e.axis().reading.number, '25/4')
+    assert.ok(axis.seek(14))
+    assert.equal(e.widgets().get(7).ready, true)
+    assert.deepEqual(light(), [[7, 'wait']])
+    assert.ok(axis.seek(13))
+    assert.deepEqual(light(), [[7, 'in']])
+    assert.ok(axis.seek(walk.steps.length - 1))
+    assert.deepEqual(light(), [])
+    assert.equal(e.field.read().visits, visits)
+    assert.ok(e.field.selectVisit(walk.stroke(6).seq))
+    assert.deepEqual(light(), [])
+    assert.equal(e.axis().end, 62)
+    assert.ok(e.field.stepVisit(12, { term, walk, visitCount: visits.length, visitIndex: null, origin: -1 }))
+    assert.ok(e.field.watch(term))
+    assert.equal(e.field.read().watching, false)
+    assert.equal(e.axis(), null)
+    assert.equal(axis.seek(9), false)
+})
+
+test('a skipped when has no verdict; the next call can take the same test with its own n', () => {
+    const src = `def where n do
+  when n  >  0 do
+    fw n
+  end
+  when n<1 do
+    rt 30
+  end
+end
+where 3
+where 0`
+    const w = recording(src)
+    const guards = w.sightings.filter(s => s.nodeType === 'When')
+    assert.deepEqual(guards.map(g => g.condition), [true, undefined, false, true])
+    assert.equal(guards[1].terms, null)
+    const calls = w.sightings.filter(s => s.invocation)
+    for (const [i, owner] of [[0, 0], [2, 1], [3, 1]]) {
+        const read = guards[i].terms.find(t => t.write)
+        assert.equal(read.write, calls[owner].writes[0])
+        assert.equal(src.slice(read.from, read.to), 'n')
+    }
+})
+
+test('a changed turn does not claim that the jump retraces the branch', () => {
+    const src = split.replace('lt 26', 'lt 25')
+    const { walk } = familyAt(recording(src), 1, src.indexOf('len')).family
+    assert.equal(walk.steps.at(-1).kind, 'glide')
+    assert.equal(walk.at(0, walk.steps.length - 1).cue.returning, false)
+})
+
 test('one instant is still 63 distinct calls, and two equal answers can point at different strokes', t => {
     const e = reading(t, twig)
     e.rest(twig.length)
@@ -558,7 +858,7 @@ plant 4`
     const second = familyAt(w, 11, src.length)
     assert.deepEqual(first.values, [8, 4, 2])
     assert.deepEqual(second.values, [4, 2])
-    assert.deepEqual(first.family.members[0].moves.map(s => s.nodeValue), ['fw', 'relay', 'plant'])
+    assert.deepEqual(first.family.members[0].moves.map(s => s.nodeValue), ['fw', 'len > 2', 'relay', 'plant'])
     assert.notEqual(first.visits[1], second.visits[0])
 })
 
@@ -690,7 +990,11 @@ test('rolling the ember borrows visits, tapping holds them, and a cancelled drag
     release()
     assert.equal(e.axis().at, 1)
     press()
-    assert.equal(turn(32), 3)
+    assert.equal(turn(16), 1)
+    assert.equal(e.axis().label, 'Draw')
+    assert.equal(turn(32), 1)
+    assert.equal(e.axis().label, 'Turn right')
+    assert.equal(turn(51), 2)
     button.onpointercancel({ type: 'pointercancel', pointerId: 3 })
     assert.equal(e.axis().at, 1)
     assert.equal(e.view.state.doc.toString(), spiral)

@@ -1,4 +1,6 @@
 import { canonicalCommandName } from "../../turtling/forms.js"
+import { handTrace } from "../../turtling/profile/hand_trace.js"
+import { isNumericLiteral } from "../../turtling/mafs/number.js"
 import { readWalkMeasure } from "../../turtling/walk_measure.js"
 import { observeCandidate } from "../../turtling/detached_eval.js"
 import { captureConditions, compareWholeWalks, observeTrial, readWholeWalk } from "../../turtling/trial_reading.js"
@@ -47,6 +49,8 @@ export function readWalkReference(baseline, { line, command, handle }, occurrenc
             ? Object.freeze({ position: sighting.position, rotation: sighting.rotation }) : null
         return {
             baseline, sighting, pivotPose, at, count: visits.length,
+            binding: input?.slot === 1 && !!sighting.nameRange && !sighting.termsTruncated &&
+                !baseline.witness.truncated && !baseline.witness.filtered,
             compare(trial) {
                 const diff = compareWholeWalks(before, readWholeWalk(trial))
                 if (diff.status !== "ready") return null
@@ -61,11 +65,13 @@ export function readWalkReference(baseline, { line, command, handle }, occurrenc
 
 export function createWalkPreview({ getAmbients, clock, requestFrame, cancelFrame, canPreview, publish }) {
     const frame = latestFrame(requestFrame, cancelFrame)
-    const progressive = { clock }, whole = { clock, prefixes: false }
     let held = null
     let active = null
+    let preempted = false
 
-    function* observe({ fromSnapshot, toSnapshot }, open, inspection) {
+    function* observe({ fromSnapshot, toSnapshot, change }, open, inspection) {
+        const progressive = { clock, onTick: handTrace?.tick }
+        const whole = { ...progressive, prefixes: false }
         if (held?.fromSnapshot !== fromSnapshot) {
             held?.before?.return()
             const inputs = { ambients: getAmbients(), caps: PREVIEW_CAPS, allowRandom: /\brandom\b/.test(fromSnapshot.source) }
@@ -80,8 +86,14 @@ export function createWalkPreview({ getAmbients, clock, requestFrame, cancelFram
         const { conditions, before } = held
         const timing = held.displayed || open.whole ? whole : progressive
         if (!conditions) return yield* observeCandidate(toSnapshot.source, held.inputs, timing)
-        const inspect = conditions.comparable && (open.handle || (inspection && !conditions.ambients.length))
-        const result = yield* observeTrial(toSnapshot, conditions, inspect ? { witness: true, terms: !!open.handle, ...inspection } : {}, timing)
+        const inspect = conditions.comparable && (open.handle || inspection)
+        const handle = open.handle
+        const readingsOnly = inspection?.terms === true && held.reference?.binding === true &&
+            handle?.kind === "literal" && handle.handleLine === open.line && open.handle === held.open.handle &&
+            change && change.from === handle.handleFrom && change.to === handle.handleTo &&
+            fromSnapshot.source.slice(change.from, change.to) === handle.text && isNumericLiteral(change.insert)
+        const result = yield* observeTrial(toSnapshot, conditions, inspect
+            ? { witness: true, terms: !!handle, ...inspection, readingsOnly } : {}, timing)
         if (!before || result.status !== "ready") return result
         if (!held.reference) {
             let step = before.next()
@@ -98,13 +110,22 @@ export function createWalkPreview({ getAmbients, clock, requestFrame, cancelFram
         const owner = active
         if (!canPreview()) return clear()
         if (owner !== active) return
-        const { done, value } = owner.run.next()
+        const { done, value } = handTrace ? handTrace.slice(owner.trace, owner.run) : owner.run.next()
         if (owner !== active) return
         owner.sampling = !done && !value
-        if (done) active = owner.next ?? null
+        if (done) {
+            active = owner.next ?? null
+            handTrace?.finish(owner.trace, active ? "behind" : value?.status)
+        }
         if (value) {
+            preempted = false
             held.displayed = value.status === "ready" ? owner.edit.toSnapshot : null
-            publish(value, owner.edit, done ? held.reference : null)
+            const reference = done ? held.reference : null
+            if (handTrace) handTrace.run(owner.trace, () => {
+                handTrace.stage("publishMs")
+                publish(value, owner.edit, reference)
+            })
+            else publish(value, owner.edit, reference)
         }
         if (done) {
             if (active && active === owner.next) frame.queue(advance)
@@ -116,20 +137,36 @@ export function createWalkPreview({ getAmbients, clock, requestFrame, cancelFram
         } else frame.queue(advance)
     }
 
+    function cancelActive() {
+        if (active) {
+            handTrace?.finish(active.trace, "cancelled")
+            handTrace?.finish(active.next?.trace, "coalesced")
+            active.run.return()
+            active = null
+        }
+    }
+
     function replace(edit, open, inspection) {
         if (edit && held?.fromSnapshot === edit.fromSnapshot && held.conditions?.comparable &&
             held.reference && held.displayed?.source === edit.toSnapshot.source) {
-            active?.run.return()
-            active = null
+            cancelActive()
+            preempted = false
             frame.clear()
             return
         }
-        const next = edit ? { edit, run: observe(edit, open, inspection) } : null
+        const next = edit ? { edit, run: observe(edit, open, inspection), trace: handTrace?.begin("scrub") } : null
         if (next && active?.sampling && edit.fromSnapshot === active.edit.fromSnapshot) {
-            active.next = edit.toSnapshot.source === active.edit.toSnapshot.source ? null : next
-            return
+            const same = edit.toSnapshot.source === active.edit.toSnapshot.source
+            if (same || !open.whole || !held?.reference || !held.displayed || preempted) {
+                handTrace?.finish(active.next?.trace, "coalesced")
+                if (same) handTrace?.finish(next.trace, "coalesced")
+                active.next = same ? null : next
+                return
+            }
+            preempted = true
         }
-        active?.run.return()
+        if (!edit || edit.fromSnapshot !== held?.fromSnapshot) preempted = false
+        cancelActive()
         active = next
         if (active) frame.queue(advance)
         else {

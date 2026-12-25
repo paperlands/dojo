@@ -168,7 +168,7 @@ export function* declareExistence(node, scope, state) {
     yield birthEvent(isBeing(value) ? node.value : String(value), state, node.span ?? null)
 }
 
-export function* declareValue(node, scope, state) {
+export function* declareValue(node, scope, state, witnessEntry = null) {
     const owner = node.span ?? null
     const name = node.value.startsWith('"') || node.value.startsWith("'")
         ? String(yield* evalOrBlock(node.value, scope, state.deps, 'word')) : node.value
@@ -190,6 +190,10 @@ export function* declareValue(node, scope, state) {
     const effect = (VALUE_EFFECTS.get(kind) ?? valueEffect)(name, source, owner, state)
     if (effect.read?.currentUse) effect.useProvider = effect.read.currentUse
     if (use) bindUse(scope, name, use, source.initial.value ?? source.sampled?.value)
+    if (witnessEntry && !source.initial.error && finiteScalar(source.initial.value)) {
+        witnessEntry.scalar = source.initial.value
+        witnessEntry.law = { kind: 'binding', name, live: Boolean(use?.live || source.initial.reads?.live) }
+    }
     yield effect
     if (effect.type === 'scalar' || effect.type === 'parameter') markLocal(scope, name)
 }
@@ -272,12 +276,30 @@ function* pointSource(node, scope, deps) {
     }
 }
 
-export function* declareLaw(node, scope, state) {
+export function* declareLaw(node, scope, state, witnessEntry = null) {
     const meta = node.meta, feature = node.value, position = feature === 'position'
     const { target, subjects, movers } = yield* lawSubjects(meta, scope, state.deps)
+    const subjectNames = subjects.map(s => isBeing(s) ? s.name : (typeof s === 'string' ? s : null)).filter(Boolean)
+    const stampLaw = (scalar = null, extra = null) => {
+        if (!witnessEntry) return
+        if (finiteScalar(scalar)) witnessEntry.scalar = scalar
+        witnessEntry.law = {
+            kind: 'law',
+            feature,
+            subjects: subjectNames,
+            op: meta.op ?? '=',
+            settled: false,
+            ...(meta.axis ? { axis: meta.axis } : null),
+            ...extra,
+        }
+    }
     if (feature === 'facing') {
         const aim = yield* pointSource(node, scope, state.deps)
-        yield { type: 'law', feature, target, aim, owner: node.span }
+        const aimLabel = isBeing(aim)
+            ? aim.name
+            : (typeof aim === 'string' ? aim : (typeof meta.expr === 'string' ? meta.expr : null))
+        stampLaw(null, aimLabel ? { aim: aimLabel } : null)
+        yield { type: 'law', feature, target, aim, owner: node.span, cue: cueTag(state) }
         return
     }
     if (feature === 'turn' || feature === 'affine') {
@@ -307,7 +329,9 @@ export function* declareLaw(node, scope, state) {
         const { weights, sections } = bound
         const payload = feature === 'turn' ? { weights } :
             { value: weights, sections, factors: meta.factors, live, expression: `${meta.lhs} = ${meta.expr}` }
-        yield { type: 'law', feature, target, subjects, ...payload, owner: node.span }
+        stampLaw()
+        yield { type: 'law', feature, target, subjects, ...payload, owner: node.span,
+            ...(feature === 'affine' ? { cue: cueTag(state) } : {}) }
         return
     }
     const revisable = !!driveOf(feature)
@@ -315,6 +339,7 @@ export function* declareLaw(node, scope, state) {
         : { value: yield* evalOrBlock(meta.expr, scope, state.deps), reads: null }
     const source = { initial, observe: revisable ? makeObserver(meta.expr, scope, state.deps, node) : null }
     if (position && state.deps.inFigure) source.use = makeUse(meta.expr, initial, state.deps)
+    stampLaw(initial?.value)
     yield lawEffect(feature, target, source, {
         ...(position && state.deps.inFigure ? { positionUse: source.use } : {}),
         owner: node.span ?? null,

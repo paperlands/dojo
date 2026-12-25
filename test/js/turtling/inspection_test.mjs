@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { evaluateCandidate } from '../../../assets/js/turtling/detached_eval.js'
-import { nearestSightingProjected, originOf, sightingEpoch, visitMovements } from '../../../assets/js/turtling/witness.js'
+import { nearestSightingProjected, originOf, readersOf, sightingEpoch, visitMovements } from '../../../assets/js/turtling/witness.js'
 import { visitCue } from '../../../assets/js/turtling/visit_cue.js'
 import { termInspection } from '../../../assets/js/editor/term-focus.js'
 import { alignedReadings } from '../../../assets/js/editor/visit-comparison.js'
@@ -60,6 +60,32 @@ function select(witness, line, text) {
     const term = { from, to: from + text.length, text }
     return stepWitness(null, { type: 'inspect', witness, line, term }).state
 }
+
+test('asking who read a write does not build the movement hierarchy', () => {
+    const original = capture('fn q 1\nloop 2 do\n fw 1\n rt q+q\n fn q q+1\nend')
+    let spatial = 0, terms = 0
+    const sightings = original.sightings.map(row => new Proxy(row, {
+        get(target, key) {
+            if (['position', 'endPosition', 'sweep', 'context'].includes(key)) spatial++
+            if (key === 'terms') terms++
+            return target[key]
+        },
+    }))
+    const witness = { ...original, sightings }
+    const [seed, , move, turn, update] = sightings
+    const write = seed.writes[0]
+    assert.equal(originOf(witness, write), seed)
+    assert.equal(terms, 0)
+    const readers = readersOf(witness, write)
+    assert.deepEqual(readers, [turn, update])
+    assert.ok(Object.isFrozen(readers))
+    const first = terms
+    assert.equal(readersOf(witness, write), readers)
+    assert.equal(terms, first)
+    assert.equal(spatial, 0)
+    assert.deepEqual(visitMovements(witness, move.turn), [move, turn])
+    assert.ok(spatial > 0)
+})
 
 test('the latest actual definition wins even when two writes have equal values', () => {
     const source = 'fn a 2\nfn a 2\nfw a\nfw a+1'

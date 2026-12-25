@@ -1,6 +1,6 @@
 import { canonicalCommandName, LINEAR_COMMANDS, TURN_COMMANDS } from './command_words.js'
 import { isVec3, rotateVec3ByQuat, sameVec3 } from './vec3.js'
-import { originOf, visitEdges } from './witness.js'
+import { originOf, readingSource, visitEdges } from './witness.js'
 import { polylineEpoch } from './epoch.js'
 
 function pathOf(row) {
@@ -54,6 +54,60 @@ function inherits(witness, row, setting) {
     return false
 }
 
+function pauseOf(row) {
+    const duration = row.durationMs ?? 0
+    return { kind: 'wait', duration, center: row.position, startMs: Math.max(0, row.atMs - duration) }
+}
+
+function paceOf(row, points = pathOf(row)) {
+    if (!row.durationMs) return null
+    const path = polylineEpoch(points)
+    return path && {
+        kind: 'pace', points, path, duration: row.durationMs, glide: !row.drew,
+        startMs: Math.max(0, row.atMs - row.durationMs),
+    }
+}
+
+function observedTravel(witness, source, atMs) {
+    if (source.drew && source.atMs === atMs) return source
+    return witness.sightings.find(row => row.owner === source.owner && row.drew && row.durationMs &&
+        row.atMs >= atMs && row.atMs - row.durationMs <= atMs) ?? source
+}
+
+function withMeeting(before, witness, focus, measure) {
+    if (witness.filtered || !focus.owner) return measure
+    const waiting = new Map()
+    let meeting = null
+    for (const row of witness.sightings) {
+        const pause = waiting.get(row.owner)
+        if (command(row) === 'wait' && !row.displaced) waiting.set(row.owner, row)
+        else waiting.delete(row.owner)
+        if (!pause || row.displaced || row.termsTruncated || row.blockedOn ||
+            (measure.kind === 'wait' && pause !== focus)) continue
+        const samples = row.terms?.filter(t => t.facetPosition && !t.discarded && t.argument)
+        if (samples?.length !== 1) continue
+        const [term] = samples
+        if (!term || term.facetMs !== pause.atMs) continue
+        const source = originOf(witness, term.facetStep)
+        if (!source || (measure.kind === 'pace' && source.owner !== focus.owner)) continue
+        const spark = readingSource(witness, row, term)?.spark
+        if (!spark) continue
+        const travel = measure.kind === 'pace' ? focus : observedTravel(witness, source, spark.atMs)
+        if (!travel.drew || travel.displaced || travel.owner === row.owner) continue
+        const pace = measure.kind === 'pace' ? measure : paceOf(travel)
+        if (!pace || spark.atMs < pace.startMs || (spark.atMs > travel.atMs && source !== travel)) continue
+        if (meeting) return measure
+        const wait = measure.kind === 'wait' ? measure : pauseOf(pause)
+        const startMs = Math.min(wait.startMs, pace.startMs)
+        const answer = row.drew && !row.durationMs ? pathOf(row) : null
+        const original = counterpart(witness, before, row)
+        const input = original?.terms?.find(t => t.argument && !t.discarded && t.slot === term.slot && t.facetStep)
+        const reading = input ? Object.freeze({ at: input.to, value: term.value }) : null
+        const prior = answer && original?.drew && sameVec3(row.position, original.position) ? original.endPosition : null
+        meeting = { pace, wait, spark, answer, prior, reading, startMs, duration: Math.max(pause.atMs, travel.atMs) - startMs }
+    }
+    return meeting ? { ...measure, meeting: Object.freeze(meeting) } : measure
+}
 function strokeMeasure(before, after, setting) {
     const name = command(setting)
     const style = name === 'bold'
@@ -69,9 +123,9 @@ function strokeMeasure(before, after, setting) {
         if (points.length < 2) return null
         const pivotPose = Object.freeze({ position: row.position, rotation: row.rotation })
         if (style) return row.thickness > 0 ? { kind: 'width', points, width: row.thickness, reference: old.thickness, pivotPose } : null
-        const path = polylineEpoch(points)
-        if (!path || !old.durationMs || !row.durationMs) return null
-        return { kind: 'pace', path, points, duration: row.durationMs, reference: old.durationMs, pivotPose }
+        const pace = paceOf(row, points)
+        if (!pace || !old.durationMs) return null
+        return withMeeting(before, after, row, { ...pace, reference: old.durationMs, previousPath: polylineEpoch(pathOf(old)), pivotPose })
     }
     return null
 }
@@ -84,6 +138,12 @@ export function readWalkMeasure(before, trial, old, slot) {
     const name = command(next)
     const held = argument(old, slot) != null
     let reading
+    if (name === 'wait' && slot === 0 && held) {
+        return Object.freeze(withMeeting(before, after, next, {
+            ...pauseOf(next), reference: old.durationMs ?? 0,
+            pivotPose: Object.freeze({ position: next.position, rotation: next.rotation }),
+        }))
+    }
     if (name === 'goto' || name === 'jmpto' || LINEAR_COMMANDS.has(name)) {
         reading = { kind: 'distance', from: next.position, to: next.endPosition, glide: !next.drew,
             prior: held && sameVec3(old.position, next.position) ? old.endPosition : null }

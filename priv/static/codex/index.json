@@ -25,6 +25,7 @@
       "frag-footprints",
       "frag-keplers-world",
       "frag-magic-word",
+      "frag-one-look",
       "frag-the-chase"
     ]
   },
@@ -149,6 +150,23 @@
       "prim-loop"
     ]
   },
+  "frag-one-look": {
+    "name": "one-look",
+    "title": "One Look",
+    "type": "pattern",
+    "theme": "Movement Process",
+    "invariance": "tentative",
+    "state": "interwoven",
+    "toward": "codex-vision-shared-room",
+    "tags": [
+      "movement",
+      "process"
+    ],
+    "links": [
+      "frag-the-chase",
+      "frag-a-corner"
+    ]
+  },
   "frag-roundness": {
     "name": "roundness",
     "title": "Roundness",
@@ -267,6 +285,7 @@
     "backlinks": [
       "frag-a-corner",
       "frag-follow-the-leader",
+      "frag-one-look",
       "frag-roundness",
       "frag-the-clover",
       "frag-the-whirlpool",

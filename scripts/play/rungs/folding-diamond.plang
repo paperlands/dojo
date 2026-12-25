@@ -1,0 +1,33 @@
+hide
+let A
+jmpto -100 0
+let B
+jmpto 100 0
+let C
+
+let A.x = 0
+let A.z = 0
+let B.y = 0
+let B.z = 0
+let C.y = 0
+let C.z = 0
+let B.x <= 0
+let C.x >= 0
+let distance(A,B) = 100
+let distance(C,A) = 100
+
+let A.y = 60
+color silver
+let rail = path((-130,0),(130,0))
+color teal
+let rim = path((0,A.y),(B.x,0),(0,-A.y),(C.x,0),(0,A.y))
+color gold
+let spine = path((0,A.y),(0,-A.y))
+let width = C.x-B.x
+
+wait 1
+let A.y = 80
+wait 1
+let A.y = 100
+wait 1
+let A.y = 60

@@ -10,7 +10,8 @@ export function facingRotation(from, to) {
     return Versor.fromAxisAngle(AXIS_Z, yaw).multiply(Versor.fromAxisAngle(AXIS_Y, pitch))
 }
 
-export const facingOf = head => head._root?._facings?.get(head)?.reading
+export const facingLinkOf = head => head._root?._facings?.get(head) ?? null
+export const facingOf = head => facingLinkOf(head)?.reading
 
 function changed(root) {
     root._configurationRevision++
@@ -24,9 +25,9 @@ export function positionOf(mark) {
     }
 }
 
-export function retainFacing(root, head, reading, refresh) {
+export function retainFacing(root, head, reading, refresh, cue = null) {
     root._facings ??= new Map()
-    root._facings.set(head, { reading, refresh })
+    root._facings.set(head, { reading, refresh, cue })
     changed(root)
 }
 

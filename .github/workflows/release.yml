@@ -596,7 +596,7 @@ jobs:
 
       # Runs after the launch check: whether the VM starts matters more than
       # whether every rule landed, and one must not mask the other.
-      - name: Assert the firewall is open
+      - name: Assert firewall rules are limited to trusted networks
         shell: pwsh
         run: |
           # Nothing may be left for the user to discover later. Every socket
@@ -620,6 +620,16 @@ jobs:
             $text = netsh advfirewall firewall show rule name="$($rule.Name)" verbose | Out-String
             if ($text -match 'No rules match' -or $text -notmatch $rule.Match) {
               $missing += "$($rule.Name) (expected $($rule.Match))"
+            }
+            $installed = @(Get-NetFirewallRule -DisplayName $rule.Name -ErrorAction SilentlyContinue)
+            if ($installed.Count -ne 1 -or [int]$installed[0].Profile -ne 3) {
+              throw "$($rule.Name) must apply only to Domain and Private"
+            }
+            if ($installed[0].Direction -eq 'Inbound') {
+              $peers = ($installed[0] | Get-NetFirewallAddressFilter).RemoteAddress
+              if (($peers -join ',') -ne 'LocalSubnet') {
+                throw "$($rule.Name) must be limited to LocalSubnet"
+              }
             }
           }
 

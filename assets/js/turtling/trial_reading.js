@@ -149,7 +149,7 @@ export function applyCheckedSplice(snapshot, splice) {
     })
 }
 
-function trialRequest(snapshot, conditions, { witness = false, maxSightings = null, terms = false, epochs = false } = {}) {
+function trialRequest(snapshot, conditions, { witness = false, maxSightings = null, terms = false, readingsOnly = false, epochs = false } = {}) {
     if (!OWNED_SNAPSHOTS.has(snapshot)) {
         return Object.freeze({ status: "unavailable", reason: "invalid-snapshot", snapshot: null, conditions: null })
     }
@@ -157,7 +157,7 @@ function trialRequest(snapshot, conditions, { witness = false, maxSightings = nu
         return Object.freeze({ status: "unavailable", reason: "invalid-conditions", snapshot, conditions: null })
     }
     const witnessOpt = witness === true && {
-        terms: terms === true,
+        terms: terms === true, readingsOnly: readingsOnly === true,
         ...(Number.isSafeInteger(maxSightings) && maxSightings > 0 ? { maxSightings } : {}),
     }
     const opts = { ...conditions, witness: witnessOpt, epochs }

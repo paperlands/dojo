@@ -1,10 +1,12 @@
 import { cloneQuat, SE3 } from './se3.js'
-import { bindWorld, relationSpans } from './laws/authored.js'
+import { AUTHORED, bindWorld, relationSpans } from './laws/authored.js'
+import { projection } from './reading_figure.js'
 import { flowPassage, turnSweepAt, axialCue } from './flow.js'
 import { frameAt, liveIn, ownedFrames } from './frame.js'
 import { allDone, hasFlyingAncestor, inkBasisOf, inkWorldTransform, worldTransform } from './frame_tree.js'
 import { readTerminalPose } from './walk_diff.js'
 import { cross3, distSq3 as distSq, normalize3, rotateVec3ByQuatRaw as rotateByQuat } from './vec3.js'
+import { facingLinkOf } from './facing.js'
 export { MAX_PROVENANCE_TAGS, createProvenanceTable } from './provenance.js'
 
 const MAX_TURNS_PER_TAG = 24
@@ -594,7 +596,7 @@ function hasLiveStroke(entry, mask, whole = false) {
     return Boolean(flow?.draw === true && maskHit(mask, flow.tag, whole))
 }
 
-function runIndexByTag(provenance, runs) {
+function runIndexByTag(provenance, runs, sharedMask = null) {
     if (!runs?.length) return null
     const out = new Int16Array(provenance.size).fill(-1)
     for (let r = 0; r < runs.length; r++) {
@@ -607,7 +609,7 @@ function runIndexByTag(provenance, runs) {
     for (let r = 0; r < runs.length; r++) {
         const own = new Set()
         for (let line = runs[r].from; line <= runs[r].to; line++) own.add(line)
-        const mask = provenance.resolveMask(own)
+        const mask = runs.length === 1 && sharedMask ? sharedMask : provenance.resolveMask(own)
         for (let id = 1; id < provenance.size; id++) {
             if (out[id] === -1 && mask[id]) out[id] = r
         }
@@ -655,8 +657,8 @@ export function querySubtreeCues(frames, selection, worldTransformOf, opts = {})
 
     const matchMask = whole
         ? new Uint8Array(Math.max(1, provenance?.size ?? 1)).fill(1)
-        : provenance.resolveMask(selection.coveredLines)
-    const runOf = whole ? null : runIndexByTag(provenance, selection.runs)
+        : (opts.matchMask ?? provenance.resolveMask(selection.coveredLines))
+    const runOf = whole ? null : runIndexByTag(provenance, selection.runs, opts.matchMask ?? null)
 
     const hasStrokes = frames.some(entry => hasLiveStroke(entry, matchMask, whole))
 
@@ -734,7 +736,7 @@ export function collectSubtreeSegments(frames, worldTransformOf, maxSegments = M
     return out
 }
 
-function seatSource(scheduler, slot, expectedSource) {
+export function seatSource(scheduler, slot, expectedSource) {
     if (!expectedSource || slot == null) return null
     const frame = frameAt(scheduler?.root, [slot])
     const sourceAdmission = (frame?.batch ?? frame?.actorState)?.sourceAdmission
@@ -755,9 +757,17 @@ function seatCueEntries(scheduler, rootFrame, sourceAdmission, pins = null) {
         }
         return marks
     }
+    const tagged = cue => cue?.tag > 0 && cue.tagSpace === sourceAdmission.provenance
     const visit = (frame) => {
         if (frame.isLens) return
-        if (pins && frame.pinCue?.tagSpace === sourceAdmission.provenance) pins.set(frame.id, frame.pinCue.tag)
+        if (pins) {
+            if (tagged(frame.pinCue)) pins.push([frame.id, frame.pinCue.tag])
+            const link = facingLinkOf(frame)
+            if (tagged(link?.cue)) {
+                pins.push([frame.id, link.cue.tag])
+                for (const input of link.reading?.frames ?? []) if (input?.id != null) pins.push([input.id, link.cue.tag])
+            }
+        }
         const state = frame.batch ?? frame.actorState
         if (state?.sourceAdmission === sourceAdmission && state.cueLedger) {
             const flight = frame.awaitingFlow ?? frame.inFlight
@@ -786,8 +796,9 @@ function seatCueEntries(scheduler, rootFrame, sourceAdmission, pins = null) {
     return frames
 }
 
+
 function relationCues(relations, scheduler, time) {
-    if (!relations.length) return []
+    if (!relations.length) return { spans: [] }
     const poses = new Map()
     const ctx = bindWorld(id => {
         const point = scheduler.registry.get(id)
@@ -799,13 +810,41 @@ function relationCues(relations, scheduler, time) {
         },
         placement: point => worldTransform(point, time),
     })
-    return relations.flatMap(([law, vectors]) => relationSpans(law, ctx, vectors))
+    const spans = [], guides = []
+    for (const [law, vectors] of relations) {
+        if (law.feature === 'coordinate') {
+            if (law.expression?.op && law.expression.op !== '=') continue
+            if (AUTHORED.coordinate.measure(law, ctx).status !== 'valid') continue
+            const drop = projection(ctx.worldOf(law.endpoints[0]), law.axis)
+            guides.push(drop)
+            spans.push({ from: [0, 0, 0], to: drop.to, directed: true })
+            continue
+        }
+        const lines = relationSpans(law, ctx, vectors)
+        spans.push(...lines)
+        if (vectors?.length === 1 && lines.length === 1) {
+            const { factor, index } = vectors[0]
+            if (factor > 0 && factor < 1)
+                guides.push({ from: lines[0].to, to: ctx.worldOf(law.expression.references[index]) })
+        }
+    }
+    return { spans, guides }
 }
 
 export function createSeatCueObserver(scheduler, slot, expectedSource, intent) {
     const cache = [null, null]
     const flows = new WeakMap()
     let nextFlow = 0
+    let maskProvenance = null, maskSize = -1, maskValue = null
+
+    function selectionMask(provenance) {
+        if (provenance !== maskProvenance || provenance.size !== maskSize) {
+            maskProvenance = provenance
+            maskSize = provenance.size
+            maskValue = intent?.coveredLines?.size ? provenance.resolveMask(intent.coveredLines) : null
+        }
+        return maskValue
+    }
 
     function flowKey(flow) {
         if (!flow) return ''
@@ -818,21 +857,30 @@ export function createSeatCueObserver(scheduler, slot, expectedSource, intent) {
             const seat = seatSource(scheduler, slot, expectedSource)
             if (!seat) return null
             const { frame, sourceAdmission } = seat
-            const pinTags = new Map()
+            const pinTags = []
             const frames = seatCueEntries(scheduler, frame, sourceAdmission, pinTags)
+            const provenance = sourceAdmission.provenance
+            const callerMask = selectionMask(provenance)
             const pins = new Set(), relations = []
-            if (intent?.hasBindings) {
+            if (callerMask || intent?.hasBindings) {
                 const owned = new Set(frames.filter(entry => !entry.marksOnly).map(entry => entry.frame.id))
                 for (const law of scheduler.laws.active()) {
+                    if (!owned.has(law.scope)) continue
                     const line = law.owner?.line
-                    if (!owned.has(law.scope) || !intent.coveredLines.has(line)) continue
+                    const direct = Boolean(intent?.hasBindings && intent.coveredLines.has(line))
+                    if (law.feature === 'affine') {
+                        const cue = law.cue
+                        if (cue) {
+                            if (cue.tagSpace !== provenance || !(cue.tag > 0) || callerMask?.[cue.tag] !== 1) continue
+                        } else if (!direct) continue
+                    } else if (!direct) continue
                     const { sections, references } = law.expression ?? {}
                     const selected = intent.terms?.get(line)
                     const parts = sections && (selected ? selected.map(i => sections[i]).filter(Boolean) : [sections.at(-1)])
                     const ids = parts?.flatMap(({ first, end }) => references.slice(first, end)) ?? law.endpoints
                     for (const id of ids) pins.add(id)
                     const vectors = parts?.flatMap(part => part.vectors)
-                    if (vectors?.length || law.kind === 'length') relations.push([law, vectors])
+                    if (vectors?.length || law.kind === 'length' || law.feature === 'coordinate') relations.push([law, vectors])
                 }
             }
             const moving = relations.some(([law]) => law.sourceIds.some(id => {
@@ -847,12 +895,12 @@ export function createSeatCueObserver(scheduler, slot, expectedSource, intent) {
             const key = `${Number(includeSegments)}:${sourceAdmission.provenance.size}:${contentStamp}:${[...pinTags].join(';')}:${[...pins].join(',')}:${lawStamp}|${scheduler.spatialRevision}:${time ?? ''}`
             const bucket = includeSegments ? 1 : 0
             if (key === cache[bucket]?.version) return cache[bucket]
-            const result = querySubtreeCues(frames, intent, f => inkWorldTransform(f, time), { includeSegments, time, markWorldOf: f => worldTransform(f, time) })
+            const result = querySubtreeCues(frames, intent, f => inkWorldTransform(f, time), { includeSegments, time, matchMask: callerMask, markWorldOf: f => worldTransform(f, time) })
             for (const [id, tag] of pinTags) if (result.matchMask?.[tag]) pins.add(id)
             return cache[bucket] = {
                 ...result,
                 pins,
-                spans: relationCues(relations, scheduler, time),
+                ...relationCues(relations, scheduler, time),
                 frameId: frame.id,
                 sourceAdmission,
                 provenance: sourceAdmission.provenance,

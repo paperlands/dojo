@@ -6,10 +6,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { mountSill } from '../../../assets/js/nerve/sill.js'
+import { startHandTrace } from '../../../assets/js/turtling/profile/hand_trace.js'
 import { createVisitComparison } from '../../../assets/js/editor/visit-comparison.js'
 import { CLOSED, openAt, radians } from '../../../assets/js/nerve/ring.js'
 import { createWitnessField } from '../../../assets/js/hooks/shell/witness-field-bind.js'
-import { termInspection } from '../../../assets/js/editor/term-focus.js'
+import { projectWitnessView } from '../../../assets/js/editor/witness-field.js'
+import { followPlay, termInspection } from '../../../assets/js/editor/term-focus.js'
+import { walkOf } from '../../../assets/js/editor/parameter-passage.js'
 
 // The smallest host that answers what mountSill asks of one. `innerHTML = …` builds
 // fresh nodes, exactly as a real re-mount would, which is how ownership changes hands.
@@ -96,7 +99,7 @@ class Host {
             '.sill-rail-ticks-major': railTicksMajor, '.sill-rail-ticks-minor': railTicksMinor,
             '.sill-rail-baseline': railBaseline, '.sill-rail-track': railTrack, '.sill-rail-rest': railRest,
             '.sill-rail-hover': railHover, '.sill-rail-selection': railSelection, '.sill-rail-end': railEnd,
-            '.sill-rail-origin': node(), '.sill-rail-values': node(), '.sill-rail-memory': node(),
+            '.sill-rail-origin': node(), '.sill-rail-values': node(), '.sill-rail-breath': node(), '.sill-rail-siblings': node(), '.sill-rail-memory': node(),
             '.sill-rail-series': node(),
             '.sill-difference': node(), '.sill-difference-hit': node(), '.sill-difference title': node(),
             '.sill-rail-value': railValue, '.sill-rail-prior': node(), '.sill-rail-sample': node(),
@@ -885,6 +888,22 @@ test('the detached profile has no current value until a visit is chosen', () => 
     assert.equal(value.textContent, '0')
     sill.destroy()
 })
+test('moving only the cursor patches the reading without indexing or writing another curve', t => {
+    const host = new Host()
+    const field = createWitnessField({ onStateChange: () => sill.paint() })
+    const visits = { read: () => field.state, stepVisit: field.stepVisit, clear: field.clear }
+    const sill = mountSill(host, { read: () => null, visits })
+    t.after(() => { field.dispose(); sill.destroy() })
+    field.inspectSource('loop 3 do\n fw count\nend', 2, { evalOpts: termInspection })
+    const trace = startHandTrace(null)
+    t.after(trace.stop)
+    field.stepVisit(1)
+    const { rows: [step] } = trace.read()
+    assert.equal(step.kind, 'stepVisit')
+    assert.ok(step.railMs >= 0)
+    assert.equal(step.svgChars, 0)
+    assert.equal(step.indexed, 0)
+})
 test('an instantaneous loop can use the ruler without fabricating a play or clock', () => {
     const host = new Host(), field = createWitnessField()
     const visits = { read: () => field.state, stepVisit: field.stepVisit, clear: field.clear }
@@ -1593,6 +1612,7 @@ test('renderer invariant: exiting Visits through hidden/running never leaves a z
     sill.paint()
     assert.equal(patched.querySelector('.sill-rail-wrap').hidden, true)
     assert.equal(patched.querySelector('.sill-rail-values').getAttribute('d'), '', 'hidden clears sparkline path')
+    assert.equal(patched.querySelector('.sill-rail-breath').getAttribute('d'), '', 'hidden clears breath path')
     assert.equal(patched.querySelector('.sill-rail-series').getAttribute('transform'), null, 'hidden clears series transform')
     assert.equal(patched.querySelector('.sill-rail').getAttribute('data-visits'), null, 'hidden clears data-visits')
 
@@ -1608,6 +1628,8 @@ test('renderer invariant: exiting Visits through hidden/running never leaves a z
     freshSill.paint()
 
     assert.equal(patched.querySelector('.sill-rail-values').getAttribute('d'), fresh.querySelector('.sill-rail-values').getAttribute('d'))
+    assert.equal(patched.querySelector('.sill-rail-siblings').getAttribute('d'), fresh.querySelector('.sill-rail-siblings').getAttribute('d'))
+    assert.equal(patched.querySelector('.sill-rail-breath').getAttribute('d'), fresh.querySelector('.sill-rail-breath').getAttribute('d'))
     assert.equal(patched.querySelector('.sill-rail-memory').getAttribute('d'), fresh.querySelector('.sill-rail-memory').getAttribute('d'))
     assert.equal(patched.querySelector('.sill-rail-series').getAttribute('transform'), fresh.querySelector('.sill-rail-series').getAttribute('transform'))
     assert.equal(patched.querySelector('.sill-rail').getAttribute('data-visits'), fresh.querySelector('.sill-rail').getAttribute('data-visits'))
@@ -2058,3 +2080,592 @@ test('rail Escape yields under handGrabbing or moonlight comparison and delegate
     sill2.destroy()
 })
 
+test('concurrent actors partition Sill curves by owner and show local age tau for late-born actors', () => {
+    const source = [
+        'def grow len do',
+        '  when len >= 20 do',
+        '    fw len',
+        '    wait 0.1',
+        '    grow len * 0.6',
+        '  end',
+        'end',
+        'as stem1 do',
+        '  grow 40',
+        'end',
+        'wait 0.15',
+        'as stem2 do',
+        '  grow 40',
+        'end',
+    ].join('\n')
+    const from = source.indexOf('fw len') + 3
+    const term = { from, to: from + 3, text: 'len' }
+
+    const field = createWitnessField()
+    field.inspectSource(source, 3, { term, evalOpts: termInspection })
+    assert.equal(field.state.phase, 'active')
+    assert.equal(field.state.visits.length, 4, 'two overlapping actors each visit twice')
+    assert.ok(field.state.visits.some((v) => v.owner?.name === 'stem1' && v.owner?.birthMs === 0))
+    assert.ok(field.state.visits.some((v) => v.owner?.name === 'stem2' && v.owner?.birthMs === 150))
+
+    const endMs = Math.max(...field.state.visits.map((v) => v.atMs)) + 100
+    const play = {
+        key: 'C2:1', phase: 'paused', ms: 0, tMs: 0, pinMs: 0, originMs: 0, endMs,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: source,
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { play.ms = play.tMs = play.pinMs = ms; return true },
+        resume() { return true }, replay() { return true },
+    }
+    const host = new Host()
+    const sill = mountSill(host, {
+        read: () => play,
+        visits: { read: () => field.state, stepVisit: (d) => field.stepVisit(d), clear: () => field.clear() },
+    })
+
+    // Focus visit 0 (stem1, t=0, birthMs=0): warm path has 1 subpath (stem1), sibling path has 1 subpath (stem2)
+    sill.paint()
+    const dWarm1 = host.querySelector('.sill-rail-values').getAttribute('d')
+    const dCool1 = host.querySelector('.sill-rail-siblings').getAttribute('d')
+    assert.equal((dWarm1.match(/M/g) ?? []).length, 1, 'focused actor is one continuous curve without zigzag')
+    assert.equal((dCool1.match(/M/g) ?? []).length, 1, 'sibling actor sits on quiet curve')
+    assert.notEqual(dWarm1, dCool1)
+    assert.equal(host.querySelector('.sill-rail-selection').textContent, 'stem1 · 1/4 · 0s')
+    assert.ok(!host.querySelector('.sill-rail-selection').textContent.includes('τ'), 't=0 actor omits tau')
+
+    // Step to a stem2 visit (t=250ms, birthMs=150ms => tau=0.1s)
+    const stem2Second = field.state.visits.findIndex((v) => v.owner?.name === 'stem2' && v.atMs === 250)
+    assert.ok(stem2Second > 0)
+    field.stepVisit(stem2Second - field.state.visitIndex)
+    sill.paint()
+    const dWarm2 = host.querySelector('.sill-rail-values').getAttribute('d')
+    const dCool2 = host.querySelector('.sill-rail-siblings').getAttribute('d')
+    assert.equal(dWarm2, dCool1, 'switching actor swaps warm and sibling curves cleanly')
+    assert.equal(dCool2, dWarm1)
+    assert.equal(host.querySelector('.sill-rail-selection').textContent, `stem2 · ${stem2Second + 1}/4 · 0.25s · τ 0.1s`)
+    assert.match(host.querySelector('.sill-rail').getAttribute('aria-valuetext'), /stem2.*age 0\.1s/)
+
+    // Time-following trace at t=150ms (stem2 just born, stem1 already visited at 0 and 100ms):
+    // must clip both curves to <= 150ms (no future points at 250ms leaked)
+    const stem2First = field.state.visits.findIndex((v) => v.owner?.name === 'stem2' && v.atMs === 150)
+    assert.ok(stem2First > 0)
+    play.ms = play.tMs = play.pinMs = 150
+    field.follow(stem2First)
+    field.watch(term)
+    sill.paint()
+    const tWarm = host.querySelector('.sill-rail-values').getAttribute('d')
+    const tCool = host.querySelector('.sill-rail-siblings').getAttribute('d')
+    assert.equal((tWarm.match(/[ML]/g) ?? []).length, 1, 'stem2 has only its t=150ms point, not future t=250ms')
+    assert.ok(tWarm.endsWith('h0'), 'singleton owner path emits zero-length stroke so round linecap renders a bead')
+    assert.equal((tCool.match(/[ML]/g) ?? []).length, 2, 'stem1 sibling has its two <= 150ms points')
+    assert.equal(host.querySelector('.sill-rail-selection').textContent, 'stem2 · τ 0s')
+    assert.equal(host.querySelector('.sill-rail-selection').getAttribute('hidden'), null)
+
+    // Clearing witness clears .sill-rail-siblings cleanly
+    field.clear()
+    sill.paint()
+    assert.equal(host.querySelector('.sill-rail-siblings').getAttribute('d'), '')
+    sill.destroy()
+})
+
+test('relaunched loop actors get incarnation birthMs and Time-trace hover carries probed actor identity', () => {
+    const loopSource = [
+        'def grow len do',
+        '  when len >= 20 do',
+        '    fw len',
+        '    wait 0.1',
+        '    grow len * 0.6',
+        '  end',
+        'end',
+        'loop 2 do',
+        '  as stem do',
+        '    grow 40',
+        '  end',
+        '  wait 0.5',
+        'end',
+    ].join('\n')
+    const lFrom = loopSource.indexOf('fw len') + 3
+    const lTerm = { from: lFrom, to: lFrom + 3, text: 'len' }
+    const lField = createWitnessField()
+    lField.inspectSource(loopSource, 3, { term: lTerm, evalOpts: termInspection })
+    const secondRun = lField.state.visits.filter((v) => v.atMs >= 500)
+    assert.equal(secondRun.length, 2)
+    assert.equal(secondRun[0].owner.birthMs, 500, 'relaunched frame incarnation records birthMs at relaunch cut')
+    const lPlay = {
+        key: 'L:1', phase: 'paused', ms: 600, tMs: 600, pinMs: 600, originMs: 600, endMs: 1000,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: loopSource,
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { lPlay.ms = lPlay.tMs = lPlay.pinMs = ms; return true },
+        resume() { return true }, replay() { return true },
+    }
+    const lHost = new Host()
+    const lSill = mountSill(lHost, {
+        read: () => lPlay,
+        visits: { read: () => lField.state, stepVisit: (d) => lField.stepVisit(d), clear: () => lField.clear() },
+    })
+    lField.stepVisit(3 - lField.state.visitIndex)
+    lSill.paint()
+    assert.equal(lHost.querySelector('.sill-rail-selection').textContent, 'stem · 2 · 4/4 · 0.6s · τ 0.1s')
+    lSill.destroy()
+
+    // Hover probe on sibling visit in Time-trace mode carries probed actor identity and restores on leave
+    const abSource = [
+        'def grow len do',
+        '  when len >= 20 do',
+        '    fw len',
+        '    wait 0.1',
+        '    grow len * 0.6',
+        '  end',
+        'end',
+        'as A do',
+        '  grow 40',
+        'end',
+        'wait 0.05',
+        'as B do',
+        '  grow 45',
+        'end',
+    ].join('\n')
+    const abFrom = abSource.indexOf('fw len') + 3
+    const abTerm = { from: abFrom, to: abFrom + 3, text: 'len' }
+    const abField = createWitnessField()
+    abField.inspectSource(abSource, 3, { term: abTerm, evalOpts: termInspection })
+    const b150 = abField.state.visits.findIndex((v) => v.owner?.name === 'B' && v.atMs === 150)
+    assert.ok(b150 > 0)
+    abField.follow(b150)
+    abField.watch(abTerm)
+    const abPlay = {
+        key: 'AB:1', phase: 'paused', ms: 150, tMs: 150, pinMs: 150, originMs: 150, endMs: 250,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: abSource,
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { abPlay.ms = abPlay.tMs = abPlay.pinMs = ms; return true },
+        resume() { return true }, replay() { return true },
+    }
+    const abHost = new Host()
+    const abSill = mountSill(abHost, {
+        read: () => abPlay,
+        visits: { read: () => abField.state, stepVisit: (d) => abField.stepVisit(d), clear: () => abField.clear() },
+    })
+    abSill.paint()
+    assert.equal(abHost.querySelector('.sill-rail-selection').textContent, 'B · τ 0.1s')
+    const rail = abHost.querySelector('.sill-rail')
+    rail.getBoundingClientRect = () => ({ left: 0, width: 176 })
+    // At endMs=250, railScale picks majorMs=200 (44px per 200ms). Cursor is at x=88 (150ms), so x=78 is ~104.5ms -> A at 100ms.
+    rail.dispatch('pointermove', { pointerType: 'mouse', clientX: 78 })
+    assert.equal(abHost.querySelector('.sill-rail-now').textContent, '24', 'hovered reading belongs to A at 100ms')
+    assert.equal(abHost.querySelector('.sill-rail-selection').textContent, 'A', 'traceTag switches to probed actor A without B tau')
+    rail.dispatch('pointerleave', { pointerType: 'mouse' })
+    assert.equal(abHost.querySelector('.sill-rail-selection').textContent, 'B · τ 0.1s', 'leaving restores B · τ 0.1s')
+    abSill.destroy()
+
+    // Parameter walk uses the active move sighting's local age (not the invocation's atMs)
+    const walkSource = [
+        'def grow len do',
+        '  when len >= 20 do',
+        '    wait 0.041',
+        '    fw len',
+        '    wait 0.1',
+        '    grow len * 0.6',
+        '  end',
+        'end',
+        'as A do',
+        '  grow 40',
+        'end',
+        'wait 0.15',
+        'as B do',
+        '  grow 40',
+        'end',
+    ].join('\n')
+    const wFrom = walkSource.indexOf('len')
+    const wField = createWitnessField()
+    const { result: wRes } = wField.inspectSource(walkSource, 1, { evalOpts: termInspection })
+    wField.clear()
+    wField.attend(wRes.witness, 1, wFrom, 1)
+    wField.watch(wField.state.term)
+    const bCall = wField.state.visits.findIndex((v) => v.owner?.name === 'B' && v.atMs === 150)
+    assert.ok(bCall >= 0)
+    wField.stepVisit(bCall - (wField.state.visitIndex ?? -1))
+    const walk = walkOf(wField.state)
+    wField.stepVisit(0, { term: wField.state.term, visitIndex: bCall, visitCount: wField.state.visits.length, walk, origin: 0 })
+    const wPlay = {
+        key: 'W:1', phase: 'paused', ms: 191, tMs: 191, pinMs: 191, originMs: 191, endMs: 400,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: walkSource,
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { wPlay.ms = wPlay.tMs = wPlay.pinMs = ms; return true },
+        resume() { return true }, replay() { return true },
+    }
+    const wHost = new Host()
+    const wSill = mountSill(wHost, {
+        read: () => wPlay,
+        visits: { read: () => wField.state, stepVisit: (d, o) => wField.stepVisit(d, o), clear: () => wField.clear() },
+    })
+    wSill.paint()
+    assert.match(wHost.querySelector('.sill-rail-selection').textContent, /τ 0\.041s/, 'walk step 0 reports move age (191 - 150 = 41ms)')
+    wField.stepVisit(1, { term: wField.state.term, visitIndex: bCall, visitCount: wField.state.visits.length, walk, origin: 0 })
+    wSill.paint()
+    assert.match(wHost.querySelector('.sill-rail-selection').textContent, /τ 0\.182s/, 'walk step 1 reports move age (332 - 150 = 182ms)')
+    wSill.destroy()
+})
+
+test('zero-dt aperture walks causal micro-order inside one logical instant without moving world time', () => {
+    const source = [
+        'def grow len do',
+        '  when len >= 20 do',
+        '    fw len',
+        '    wait 0.1',
+        '    grow len * 0.6',
+        '  end',
+        'end',
+        'as stem1 do',
+        '  grow 40',
+        'end',
+        'wait 0.1',
+        'as stem2 do',
+        '  grow 50',
+        'end',
+    ].join('\n')
+    // Encounters of fw len:
+    //   0: stem1 @ 0ms   (40)
+    //   1: stem1 @ 100ms (24)  <-- simultaneous at 100ms!
+    //   2: stem2 @ 100ms (50)  <-- simultaneous at 100ms! (birthMs=100)
+    //   3: stem2 @ 200ms (30)
+    const from = source.indexOf('fw len') + 3
+    const term = { from, to: from + 3, text: 'len' }
+    const field = createWitnessField()
+    field.inspectSource(source, 3, { term, evalOpts: termInspection })
+    assert.deepEqual(field.state.visits.map((v) => [v.owner?.name, v.atMs]), [
+        ['stem1', 0], ['stem1', 100], ['stem2', 100], ['stem2', 200],
+    ])
+
+    const scrubs = []
+    const play = {
+        key: 'Z3:1', phase: 'paused', ms: 100, tMs: 100, pinMs: 100, originMs: 100, endMs: 300,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: source,
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) {
+            scrubs.push(ms)
+            play.ms = play.tMs = play.pinMs = ms
+            followPlay(field, play)
+            return true
+        },
+        resume() { return true }, replay() { return true },
+    }
+    field.follow(2, play)
+    field.watch(term)
+
+    const host = new Host()
+    const sill = mountSill(host, {
+        read: () => play,
+        visits: {
+            read: () => field.state,
+            stepVisit: (d, g) => field.stepVisit(d, g),
+            follow: (i, p) => field.follow(i, p),
+            clear: () => field.clear(),
+        },
+    })
+    const rail = host.querySelector('.sill-rail')
+    const now = () => host.querySelector('.sill-rail-now').textContent
+    const sel = () => host.querySelector('.sill-rail-selection').textContent
+
+    // Resting on settled end of t=100ms (2/2: stem2 = 50)
+    sill.paint()
+    assert.equal(now(), '50')
+    assert.equal(sel(), 'stem2 · τ 0s · 2/2')
+    assert.match(rail.getAttribute('aria-valuetext'), /step 2 of 2/)
+    assert.equal((host.querySelector('.sill-rail-values').getAttribute('d').match(/[ML]/g) ?? []).length, 1)
+    assert.equal((host.querySelector('.sill-rail-siblings').getAttribute('d').match(/[ML]/g) ?? []).length, 2)
+
+    // ArrowLeft opens the zero-dt aperture to 1/2 (stem1 = 24) WITHOUT scrubbing world time
+    rail.dispatch('keydown', { key: 'ArrowLeft', preventDefault() {} })
+    assert.deepEqual(scrubs, [], 'in-instant step does not call scrubTo')
+    assert.equal(play.tMs, 100)
+    assert.equal(field.state.visitIndex, 1)
+    assert.equal(now(), '24')
+    assert.equal(sel(), 'stem1 · 1/2')
+    assert.equal(host.querySelector('.sill-rail-siblings').getAttribute('d'), '', 'future causal sibling at same t=100ms is hidden at 1/2')
+
+    // followPlay while still paused at t=100ms preserves 1/2 (does not snap back to settled 2/2)
+    followPlay(field, play)
+    assert.equal(field.state.visitIndex, 1)
+
+    // ArrowLeft again crosses the boundary cleanly to t=0ms (singleton -> no step badge)
+    rail.dispatch('keydown', { key: 'ArrowLeft', preventDefault() {} })
+    assert.deepEqual(scrubs, [0])
+    assert.equal(field.state.visitIndex, 0)
+    assert.equal(now(), '40')
+    assert.equal(sel(), 'stem1')
+
+    // ArrowRight from t=0ms crosses forward into t=100ms at causal ENTRY 1/2 (stem1 = 24)
+    rail.dispatch('keydown', { key: 'ArrowRight', preventDefault() {} })
+    assert.deepEqual(scrubs, [0, 100])
+    assert.equal(field.state.visitIndex, 1, 'crossing forward enters cluster at causal step 1/2')
+    assert.equal(now(), '24')
+    assert.equal(sel(), 'stem1 · 1/2')
+
+    // ArrowRight again walks in-place to 2/2 (stem2 = 50), blooming stem2 at t=100ms
+    rail.dispatch('keydown', { key: 'ArrowRight', preventDefault() {} })
+    assert.deepEqual(scrubs, [0, 100], 'second ArrowRight stays at t=100ms')
+    assert.equal(field.state.visitIndex, 2)
+    assert.equal(now(), '50')
+    assert.equal(sel(), 'stem2 · τ 0s · 2/2')
+
+    // ArrowRight again crosses cleanly to t=200ms (singleton -> no step badge)
+    rail.dispatch('keydown', { key: 'ArrowRight', preventDefault() {} })
+    assert.deepEqual(scrubs, [0, 100, 200])
+    assert.equal(field.state.visitIndex, 3)
+    assert.equal(now(), '30')
+    assert.equal(sel(), 'stem2 · τ 0.1s')
+
+    // Dragging away from a zero-dt micro-step drops preferred and settles normally
+    rail.dispatch('keydown', { key: 'ArrowLeft', preventDefault() {} })
+    rail.dispatch('keydown', { key: 'ArrowLeft', preventDefault() {} })
+    assert.equal(field.state.visitIndex, 1)
+    play.ms = play.tMs = play.pinMs = 150
+    followPlay(field, play)
+    assert.equal(field.state.visitIndex, 2, 'moving past t=100ms to 150ms settles to latest <= 150ms')
+    sill.destroy()
+})
+
+test('zero-dt stepping honors strict boundaries between instants and causal move bounds on post-order recursion', () => {
+    // 1. Between instants (150ms), End (400ms), and before first encounter (50ms)
+    const loopSrc = [
+        'loop 2 do',
+        '  wait 0.1',
+        '  loop 3 do',
+        '    fw count',
+        '  end',
+        'end',
+        'wait 0.2',
+    ].join('\n')
+    const lFrom = loopSrc.indexOf('count')
+    const lTerm = { from: lFrom, to: lFrom + 5, text: 'count' }
+    const lField = createWitnessField()
+    lField.inspectSource(loopSrc, 4, { term: lTerm, evalOpts: termInspection })
+    const lPlay = {
+        key: 'Z3B:1', phase: 'paused', ms: 150, tMs: 150, pinMs: 150, originMs: 150, endMs: 400,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: loopSrc,
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { lPlay.ms = lPlay.tMs = lPlay.pinMs = ms; followPlay(lField, lPlay); return true },
+        resume() { return true }, replay() { return true },
+    }
+    lField.follow(2, lPlay)
+    lField.watch(lTerm)
+    const lHost = new Host()
+    const lSill = mountSill(lHost, {
+        read: () => lPlay,
+        visits: {
+            read: () => lField.state,
+            stepVisit: (d, g) => lField.stepVisit(d, g),
+            follow: (i, p) => lField.follow(i, p),
+            clear: () => lField.clear(),
+        },
+    })
+    const lRail = lHost.querySelector('.sill-rail')
+    lSill.paint()
+    // At 150ms -> ArrowLeft lands at 100ms step 3/3 (index 2), NOT 2/3
+    lRail.dispatch('keydown', { key: 'ArrowLeft', preventDefault() {} })
+    assert.equal(lPlay.tMs, 100)
+    assert.equal(lField.state.visitIndex, 2)
+    assert.equal(lHost.querySelector('.sill-rail-selection').textContent, '3/3')
+    // End (400ms) -> ArrowLeft lands at 200ms step 3/3 (index 5)
+    lRail.dispatch('keydown', { key: 'End', preventDefault() {} })
+    assert.equal(lPlay.tMs, 400)
+    lRail.dispatch('keydown', { key: 'ArrowLeft', preventDefault() {} })
+    assert.equal(lPlay.tMs, 200)
+    assert.equal(lField.state.visitIndex, 5)
+    assert.equal(lHost.querySelector('.sill-rail-selection').textContent, '3/3')
+    // At 50ms (before first encounter, selectedSighting=null) -> ArrowRight lands at 100ms step 1/3 (index 0)
+    lPlay.scrubTo(50)
+    lSill.paint()
+    assert.equal(lField.state.selectedSighting, null)
+    lRail.dispatch('keydown', { key: 'ArrowRight', preventDefault() {} })
+    assert.equal(lPlay.tMs, 100)
+    assert.equal(lField.state.visitIndex, 0)
+    assert.equal(lHost.querySelector('.sill-rail-selection').textContent, '1/3')
+    lSill.destroy()
+
+    // 2. Post-order recursion: rewinding to 1/4 (climb 8) must NOT highlight post-order fw 8 before its children run
+    const climbSrc = [
+        'def climb len do',
+        '  when len > 1 do',
+        '    climb len / 2',
+        '  end',
+        '  fw len',
+        'end',
+        'wait 0.1',
+        'climb 8',
+        'wait 0.2',
+    ].join('\n')
+    const cField = createWitnessField()
+    const { result: cRes } = cField.inspectSource(climbSrc, 1, { evalOpts: termInspection })
+    cField.clear()
+    const cPlay = {
+        key: 'Z3C:1', phase: 'paused', ms: 100, tMs: 100, pinMs: 100, originMs: 100, endMs: 300,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: climbSrc,
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { cPlay.ms = cPlay.tMs = cPlay.pinMs = ms; followPlay(cField, cPlay); return true },
+        resume() { return true }, replay() { return true },
+    }
+    cField.attend(cRes.witness, 1, climbSrc.indexOf('len'), 1, null, cPlay)
+    cField.watch(cField.state.term)
+    const cHost = new Host()
+    const cSill = mountSill(cHost, {
+        read: () => cPlay,
+        visits: {
+            read: () => cField.state,
+            stepVisit: (d, g) => cField.stepVisit(d, g),
+            follow: (i, p) => cField.follow(i, p),
+            clear: () => cField.clear(),
+        },
+    })
+    const cRail = cHost.querySelector('.sill-rail')
+    cSill.paint()
+    assert.equal(cField.state.visitIndex, 3, 'starts on settled 4/4 (climb 1)')
+    assert.ok(projectWitnessView(cField.state).highlight?.moves?.length > 0, 'settled 4/4 highlights fw 1')
+    // Rewind 3 steps inside t=100ms to 1/4 (climb 8)
+    cRail.dispatch('keydown', { key: 'ArrowLeft', preventDefault() {} })
+    cRail.dispatch('keydown', { key: 'ArrowLeft', preventDefault() {} })
+    cRail.dispatch('keydown', { key: 'ArrowLeft', preventDefault() {} })
+    assert.equal(cPlay.tMs, 100)
+    assert.equal(cField.state.visitIndex, 0)
+    const view0 = projectWitnessView(cField.state)
+    assert.equal(cField.state.reached, 1, 'only pre-call When len > 1 ran before climb 4')
+    assert.ok(!view0.highlight?.moves?.some(m => m.nodeValue === 'fw'), 'post-order fw 8 has not happened yet at 1/4')
+    assert.ok(!view0.lens?.effects?.some(e => e.line === 5), 'line 5 fw 8 effect is absent at 1/4')
+    assert.ok(view0.lens?.effects?.some(e => e.line === 2 && e.values?.[0] === true), 'pre-call When len > 1 is true at 1/4')
+    cSill.destroy()
+})
+
+test('shuffled single-owner trace never plots future points and retained stepInstant refuses stale field or play key', async () => {
+    const { visitAxis } = await import('../../../assets/js/nerve/visit-rail.js')
+    const owner = { name: 'detached', birthMs: 0 }
+    const v = (seq, atMs, scalar) => ({ seq, atMs, scalar, owner })
+    const visits = [v(4, 200, 4), v(1, 100, 1), v(3, 100, 3), v(2, 100, 2)]
+    const values = visits.map(r => r.scalar)
+    const witness = { basisDigest: 'b1', sightings: visits, experiment: { kind: 'detached', standalone: true, ageMs: null, source: 'x', extent: 'finished' } }
+    let state = {
+        phase: 'active', following: true, watching: true, witness, visits, values,
+        visitIndex: 1, selectedSighting: visits[1], term: { from: 0, to: 1, label: 'x' },
+    }
+    const play = { key: 'K1', phase: 'paused', tMs: 100, authorized: true, canScrub: true, caughtUp: true, admittedSource: 'x' }
+    let followed = null
+    const field = {
+        read: () => state,
+        follow: (idx, p) => { followed = [idx, p.key]; return true },
+    }
+    const axis = visitAxis(field, play)
+    const tr = axis.trace(100, 1, null)
+    assert.ok(!tr.path.includes('200'), `shuffled trace must exclude future t=200 point: ${tr.path}`)
+    assert.ok(tr.path.startsWith('M100 '), `shuffled trace starts at t=100: ${tr.path}`)
+    const step = axis.stepInstant(1)
+    assert.equal(step.index, 3)
+    for (const patch of [{ key: 'K2' }, { authorized: false }, { alone: false }, { caught: true },
+        { handGrabbing: true }, { moon: { comparing: true } }, { caughtUp: false },
+        { admittedSource: 'fw 9' }, { canScrub: false }, { incarnationPhase: 'fault' }, { tMs: 150 }]) {
+        assert.equal(step.apply({ ...play, tMs: step.atMs, ...patch }), false, JSON.stringify(patch))
+    }
+    assert.equal(followed, null)
+    const original = state
+    state = { ...state, followKey: 'other' }
+    assert.equal(step.apply({ ...play, tMs: step.atMs }), false, 'changed field followKey rejected')
+    state = original
+    state = { ...state, visits: [...visits] }
+    assert.equal(step.apply(play), false, 'replaced visits array rejected')
+    assert.equal(followed, null)
+    const mutablePlay = { ...play }
+    const mutableStep = visitAxis(field, mutablePlay).stepInstant(1)
+    mutablePlay.key = 'K2'
+    assert.equal(mutableStep.apply({ ...play, key: 'K1', tMs: mutableStep.atMs }), true,
+        'apply compares captured primitive key, not the mutable play object')
+    assert.deepEqual(followed, [mutableStep.index, 'K1'])
+})
+
+test('Sill traces timed intervals and marks a cross-actor wake with a spark', () => {
+    const motionSrc = [
+        'speed 50',
+        'loop 2 do',
+        '  fw (count + 1) * 25',
+        '  wait 0.2',
+        'end',
+    ].join('\n')
+    const mFrom = motionSrc.indexOf('(count + 1) * 25')
+    const mTerm = { from: mFrom, to: mFrom + '(count + 1) * 25'.length, text: '(count + 1) * 25' }
+    const field = createWitnessField()
+    field.inspectSource(motionSrc, 3, { term: mTerm, evalOpts: termInspection })
+    const firstFw = field.state.visits[0]
+    const secondFw = field.state.visits[1]
+    assert.equal(firstFw.atMs, 500)
+    assert.equal(firstFw.durationMs, 500)
+    assert.equal(secondFw.atMs, 1700)
+    assert.equal(secondFw.durationMs, 1000)
+
+    const play = {
+        key: 'B4:1', phase: 'paused', ms: 1700, tMs: 1700, pinMs: 1700, originMs: 1700, endMs: 2000,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: motionSrc,
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { play.ms = play.tMs = play.pinMs = ms; return true },
+        resume() { return true }, replay() { return true },
+    }
+    field.follow(1, play)
+    field.watch(mTerm)
+
+    const host = new Host()
+    const sill = mountSill(host, {
+        read: () => play,
+        visits: { read: () => field.state, stepVisit: (d, g) => field.stepVisit(d, g), follow: (i, p) => field.follow(i, p), clear: () => field.clear() },
+    })
+    sill.paint()
+    const breathPath = host.querySelector('.sill-rail-breath').getAttribute('d')
+    const segs = [...breathPath.matchAll(/M([\d.]+) ([\d.]+)L([\d.]+) ([\d.]+)/g)].map(m => m.slice(1).map(Number))
+    assert.equal(segs.length, 2, 'two timed fw intervals paint two breath spans')
+    assert.equal(segs[0][0], 0, 'first breath starts at t=0')
+    assert.ok(segs[0][2] > 0 && segs[0][1] === segs[0][3], 'first breath is horizontal across its motion duration')
+    assert.ok(segs[1][0] > segs[0][2] && segs[1][2] > segs[1][0], 'second breath starts after wait 0.2 and spans twice as long')
+    assert.ok(Math.abs((segs[1][2] - segs[1][0]) / (segs[0][2] - segs[0][0]) - 2) < 0.05, '1000ms breath is 2x width of 500ms breath')
+
+    field.clear()
+    sill.paint()
+    assert.equal(host.querySelector('.sill-rail-breath').getAttribute('d'), '', 'clearing witness clears breath path')
+    sill.destroy()
+
+    const waitSrc = [
+        'as stem2 do',
+        '  rt beacon.heading',
+        '  wait 0.2',
+        '  rt beacon.heading',
+        'end',
+        'as beacon do',
+        '  rt 45',
+        '  wait 0.2',
+        '  rt 30',
+        'end',
+    ].join('\n')
+    const wField = createWitnessField()
+    const rtFrom = waitSrc.indexOf('beacon.heading')
+    const rtTerm = { from: rtFrom, to: rtFrom + 'beacon.heading'.length, text: 'beacon.heading' }
+    wField.inspectSource(waitSrc, 2, { term: rtTerm, evalOpts: termInspection })
+    const blockedVisit = wField.state.visits[0]
+    assert.equal(blockedVisit.blockedOn?.name, 'beacon')
+    assert.equal(blockedVisit.blockedOn?.waitMs, 0)
+
+    const wPlay = {
+        key: 'W4:1', phase: 'paused', ms: 0, tMs: 0, pinMs: 0, originMs: 0, endMs: 300,
+        authorized: true, canScrub: true, caughtUp: true, admittedSource: waitSrc,
+        can: { hold: false, resume: true, replay: true },
+        scrubTo(ms) { wPlay.ms = wPlay.tMs = wPlay.pinMs = ms; return true },
+        resume() { return true }, replay() { return true },
+    }
+    wField.follow(0, wPlay)
+    wField.watch(rtTerm)
+
+    const wHost = new Host()
+    const wSill = mountSill(wHost, {
+        read: () => wPlay,
+        visits: { read: () => wField.state, stepVisit: (d, g) => wField.stepVisit(d, g), follow: (i, p) => wField.follow(i, p), clear: () => wField.clear() },
+    })
+    wSill.paint()
+    assert.match(wHost.querySelector('.sill-rail-selection').textContent, /✦ beacon/)
+    assert.match(wHost.querySelector('.sill-rail').getAttribute('aria-valuetext'), /waited for beacon/)
+
+    wField.clear()
+    wSill.paint()
+    assert.equal(wHost.querySelector('.sill-rail-breath').getAttribute('d'), '')
+    wSill.destroy()
+})

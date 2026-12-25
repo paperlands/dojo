@@ -40,10 +40,11 @@ function displayed(values, at) {
 }
 
 export const singleReading = values => values.length > 2 && values.every(v => sameReading(v, values[0]))
+export const REEL_SIZE = 3
 export function procession(values) {
     if (singleReading(values)) return formatReading(values[0])
-    const first = values.slice(0, 3).map(formatReading).join(' · ')
-    return values.length > 3 ? first + ' …' : first
+    const first = values.slice(0, REEL_SIZE).map(formatReading).join(' · ')
+    return values.length > REEL_SIZE ? first + ' …' : first
 }
 
 const observations = new WeakMap()

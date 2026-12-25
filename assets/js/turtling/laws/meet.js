@@ -200,11 +200,338 @@ function radialExtent(box, center) {
     return { foot, min: len(sub(foot, center)), max: Math.hypot(...far), corners }
 }
 
+export function radialContact(set, center, radius) {
+    if (!set || !finite3(center) || !Number.isFinite(radius) || radius < 0) return UNRESOLVED
+    if (set.kind === 'point') return set
+    if (set.kind === 'space') return radius === 0 ? point(center) : sphere(center, radius)
+    const box = boxOf(set)
+    if (!box) return UNRESOLVED
+    const range = radialExtent(box, center)
+    if (radius <= range.min) return point(range.foot)
+    if (radius >= range.max) return range.corners()
+    return meetAll([set, sphere(center, radius)])
+}
+
 function halfChord(radius, distance) {
     if (distance >= radius) return 0
     const square = (radius - distance) * (radius + distance)
     if (Number.isFinite(square) && square > 0) return Math.sqrt(square)
     return radius * Math.sqrt(((radius - distance) / radius) * (1 + distance / radius))
+}
+
+function orderedBox(box) {
+    return box && axes.every(i => {
+        const lo = box.min?.[i], hi = box.max?.[i]
+        return lo <= hi && lo < Infinity && hi > -Infinity
+    })
+}
+function axialReach(radius, x, y) {
+    const major = Math.max(x, y), minor = Math.min(x, y)
+    if (major > radius) return null
+    if (minor === 0) return halfChord(radius, major)
+    const rest = (radius - major) * (radius + major) - minor * minor
+    if (Number.isFinite(rest) && (rest !== 0 || minor * minor > 0)) return rest < 0 ? null : Math.sqrt(rest)
+    const distance = Math.hypot(major, minor)
+    return distance > radius ? null : halfChord(radius, distance)
+}
+export function reachSupport(set) {
+    const track = set?.kind === 'space' ? unbounded() : set && boxOf(set)
+    if (!orderedBox(track)) return null
+    const free = freeAxes(track)
+    return free.length ? { track, free } : null
+}
+
+function reachBoxes(spans) {
+    const boxes = []
+    for (const { set, min, max } of spans) {
+        if (!set || !Number.isFinite(min) || !Number.isFinite(max) || min < 0 || min > max) return null
+        if (set.kind === 'space') continue
+        const box = set.kind === 'point' ? { min: set.at, max: set.at } : boxOf(set)
+        if (!orderedBox(box)) return null
+        boxes.push({ box, min, max })
+    }
+    return boxes
+}
+
+export function railWindows(rail, spans) {
+    const support = reachSupport(rail)
+    if (support?.free.length !== 1) return UNRESOLVED
+    const boxes = reachBoxes(spans)
+    return boxes ? windowsOnRail(support, boxes) : UNRESOLVED
+}
+
+function windowsOnRail({ track, free: [axis] }, boxes) {
+    const [u, v] = axes.filter(i => i !== axis)
+    const base = [...track.min]
+    base[axis] = 0
+    if (!finite3(base)) return UNRESOLVED
+    let lo = track.min[axis], hi = track.max[axis]
+    const gaps = []
+    for (const { box, min, max } of boxes) {
+        const [a, b] = [box.min[axis], box.max[axis]]
+        const near = i => Math.max(0, box.min[i] - base[i], base[i] - box.max[i])
+        const far = i => Math.max(base[i] - box.min[i], box.max[i] - base[i])
+        const outer = axialReach(max, near(u), near(v))
+        if (outer === null) {
+            lo = Infinity
+            continue
+        }
+        lo = Math.max(lo, a - outer)
+        hi = Math.min(hi, b + outer)
+        const inner = axialReach(min, far(u), far(v))
+        if (!inner) continue
+        if (b - inner < a + inner) gaps.push([b - inner, a + inner])
+    }
+    const intervals = []
+    for (const [left, right] of gaps.sort(([a], [b]) => a - b)) {
+        if (left > hi || lo > hi) break
+        if (lo <= left) intervals.push([lo, left])
+        lo = Math.max(lo, right)
+    }
+    if (lo <= hi && lo < Infinity) intervals.push([lo, hi])
+    return { kind: 'windows', axis, base, intervals }
+}
+
+export function nearestWindow(windows, wish) {
+    if (windows.kind !== 'windows' || !finite3(wish)) return null
+    const { axis, intervals, base } = windows
+    let best = null
+    for (const [lo, hi] of intervals) {
+        const x = clamp(wish[axis], lo, hi)
+        if (best === null || Math.abs(x - wish[axis]) < Math.abs(best - wish[axis])) best = x
+    }
+    if (!Number.isFinite(best)) return null
+    const at = [...base]
+    at[axis] = best
+    return at
+}
+
+export function nearestReach(support, spans, wish) {
+    if (!support || !finite3(wish)) return null
+    const boxes = reachBoxes(spans)
+    if (!boxes) return null
+    if (support.free.length === 1) return nearestWindow(windowsOnRail(support, boxes), wish)
+    if (support.free.length === 2) return nearestOnPlane(support, boxes, wish)
+    return nearestInVolume(support.track, boxes, wish)
+}
+
+function withinReach(boxes, p) {
+    return boxes.every(({ box, min, max }) => {
+        const range = radialExtent(box, p)
+        const slack = roundoffAt(Math.max(max, ...p.map(Math.abs)))
+        return range.min <= max + slack && range.max >= min - slack
+    })
+}
+
+function reachBounds(track, boxes, free) {
+    const lo = [...track.min], hi = [...track.max]
+    for (const { box, max: outer } of boxes) for (const i of free) {
+        lo[i] = Math.max(lo[i], box.min[i] - outer)
+        hi[i] = Math.min(hi[i], box.max[i] + outer)
+    }
+    for (const i of free) {
+        if (lo[i] > hi[i] + ACCEPT_TOL) return null
+        if (lo[i] > hi[i]) lo[i] = hi[i] = clamp(lo[i], track.min[i], track.max[i])
+    }
+    return { kind: 'box', min: lo, max: hi }
+}
+
+function nearestInVolume(track, boxes, wish) {
+    const bounds = reachBounds(track, boxes, axes)
+    if (!bounds) return null
+    const foot = boxFoot(wish, bounds)
+    if (!finite3(foot)) return null
+    if (withinReach(boxes, foot)) return foot
+    const exact = boxes.filter(({ box, min, max }) => min === max && !freeAxes(box).length)
+    if (exact.length > 1) {
+        const surfaces = exact.map(({ box, max }) => max ? sphere(box.min, max) : point(box.min))
+        const section = meetAll([track, ...surfaces])
+        const locus = section.kind === 'points'
+            ? finiteLocus(section.at.filter(p => withinReach(boxes, p))) : section
+        const best = nearest(locus, wish)
+        if (best.ok && withinReach(boxes, best.at)) return best.at
+    }
+    const feasible = p => p && axes.every(i => p[i] >= track.min[i] && p[i] <= track.max[i]) && withinReach(boxes, p)
+    const holes = [], caps = []
+    for (const { box, min, max } of boxes) {
+        if (axes.every(i => box.min[i] === box.max[i] || bounds.max[i] <= box.min[i] || bounds.min[i] >= box.max[i])) {
+            const surface = sphere(boxFoot(foot, box), max)
+            const p = len(sub(surface.center, wish)) <= max ? wish : nearest(surface, wish).at
+            if (feasible(p)) return p
+            if (p) caps.push({ surface, p })
+        }
+        const range = radialExtent(box, wish)
+        if (range.min <= max && range.max >= min) continue
+        const inside = range.max < min
+        const locus = inside ? range.corners() : point(range.foot)
+        for (const end of locus.kind === 'points' ? locus.at : [locus.at]) {
+            const surface = sphere(end, inside ? min : max)
+            const p = nearest(surface, wish).at
+            if (feasible(p)) return p
+            if (inside && p && farThroughout(box, end, bounds)) holes.push({ surface, p })
+        }
+    }
+    for (const [contacts, sign] of [[holes, -1], [caps, 1]]) {
+        const outside = ({ surface }, p) => sign * (len(sub(p, surface.center)) - surface.radius) > 0
+        for (const [i, a] of contacts.entries()) for (let j = 0; j < i; j++) {
+            const b = contacts[j]
+            if (!outside(a, b.p) || !outside(b, a.p)) continue
+            const p = nearest(meet(a.surface, b.surface), wish).at
+            if (feasible(p)) return p
+        }
+    }
+    return searchSlabs(bounds, boxes, wish, foot)
+}
+
+function farThroughout(box, end, track) {
+    return axes.every(i => {
+        const a = box.min[i], b = box.max[i], mid = a / 2 + b / 2
+        if (a === b) return true
+        return end[i] === a ? track.min[i] >= mid : track.max[i] <= mid
+    })
+}
+
+function searchSlabs(track, boxes, wish, foot) {
+    const w = axes.find(i => foot[i] === track.min[i] || foot[i] === track.max[i]) ?? 2
+    const free = axes.filter(i => i !== w)
+    let lo = track.min[w], hi = track.max[w]
+    let bottom = foot[w], top = foot[w]
+    for (const { box } of boxes) {
+        bottom = Math.min(bottom, box.max[w])
+        top = Math.max(top, box.min[w])
+    }
+    if (lo === -Infinity) lo = bottom
+    if (hi === Infinity) hi = top
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi + ACCEPT_TOL) return null
+    const plane = { track: { min: track.min.with(w, 0), max: track.max.with(w, 0) }, free }
+    const target = wish.with(w, 0)
+    let best = null, cost = Infinity
+    const pending = []
+    function consider(at) {
+        if (!at || !withinReach(boxes, at)) return
+        const d = len(sub(at, wish))
+        if (d < cost) {
+            best = at
+            cost = d
+        }
+    }
+
+    for (const i of axes) for (const limit of [track.min[i], track.max[i]]) {
+        if (Math.abs(limit - wish[i]) >= cost) continue
+        const face = { min: track.min.with(i, limit), max: track.max.with(i, limit) }
+        consider(nearestOnPlane({ track: face, free: axes.filter(j => j !== i) }, boxes, wish))
+    }
+
+    function search(a, b) {
+        const radius = cost - ACCEPT_TOL
+        a = Math.max(a, wish[w] - radius)
+        b = Math.min(b, wish[w] + radius)
+        if (a > b) return
+        const height = clamp(wish[w], a, b)
+        const shadows = boxes.map(({ box, min, max }) => ({ min, max, box: {
+            min: box.min.with(w, box.min[w] - b), max: box.max.with(w, box.max[w] - a)
+        } }))
+        const xy = nearestOnPlane(plane, shadows, target)
+        if (!xy) return
+        const p = xy.with(w, height)
+        const lower = len(sub(p, wish))
+        if (lower >= cost - ACCEPT_TOL) return
+        if (withinReach(boxes, p)) {
+            best = p
+            cost = lower
+            return
+        }
+        const rail = { min: xy.with(w, a), max: xy.with(w, b) }
+        consider(nearestWindow(windowsOnRail({ track: rail, free: [w] }, boxes), wish))
+        if (lower >= cost - ACCEPT_TOL || a === b) return
+        if (best) {
+            const half = halfChord(cost - ACCEPT_TOL, len(sub(xy, target)))
+            a = Math.max(a, wish[w] - half)
+            b = Math.min(b, wish[w] + half)
+        }
+        if (a < b) pending.push({ a, b, lower })
+    }
+
+    if (foot[w] > lo && foot[w] < hi) search(foot[w], foot[w])
+    search(lo, hi)
+    const budget = 96
+    for (let i = 0; i < budget && pending.length; i++) {
+        pending.sort((a, b) => b.lower - a.lower)
+        const { a, b, lower } = pending.pop()
+        if (lower >= cost - ACCEPT_TOL) break
+        const mid = a / 2 + b / 2
+        if (mid === a || mid === b) continue
+        search(a, mid)
+        search(mid, b)
+    }
+    return best
+}
+
+function nearestOnPlane({ track, free }, boxes, wish) {
+    const [u, v] = free
+    const w = axes.find(i => !free.includes(i))
+    const height = track.min[w], normal = axes.map(i => Number(i === w))
+    const sections = []
+    for (const { box, min, max } of boxes) {
+        const gap = Math.max(0, box.min[w] - height, height - box.max[w])
+        if (gap > max + roundoffAt(Math.max(Math.abs(height), gap))) return null
+        const outer = halfChord(max, gap)
+        const inner = halfChord(min, Math.max(height - box.min[w], box.max[w] - height))
+        sections.push({ box, min: inner, max: outer })
+    }
+    const bounds = reachBounds(track, sections, free)
+    if (!bounds) return null
+    const { min: lo, max: hi } = bounds
+    const foot = boxFoot(wish, bounds)
+    if (!finite3(foot)) return null
+    if (withinReach(boxes, foot)) return foot
+
+    const rings = new Map()
+    for (const { box, min: inner, max: outer } of sections) {
+        function corners(i, far) {
+            const a = box.min[i], b = box.max[i]
+            if (a === b) return [a]
+            const mid = a / 2 + b / 2
+            const ends = []
+            if (far ? hi[i] >= mid : lo[i] <= a) ends.push(a)
+            if (far ? lo[i] <= mid : hi[i] >= b) ends.push(b)
+            return ends
+        }
+        function arc(radius, far) {
+            if (!radius) return
+            const xs = corners(u, far), ys = corners(v, far)
+            for (const x of xs) for (const y of ys) {
+                if (!Number.isFinite(x) || !Number.isFinite(y)) continue
+                const near = Math.hypot(Math.max(0,lo[u]-x,x-hi[u]), Math.max(0,lo[v]-y,y-hi[v]))
+                const away = Math.hypot(Math.max(x-lo[u],hi[u]-x), Math.max(y-lo[v],hi[v]-y))
+                if (near > radius + ACCEPT_TOL || away < radius - ACCEPT_TOL) continue
+                rings.set(`${x},${y},${radius}`, circle(foot.with(u, x).with(v, y), normal, radius))
+            }
+        }
+        arc(outer, false)
+        if (box.min.every(Number.isFinite) && box.max.every(Number.isFinite)) arc(inner, true)
+    }
+    const edges = [...rings.values()]
+    for (const i of free) for (const limit of [lo[i], hi[i]]) {
+        if (Number.isFinite(limit)) edges.push(line(foot.with(i, limit), axes.map(j => Number(j !== w && j !== i))))
+    }
+    let best = null
+    function consider(p) {
+        if (!finite3(p) || !admits(bounds, p)) return
+        const at = boxFoot(p, bounds)
+        if (best && (distanceOrder(at, best, wish) || best[u] - at[u] || best[v] - at[v]) >= 0) return
+        if (withinReach(boxes, at)) best = at
+    }
+    for (const [i, edge] of edges.entries()) {
+        const near = nearest(edge, wish)
+        if (near.ok) consider(near.at)
+        for (let j = 0; j < i; j++) {
+            const cut = meet(edge, edges[j])
+            if (cut.kind === 'point') consider(cut.at)
+            if (cut.kind === 'points') cut.at.forEach(consider)
+        }
+    }
+    return best
 }
 
 export function sectionsOf({ support, guard, boundary }) {

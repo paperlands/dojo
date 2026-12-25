@@ -27,7 +27,7 @@ export function createLabels(group, opts = {}) {
     if (typeof opts.createText !== "function") {
         throw new TypeError("createLabels: opts.createText is required (the stage owns the Text constructor)")
     }
-    return createLabelPool(group, { createText: opts.createText, font: opts.font ?? labelFont() })
+    return createLabelPool(group, { createText: opts.createText, font: opts.font ?? labelFont(), light: opts.light })
 }
 
 export const MATERIALIZERS = {

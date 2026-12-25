@@ -72,15 +72,19 @@ ensure_windows_resources
 
 command="${1:-build}"
 
+cli=(cargo tauri)
+if command -v tauri >/dev/null && ! command -v cargo-tauri >/dev/null; then
+  cli=(tauri)
+fi
 case "${command}" in
   dev)
-    (cd "${src_tauri}" && cargo tauri dev "${@:2}")
+    (cd "${src_tauri}" && "${cli[@]}" dev "${@:2}")
     ;;
   build)
     (cd "${project_dir}" && MIX_ENV=local mix do deps.get, compile, assets.deploy)
     (cd "${project_dir}" && MIX_ENV=local mix release --overwrite --path "${release_path}")
     write_erts_nsh "${DOJO_ERTS_DIR:-}" "${DOJO_REDIST_ARCH:-x64}"
-    (cd "${src_tauri}" && cargo tauri build "${@:2}")
+    (cd "${src_tauri}" && "${cli[@]}" build "${@:2}")
     ;;
   erts)
     # CI escape hatch: re-stamp the installer facts for a different arch.
@@ -88,6 +92,6 @@ case "${command}" in
     write_erts_nsh "${1:-}" "${2:-x64}"
     ;;
   *)
-    (cd "${src_tauri}" && cargo tauri "${@}")
+    (cd "${src_tauri}" && "${cli[@]}" "${@}")
     ;;
 esac

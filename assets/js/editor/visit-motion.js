@@ -12,8 +12,8 @@ function sample(raw, end) {
     return { index, offset: position - index + resistance }
 }
 
-export function visitDrag({ visitIndex, visitCount }, hit, time) {
-    const spacing = Math.max(1, Math.min(18, 180 / visitCount))
+export function visitDrag({ visitIndex, visitCount }, hit, time, minSpacing = 1) {
+    const spacing = Math.max(minSpacing, Math.min(18, 180 / visitCount))
     const end = visitCount - 1
     let vertical, position = null, distance = 0, speed = 0
 

@@ -1,0 +1,60 @@
+hide
+let slack = 0
+jmpto -60 0
+let A
+jmpto 0 80
+let B
+jmpto 0 45
+let C
+jmpto 0 -80
+let D
+
+let A.y = 0
+let A.z = 0
+let B.y = 80
+let B.z = 0
+let B.x >= -80-slack
+let B.x <= 0+slack
+let C.y = 45
+let C.z = 0
+let C.x >= -40-slack
+let C.x <= 40+slack
+let D.y = -80
+let D.z = 0
+let D.x >= 0-slack
+let D.x <= 80+slack
+
+let distance(A,B) = 100
+let distance(A,C) = 75
+let distance(A,D) = 100
+
+color silver
+let upper = path((-80-slack,80),(slack,80))
+let middle = path((-40-slack,45),(40+slack,45))
+let lower = path((-slack,-80),(80+slack,-80))
+let track = path((-100,0),(100,0))
+
+color teal
+let first = path((A.x,0),(B.x,80))
+color tomato
+let second = path((A.x,0),(C.x,45))
+color gold
+let third = path((A.x,0),(D.x,-80))
+let tooth = path((A.x,-8),(A.x,8))
+let digit = (3*A.x-B.x-C.x-D.x+180)/120
+let reading = path((-60+40*digit,-112),(-60+40*digit,-96))
+
+wait 1
+let A.x >= -40
+wait 1
+let A.x >= 0
+wait 1
+let A.x >= 40
+wait 1
+let A.x >= -100
+let A.x <= 40
+wait 1
+let A.x <= 0
+wait 1
+let A.x <= -40
+let A.x <= 100

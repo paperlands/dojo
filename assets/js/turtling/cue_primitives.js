@@ -125,7 +125,7 @@ function linearPaint(from, to, stops, alpha, fallback) {
     return { rgb: tint.rgb, color: tint.color, alpha, linear: { from, to, ...tint.stops } }
 }
 
-function radialPaint(center, r1, stops, alpha, fallback = null) {
+export function radialPaint(center, r1, stops, alpha, fallback = null) {
     if (!(r1 > 2)) return fallback
     const tint = paintTint(stops, alpha, fallback)
     return { rgb: tint.rgb, color: tint.color, alpha, radial: { center, r0: 0, r1, ...tint.stops } }
@@ -428,12 +428,12 @@ function projectRayTip(position, dir, worldDist, projectPoint) {
     ])
 }
 
-function linearFadePaint(from, to, rgb, color, s0, o1, s1, s2, fallbackAlpha, intensity) {
+export function linearFadePaint(from, to, rgb, color, s0, o1, s1, s2, fallbackAlpha, intensity) {
     return linearPaint(from, to, [[0, rgb, s0], [o1, rgb, s1], [1, rgb, s2]], intensity,
         solidPaint(rgb, color, fallbackAlpha * intensity))
 }
 
-function projectHeadPose(pose, projectPoint, {
+export function projectHeadPose(pose, projectPoint, {
     scaleFactor = 1,
     view = null,
     frameId = null,
@@ -991,7 +991,7 @@ function paintCueLayer(env, { envelope, count, solve, unstable = null, build, dr
     })
 }
 
-function radiusForTurnCount(count) {
+export function radiusForTurnCount(count) {
     if (count <= 4) return 28
     if (count <= 12) return 22
     if (count <= 24) return 17
@@ -1040,34 +1040,62 @@ export function makeStrokeLayer({ segments, tone = 'hearth', envelope, frameId =
     })
 }
 
-function relationLines(spans, project) {
-    const lines = []
+function relationSpans(spans, project) {
+    const entries = []
     for (const { from, to, directed } of spans) {
         const line = project(from, to)
         if (!line) continue
+        if (Math.hypot(line[1][0] - line[0][0], line[1][1] - line[0][1]) < MIN_ARTIFACT_PX) continue
+        entries.push({ line, directed: directed === true })
+    }
+    return entries
+}
+
+const trimAt = (point, clearance) => {
+    const pin = clearance?.nearest(point, ['pin'])
+    return pin && pin.distance <= 1 && pin.r > 0 ? pin.r + 1 : 0
+}
+
+function relationLines(entries, clearance = null) {
+    const lines = []
+    for (const { line, directed } of entries) {
         const [[x, y], [u, v]] = line
         const length = Math.hypot(u - x, v - y)
-        if (length < MIN_ARTIFACT_PX) continue
-        lines.push(line)
-        if (!directed || length < 12) continue
-        const scale = Math.min(0.2, 6 / length)
-        const dx = (u - x) * scale, dy = (v - y) * scale
-        const a = (x + u) / 2, b = (y + v) / 2
-        lines.push([[a - dx - dy * 0.6, b - dy + dx * 0.6], [a, b], [a - dx + dy * 0.6, b - dy - dx * 0.6]])
+        const start = clearance ? trimAt([x, y], clearance) : 0
+        const end = clearance ? trimAt([u, v], clearance) : 0
+        let path = line, span = length
+        if (start || end) {
+            span = length - start - end
+            if (!(span >= MIN_ARTIFACT_PX)) continue
+            const ux = (u - x) / length, uy = (v - y) / length
+            path = [[x + ux * start, y + uy * start], [u - ux * end, v - uy * end]]
+        }
+        lines.push(path)
+        if (!directed || span < 12) continue
+        const [[ax, ay], [bx, by]] = path
+        const scale = Math.min(0.2, 6 / span)
+        const dx = (bx - ax) * scale, dy = (by - ay) * scale
+        const mx = (ax + bx) / 2, my = (ay + by) / 2
+        lines.push([[mx - dx - dy * 0.6, my - dy + dx * 0.6], [mx, my], [mx - dx + dy * 0.6, my - dy - dx * 0.6]])
     }
     return lines
 }
-
-export function makeRelationLayer({ spans, envelope, tone }) {
+export function makeRelationLayer({ spans, envelope, tone, trimPins = false }) {
     const solve = createSolve()
     return {
         kind: 'relation-layer',
         active: envelope.active,
+        animating: envelope.animating,
         paint(env) {
             paintCueLayer(env, {
                 envelope, count: spans.length, solve,
-                build: e => relationLines(spans, e.project),
-                draw(lines, { sink, palette, intensity }) {
+                build: e => {
+                    const entries = relationSpans(spans, e.project)
+                    return trimPins ? entries : relationLines(entries)
+                },
+                draw(items, { sink, palette, intensity, env }) {
+                    const lines = trimPins ? relationLines(items, env.clearance) : items
+                    if (!lines.length) return
                     const rgb = tone === 'peer' ? peerCueRgb(palette) : paletteRgb(palette, 'sun')
                     sink.strokePolyline(lines, [
                         { width: 5, paint: solidPaint(rgb, rgbStr(rgb), 0.15 * intensity) },
@@ -1537,7 +1565,7 @@ export function composeCue(layers, meta = {}) {
     return Object.freeze({
         ...meta,
         layers: Object.freeze(activeLayers),
-        active: (now) => activeLayers.some(l => l.active(now)),
+        active: (now) => !!meta.labelTarget || activeLayers.some(l => l.active(now)),
         animating: (now) => activeLayers.some(l => l.animating(now)),
         paint(env) {
             for (let i = 0; i < activeLayers.length; i++) {

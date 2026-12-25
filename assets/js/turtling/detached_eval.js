@@ -152,54 +152,37 @@ function hasStaticDisallowed(ast, { allowRandom, allowSideEffects }) {
     return scan(ast)
 }
 
-function collectSubtree(root, out = []) {
-    out.push(root)
-    if (root.children?.size) {
-        for (const child of root.children.values()) collectSubtree(child, out)
-    }
-    if (root.installations?.size) {
-        for (const record of root.installations.values()) collectSubtree(record.frame, out)
-    }
-    return out
+function visitSubtree(frame, visit) {
+    visit(frame)
+    if (frame.children?.size)
+        for (const child of frame.children.values()) visitSubtree(child, visit)
+    if (frame.installations?.size)
+        for (const record of frame.installations.values()) visitSubtree(record.frame, visit)
 }
 
-function inspectSubtree(frame) {
-    const frames = collectSubtree(frame)
-    let allDone = true
-    let error = null
-    let unresolved = false
-    let truncated = false
-    let traceOverflow = false
-    for (const f of frames) {
-        if (!f.done) allDone = false
+function inspectSubtree(frame, now, onTick) {
+    let allDone = true, error = null, unresolved = false, truncated = false, traceOverflow = false
+    let next = Infinity, inspected = 0, drained = 0
+    visitSubtree(frame, f => {
+        inspected++
+        if (!f.done) {
+            allDone = false
+            if (f.resumeAt > now && Number.isFinite(f.resumeAt)) next = Math.min(next, f.resumeAt)
+        }
+        const arrival = f.inFlight?.t1
+        if (arrival > now && Number.isFinite(arrival)) next = Math.min(next, arrival)
         if (!error && f.error) error = f.error
         if (f.unresolved) unresolved = true
         const st = f.batch ?? f.actorState
         if (f.executionTruncated || st?.truncated) truncated = true
         if (st?.traceBuilder?.truncatedAtTail) traceOverflow = true
-    }
-    return { frames, allDone, error, unresolved, truncated, traceOverflow }
-}
-
-function nextWakeupMs(frames, now, maxAgeMs) {
-    let best = Infinity
-    let beyond = false
-    for (const f of frames) {
-        if (!f.done && Number.isFinite(f.resumeAt) && f.resumeAt > now) {
-            if (f.resumeAt <= maxAgeMs) best = Math.min(best, f.resumeAt)
-            else beyond = true
+        if (f.channel?.length) {
+            f.channel.drain()
+            drained++
         }
-        if (f.inFlight && Number.isFinite(f.inFlight.t1) && f.inFlight.t1 > now) {
-            if (f.inFlight.t1 <= maxAgeMs) best = Math.min(best, f.inFlight.t1)
-            else beyond = true
-        }
-    }
-    if (best < Infinity) return best
-    return beyond ? "beyond-max-age" : null
-}
-
-function drainAll(frames) {
-    for (const f of frames) f.channel?.drain?.()
+    })
+    onTick?.(inspected, drained)
+    return { allDone, error, unresolved, truncated, traceOverflow, next }
 }
 
 const EMPTY_LIST = Object.freeze([])
@@ -286,9 +269,9 @@ function buildFocusSpecsFromRead(read, focus) {
     })]
 }
 
-function buildWholeSpecs(frames, cutMs) {
+function buildWholeSpecs(frame, cutMs) {
     const epochs = []
-    for (const f of frames) {
+    visitSubtree(frame, f => {
         const st = f.batch ?? f.actorState
         const runs = st?.traceBuilder?.materializeRuns?.() ?? []
         for (const run of runs) {
@@ -299,7 +282,7 @@ function buildWholeSpecs(frames, cutMs) {
             const ep = flowEpoch(f.inFlight, f.inFlight.t0, cutMs)
             if (ep) epochs.push(ep)
         }
-    }
+    })
     if (epochs.length > 0) {
         return epochs.map((epoch, idx) => Object.freeze({
             epoch,
@@ -307,7 +290,7 @@ function buildWholeSpecs(frames, cutMs) {
             meta: Object.freeze({}),
         }))
     }
-    const rootState = frames[0]?.batch ?? frames[0]?.actorState
+    const rootState = frame.batch ?? frame.actorState
     if (rootState && rootState.commandCount > 0) {
         const pos = rootState.transform?.position
         if (Array.isArray(pos)) {
@@ -334,7 +317,7 @@ function freezePose(pose) {
 
 const BUILDING = Object.freeze({ status: "partial", extent: "building", reason: null })
 
-function driveCandidate({ scheduler, frame, basis }, caps, budget, violation) {
+function driveCandidate({ scheduler, frame, basis, onTick }, caps, budget, violation) {
     let cutMs = basis.ageMs ?? 0
     let ticks = 0
     let limited = null
@@ -343,8 +326,7 @@ function driveCandidate({ scheduler, frame, basis }, caps, budget, violation) {
     return outOfTime => {
         while (ticks < caps.maxTicks) {
             scheduler.tick(cutMs)
-            const snap = inspectSubtree(frame)
-            drainAll(snap.frames)
+            const snap = inspectSubtree(frame, cutMs, onTick)
             const invalid = violation()
             if (invalid) return unavailable(invalid, basis)
             if (budget.commands < 0 || budget.reductions < 0) return bounded("execution-truncated")
@@ -355,14 +337,13 @@ function driveCandidate({ scheduler, frame, basis }, caps, budget, violation) {
             if (scheduler.timeYield) return BUILDING
             ticks++
             if (scheduler.isSettledThrough(cutMs)) {
-                const next = snap.allDone ? null : nextWakeupMs(snap.frames, cutMs, caps.maxAgeMs)
-                if (!snap.allDone && next === null) return unavailable("unsettled-trial", basis)
+                if (!snap.allDone && snap.next === Infinity) return unavailable("unsettled-trial", basis)
                 if (snap.allDone || basis.ageMs !== null) {
                     if (limited) return bounded(limited)
-                    return { status: "ready", frames: snap.frames, cutMs, extent: snap.allDone ? "finished" : "in-flight" }
+                    return { status: "ready", cutMs, extent: snap.allDone ? "finished" : "in-flight" }
                 }
-                if (next === "beyond-max-age") return bounded("age-outside-trial")
-                cutMs = next
+                if (snap.next > caps.maxAgeMs) return bounded("age-outside-trial")
+                cutMs = snap.next
             }
             if (outOfTime()) return BUILDING
         }
@@ -371,8 +352,8 @@ function driveCandidate({ scheduler, frame, basis }, caps, budget, violation) {
 }
 
 function readCut({ scheduler, frame, basis }, cut, evidence) {
-    const { status, extent, frames, cutMs } = cut
-    const { observer, witnessCollector, source, terms } = evidence
+    const { status, extent, cutMs } = cut
+    const { observer, witnessCollector, source, terms, readingsOnly } = evidence
     if (status === "partial") {
         const cue = observer ? freezeCueSnapshot(observer.read()) : null
         return Object.freeze({ ...cut, basis, cue })
@@ -382,19 +363,21 @@ function readCut({ scheduler, frame, basis }, cut, evidence) {
     const { focus, ageMs } = basis
     const terminalPose = freezePose(scheduler.poseAt(frame, cutMs))
     if (!terminalPose) return unavailable("missing-pose", basis)
-    const witness = witnessCollector?.seal(Object.freeze({
-        kind: "detached", source, extent, ageMs, terms,
+    const captured = witnessCollector?.seal(Object.freeze({
+        kind: readingsOnly ? "readings" : "detached", source, extent, ageMs, terms,
         root: (frame.batch ?? frame.actorState)?.witnessRun,
-        standalone: evidence.standalone,
+        standalone: !readingsOnly && evidence.isolated && basis.ambients.length === 0,
+        ambientIndependent: evidence.isolated && scheduler.ambients.consultations === evidence.consultations,
     })) ?? null
-    const result = { status, basis, extent, terminalPose, witness }
+    const result = { status, basis, extent, terminalPose, witness: readingsOnly ? null : captured }
+    if (readingsOnly) result.readings = captured
     if (!observer && !focus) return Object.freeze(result)
     const read = observer?.read()
     if (!read && !focus) return unavailable("missing-seat", basis)
     if (focus && read?.segmentsOverflow) return unavailable("trace-overflow", basis)
     const epochs = evidence.epochs ? Object.freeze(focus
         ? buildFocusSpecsFromRead(read, focus)
-        : buildWholeSpecs(frames, cutMs)) : EMPTY_LIST
+        : buildWholeSpecs(frame, cutMs)) : EMPTY_LIST
     return Object.freeze({ ...result, cue: freezeCueSnapshot(read), epochs })
 }
 
@@ -404,7 +387,7 @@ export function evaluateCandidate(source, opts = {}) {
     return result.status === "partial" ? unavailable(result.reason, result.basis) : result
 }
 
-export function* observeCandidate(source, opts = {}, { sliceMs = 4, clock, prefixes = true } = {}) {
+export function* observeCandidate(source, opts = {}, { sliceMs = 4, clock, prefixes = true, onTick } = {}) {
     const caps = { ...DEFAULT_CAPS, ...(opts.caps ?? {}) }
     const rawTicks = opts.caps?.maxTicks
     if (
@@ -482,18 +465,26 @@ export function* observeCandidate(source, opts = {}, { sliceMs = 4, clock, prefi
 
     const witnessOpt = opts.witness
     const terms = witnessOpt?.terms === true
-    const definitions = terms ? new WeakMap() : null
-    const trialBudget = { commands: caps.maxCommands, reductions: Math.max(256, 4 * caps.maxCommands) }
+    const readingsOnly = terms && witnessOpt.readingsOnly === true && !opts.witnessOnly && !focus
+    const recording = terms ? {
+        definitions: new WeakMap(), positions: new WeakMap(),
+        parameters: new WeakMap(), declarations: new WeakMap(),
+    } : null
+    const trialBudget = {
+        commands: caps.maxCommands, reductions: Math.max(256, 4 * caps.maxCommands),
+        pollEvery: !prefixes && sliceMs !== null ? 64 : 0,
+    }
     const witnessCollector = witnessOpt === true || (witnessOpt && typeof witnessOpt === "object")
-        ? createWitnessCollector({ basisDigest: basis.digest, lines: witnessOpt.lines, maxSightings: witnessOpt.maxSightings })
+        ? createWitnessCollector({ basisDigest: basis.digest, lines: witnessOpt.lines, maxSightings: witnessOpt.maxSightings, readingsOnly })
         : null
     const witnessOnly = opts.witnessOnly === true && witnessCollector !== null && !focus
 
     const scheduler = createScheduler(metaRoot(), {
         createDeps: () => {
-            const mathEvaluator = terms ? new ReadingEvaluator() : new Evaluator()
+            const mathEvaluator = terms ? new ReadingEvaluator(recording) : new Evaluator()
             if (!allowRandom) mathEvaluator.constants.random = refuseRandom
-            return { mathParser: terms ? new ReadingParser(definitions) : new Parser(), mathEvaluator }
+            const mathParser = terms ? new ReadingParser(recording.definitions, recording.positions) : new Parser()
+            return { mathParser, mathEvaluator }
         },
         clock,
         channelCapacity: 256,
@@ -511,6 +502,8 @@ export function* observeCandidate(source, opts = {}, { sliceMs = 4, clock, prefi
             ...(allowRandom ? {} : { random: refuseRandom }),
             ...(witnessCollector ? {
                 witnessObserver: witnessCollector.observe,
+                witnessReturn: terms && !readingsOnly ? witnessCollector.complete : null,
+                readingsOnly,
                 observeEmpty: witnessOpt?.empty === true,
             } : {}),
         },
@@ -528,6 +521,7 @@ export function* observeCandidate(source, opts = {}, { sliceMs = 4, clock, prefi
         throw new Error("host measurement unavailable in a trial")
     })
 
+    const consultations = scheduler.ambients.consultations
     const frame = scheduler.hotSwapChild(DETACHED_SLOT, {
         name: DETACHED_SLOT,
         source: DETACHED_SOURCE,
@@ -537,13 +531,13 @@ export function* observeCandidate(source, opts = {}, { sliceMs = 4, clock, prefi
     }, { fresh: true, deferStart: true })
 
     try {
-        const run = { scheduler, frame, basis }
+        const run = { scheduler, frame, basis, onTick }
         const advance = driveCandidate(run, caps, trialBudget, () => violation)
         const evidence = {
             observer: witnessOnly ? null : cueObserver(scheduler, ast, focus),
             epochs: opts.epochs === true,
-            witnessCollector, source, terms,
-            standalone: !env && !allowRandom && !allowSideEffects && !focus && !ambients.length,
+            witnessCollector, source, terms, readingsOnly,
+            isolated: !env && !allowRandom && !allowSideEffects && !focus, consultations,
         }
         while (true) {
             const cut = scheduler.withSlice(sliceMs, advance)

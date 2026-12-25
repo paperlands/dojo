@@ -1,0 +1,59 @@
+hide
+def same a b c d do
+  let b.position-a.position = d.position-c.position
+end
+
+def twice a b c d do
+  let b.position-a.position = 2*(d.position-c.position)
+end
+
+def mix link a b centre wing peg do
+  let balance = link a centre centre b
+  let echo = link centre b peg wing
+end
+
+let O = (60,0)
+let A
+let B
+let M
+let D
+let P
+let Q
+let A.x = -180
+let B.x = -60
+let A.z = 0
+let B.z = 0
+let A.y >= -90
+let A.y <= 90
+let B.y >= -90
+let B.y <= 90
+
+let first = mix same A B M D O
+let second = mix same M D P Q O
+
+fn rail(p) path((p.x,-90),(p.x,90))
+fn bead(p) path((p.x-6,p.y),(p.x,p.y+6),(p.x+6,p.y),(p.x,p.y-6),(p.x-6,p.y))
+fn gate(p,h) path((p.x-11,h+5),(p.x-11,h-5),(p.x+11,h-5),(p.x+11,h+5))
+
+color silver
+let middle = rail(M)
+let spread = rail(D)
+let near = rail(P)
+let far = rail(Q)
+let wings = path A M B
+
+bold 3
+color teal
+let lift = bead(M)
+let roll = bead(D)
+color coral
+let firstEcho = bead(P)
+let secondEcho = bead(Q)
+color gold
+let firefly = bead(A)
+let friend = bead(B)
+let targetA = 60
+let targetB = 60
+let homeA = gate(A,targetA)
+let homeB = gate(B,targetB)
+let miss = abs(A.y-targetA)+abs(B.y-targetB)

@@ -1,8 +1,14 @@
+import { paintText } from '../kernel/motion.js'
+import { formatReading } from './series-reading.js'
 import { createDeltaScrubSession, findScrubTargetAt } from './numeric-scrubber.js'
 import { applyCheckedSplice, createSourceSnapshot } from '../turtling/trial_reading.js'
 
 const DRAG_THRESHOLD_PX = 3
 const DOUBLE_TAP_MS = 350
+const EDGE_PX = 24
+const EDGE_DWELL_MS = 150
+const EDGE_RAMP_MS = 500
+const EDGE_PX_PER_MS = 0.24
 
 const NOOP_SCRUBBER = Object.freeze({
     extension: Object.freeze([]),
@@ -11,6 +17,61 @@ const NOOP_SCRUBBER = Object.freeze({
     dispose() {},
 })
 
+function createEdgeHold(win, advance) {
+    let frame = null, start = null, last = null, rate = 0, cue = null
+
+    function stop() {
+        if (frame != null) win.cancelAnimationFrame(frame)
+        frame = start = last = null
+        rate = 0
+        cue?.remove()
+        cue = null
+    }
+
+    function canContinue(snap) {
+        const limit = rate < 0 ? snap.spec.min : snap.spec.max
+        return limit == null || (rate < 0 ? snap.current > limit : snap.current < limit)
+    }
+
+    function tick(now) {
+        frame = null
+        start ??= now + EDGE_DWELL_MS
+        last ??= start
+        if (now > last) {
+            const ramp = Math.min(1, (now - start) / EDGE_RAMP_MS)
+            const snap = advance(rate * ramp * Math.min(32, now - last))
+            last = now
+            if (!rate || !snap || !canContinue(snap)) return stop()
+        }
+        frame = win.requestAnimationFrame(tick)
+    }
+
+    function move({ clientX, clientY }, dx, snap) {
+        if (cue) cue.style.top = edgeTop(clientY)
+        if (!dx || !win?.requestAnimationFrame) return
+        const distance = dx < 0 ? clientX : win.innerWidth - 1 - clientX
+        if (!(distance < EDGE_PX)) return stop()
+        if (dx * rate < 0) stop()
+        const strength = 1 - Math.max(0, distance) / EDGE_PX
+        rate = Math.sign(dx) * EDGE_PX_PER_MS * (0.1 + 0.9 * strength ** 2)
+        if (!canContinue(snap)) return stop()
+        if (frame == null) {
+            cue = win.document.createElement('span')
+            cue.className = rate < 0 ? 'cm-scrub-edge left' : 'cm-scrub-edge right'
+            cue.setAttribute('aria-hidden', 'true')
+            cue.style.top = edgeTop(clientY)
+            win.document.body.appendChild(cue)
+            frame = win.requestAnimationFrame(tick)
+        }
+        cue.style.opacity = 0.5 + 0.5 * strength
+    }
+
+    function edgeTop(y) {
+        return `clamp(0px, ${y < 32 ? y + 4 : y - 36}px, 100vh - 32px)`
+    }
+
+    return { move, stop }
+}
 function sameRange(a, b) {
     if (a === b) return true
     if (!a || !b) return false
@@ -91,53 +152,52 @@ export function createNumberScrubExtension(cm6, {
     const BaseWidget = typeof WidgetType === 'function' ? WidgetType : class {}
 
     class ScrubValueWidget extends BaseWidget {
-        constructor(text, magnetized) {
+        constructor(text, magnetized, readout = false) {
             super()
             this.text = text
             this.magnetized = Boolean(magnetized)
+            this.readout = readout
         }
         eq(other) {
-            return other instanceof ScrubValueWidget &&
-                other.text === this.text &&
-                other.magnetized === this.magnetized
+            return other instanceof ScrubValueWidget && other.readout === this.readout &&
+                other.text === this.text && other.magnetized === this.magnetized
         }
         toDOM() {
             const el = document.createElement('span')
-            el.className = this.magnetized
-                ? 'cm-number-scrubbing cm-number-scrub-ghost cm-number-scrub-magnet'
-                : 'cm-number-scrubbing cm-number-scrub-ghost'
-            el.textContent = this.text
+            this.updateDOM(el)
             return el
+        }
+        updateDOM(el) {
+            const role = this.readout ? 'cm-number-scrub-readout' : 'cm-number-scrubbing cm-number-scrub-ghost'
+            const style = this.magnetized ? role + ' cm-number-scrub-magnet' : role
+            if (el.className !== style) el.className = style
+            paintText(el, this.readout ? '=' + this.text : this.text)
+            return true
         }
         ignoreEvent() {
             return false
         }
     }
 
-    class ScrubReadoutWidget extends BaseWidget {
-        constructor(text, magnetized) {
+    class ObservationWidget extends BaseWidget {
+        constructor(value) {
             super()
-            this.text = text
-            this.magnetized = Boolean(magnetized)
+            this.text = formatReading(value)
         }
         eq(other) {
-            return other instanceof ScrubReadoutWidget &&
-                other.text === this.text &&
-                other.magnetized === this.magnetized
+            return other instanceof ObservationWidget && other.text === this.text
         }
         toDOM() {
             const el = document.createElement('span')
-            el.className = this.magnetized
-                ? 'cm-number-scrub-readout cm-number-scrub-magnet'
-                : 'cm-number-scrub-readout'
-            el.textContent = `=${this.text}`
+            el.className = 'cm-scrub-observation'
+            this.updateDOM(el)
             return el
         }
-        ignoreEvent() {
-            return false
+        updateDOM(el) {
+            paintText(el, this.text)
+            return true
         }
     }
-
     const canReplaceWidget = typeof WidgetType === 'function' && typeof Decoration.replace === 'function'
     const canPointWidget = typeof WidgetType === 'function' && typeof Decoration.widget === 'function'
 
@@ -161,11 +221,15 @@ export function createNumberScrubExtension(cm6, {
                 if (canPointWidget && typeof visual.text === 'string') {
                     ranges.push(
                         Decoration.widget({
-                            widget: new ScrubReadoutWidget(visual.text, visual.magnetized),
+                            widget: new ScrubValueWidget(visual.text, visual.magnetized, true),
                             side: 1,
                         }).range(handle.to),
                     )
                 }
+            }
+            if (canPointWidget && visual.reading) {
+                const { at, value } = visual.reading
+                ranges.push(Decoration.widget({ widget: new ObservationWidget(value), side: 1 }).range(at))
             }
         } else if (visual.hover && visual.hover.to > visual.hover.from) {
             ranges.push(hoverMark.range(visual.hover.from, visual.hover.to))
@@ -218,13 +282,14 @@ export function createNumberScrubExtension(cm6, {
         view.dispatch({ effects: setVisualEffect.of(visual) })
     }
 
-    function showSample(state, edit) {
+    function showSample(state, edit, reading = null) {
         state.shown = edit
         dispatchVisual(state.view, {
             hover: null,
             active: { from: state.from, to: state.to },
             handle: state.isVariable ? { from: state.initialHandleFrom, to: state.initialHandleTo } : null,
             text: edit.change.insert,
+            reading,
             magnetized: state.magnetized,
         })
     }
@@ -251,6 +316,10 @@ export function createNumberScrubExtension(cm6, {
         win.removeEventListener?.('pointerup', state.onUp)
         win.removeEventListener?.('pointercancel', state.onCancel)
         win.removeEventListener?.('keydown', state.onKeyDown, true)
+        win.removeEventListener?.('keyup', state.modifiers, true)
+        win.removeEventListener?.('blur', state.onCancel)
+        state.captureEl?.removeEventListener?.('lostpointercapture', state.onCancel)
+        state.edge?.stop()
     }
 
     const cancel = (view = null, docChanged = false) => {
@@ -424,15 +493,29 @@ export function createNumberScrubExtension(cm6, {
             }
 
             const owns = ev => ev?.pointerId == null || state.pointerId == null || state.pointerId === ev.pointerId
+            state.modifiers = ev => {
+                state.fine = ev.shiftKey === true
+                state.coarse = ev.altKey === true
+            }
+            function advance(deltaPx) {
+                if (!current(state)) {
+                    if (drag === state) cancel(view)
+                    return null
+                }
+                const snap = hit.at ? hit.at(state.lastX - state.startX) : state.session.scrubBy(deltaPx, state)
+                preview(snap)
+                return snap
+            }
             state.onMove = (ev) => {
                 if (drag !== state || !owns(ev)) return
-                if (!current(state)) return cancel(view)
-                let justStarted = false
                 if (!state.dragging) {
+                    if (!current(state)) return cancel(view)
                     if (Math.abs(ev.clientX - state.startX) < DRAG_THRESHOLD_PX) return
                     state.dragging = true
-                    justStarted = true
-                    if (!hit.at) state.session = createDeltaScrubSession(hit.text, hit.commandName)
+                    if (!hit.at) {
+                        state.session = createDeltaScrubSession(hit.text, hit.commandName)
+                        state.edge = createEdgeHold(win, advance)
+                    }
                     try {
                         if (state.pointerId != null) state.captureEl?.setPointerCapture?.(state.pointerId)
                     } catch {}
@@ -441,14 +524,16 @@ export function createNumberScrubExtension(cm6, {
                 }
                 const deltaPx = ev.clientX - state.lastX
                 state.lastX = ev.clientX
-                const snap = hit.at ? hit.at(ev.clientX - state.startX) : state.session.scrubBy(deltaPx, {
-                    fine: ev.shiftKey === true,
-                    coarse: ev.altKey === true,
-                })
+                state.modifiers(ev)
+                const snap = advance(deltaPx)
+                if (snap && drag === state) state.edge?.move(ev, deltaPx, snap)
+            }
+
+            function preview(snap) {
                 const nextMagnet = snap.magnetized === true
                 const textChanged = snap.text !== state.edit?.change.insert
                 const magnetChanged = nextMagnet !== state.magnetized
-                if (!justStarted && !textChanged && !magnetChanged) return
+                if (!textChanged && !magnetChanged) return
 
                 if (textChanged) {
                     const checked = applyCheckedSplice(state.snapshot, {
@@ -460,10 +545,10 @@ export function createNumberScrubExtension(cm6, {
                 state.magnetized = nextMagnet
                 if (snap.text === state.initialText) state.sampled = false
                 if (!state.sampled) showSample(state, state.edit)
-                if (justStarted || textChanged) {
+                if (textChanged) {
                     const { edit } = state
                     onScrubChange?.({
-                        clientX: ev.clientX,
+                        clientX: state.lastX,
                         view,
                         target: hit,
                         edit,
@@ -481,6 +566,7 @@ export function createNumberScrubExtension(cm6, {
             state.onCancel = ev => owns(ev) && finishDrag(state, { cancelled: true })
             state.onKeyDown = (ev) => {
                 if (drag !== state || !state.dragging) return
+                state.modifiers(ev)
                 if (ev.key === 'Escape') {
                     ev.preventDefault()
                     ev.stopPropagation()
@@ -493,6 +579,9 @@ export function createNumberScrubExtension(cm6, {
             win?.addEventListener?.('pointerup', state.onUp)
             win?.addEventListener?.('pointercancel', state.onCancel)
             win?.addEventListener?.('keydown', state.onKeyDown, true)
+            win?.addEventListener?.('keyup', state.modifiers, true)
+            win?.addEventListener?.('blur', state.onCancel)
+            captureEl?.addEventListener?.('lostpointercapture', state.onCancel)
             return true
         },
     })
@@ -502,10 +591,10 @@ export function createNumberScrubExtension(cm6, {
         isScrubbing: () => Boolean(drag?.dragging),
         cancel,
         canPreview: () => current(drag) && drag.dragging,
-        present(edit, complete) {
+        present(edit, complete, reading = null) {
             if (!drag?.dragging || drag.snapshot !== edit.fromSnapshot) return
             drag.sampled = complete
-            if (edit !== drag.shown) showSample(drag, edit)
+            if (edit !== drag.shown || reading) showSample(drag, edit, reading)
         },
         dispose() {
             if (!alive) return

@@ -1,4 +1,5 @@
 import { colorAlpha, colorToThreeHex } from '../color_ink.js'
+import { prepareLabelLight } from './label-material.js'
 
 export function createLabelPool(group, opts = {}) {
     const make = opts.createText
@@ -28,12 +29,13 @@ export function createLabelPool(group, opts = {}) {
             text.quaternion.copy(event.rotation)
             text.color = colorToThreeHex(event.color) ?? event.color
             text.fillOpacity = colorAlpha(event.color)
+            opts.light?.bind(text, event)
 
             text.sync(() => { if (!disposed && text.visible) requestRender?.() })
         },
 
         rewrite() {
-            live = 0
+            retire(false)
         },
 
         trim() {
@@ -41,8 +43,7 @@ export function createLabelPool(group, opts = {}) {
         },
 
         hide() {
-            for (let i = 0; i < live; i++) pool[i].visible = false
-            live = 0
+            retire(true)
 
             if (pool.length > freeCap) {
                 for (const text of pool.splice(freeCap)) {
@@ -55,20 +56,28 @@ export function createLabelPool(group, opts = {}) {
         dispose() {
             if (disposed) return
             disposed = true
+            retire(false)
             for (const text of pool) {
                 text.removeFromParent?.()
                 disposeText(text)
             }
             pool.length = 0
-            live = 0
         },
     }
 
     return labels
 
+    function retire(hide) {
+        if (hide || opts.light) for (let i = 0; i < live; i++) {
+            opts.light?.release(pool[i])
+            if (hide) pool[i].visible = false
+        }
+        live = 0
+    }
     function grow() {
         const text = make()
         text._label = true
+        if (opts.light) text._labelLight = prepareLabelLight(text)
         group.add(text)
         pool.push(text)
         return text

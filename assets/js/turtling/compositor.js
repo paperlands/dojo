@@ -15,6 +15,7 @@ import { eyeCameraPose } from "./view.js"
 import { rebaseEpoch, idleFloorMs } from "./timeline.js"
 import { createPacer } from "./pacer.js"
 import { createGuideLayer } from "./render/line/cue-guide-material.js"
+import { createLabelLight } from "./render/label-light.js"
 
 const materialDefaults = new WeakMap()
 
@@ -104,6 +105,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
     const IDLE_GAP_MS = idleFloorMs(FRAME_MS)
 
     const ambientLayers = new Map()
+    const labelLight = createLabelLight()
     let disposed = false
     let deliveringBeats = null
     let opacityByFrame = new WeakMap()
@@ -126,7 +128,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
         }
 
         const group = new Group()
-        const labels = createLabels(group, { createText: opts.createText })
+        const labels = createLabels(group, { createText: opts.createText, light: labelLight })
         stage.scene.add(group)
 
         const head = (createHead && makeHead) ? createHead(group) : null
@@ -412,10 +414,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
             })
             setGroupOpacity(layer.group, opacityOf(ambient), stage.materials)
         }
-        if (anyFlying) {
-            scheduler.syncDisplayAt?.(t)
-            stage.requestRender()
-        }
+        if (anyFlying) stage.requestRender()
     }
 
     function updateGroupPositions(t) {
@@ -575,6 +574,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
 
     function finishPass(beats, scaleHeads = false, { publish = true, quiet = false } = {}) {
         if (!disposed) {
+            if (scheduler.hasInFlight?.()) scheduler.syncDisplayAt?.(H)
             drainAndMaterialize(beats, { quiet })
             updateInFlightVisuals(H)
             updateGroupPositions(H)
@@ -688,6 +688,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
 
     return {
         scheduler,
+        lightLabels: labelLight.update,
 
         prepareCueScene,
         clearCueScene,

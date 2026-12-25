@@ -32,7 +32,7 @@ export function addressOf(law) {
 }
 
 
-export function bindLaw({ feature, endpoints, scope, frame, predicate, owner = null, axis = null, op, guards = null, bounds = null, sourceIds = [], witnesses = [], source = null, expression = null }) {
+export function bindLaw({ feature, endpoints, scope, frame, predicate, owner = null, axis = null, op, guards = null, bounds = null, sourceIds = [], witnesses = [], source = null, expression = null, cue = null }) {
 
     const raw = expression ?? normalizeExpression(feature, { endpoints, frame, axis, op, predicate, source })
     const freezeRef = (r) => (r != null && typeof r === 'object' && !Array.isArray(r))
@@ -51,6 +51,7 @@ export function bindLaw({ feature, endpoints, scope, frame, predicate, owner = n
     const boundPredicate = term == null ? predicate : (payloadOf(feature, term) ?? predicate)
     const law = { feature, relation: feature, endpoints: Object.freeze([...liveEnds]), scope,
         frame: boundFrame, predicate: boundPredicate, owner,
+        ...(cue ? { cue } : {}),
         ...(boundAxis == null ? {} : { axis: boundAxis }),
         ...(term == null ? {} : { expression: term }),
         kind: kindOf(feature),

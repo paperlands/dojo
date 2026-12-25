@@ -1,7 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { initialWitnessField, projectWitnessView, stepWitness } from '../../../assets/js/editor/witness-field.js'
-
+import { followPlay, recordTerms, termInspection } from '../../../assets/js/editor/term-focus.js'
+import { playbackEvidence, playbackEligible, pausedTie } from '../../../assets/js/editor/playback-evidence.js'
+import { createWitnessField } from '../../../assets/js/hooks/shell/witness-field-bind.js'
 const sighting = (seq, extra = {}) => ({
     seq, line: 3, endLine: 3, nodeType: 'Call', nodeValue: 'fw', frameName: 'core',
     callDepth: 0, callStack: ['core'], loopPath: [], stmtTag: 1, penDown: true,
@@ -9,6 +11,10 @@ const sighting = (seq, extra = {}) => ({
     vars: { size: 10 }, ...extra,
 })
 const witnessOf = (sightings, extra = {}) => ({ basisDigest: 'digest-A', sightings, dropped: 0, truncated: false, ...extra })
+const playWitness = (source = 'src') => ({ truncated: false, filtered: 0, sightings: [],
+    experiment: { kind: 'detached', standalone: true, ageMs: null, extent: 'finished', source } })
+const tiedVisits = () => [{ atMs: 500, seq: 0, scalar: 1 }, { atMs: 500, seq: 1, scalar: 2 }]
+const tiedTerm = { from: 0, to: 1, text: 'x' }
 const types = reply => reply.effects.map(effect => effect.type)
 const active = (events = []) => {
     const witness = witnessOf([sighting(0, { vars: { size: 40 } }), sighting(1, { vars: { size: 20 } })])
@@ -302,5 +308,157 @@ test('projectWitnessView projects live color swatches on active sightings and st
 
     const stale = stepWitness(next, { type: 'contextChange', context: { docRevision: 8 } }).state
     assert.deepEqual(projectWitnessView(stale).lens.swatches, [])
+})
+
+test('playbackEvidence separates fresh adoption, same-run evidence and keyed lag hold', () => {
+    const witness = playWitness()
+    const visit = { atMs: 1500 }
+    const state = { phase: 'active', following: true, watching: true, glance: false, witness,
+        visits: [visit], selectedSighting: visit, followKey: 'a' }
+    const play = (extra = {}) => ({ key: 'a', phase: 'running', tMs: 1550, authorized: true, alone: true,
+        caughtUp: true, admittedSource: 'src', can: { hold: true }, ...extra })
+    const base = playbackEvidence(state, play())
+    assert.equal(base.adopt, true)
+    assert.equal(base.linked, true)
+    assert.equal(base.held, false)
+    assert.equal(base.selected, visit)
+
+    const foreign = playbackEvidence(state, play({ key: 'b' }))
+    assert.equal(foreign.adopt, true, 'a fresh valid run may be adopted')
+    assert.equal(foreign.linked, false)
+    assert.equal(foreign.selected, null, 'old run evidence is withheld before the follow callback')
+
+    assert.equal(playbackEvidence(state, play({ phase: 'paused', canScrub: false })).linked, false)
+    assert.equal(playbackEvidence(state, play({ phase: 'paused', canScrub: true })).linked, true)
+    assert.equal(playbackEvidence(state, play({ authorized: false })).linked, false)
+    assert.equal(playbackEvidence(state, play({ tMs: 1400 })).linked, false)
+    assert.equal(playbackEvidence(state, play({ tMs: 1400 })).selected, null)
+
+    const lag = playbackEvidence(state, play({ caughtUp: false }))
+    assert.equal(lag.adopt, false)
+    assert.equal(lag.linked, false)
+    assert.equal(lag.held, true)
+    assert.equal(playbackEvidence(state, play({ caughtUp: false, key: 'b' })).held, false)
+    assert.equal(playbackEvidence({ ...state, followKey: null }, play({ caughtUp: false })).held, false, 'manual no-key is not entitled to lag hold')
+    assert.equal(playbackEvidence({ ...state, followKey: null }, play({ phase: 'paused', canScrub: true })).linked, true)
+    assert.equal(playbackEligible(play()), true)
+    assert.equal(playbackEligible(play({ caughtUp: false })), true)
+    assert.equal(playbackEligible(play({ phase: 'paused', canScrub: false })), false)
+    assert.equal(playbackEligible(play({ key: null })), false)
+    assert.equal(pausedTie(state, play({ phase: 'paused', canScrub: true, tMs: 1500 })), visit)
+    assert.equal(pausedTie(state, play({ phase: 'paused', canScrub: true, tMs: 1500, key: 'b' })), null)
+})
+
+test('followPlay keeps a keyed pending glance through lag and withdraws future evidence promptly', () => {
+    const source = `as beacon do
+  speed 100
+  fw 300
+end
+as seeker do
+  loop 2 do
+    wait 1/2
+    label beacon.x
+  end
+end`
+    const from = source.indexOf('beacon.x')
+    const term = { from, to: from + 8, text: 'beacon.x' }
+    const field = createWitnessField({ turtle: { setCue() {} } })
+    const inspected = field.inspectSource(source, 8, { term, docRevision: 1, evalOpts: termInspection })
+    assert.equal(inspected.ok, true)
+    const play = (extra = {}) => ({ key: 'a', phase: 'running', tMs: 100, authorized: true, alone: true,
+        caughtUp: true, admittedSource: source, can: { hold: true }, ...extra })
+    field.clear()
+    assert.equal(field.attend(inspected.result.witness, 8, from, 1, term, play()), true)
+    assert.deepEqual([field.state.following, field.state.glance, field.state.watching, field.state.visitIndex, field.state.followKey],
+        [true, true, false, -1, 'a'])
+    followPlay(field, play({ caughtUp: false }))
+    assert.deepEqual([field.state.phase, field.state.glance, field.state.following, field.state.visitIndex],
+        ['active', true, true, -1], 'pending glance survives a late frame')
+    followPlay(field, play({ key: 'b', tMs: 50 }))
+    assert.deepEqual([field.state.followKey, field.state.glance, field.state.following, field.state.visitIndex],
+        ['b', true, true, -1], 'fresh run adopts its key even before the first encounter')
+    followPlay(field, play({ key: 'b', caughtUp: false, tMs: 500 }))
+    assert.deepEqual([field.state.followKey, field.state.glance, field.state.following, field.state.visitIndex],
+        ['b', true, true, -1], 'late frame keeps the pending key instead of clearing the glance')
+    followPlay(field, play({ key: 'b', tMs: 520 }))
+    assert.equal(field.state.followKey, 'b')
+    assert.equal(field.state.visitIndex, 0)
+    assert.equal(field.state.selectedSighting.atMs, 500)
+    assert.equal(field.watch(field.state.term), true)
+    followPlay(field, play({ key: 'b', caughtUp: false, tMs: 100 }))
+    assert.equal(field.state.watching, true, 'watch intent is retained')
+    assert.equal(field.state.selectedSighting, null, 'a future selected visit is withdrawn even on lag')
+    assert.equal(field.state.visitIndex, -1)
+    field.dispose()
+})
+
+test('paused preference is kept only for the same linked run', () => {
+    const witness = playWitness()
+    const visits = tiedVisits()
+    const term = tiedTerm
+    let state = { phase: 'active', watching: true, following: true, followKey: 'a', witness, visits,
+        values: [1, 2], selectedSighting: visits[0], visitIndex: 0, term, question: null }
+    const calls = []
+    const field = {
+        get state() { return state },
+        follow(index, play) {
+            calls.push([index, play.key])
+            state = { ...state, following: true, followKey: play.key ?? null, visitIndex: index,
+                selectedSighting: visits[index] ?? null }
+            return true
+        },
+    }
+    const play = (key) => ({ key, phase: 'paused', tMs: 500, authorized: true, alone: true,
+        canScrub: true, caughtUp: true, admittedSource: 'src' })
+    followPlay(field, play('a'))
+    assert.deepEqual(calls, [], 'same run keeps the chosen tie in place')
+    followPlay(field, play('b'))
+    assert.deepEqual(calls, [[1, 'b']], 'a new run adopts the ordinary settled encounter')
+})
+test('withdrawal clears an untrusted key and lagging pending offers no catch', () => {
+    const witness = playWitness()
+    const visits = tiedVisits()
+    const term = tiedTerm
+    let state = { phase: 'active', watching: true, following: true, followKey: 'a', witness, visits,
+        values: [1, 2], selectedSighting: visits[0], visitIndex: 0, term, question: null }
+    const field = {
+        get state() { return state },
+        follow(index, play) {
+            state = { ...state, following: true, followKey: play?.key ?? null, visitIndex: index,
+                selectedSighting: visits[index] ?? null }
+            return true
+        },
+    }
+    followPlay(field, { key: 'b', phase: 'running', tMs: 10, authorized: false, alone: true,
+        caughtUp: true, admittedSource: 'src' })
+    assert.equal(state.followKey, null)
+    assert.equal(state.selectedSighting, null)
+    assert.equal(state.watching, true)
+    followPlay(field, { key: 'b', phase: 'running', tMs: 850, authorized: true, alone: true,
+        caughtUp: false, admittedSource: 'src', can: { hold: true }, pause() {} })
+    assert.equal(state.followKey, null)
+    assert.equal(state.selectedSighting, null)
+})
+
+test('direct attend cannot ask a paused play without scrub permission', () => {
+    const source = `as beacon do
+  speed 100
+  fw 300
+end
+as seeker do
+  wait 1/2
+  label beacon.x
+end`
+    const from = source.indexOf('beacon.x')
+    const term = { from, to: from + 8, text: 'beacon.x' }
+    const witness = recordTerms(source)
+    const field = createWitnessField({ turtle: { setCue() {} } })
+    const play = { key: 'a', phase: 'paused', tMs: 500, authorized: true, alone: true, caughtUp: true,
+        canScrub: false, admittedSource: source }
+    assert.equal(field.attend(witness, 7, from, 1, term, play), false)
+    assert.equal(field.state.phase, 'idle')
+    assert.equal(field.attend(witness, 7, from, 1, term, { ...play, canScrub: true }), true)
+    assert.equal(field.state.phase, 'active')
+    field.dispose()
 })
 

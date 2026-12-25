@@ -279,7 +279,8 @@ export function argumentRange(ast, call, index) {
     const starts = document.starts ??= lineStarts(document.source);
     const from = starts[line - 1] + col, to = starts[line - 1] + endCol;
     const args = call.type === 'Define' ? call.meta.args : call.children;
-    if (document.source.slice(from, to) !== args[index]?.value) return null;
+    const expression = call.type === 'When' ? call.value : args[index]?.value;
+    if (document.source.slice(from, to) !== expression) return null;
     return Object.freeze({ line, col, endCol, from, to });
 }
 
@@ -1241,8 +1242,10 @@ function parseStatement(rawTokens, state, rec) {
             return blockNode((block) => new ASTNode('When', firstToken, block, meta))
         } else {
 
-            const expr = tokens.slice(1, len - 1).join(' ')
-            return blockNode((block) => new ASTNode('When', expr, block))
+            const start = chunks[1].start, end = chunks[len - 2].end
+            const expr = rec.text.slice(start, end)
+            const condition = blockNode(block => new ASTNode('When', expr, block))
+            return condition.type === 'When' ? located(condition, [{ start, end }]) : condition
         }
     }
 

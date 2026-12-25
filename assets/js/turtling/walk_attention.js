@@ -1,5 +1,31 @@
-import { sameVec3 } from './vec3.js'
+import { distSq3, sameVec3 } from './vec3.js'
 
+function sameInkPoint(a, b) {
+    return sameVec3(a, b) || (
+        Math.fround(a[0]) === Math.fround(b[0]) &&
+        Math.fround(a[1]) === Math.fround(b[1]) &&
+        Math.fround(a[2]) === Math.fround(b[2])
+    )
+}
+function vacatedLeg(measure, removed, changed, pose) {
+    if (!removed.length) return null
+    const pair = measure?.meeting
+    if (pair?.prior && pair.answer.length === 2) {
+        const [from, to] = pair.answer
+        return vacatedLeg({ kind: 'distance', from, to, prior: pair.prior }, removed)
+    }
+    const departure = measure?.kind === 'pace' ? measure.points.at(-1) : measure?.kind === 'wait' ? measure.center : null
+    const timed = departure && pose?.moved && changed.segments?.length === 1
+    if (!timed && (measure?.kind !== 'distance' || measure.glide || !measure.prior)) return null
+    const { from, to } = timed ? changed.segments[0] : measure
+    const prior = timed ? pose.before.position : measure.prior
+    if (timed && (!sameInkPoint(from, departure) || !sameInkPoint(to, pose.after.position))) return null
+    if (distSq3(from, to) >= distSq3(from, prior)) return null
+    const segment = removed.find(s =>
+        (sameInkPoint(s.from, to) && sameInkPoint(s.to, prior)) ||
+        (sameInkPoint(s.to, to) && sameInkPoint(s.from, prior))) ?? null
+    return segment && Object.freeze({ segment, to, prior })
+}
 export function movementHeads(heads, turns) {
     if (!heads?.length || !turns?.length) return { freeHeads: heads ?? [], arrivals: [] }
     const freeHeads = [], arrivals = []
@@ -34,12 +60,18 @@ export function previewAttention({ cue, diff, measure, pivotPose, stale, partial
     const ink = coverage?.status === 'ready' ? coverage : null
     const form = scrubbing && !stale && !held && (ink ? ink.changed : walk.segments.length > 0)
     const changed = delta?.previewTails ?? walk
+    const removed = ink?.removed ?? empty
     const actions = form ? { segments: walk.segments }
         : held ? { segments: changed.segments, glides: changed.glides }
         : { ...changed, anchors }
+    const answer = held?.meeting?.answer
+    if (answer?.length === 2 && actions.segments?.length === 1) {
+        const [leg] = actions.segments
+        if (sameInkPoint(leg.from, answer[0]) && sameInkPoint(leg.to, answer[1])) actions.segments = empty
+    }
     return {
         walk, anchors, segmentsOverflow, coverage, pose: delta?.pose ?? null,
-        actions, removed: ink?.removed ?? empty, measure: held,
+        actions, removed, measure: held, retreat: vacatedLeg(held, removed, changed, delta?.pose),
         continuous: !!(held || form),
         canLand: !!(held || (form && ink)),
     }

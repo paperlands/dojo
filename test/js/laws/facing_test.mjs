@@ -165,7 +165,10 @@ test('a live point can leave and re-enter its domain, including at the first ins
     const eye = w.point('eye')
     for (const x of [0,1,0,-1]) {
         w.move('A',x,0)
-        if (x === 0) assert.equal(headPoseAt(eye),null)
+        if (x === 0) {
+            assert.equal(headPoseAt(eye), null)
+            assert.ok(facingOf(eye), 'the standing rule remains even when its direction is unmeasured')
+        }
         else near(nose(eye),[x*Math.SQRT1_2,Math.SQRT1_2,0],'direction returns with the point')
     }
 })

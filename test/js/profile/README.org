@@ -25,6 +25,146 @@ ALLOCATION DISCIPLINE). They split the pipeline at the WebGL boundary:
 The headless harness drains each ambient channel through a *counting stub* in
 place of the materializer, isolating executor/scheduler cost from rendering.
 
+* Who actually owes work at this instant?
+:PROPERTIES:
+:ID: scheduler-frontier-profile
+:MODULE: test/js/profile/frontier.mjs test/js/profile/frontier_bench.mjs assets/js/turtling/scheduler.js assets/js/turtling/execution.js
+:LENS: causality
+:END:
+
+=node test/js/profile/frontier_bench.mjs= starts with two actors in
+separate worlds. Both resume at 500 ms. Hold each before it gets there.
+
+| Paperlang             | 499 ms | 500 ms while held | Release at 500 ms |
+|-----------------------+--------+-------------------+-------------------|
+| wait 0.5, then fw 50  | clear  | clear             | draws             |
+| speed 100, then fw 50 | clear  | owes a landing    | lands             |
+
+Clear means settled through that instant, not finished. A deferred command
+has not started. A flight already has. Likewise a blocked deposit still
+owns its instant. =observeCut= samples one tick, not a catch-up loop; the
+position is committed, not an interpolated screen pose. Try another tick at
+the /same/ horizon before advancing the clock. See
+[[file:../runtime/frontier_test.mjs][the paired tests]] for credit, nested holds and catch-up.
+
+** Vary one cause at a time
+:PROPERTIES:
+:ID: scheduler-frontier-controls
+:END:
+
+=score({active: 64, phases: 8, held: 0, strokes: 12})= gives the Paperlang
+and the exact horizons. Each active actor draws every 100 ms. Assign the
+first stroke to one of eight offsets, 1 through 8 ms. =chorus= stages it;
+=play= stops just after the last stroke, not the last wait. No actor reads
+another. This independence is an experimental control, not a language rule.
+
+- Hold the ink fixed: 64 actors × 12 strokes, 1, 8 or 64 distinct offsets.
+- Hold the active schedule fixed: 32 actors × 12 strokes, 32 offsets.
+  Add 0, 1, 8 or 32 directly deferred siblings. The last is a stress case.
+- =gets= counts registry lookups, not frames visited. Count in a separate
+  synchronous pass; never time the wrapper. Timing excludes assembly,
+  deferral, position checks and release. Check every actor, including the
+  still ones. Do not compare these numbers with end-to-end frame latency.
+
+The cost of a lookup can itself grow with the number of held inputs.
+Check time before permission, direct membership before dependencies.
+Neither requires a cached dependency graph. The scheduler still visits
+the tree. Compare =hand_cost_bench.mjs=, which uses the same score but
+includes recording, initial construction and final waits.
+
+** What an index would have to preserve
+:PROPERTIES:
+:ID: scheduler-frontier-obligations
+:END:
+
+[[https://simpy.readthedocs.io/en/stable/topical%5Fguides/time%5Fand%5Fscheduling.html][SimPy's time queue]] breaks equal-time ties by insertion order. Dojo's
+[[file:../../../specs/decisions/011-causal-logical-time.decision.md][logical clock]] needs tree order, active motion and same-instant reads.
+An index might answer /when/, not decide /who goes first/. Before caching
+the next instant, enumerate [[https://www.gameprogrammingpatterns.com/dirty-flag.html][what invalidates it]]: a new child, replacement,
+a landing, deferred input release, and work owed by a receiver rather than
+its author. Compare each intermediate cut, not merely the last drawing.
+* From the hand to the next draw
+:PROPERTIES:
+:ID: hand-cost-profile
+:MODULE: assets/js/turtling/profile/hand_trace.js assets/js/turtling/probe.js assets/js/nerve/rail-history.js test/js/profile/hand_cost_bench.mjs
+:LENS: interaction
+:END:
+
+Open =/shell?perf=trace= (the query value is =trace=). In the console:
+
+#+begin_src js
+window.__probe.hand(true)
+#+end_src
+
+Roll a recursive call, drag a number or seek on the Sill. Then:
+
+#+begin_src js
+const { total, rows } = window.__probe.hand(false)
+console.table(rows)
+#+end_src
+
+=hand()= reads without stopping. Starting again resets the window. The
+ring keeps the last 256 requests, not the source, geometry or recordings.
+An id belongs to an accepted input or follow update, not a physical frame.
+Times are milliseconds from that request, except =at= (performance clock),
+=computeMs= (sum of evaluation slices) and =longestMs= (largest slice).
+=finishMs= ends synchronous work or evaluation; =publishMs= begins the last
+preview publication. =editorMs= and =railMs= mark the corresponding patches
+during that request. =submitMs= marks the next completed canvas cue pass,
+not GPU completion or display. A cue replaced before drawing has no such
+receipt. Missing timings are not zero. Use =__probe.trace(true)= separately
+for frame spans; tracing invalidations in Chromium can distort times severely.
+
+A whole preview with a visible, comparable reference may abandon one
+superseded sample. The replacement gets to finish even under continuous
+input. =behind= means a newer sample was waiting at completion. Check the
+final edit after release, not just how many samples finished.
+
+=node test/js/profile/hand_cost_bench.mjs= separates first projection from
+200 warm Sill cuts, then records 768 strokes with aligned and staggered
+births. =indexed= counts rows used to build a chart, =svgChars= characters
+submitted for changed series paths. =ticks=, =inspected= and =drained= count
+detached candidate ticks, frames inspected after those ticks and nonempty
+channels drained, not scheduler-internal visits. The benchmark checks work
+counts and geometry, not machine-dependent latency thresholds.
+
+* What does a new number cost?
+:PROPERTIES:
+:ID: scrub-cost-profile
+:MODULE: test/js/profile/scrub_cost_bench.mjs assets/js/hooks/shell/walk-preview.js assets/js/editor/expression-question.js
+:LENS: implementer
+:END:
+
+Run =node test/js/profile/scrub_cost_bench.mjs= from the root. The hand changes
+=angle+38= while a loop walks and turns. Three gestures see the same edits in
+rotating order. Discard six warmups, measure 24 replacements per gesture.
+Each publication checks the stroke count and the last dependent value.
+
+| Case    | Mounted inputs       | Series comes from                 |
+|---------+----------------------+-----------------------------------|
+| alone   | none                 | candidate readings                |
+| mounted | absent view, pointer | same readings if neither was read |
+| replay  | as mounted           | forced second recording (control) |
+
+The first candidate and reference are full recordings. After the reference
+establishes a scalar definition, the next samples still draw the whole walk
+but skip per-visit poses. A preview answers a question; it cannot supply the
+recording on release. =test/js/shell/walk_preview_test.mjs= follows visit 200
+to its reader on turn 201 and checks the final unconsumed write.
+
+The preview owns its reference. Drain its callbacks immediately: this is
+synchronous work, not time waiting for frames. =longestTaskP90Ms= takes the
+longest callback per edit, including final comparison and publication.
+=allocatedMB= is median V8 allocation traffic, not retained memory (n/a
+without =total_allocated_bytes=). GC time is the mean of durations charged
+to the sample in which collection began; another sample may have made the
+garbage. Repeat under comparable load. Do not gate on milliseconds.
+
+This probe excludes DOM, GPU, first-grip setup and release. Check the real
+dial in =scripts/verify/typing_browser.mjs=. Compare the same wheel gesture
+in Chromium's UpdateLayoutTree events: the cursor changes; the command
+deck should not need restyling. See [[id:authoring-visit-reel]].
+
 * HEADLESS HARNESS
 :PROPERTIES:
 :TYPE: reference

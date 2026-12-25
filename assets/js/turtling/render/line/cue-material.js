@@ -8,6 +8,7 @@ import {
     Vector2,
 } from '../../../utils/three-entry.js'
 import { MAX_PROVENANCE_TAGS } from '../../cue_ledger.js'
+import { hearthCore, hearthShader, hearthWidth } from '../hearth.js'
 
 
 const CUE_VERTEX_SHADER = `
@@ -94,6 +95,7 @@ void main() {
 `
 
 const CUE_FRAGMENT_SHADER = `
+${hearthShader}
 uniform vec3 uSunColor;
 uniform vec3 uHaloColor;
 uniform vec3 uCoreColor;
@@ -108,24 +110,8 @@ void main() {
     float dist = length(vec2(vUv.x, capY));
     if (dist > 1.0) discard;
 
-    vec3 col;
-    float a;
-    if (uLightTheme > 0.5) {
-        float outer = 1.0 - smoothstep(0.22, 1.0, dist);
-        float mid = 1.0 - smoothstep(0.16, 0.44, dist);
-        float core = 1.0 - smoothstep(0.10, 0.24, dist);
-        col = mix(uHaloColor, uSunColor, smoothstep(0.65, 0.25, dist));
-        a = max(max(0.16 * outer, 0.36 * mid), 0.86 * core) * vIntensity;
-    } else {
-        float outer = exp(-dist * dist * 3.8);
-        float mid = 1.0 - smoothstep(0.16, 0.42, dist);
-        float core = 1.0 - smoothstep(0.06, 0.16, dist);
-        col = mix(uSunColor, uHaloColor, smoothstep(0.55, 0.22, dist));
-        col = mix(col, uCoreColor, core);
-        a = max(max(0.14 * outer, 0.36 * mid), 0.92 * core) * vIntensity;
-    }
-
-    gl_FragColor = vec4(col, a);
+    gl_FragColor = hearth(dist, uSunColor, uHaloColor, uCoreColor, uLightTheme);
+    gl_FragColor.a *= vIntensity;
 }
 `
 
@@ -215,11 +201,11 @@ export function createCueMaterial({ maskSize = MAX_PROVENANCE_TAGS } = {}) {
         if (palette) {
             const light = palette.light === true
             mat.uniforms.uLightTheme.value = light ? 1.0 : 0.0
-            mat.uniforms.uLineWidth.value = light ? 9.0 : 16.0
+            mat.uniforms.uLineWidth.value = hearthWidth(palette)
             const sun = sunRgb ?? palette.sunRgb
             setRgbUniform(mat.uniforms.uSunColor.value, sun)
             setRgbUniform(mat.uniforms.uHaloColor.value, haloRgb ?? sun)
-            setRgbUniform(mat.uniforms.uCoreColor.value, light ? sun : palette.moonRgb)
+            setRgbUniform(mat.uniforms.uCoreColor.value, hearthCore(palette, sun))
         }
     }
 

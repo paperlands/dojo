@@ -6,6 +6,9 @@ import { createProposalGhostText } from "../../../assets/js/editor/proposal-ghos
 import { createProposalField } from "../../../assets/js/hooks/shell/proposal-field-bind.js"
 import { createCuePick } from "../../../assets/js/turtling/cue_pick.js"
 import { buildWorld } from "../laws/harness.mjs"
+import { evaluateCandidate } from "../../../assets/js/turtling/detached_eval.js"
+import { projectWitnessView } from "../../../assets/js/editor/witness-field.js"
+import { termInspection } from "../../../assets/js/editor/term-focus.js"
 
 function makeFakeCm6() {
     class WidgetType {
@@ -29,6 +32,9 @@ function makeFakeCm6() {
     }
     const Decoration = {
         none: { kind: "none", items: [] },
+        line(spec) {
+            return { range(pos) { return { kind: "line", pos, ...spec } } }
+        },
         mark(spec) {
             return { range(from, to) { return { kind: "mark", from, to, ...spec } } }
         },
@@ -71,7 +77,16 @@ function makeFakeView(extension, docText) {
     const dom = {
         ownerDocument: {
             createElement(tag) {
-                return { tag, className: "", dataset: {}, textContent: "" }
+                const attrs = new Map()
+                return {
+                    tag,
+                    className: "",
+                    dataset: {},
+                    textContent: "",
+                    isConnected: true,
+                    setAttribute(k, v) { attrs.set(k, String(v)) },
+                    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null },
+                }
             },
         },
         contains(el) { return el === this || el === contentDOM },
@@ -111,6 +126,7 @@ function makeFakeView(extension, docText) {
     }
     return view
 }
+
 
 const RECURSIVE_TREE = [
     "def branch(size) do",
@@ -848,3 +864,443 @@ test("Witness Lens projects live color swatches per loop iteration for mix(coral
     wf.dispose()
 })
 
+test("Wait Tether surfaces D011 blocked waits, jumps to waking line, dissolves when unblocked, and shows declarative settlements", () => {
+    const cm6 = makeFakeCm6()
+    const makeDoc = () => ({
+        createTextNode(text) { return { nodeType: 3, textContent: text } },
+        createElement(tag) {
+            const attrs = new Map()
+            const el = {
+                tag, isConnected: true, className: "", dataset: {}, style: {}, title: "", textContent: "", children: [],
+                setAttribute(k, v) { attrs.set(k, v) },
+                getAttribute(k) { return attrs.get(k) ?? null },
+                appendChild(child) { el.children.push(child); el.textContent += child.textContent ?? ""; return child },
+            }
+            return el
+        },
+    })
+    let wf
+    const lens = createWitnessLens(cm6, { jumpVisit: (seq, witness) => wf.selectVisit(seq, { direct: true, witness }) })
+    const blockedProg = [
+        "as stem2 do",
+        "  rt beacon.heading",
+        "  fw 30",
+        "end",
+        "as beacon do",
+        "  rt 45",
+        "  fw 20",
+        "end",
+    ].join("\n")
+    const view = makeFakeView(lens.extension, blockedProg)
+    view.dom.ownerDocument = makeDoc()
+    const revealed = []
+    wf = createWitnessField({
+        viewOf: () => view,
+        witnessLens: lens,
+        onRevealLine: (line) => revealed.push(line),
+    })
+
+    // 1. D011 blocked facet read produces clickable Wait Tether + data-call-flow="wait"
+    assert.equal(wf.inspectSource(blockedProg, 2, { docRevision: 1 }).ok, true)
+    const spec1 = lens.read(view)
+    assert.equal(spec1.waitTether?.kind, "blocked")
+    assert.equal(spec1.waitTether?.targetName, "beacon")
+    assert.equal(spec1.waitTether?.targetLine, 7)
+    const items1 = view.decorations().items
+    assert.ok(items1.some(i => i.attributes?.["data-call-flow"] === "wait"), "blocked line gets waiting ember")
+    const tetherEl = items1.find(i => i.widget?.tether === spec1.waitTether).widget.toDOM(view)
+    assert.equal(tetherEl.tag, "button")
+    assert.equal(tetherEl.dataset.source, "beacon")
+    assert.equal(tetherEl.title, "Waited for beacon (line 7). Jump to waking line")
+
+    // Clicking the Wait Tether jumps directly to beacon's waking line (line 7)
+    tetherEl.onclick()
+    assert.equal(wf.state.line, 7)
+    assert.equal(revealed.at(-1)?.line, 7)
+
+    // 2. When beacon runs first (no D011 block), the Wait Tether dissolves cleanly
+    const unblockedProg = [
+        "as beacon do",
+        "  rt 45",
+        "  fw 20",
+        "end",
+        "as stem2 do",
+        "  rt beacon.heading",
+        "  fw 30",
+        "end",
+    ].join("\n")
+    assert.equal(wf.inspectSource(unblockedProg, 6, { docRevision: 2 }).ok, true)
+    assert.equal(lens.read(view).waitTether, null, "unblocked read dissolves Wait Tether")
+
+    // 3. Crossing-world declarative Law + live Declaration + timed wait/motion intervals
+    const crossProg = [
+        "let A",
+        "jmpto 30 0",
+        "let B",
+        "let distance(A, B) = 30",
+        "let m = A.x + B.x",
+        "as A do",
+        "  speed 50",
+        "  fw 25",
+        "end",
+        "as watch do",
+        "  wait 0.5",
+        "  fw B.x",
+        "end",
+    ].join("\n")
+    const view2 = makeFakeView(lens.extension, crossProg)
+    view2.dom.ownerDocument = makeDoc()
+    const wf2 = createWitnessField({ viewOf: () => view2, witnessLens: lens })
+
+    // Law line -> holds · distance(A, B) = 30
+    assert.equal(wf2.inspectSource(crossProg, 4, { docRevision: 3 }).ok, true)
+    assert.equal(lens.read(view2).settlement?.text, "holds · distance(A, B) = 30")
+    const lawDom = view2.decorations().items[0].widget.toDOM(view2)
+    assert.match(lawDom.textContent, /holds · distance\(A, B\) = 30/)
+
+    // Reactive Declaration line -> live · m (initially 30)
+    assert.equal(wf2.focusLine(5), true)
+    assert.equal(lens.read(view2).settlement?.text, "live · m (initially 30)")
+
+    // Timed wait line -> 0s → 0.5s + data-call-flow="wait"
+    assert.equal(wf2.focusLine(11), true)
+    const waitSpec = lens.read(view2)
+    assert.equal(waitSpec.waitTether?.kind, "wait")
+    assert.equal(waitSpec.waitTether?.startMs, 0)
+    assert.equal(waitSpec.waitTether?.wakeMs, 500)
+    const waitItems = view2.decorations().items
+    assert.ok(waitItems.some(i => i.attributes?.["data-call-flow"] === "wait"))
+    const waitEl = waitItems.find(i => i.widget?.tether === waitSpec.waitTether).widget.toDOM(view2)
+    assert.equal(waitEl.textContent, "0s → 0.5s")
+    assert.equal(waitEl.children.length, 0)
+
+    // Timed motion line -> 0s → 0.5s without waiting ember
+    assert.equal(wf2.focusLine(8), true)
+    const moveSpec = lens.read(view2)
+    assert.equal(moveSpec.waitTether?.kind, "motion")
+    const moveItems = view2.decorations().items
+    assert.ok(!moveItems.some(i => i.attributes?.["data-call-flow"] === "wait"))
+    const moveEl = moveItems.find(i => i.widget?.tether === moveSpec.waitTether).widget.toDOM(view2)
+    assert.equal(moveEl.textContent, "0s → 0.5s")
+
+    wf.dispose()
+    wf2.dispose()
+})
+
+test("a spark follows the read in a moving actor, not its last completed step or final head", () => {
+    const src = `as beacon do
+  speed 100
+  fw 279
+end
+as seeker do
+  loop 3 do
+    wait 0.5
+    label beacon.x
+  end
+end`
+    const from = src.indexOf("beacon.x")
+    const term = { from, to: from + 8, text: "beacon.x" }
+    let cue
+    const wf = createWitnessField({ turtle: { setCue: (_, next) => { cue = next } } })
+    assert.ok(wf.inspectSource(src, 8, { term, evalOpts: termInspection }).ok)
+    wf.stepVisit(1)
+    const selected = wf.state.visitIndex
+    const check = i => {
+        const n = i + 1
+        assert.deepEqual(cue.spark, {
+            position: [50 * n, 0, 0], atMs: n * 500,
+            pose: { forward: [1, 0, 0], up: [0, 0, 1], size: 10 },
+        })
+        assert.ok(cue.layers.some(l => l.measure?.kind === "spark"))
+    }
+    check(selected)
+    wf.previewVisit(wf.state.term, 0)
+    check(0)
+    wf.previewVisit(wf.state.term, 2)
+    check(2)
+    wf.previewVisit(wf.state.term, null)
+    check(selected)
+    assert.equal(wf.state.visitIndex, selected)
+    wf.dispose()
+})
+test("following a sampled value stays at the declaration without changing the selected visit", () => {
+    const src = `as seeker do
+  loop 20 do
+    jmp 30
+    wait 1/24
+    label beacon.x
+  end
+end
+as beacon do
+  hd
+  loop 20 do
+    jmp 10
+    wait 1/24
+    fw 100
+  end
+end`
+    const from = src.indexOf("beacon.x")
+    const term = { from, to: from + 8, text: "beacon.x" }
+    const cm = makeFakeCm6()
+    let revealed
+    cm.EditorView.scrollIntoView = pos => { revealed = pos }
+    const lens = createWitnessLens(cm, { jumpVisit: () => assert.fail("a sampled value is not a wake jump") })
+    const view = makeFakeView(lens.extension, src)
+    const wf = createWitnessField({ viewOf: () => view, witnessLens: lens })
+    assert.equal(wf.inspectSource(src, 5, { term, evalOpts: termInspection }).ok, true)
+    for (let i = 0; i < 20; i++) {
+        if (i) assert.equal(wf.stepVisit(1), true)
+        const { run, waitTether: spark } = lens.read(view)
+        assert.equal(run, null)
+        assert.equal(spark.kind, "source")
+        assert.equal(spark.targetLine, 8)
+        assert.equal(spark.observed, 10 + i * 110)
+        assert.equal(spark.waitMs, undefined)
+        const origin = wf.state.witness.sightings[spark.targetSeq]
+        assert.equal(origin.line, spark.targetLine)
+        assert.ok(origin.seq < wf.state.visits[i].seq)
+    }
+    const tetherEl = view.decorations().items.find(i => i.widget?.tether).widget.toDOM(view)
+    assert.equal(tetherEl.dataset.source, "beacon")
+    assert.equal(tetherEl.getAttribute("aria-label"), "From beacon (line 8). Show observed value")
+    const source = view.decorations().items.find(i => i.widget?.line === 8).widget.toDOM(view)
+    assert.equal(source.tag, "span")
+    assert.equal(source.onclick, undefined)
+    assert.equal(source.getAttribute("aria-label"), "beacon.x = 2100")
+    assert.equal(source.textContent, "2100")
+    let focused = false
+    view.dom.querySelector = selector => selector === ".cm-observed" && { focus() { focused = true } }
+    const before = wf.state
+    tetherEl.onclick()
+    assert.equal(wf.state, before)
+    assert.equal(revealed, view.state.doc.line(8).to)
+    assert.equal(focused, true)
+    assert.equal(wf.state.line, 5)
+    assert.equal(wf.state.visitIndex, 19)
+    const combined = src.replace("label beacon.x", "label (beacon.x + 1)")
+    const constant = combined.indexOf("1)")
+    const other = createWitnessField()
+    other.inspectSource(combined, 5, {
+        term: { from: constant, to: constant + 1, text: "1" }, evalOpts: termInspection,
+    })
+    const { lens: reading } = projectWitnessView(other.state)
+    assert.equal(other.state.values[0], 1)
+    assert.equal(reading.waitTether, null)
+    other.dispose()
+    wf.dispose()
+})
+test("Wait Tether and declarative settlement hold across wake/motion split, launch fallback, lexical actors, loop jump, preview guard, and law replacement", () => {
+    const cm6 = makeFakeCm6()
+    const makeDoc = () => ({
+        createTextNode(text) { return { nodeType: 3, textContent: text } },
+        createElement(tag) {
+            const attrs = new Map()
+            const el = {
+                tag, isConnected: true, className: "", dataset: {}, style: {}, title: "", textContent: "", children: [],
+                ownerDocument: this,
+                setAttribute(k, v) { attrs.set(k, v) },
+                getAttribute(k) { return attrs.get(k) ?? null },
+                appendChild(child) { el.children.push(child); el.textContent += child.textContent ?? ""; return child },
+            }
+            return el
+        },
+    })
+    let wf
+    const lens = createWitnessLens(cm6, { jumpVisit: (seq, witness) => wf.selectVisit(seq, { direct: true, witness }) })
+    const makeHost = (src) => {
+        const view = makeFakeView(lens.extension, src)
+        view.dom.ownerDocument = makeDoc()
+        wf = createWitnessField({ viewOf: () => view, witnessLens: lens })
+        return { view, wf }
+    }
+
+    // 1. Read wake at 0ms separated from 1350ms subsequent motion; never jumps to later 150ms fw
+    const wakeMotionProg = [
+        "as seeker do",
+        "  speed 100",
+        "  fw beacon.heading",
+        "end",
+        "as beacon do",
+        "  rt 45",
+        "  wait 0.15",
+        "  fw 30",
+        "end",
+    ].join("\n")
+    {
+        const { view, wf: f } = makeHost(wakeMotionProg)
+        assert.equal(f.inspectSource(wakeMotionProg, 3, { docRevision: 1 }).ok, true)
+        const tether = lens.read(view).waitTether
+        assert.equal(tether?.kind, "blocked")
+        assert.equal(tether?.targetName, "beacon")
+        assert.equal(tether?.targetLine, 6)
+        assert.equal(tether?.wakeMs, 0)
+        assert.equal(tether?.waitMs, 0)
+        f.dispose()
+    }
+
+    // 2. Launch-token fallback when blocker yields before emitting an owned statement (even under nested parent + subsequent motion)
+    const launchFallbackProg = [
+        "as other do",
+        "  as seeker do",
+        "    speed 100",
+        "    fw beacon.heading",
+        "  end",
+        "  as beacon do",
+        "    wait 0.25",
+        "    rt 30",
+        "  end",
+        "end",
+    ].join("\n")
+    {
+        const { view, wf: f } = makeHost(launchFallbackProg)
+        assert.equal(f.inspectSource(launchFallbackProg, 4, { docRevision: 2 }).ok, true)
+        const tether = lens.read(view).waitTether
+        assert.equal(tether?.kind, "blocked")
+        assert.equal(tether?.targetName, "beacon")
+        assert.equal(tether?.targetLine, 6)
+        assert.equal(Number.isInteger(tether?.targetSeq), true)
+        assert.equal(tether?.wakeMs, 0)
+        assert.equal(tether?.waitMs, 0)
+        f.dispose()
+    }
+
+    // 3. Same-name lexical actors stay distinct (beacon · 1 line 5, never beacon · 2 line 9)
+    const lexicalProg = [
+        "as seeker do",
+        "  fw beacon.x",
+        "end",
+        "as beacon do",
+        "  fw 20",
+        "end",
+        "as other do",
+        "  as beacon do",
+        "    fw 33",
+        "  end",
+        "end",
+    ].join("\n")
+    {
+        const { view, wf: f } = makeHost(lexicalProg)
+        assert.equal(f.inspectSource(lexicalProg, 2, { docRevision: 3 }).ok, true)
+        const tether = lens.read(view).waitTether
+        assert.equal(tether?.targetName, "beacon · 1")
+        assert.equal(tether?.targetLine, 5)
+        f.dispose()
+    }
+
+    // 4. Direct jump to a Loop sighting lands on the exact Loop row and releases watching/following/term, and stale witness jumps are refused
+    const loopJumpProg = [
+        "as seeker do",
+        "  rt beacon.heading",
+        "end",
+        "as beacon do",
+        "  loop 2 do",
+        "    wait 0.5",
+        "    lt 90",
+        "  end",
+        "end",
+    ].join("\n")
+    {
+        const { view, wf: f } = makeHost(loopJumpProg)
+        assert.equal(f.inspectSource(loopJumpProg, 2, { docRevision: 4, terms: true }).ok, true)
+        const tether = lens.read(view).waitTether
+        assert.equal(tether?.targetLine, 5)
+        assert.equal(Number.isInteger(tether?.targetSeq), true)
+        const foreignWitness = { sightings: [], basisDigest: "foreign" }
+        assert.equal(f.selectVisit(tether.targetSeq, { direct: true, witness: foreignWitness }), false)
+        assert.equal(f.state.line, 2)
+        const tetherEl = view.decorations().items.find(i => i.widget?.tether).widget.toDOM(view)
+        assert.equal(tetherEl.tag, "button")
+        tetherEl.onclick()
+        assert.equal(f.state.line, 5)
+        assert.equal(f.state.selectedSighting?.seq, tether.targetSeq)
+        assert.equal(f.state.selectedSighting?.atMs, 0)
+        assert.equal(f.state.watching, false)
+        assert.equal(f.state.following, false)
+        assert.equal(f.state.term, null)
+        f.dispose()
+    }
+
+    // 5. Preview scrub renders Wait Tether as non-interactive span (no cross-witness click)
+    {
+        const scrubProg = [
+            "as seeker do",
+            "  fw beacon.heading + 10",
+            "end",
+            "as beacon do",
+            "  rt 45",
+            "end",
+        ].join("\n")
+        const candidateProg = scrubProg.replace("10", "25")
+        const { view, wf: f } = makeHost(scrubProg)
+        const termFrom = scrubProg.indexOf("beacon.heading + 10")
+        const term = { from: termFrom, to: termFrom + "beacon.heading + 10".length, line: 2, label: "beacon.heading + 10" }
+        assert.equal(f.inspectSource(scrubProg, 2, { docRevision: 5, evalOpts: { witness: { terms: true } }, term }).ok, true)
+        const committed = f.state
+        const candidateRes = evaluateCandidate(candidateProg, { witness: { terms: true } })
+        const previewView = projectWitnessView(committed, {
+            values: [160],
+            ghost: committed.values,
+            preview: true,
+            scrub: {
+                witness: candidateRes.witness,
+                visits: candidateRes.witness.sightings.filter(s => s.line === 2),
+            },
+        })
+        assert.equal(previewView.lens.waitTether?.kind, "blocked")
+        assert.equal(previewView.lens.waitTether?.interactive, false)
+        assert.equal(previewView.lens.waitTether?.witness, null)
+        lens.paint(view, previewView.lens)
+        const tetherEl = view.decorations().items.find(i => i.widget?.tether).widget.toDOM(view)
+        assert.equal(tetherEl.tag, "span")
+        assert.equal(tetherEl.onclick, undefined)
+        const before = f.state
+        tetherEl.onclick?.()
+        assert.equal(f.state, before)
+        f.dispose()
+    }
+
+    // 6. Declarative settlements: fixed vs live-initial bindings, replaced vs active laws, coordinate axes, and facing target
+    {
+        const settleProg = [
+            "let a = 10",
+            "let A",
+            "let B",
+            "let m = A.x",
+            "let distance(A, B) = 30",
+            "let distance(A, B) = 40",
+            "let A.x = 40",
+            "let A.y = 20",
+            "let A.facing = B",
+            "as A do",
+            "  fw 25",
+            "end",
+            "fw m",
+        ].join("\n")
+        const { view, wf: f } = makeHost(settleProg)
+        assert.equal(f.inspectSource(settleProg, 1, { docRevision: 6 }).ok, true)
+        assert.equal(lens.read(view).settlement?.text, "a = 10")
+        assert.equal(lens.read(view).settlement?.live, false)
+
+        assert.equal(f.focusLine(4), true)
+        assert.equal(lens.read(view).settlement?.text, "live · m (initially 0)")
+        assert.equal(lens.read(view).settlement?.live, true)
+
+        assert.equal(f.focusLine(5), true)
+        assert.equal(lens.read(view).settlement?.text, "replaced · distance(A, B) = 30")
+        assert.equal(lens.read(view).settlement?.status, "replaced")
+
+        assert.equal(f.focusLine(6), true)
+        assert.equal(lens.read(view).settlement?.text, "holds · distance(A, B) = 40")
+        assert.equal(lens.read(view).settlement?.status, "holds")
+
+        assert.equal(f.focusLine(7), true)
+        assert.equal(lens.read(view).settlement?.text, "holds · A.x = 40")
+
+        assert.equal(f.focusLine(8), true)
+        assert.equal(lens.read(view).settlement?.text, "holds · A.y = 20")
+
+        assert.equal(f.focusLine(9), true)
+        assert.equal(lens.read(view).settlement?.text, "holds · A.facing = B")
+        f.dispose()
+    }
+})

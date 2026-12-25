@@ -11,7 +11,7 @@ import { at, buildWorld, drive } from "../laws/harness.mjs"
 const near = (a, b, eps = 1e-3) => Math.abs(a - b) <= eps
 const near3 = (a, b, eps = 1e-3) => near(a[0], b[0], eps) && near(a[1], b[1], eps) && near(a[2], b[2], eps)
 
-function bench({ reduced = false } = {}) {
+function bench({ reduced = false, maxTicks = 40 } = {}) {
     const scheduler = buildWorld({ trace: true, clock: () => 0, breathEvery: 0 })
     const parseMemo = new Map()
     const cues = new Map()
@@ -39,7 +39,7 @@ function bench({ reduced = false } = {}) {
                 style: { color: "silver" },
             }, { deferStart: true, fresh: options.fresh === true })
             options.preparePlay?.()
-            drive(scheduler)
+            drive(scheduler, { maxTicks })
             return { success: true }
         },
         removeAmbient(slot) {
@@ -469,6 +469,26 @@ test("turn edit flashes head sweep and pure 3D roll flashes rollOnly head cue", 
     assert.equal(roll.coverage, null)
 })
 
+test("an accepted wait borrows only its own run's clock, never the hand or a replacement run", () => {
+    const b = bench({ maxTicks: 1 })
+    const text = "fw 279\nwait 2.9\nfw time*100"
+    let clock
+    const cue = { passage: { measure: { kind: "wait", startMs: 0 } }, yieldLight(_now, read) { clock = read } }
+    b.typeLocal("A", text)
+    b.playCues.carryPreview("A", { source: text, cue })
+    b.admit("A", text)
+    assert.equal(clock(), 0)
+    b.setClock(8500)
+    assert.equal(clock(), 0)
+    b.scheduler.tick(1450)
+    assert.equal(clock(), 1450)
+    b.scheduler.tick(2900)
+    const frame = b.scheduler.root.children.get("core/A")
+    assert.ok(near3(frameWorldTransform(frame).position, [569, 0, 0]))
+    b.admit("A", "fw 5")
+    assert.equal(clock(), null)
+    b.playCues.dispose()
+})
 test("the displayed candidate bridges release to admission, not a second change flash", () => {
     const b = bench()
     b.admit("A", "fw 10")

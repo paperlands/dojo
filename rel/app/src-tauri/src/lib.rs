@@ -29,6 +29,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod boot;
+mod origin;
 mod windows_ext;
 
 use boot::BootServer;
@@ -61,18 +62,17 @@ struct Shell {
     boot: Option<BootServer>,
     /// Kept so the shell can ask the BEAM to leave on its own terms before an
     /// update replaces the tree it is running from.
-    pubsub: elixirkit::PubSub,
+    pubsub: Mutex<Option<elixirkit::PubSub>>,
+    port: u16,
     /// Set by the supervisor thread when the BEAM exits.
     child_exited: Arc<AtomicBool>,
     /// True while an update is draining/installing. The supervisor must not
     /// take the BEAM's exit as a reason to quit the shell: the installer is
     /// about to run, and it needs a parent process that is still alive.
     updating: AtomicBool,
-    /// Crashes since the last successful boot. Reset by `landed`, so a machine
-    /// that runs for a week gets a fresh budget after each good start.
+    /// Consecutive failures before Phoenix announces readiness.
     restarts: AtomicUsize,
-    /// True once the boot page has been opened, so `landed` does not open a
-    /// second tab.
+    /// Opening the boot page or the app fulfills the same request for a tab.
     loader_opened: AtomicBool,
 }
 
@@ -86,10 +86,6 @@ struct MenuState {
 }
 
 pub fn run() {
-    let pubsub =
-        elixirkit::PubSub::listen("tcp://127.0.0.1:0").expect("bind the ElixirKit channel");
-    let pubsub_url = pubsub.url().to_string();
-
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             // A second launch means "show me Dojo", never "start a second BEAM".
@@ -101,8 +97,19 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let handle = app.handle().clone();
+            let port = match origin::desktop_port(&app.path().app_local_data_dir()?) {
+                Ok(port) => port,
+                Err(error) => {
+                    handle
+                        .dialog()
+                        .message(error.to_string())
+                        .title("PaperLand Dojo")
+                        .show(move |_| handle.exit(1));
+                    return Ok(());
+                }
+            };
             let menu = setup_tray(&handle)?;
-            let boot = BootServer::start().ok();
+            let boot = BootServer::start(port).ok();
             let child_exited = Arc::new(AtomicBool::new(false));
 
             app.manage(Shell {
@@ -112,24 +119,16 @@ pub fn run() {
                 quitting: AtomicBool::new(false),
                 pending: Mutex::new(None),
                 boot,
-                pubsub: pubsub.clone(),
+                pubsub: Mutex::new(None),
+                port,
                 child_exited: child_exited.clone(),
                 updating: AtomicBool::new(false),
                 restarts: AtomicUsize::new(0),
                 loader_opened: AtomicBool::new(false),
             });
 
-            let landing = handle.clone();
-            pubsub.subscribe(TOPIC, move |message| {
-                if let Some((local, lan)) = parse_ready(message) {
-                    landed(&landing, local, lan);
-                }
-            });
-
-            spawn_beam(handle.clone(), Some(pubsub_url));
-
-            // The click deserves an answer before the VM exists.
-            open_boot_page(&handle);
+            open_dojo(&handle);
+            spawn_beam(handle);
 
             Ok(())
         });
@@ -205,9 +204,7 @@ fn run_beam(app: &AppHandle, pubsub_url: &str) -> i32 {
     };
 
     command.env("ELIXIRKIT_PUBSUB", pubsub_url);
-    // config/runtime.exs already honours PORT; the BEAM reports the URL back
-    // once it is actually bound, so this never has to be guessed twice.
-    command.env("PORT", pick_port().to_string());
+    command.env("PORT", app.state::<Shell>().port.to_string());
     // Nothing in the release reads stdin, and an inherited console handle is a
     // way for a parent shell to hold the VM open.
     command.stdin(Stdio::null());
@@ -235,21 +232,6 @@ fn run_beam(app: &AppHandle, pubsub_url: &str) -> i32 {
     match child.wait() {
         Ok(status) => status.code().unwrap_or(1),
         Err(_) => 1,
-    }
-}
-
-/// Prefer 4000, because the browser origin is `host:port`: cookies,
-/// localStorage and any bookmark a teacher wrote on the board survive a
-/// restart only if the port is stable. An OS-assigned port is the fallback for
-/// a machine where 4000 is already taken.
-fn pick_port() -> u16 {
-    if std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 4000)).is_ok() {
-        4000
-    } else {
-        std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .and_then(|listener| listener.local_addr())
-            .map(|address| address.port())
-            .unwrap_or(4000)
     }
 }
 
@@ -314,7 +296,9 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<MenuState> {
 
     let menu = Menu::with_items(
         app,
-        &[&status, &separator, &open, &copy_lan, &view_logs, &check, &separator, &quit],
+        &[
+            &status, &separator, &open, &copy_lan, &view_logs, &check, &separator, &quit,
+        ],
     )?;
 
     let mut tray = TrayIconBuilder::with_id(TRAY_ID)
@@ -356,7 +340,12 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<MenuState> {
 
     tray.build(app)?;
 
-    Ok(MenuState { status, open, copy_lan, check })
+    Ok(MenuState {
+        status,
+        open,
+        copy_lan,
+        check,
+    })
 }
 
 /// Start (or restart) the BEAM and supervise it.
@@ -365,16 +354,35 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<MenuState> {
 /// except while an update is in flight, where the BEAM *must* stop and the
 /// shell *must* stay alive to launch the installer. That distinction is the
 /// whole reason this is a function.
-fn spawn_beam(app: AppHandle, pubsub_url: Option<String>) {
-    let pubsub_url = pubsub_url.unwrap_or_else(|| app.state::<Shell>().pubsub.url());
+fn spawn_beam(app: AppHandle) {
+    let pubsub = match elixirkit::PubSub::listen("tcp://127.0.0.1:0") {
+        Ok(channel) => channel,
+        Err(error) => {
+            app.dialog()
+                .message(error.to_string())
+                .title("PaperLand Dojo")
+                .show(move |_| app.exit(1));
+            return;
+        }
+    };
+    let landing = app.clone();
+    pubsub.subscribe(TOPIC, move |message| on_desktop_event(&landing, message));
+    let pubsub_url = pubsub.url();
+    *app.state::<Shell>().pubsub.lock().unwrap() = Some(pubsub);
     let exited = app.state::<Shell>().child_exited.clone();
     exited.store(false, Ordering::SeqCst);
 
     tauri::async_runtime::spawn_blocking(move || {
         let status = run_beam(&app, &pubsub_url);
+        let state = app.state::<Shell>();
+        state.pubsub.lock().unwrap().take();
+        state.local_url.lock().unwrap().take();
+        if let Some(boot) = &state.boot {
+            boot.clear_ready();
+        }
+        set_lan(&state, None);
         exited.store(true, Ordering::SeqCst);
 
-        let state = app.state::<Shell>();
         let updating = state.updating.load(Ordering::SeqCst);
         let quitting = state.quitting.load(Ordering::SeqCst);
 
@@ -391,7 +399,7 @@ fn spawn_beam(app: AppHandle, pubsub_url: Option<String>) {
 
             if crashes <= 2 {
                 std::thread::sleep(Duration::from_millis(400 * crashes as u64));
-                spawn_beam(app.clone(), None);
+                spawn_beam(app.clone());
                 return;
             }
 
@@ -402,32 +410,15 @@ fn spawn_beam(app: AppHandle, pubsub_url: Option<String>) {
     });
 }
 
-/// First paint: the loopback page, which redirects once the BEAM is up.
-fn open_boot_page(app: &AppHandle) {
-    let state = app.state::<Shell>();
-
-    let Some(boot) = state.boot.as_ref() else {
-        // No listener: the best we can do is the app URL, and accept the
-        // connection-refused window on a cold start.
-        open_dojo(app);
+fn open_dojo(app: &AppHandle) {
+    let Some(state) = app.try_state::<Shell>() else {
         return;
     };
-
-    state.loader_opened.store(true, Ordering::SeqCst);
-    let _ = app.opener().open_url(boot.url(), None::<&str>);
-}
-
-/// "Bring me back": the live app if it is up, otherwise the page that is
-/// waiting for it. Never a dead icon.
-fn open_dojo(app: &AppHandle) {
-    let state = app.state::<Shell>();
-    let url = state.local_url.lock().unwrap().clone();
-
-    match url {
-        Some(url) => {
-            let _ = app.opener().open_url(url, None::<&str>);
+    let local = state.local_url.lock().unwrap().clone();
+    if let Some(url) = boot::browser_url(local, state.boot.as_ref()) {
+        if app.opener().open_url(url, None::<&str>).is_ok() {
+            state.loader_opened.store(true, Ordering::SeqCst);
         }
-        None => open_boot_page(app),
     }
 }
 
@@ -452,49 +443,39 @@ fn reveal_log(app: &AppHandle) {
 
 // ── messages from the BEAM ──────────────────────────────────────────────────
 
-/// `{"event":"ready","local_url":"http://127.0.0.1:4000/welcome","lan_url":null}`
-fn parse_ready(message: &[u8]) -> Option<(String, Option<String>)> {
-    let value: serde_json::Value = serde_json::from_slice(message).ok()?;
-
-    if value.get("event")?.as_str()? != "ready" {
-        return None;
-    }
-
-    let local = value.get("local_url")?.as_str()?.to_string();
-    let lan = value
-        .get("lan_url")
-        .and_then(|value| value.as_str())
-        .map(|url| url.to_string());
-
-    Some((local, lan))
+fn set_lan(state: &Shell, url: Option<String>) {
+    let _ = state.menu.copy_lan.set_enabled(url.is_some());
+    let label = match &url {
+        Some(url) => format!("Running · {url}"),
+        None if state.local_url.lock().unwrap().is_some() => "Running · local only".to_string(),
+        None => "Starting PaperLand Dojo…".to_string(),
+    };
+    *state.lan_url.lock().unwrap() = url;
+    let _ = state.menu.status.set_text(label);
 }
 
-/// Phoenix is bound. Fill the tray in, then open the tab — including when the
-/// click that started all this happened before this moment.
-fn landed(app: &AppHandle, local_url: String, lan_url: Option<String>) {
+fn on_desktop_event(app: &AppHandle, message: &[u8]) {
     let state = app.state::<Shell>();
+    let Some(event) = origin::parse_event(message, state.port) else {
+        return;
+    };
+    let (local_url, lan_url) = match event {
+        origin::Event::Network(lan) => {
+            if state.local_url.lock().unwrap().is_some() {
+                set_lan(&state, lan);
+            }
+            return;
+        }
+        origin::Event::Ready(local, lan) => (local, lan),
+    };
     let loader_opened = state.loader_opened.load(Ordering::SeqCst);
-
-    if let Some(boot) = state.boot.as_ref() {
-        // Any boot page, or an overlay waiting out an update, follows this.
+    if let Some(boot) = &state.boot {
         boot.set_ready(&local_url);
     }
-
-    {
-        *state.local_url.lock().unwrap() = Some(local_url);
-        *state.lan_url.lock().unwrap() = lan_url.clone();
-    }
-
+    *state.local_url.lock().unwrap() = Some(local_url);
+    set_lan(&state, lan_url);
     let _ = state.menu.open.set_enabled(true);
-    let _ = state.menu.copy_lan.set_enabled(lan_url.is_some());
-
-    let label = match &lan_url {
-        Some(url) => format!("Running · {url}"),
-        None => "Running · local only".to_string(),
-    };
-
     state.restarts.store(0, Ordering::SeqCst);
-    let _ = state.menu.status.set_text(label);
 
     // If the boot page is open it is about to redirect itself; opening the app
     // URL here as well would leave the child with two tabs.
@@ -557,7 +538,10 @@ fn check_for_update(app: AppHandle, interactive: bool) {
                     show_message(
                         &app,
                         "Updates",
-                        &format!("You're running the latest version ({}).", app.package_info().version),
+                        &format!(
+                            "You're running the latest version ({}).",
+                            app.package_info().version
+                        ),
                     );
                 }
             }
@@ -704,7 +688,7 @@ fn install_pending(app: AppHandle) {
 
                 if state.child_exited.load(Ordering::SeqCst) {
                     // The drain already took the BEAM down; bring it back.
-                    spawn_beam(app.clone(), None);
+                    spawn_beam(app.clone());
                 }
                 let _ = state.menu.check.set_text("Check for Updates…");
 
@@ -735,8 +719,14 @@ fn install_pending(app: AppHandle) {
 fn drain_beam(app: &AppHandle) {
     let state = app.state::<Shell>();
 
-    if state.local_url.lock().unwrap().is_some() {
-        let _ = state.pubsub.broadcast(TOPIC, br#"{"event":"update-drain"}"#);
+    if let Some(channel) = state
+        .pubsub
+        .lock()
+        .unwrap()
+        .clone()
+        .filter(|_| state.local_url.lock().unwrap().is_some())
+    {
+        let _ = channel.broadcast(TOPIC, br#"{"event":"update-drain"}"#);
     } else {
         return;
     }

@@ -2,7 +2,7 @@
 // Supplied beings stay at the recipe boundary, not in an unused value copy. (id:tower-capture-operands)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Parser } from '../../../assets/js/turtling/mafs/parse.js'
+import { Parser, ReadingParser } from '../../../assets/js/turtling/mafs/parse.js'
 import { Evaluator } from '../../../assets/js/turtling/mafs/evaluate.js'
 import { buildWorld, fork, drive } from '../laws/harness.mjs'
 
@@ -12,6 +12,30 @@ function algebra() {
     return { parser, evaluator }
 }
 const cycle = () => { const value = {}; value.self = value; return value }
+
+test('a repeated spelling keeps its syntax but each reading belongs to its own definition', () => {
+    const parser = new ReadingParser()
+    const captures = []
+    const tokenize = parser.lexer.tokenize.bind(parser.lexer)
+    parser.lexer.tokenize = text => { captures.push(text); return tokenize(text) }
+    const read = value => {
+        parser.defineFunction('angle', value)
+        const [write] = parser.recordDefinition('angle', 1)
+        const tree = parser.parse('angle+38')
+        const operand = tree.children[0]
+        const location = parser.positions.get(operand)
+        assert.equal(operand.value, value)
+        assert.equal(parser.writeOf(operand), write)
+        return { ...location, write }
+    }
+    const first = read(38), second = read(76)
+    assert.deepEqual(captures, ['angle', 'angle+38'])
+    assert.notEqual(first.write, second.write)
+    assert.notEqual(first.tokens, second.tokens)
+    assert.deepEqual(first.spans, second.spans)
+    parser.reset()
+    assert.equal(parser.parse('angle+38').children[0].type, 'operand')
+})
 
 test('an unused cyclic context value does not prevent numeric definition', () => {
     const { parser, evaluator } = algebra()

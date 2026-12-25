@@ -17,6 +17,9 @@ id:laws-ordered-replacement)
 | file                | rung | proves                                            |
 |---------------------+------+---------------------------------------------------|
 | =view.plang=          | 0    | head and ring coincide under an active eye        |
+| =one-look.plang= | play | Where was Beacon when Seeker looked? Drag the speed or wait, then inspect =beacon.x=. [[id:frag-one-look][One Look]] |
+| =half-a-look.plang= | play | Touch =beacon.x=, then follow =→ 220= and =→ 110=. If Seeker travels 110, why does it stop at 30? Change the wait. |
+| =two-hundred-looks.plang= | play | Watch =beacon.x= while running. Which label receives the hidden runner’s position every half second? [[id:frag-one-look][One Look]] |
 | =two-needles.plang= | play | Drag sun below both needles. Which one still points to it? Swap the command and the relationship. [[id:journey-standing-facing]] |
 | =living-sky.plang= | play | Why does coral draw an arc while blue turns in place? Change 60 to 90. After the walk, move coral round the circle. [[id:journey-walking-sky]] |
 | =two-eyes.plang= | play | Two centres 120 steps apart. When does =view.span= read zero? Orbit the desk, then drag the blue bead. [[id:eye-two-observers]] |
@@ -65,6 +68,11 @@ id:laws-ordered-replacement)
 | =gear-train.plang= | play | Change the middle wheel from 24 teeth to 16. Which speeds change? Which centres? [[id:journey-turn-network]] |
 | =one-hour.plang= | play | One simulated hour in 12 seconds. Which hand remembers 60 turns? [[id:journey-turn-network]] |
 | =open-belt.plang= | play | Double the large radius. Why do the two rims still travel equally far? [[id:journey-turn-network]] |
+| =six-machines.plang= | hand | drag the coral slider. Above: lever, winch, fixed pulley. Below: incline, wedge, screw. Change =let feed = separate= to =let feed = linked= to drive the screw and wedge from the wheel. [[id:six-machines]] |
+| =differential-hoist.plang= | hand | drag either coral rope mark or the lower axle. Try =right= at 9, 18, 27, 36. When can the pen stop while the pulley moves? [[id:hoist-pen]] |
+| =firefly-ferry.plang= | hand | drag M, D, P or Q. Can you move one firefly without waking the other? [[file:../challenges/firefly-ferry.html][Five trips]] · [[id:firefly-knots]] |
+| =invisible-rail.plang= | hand | turn the coral crank or drag the gold pen. Why does it go straight? Set =c= to 24, then 36. [[id:invisible-rail]] |
+| =find-the-nib.plang= | play | slide the coral dial until the gold bead stays on the travelling nib. What does each paper remember? [[id:find-the-nib]] |
 | =fixed-ring.plang= | play | Watch the planet spin while its centre orbits. Which way does each point of contact move? [[id:journey-turn-network]] |
 | =adding-dials.plang= | play | Choose two digits. Why does the twenty-place dial turn half as far? [[id:journey-turn-network]] |
 | =differential.plang= | play | Top: inner and outer. Bottom: mean and half difference. Make the two top rates equal. [[id:journey-turn-network]] |
@@ -81,6 +89,12 @@ id:laws-ordered-replacement)
 | =three-trips.plang= | play | three equal journeys, one, two or eight instructions · [[id:shared-response-trips][which pencil comes home?]] |
 | =trace-hand.plang= | play | drag M, press Enter, change 50 to 80 · [[id:journey-hand-perception][what can a pencil know?]] |
 | =looking-glass.plang= | play | move A or B, then move dial.x from 0 through 1 to 2: drawing, shadow, mirror · [[id:laws-looking-glass][reflect the image again]] |
+| =a-step-apart.plang= | hand | Put the arrow tip on its tail. Take it one step away. Which arrow comes with you? |
+| =two-memories.plang= | hand | Can you pull the two finishes apart? Try either grip. |
+| =counterturns.plang= | hand | Slide slowly. Can you make the threads disappear? Can you make the teal loop disappear a different way? |
+| =mirror-loom.plang= | hand | Turn a coral pin until the cloth folds shut. Keep turning. [[id:nav-mirror-loom][Where did the gold bar go?]] |
+| =one-peg.plang= | hand | Bring either end of the right-hand walk to the gold peg. Now take it away. Can you change the walk without moving either end? |
+| =the-seam.plang= | hand | Lift the lower coral grip until the gold bar reaches the silver line. Bring the bar home. Can a friend undo your lift with another lift? [[id:nav-peg-letter][Who holds the gap?]] |
 | =bounded-mix.plang= | play | slide hand from stop to stop: the gold tip stays between A and B; drag either end · [[id:laws-coordinate-bounds]] |
 | =between-rules.plang= | hand | slide hand from ring to knot. The gold curve and the coral point are two applications of [[id:journey-rule-values][one rule]]. |
 | =play-in-series.plang= | play | drag only the bottom hand and reverse: two slots of clearance 6 and 10 match one of 16; the silver link stays vertical at rest · [[id:laws-sliding-window]] |
@@ -89,6 +103,12 @@ id:laws-ordered-replacement)
 | =reversible-midpoint.plang= | play | grab the midpoint, then either end; the same author-defined equation holds |
 | =two-turns.plang= | play | two half-turns make a step; reverse the second step's pegs to come home |
 | =quarter-mark.plang= | play | drag the quarter-mark or the endpoint; two midpoints compose over an unseen handle |
+| =folding-diamond.plang= | play | close and reopen two sliders; remove their side inequalities to see what the distances forget |
+| =breathing-lantern.plang= | play | orbit a four-rail lantern; the apex moves once, all four tips respond together |
+| =sliding-arch.plang= | play | orbit two capped sliders; pause at z=80 going up and coming down. Why does the gold shadow change? |
+| =lift-the-caps.plang= | play | orbit the four rods. Delete the upper stops (=z <= 40=) on B and C. Restore them and delete B and D instead. Why does the gold trace lean? |
+| =shortest-so-far.plang= | play | the gold gauge reads the shortest AB so far. Delete the 20, then the 30. Each time the rods end at 100. What remembers? |
+| =four-clicks.plang= | play | three sliding rods make four stops. Change slack from 0 to 5 to 20; compare the handle and the mark below it on the return trip |
 | =torus-knot.plang=    | play | p=2, q=3 trefoil on a torus of radii 3 and 1.2; closed parametric walk |
 | =two-beats.plang=     | play | Can you make the bell ring twice without moving it? Slide =k= from 4 to 8 (turnaround), or open =scripts/play/bell/= to hear exact pullback strikes and mute one visit with a hollow cut. |
 

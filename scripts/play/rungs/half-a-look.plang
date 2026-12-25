@@ -1,0 +1,14 @@
+hide
+as beacon do
+  show 10
+  jmpto 160 80
+  speed 10
+  fw -200
+end
+
+as seeker do
+  show 10
+  jmpto -80 -80
+  wait 2
+  fw (beacon.x-seeker.x)/2
+end

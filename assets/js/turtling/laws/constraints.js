@@ -57,8 +57,9 @@ export function stateOf({ at = null, headed = false, exposed = true, isPlace = t
     const spans = constraints.flatMap((c) => c.spans ?? [])
     if (spans.length) truth.lengthSpans = spans
 
+    const linked = constraints.some(c => c.feature === 'affine' && !c.set)
     const resolved = pinned || status !== 'accepted' || role === 'headed' ? [] : distances
-        .filter((d) => d.radius > 0)
+        .filter(d => d.radius > 0 && (!linked || d.held))
         .map((d) => ({
             normal: directionBetween(d.other, at) ?? [1, 0, 0],
             locus: { kind: 'sphere', center: [...d.other], radius: d.radius },
@@ -76,7 +77,8 @@ export function stateOf({ at = null, headed = false, exposed = true, isPlace = t
                 : { kind: 'point', at: [...distances.find((d) => d.radius === 0 && d.held).other] })
             : (resolved.length === 1 ? resolved[0].locus : null)
 
-    const sets = constraints.map((c) => c.set).filter(Boolean)
+    const sets = constraints.filter(c => !(linked && c.feature === 'distance' && !c.otherHeld && c.set?.kind === 'sphere'))
+        .map(c => c.set).filter(Boolean)
     let locus = pointLocus
     if (status === 'accepted' && !pinned && sets.length > 0) {
         const met = meetAll(sets)

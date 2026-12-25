@@ -1,10 +1,11 @@
 import { measure } from "./relations.js"
-import { meetAll, nearest as meetNearest } from "./meet.js"
+import { meetAll, nearest as meetNearest, radialContact, reachSupport, nearestReach } from "./meet.js"
 import { ACCEPT_TOL } from "./realize.js"
-import { AUTHORED, bindWorld, boundTerm, indexByIdentities, isLiveInput, inputPosition, placementPoint, placementTerm, pointQuery, pointSubjects, payloadOf, withPayload, affinePlan, clipAffineDrag, makeAffineTerm } from "./authored.js"
+import { AUTHORED, bindWorld, boundTerm, hasTwoLiveInputs, indexByIdentities, isLiveInput, inputPosition, placementPoint, placementTerm, pointQuery, pointSubjects, payloadOf, withPayload, affinePlan, clipAffineDrag, makeAffineTerm } from "./authored.js"
 import { componentLookup, componentOf, motionScope, realizeDistanceTree } from "./component.js"
 import { finite3, len, sub } from "./vec3.js"
 import { balancedWeights } from "./affine.js"
+import { closeLinkage } from "./linkage.js"
 import { linearForm } from "./linear.js"
 import { sameFactorValues } from "./reactive.js"
 import { finiteScalar } from "../mafs/number.js"
@@ -211,6 +212,7 @@ function rebindLiveAffine(oldLaw, values) {
         endpoints: oldLaw.endpoints,
         scope: oldLaw.scope,
         frame: oldLaw.frame,
+        cue: oldLaw.cue ?? null,
         predicate: bound.weights,
         owner: oldLaw.owner,
         axis: oldLaw.axis ?? null,
@@ -442,7 +444,7 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
         }
     }
 
-    const solve = (writerWorld) => {
+    const solve = (writerWorld, jointHand = false) => {
         const work = new Map()
 
         const writerLocal = (at) => ({ rotation: verdict.pose.rotation,
@@ -623,8 +625,13 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
                     projected = candidate
                     return candidate
                 }
-                const slide = clipAffineDrag(component.laws, edits, id => world.read(registry.get(id), null).position)
+                const departure = id => world.read(registry.get(id), null)?.position
+                const slide = clipAffineDrag(component.laws, edits, departure)
                 if (slide && valid(slide)) return candidate
+                if (jointHand) {
+                    const joint = closeLinkage(component.laws, affine.axes, writer.id, edits.get(writer.id), departure)
+                    if (joint && valid(joint)) return candidate
+                }
             }
         }
         if (component.laws.some(law => law.witnesses?.length)) return work
@@ -634,7 +641,7 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
 
     const feasible = (work, obligations = allLaws) => lawViolation(obligations, work, registry, world).status === 'valid'
 
-    let chosen = solve(wish)
+    let chosen = solve(wish, hand != null && !hand.request.reset)
     if (hasLiveAffine) {
         if (!chosen) {
             if (hand) hand.liveFailed = trialFailure ?? { kind: 'refuse', message: 'the move would break the affine law' }
@@ -708,6 +715,107 @@ function anchoredMeet(spec, candidate, free, pump, scope, world) {
         !local.laws.some(law => law.feature === 'distance') ||
         !local.laws.every(law => placementTerm(law) || law.feature === 'distance')) return INAPPLICABLE
     return placeAtMeet(spec, candidate, local, pump, scope, world, pump.registry.get(id))
+}
+
+function coordinateDomain(rows) {
+    const sets = rows.map(law => AUTHORED.coordinate.set(law))
+    return sets.every(Boolean) ? meetAll(sets) : null
+}
+
+function siblingReach(spec, candidate, scope, pump, requested, component = null) {
+    if (requested.explicit || spec.drivers || spec.sources?.length || spec.observer.installation) return null
+    const coordinate = candidate.feature === 'coordinate'
+    const { registry, hands } = pump
+    let [p] = candidate.endpoints
+    if (coordinate) {
+        if (!spec.target || registry.get(p) !== spec.target ||
+            !scope.some(law => law.feature === 'distance' && law.endpoints.includes(p))) return null
+    } else {
+        if (candidate.feature !== 'distance' || requested.policy !== 'balanced') return null
+        if (component) {
+            const other = component.laws.find(law => law !== candidate && law.feature === 'distance')
+            if (!other) return null
+            p = candidate.endpoints.find(id => other.endpoints.includes(id))
+            if (p == null) return null
+        } else if (!requested.movable.some(id => hands?.hasInput(registry.get(id)))) return null
+    }
+
+    const { laws, frames } = component ?? componentOf(scope, [p])
+    if (!coordinate && !component && laws.length !== 1) return null
+    if (scope.some(law => law.sourceIds?.some(id => frames.has(id) && !law.endpoints.includes(id)))) return null
+    let input
+    for (const id of frames) {
+        const f = registry.get(id)
+        if (!f || f.parent !== spec.observer || f.parent.children?.get(f.name) !== f ||
+            !availableToMove(f) || f.inFlight || pump.carriers?.has(f)) return null
+        if (!hands?.hasInput(f)) continue
+        if (input) return null
+        input = f
+    }
+
+    const spokes = new Map()
+    const cuts = indexByIdentities(laws.filter(law => law.feature === 'coordinate'), law => law.endpoints)
+    for (const law of laws) {
+        if (law.scope !== spec.observer.id || law.frame !== spec.observer.id ||
+            law.sourceIds?.some(id => !law.endpoints.includes(id))) return null
+        if (law.feature === 'coordinate') continue
+        const term = boundTerm(law)
+        if (law.feature !== 'distance' || !hasTwoLiveInputs(term) || !law.endpoints.includes(p)) return null
+        const id = law.endpoints.find(other => other !== p)
+        if (id == null || spokes.has(id)) return null
+        spokes.set(id, law)
+    }
+    if (!coordinate && !component) return { input }
+    const centre = coordinateDomain(cuts.get(p) ?? [])
+    if (!centre) return null
+    const shared = centre.kind !== 'point' && (spokes.size > 1 || cuts.size > 1)
+    const support = shared ? reachSupport(centre) : null
+    if (shared && !support) return null
+    const policy = !support ? 'prefer-partner' : support.free.length === 3 ? 'bounded-centre' : 'nearest-centre'
+    const movable = Object.freeze([p, ...spokes.keys()])
+    return { hub: p, input, centre, support, spokes, cuts, laws, operation: Object.freeze({ ...requested, policy, movable }) }
+}
+
+function placeSiblings({ hub: p, centre, support, spokes, cuts, laws, input }, ctx, wish) {
+    const worlds = new Map([[p, wish]])
+    if (input && input.id !== p) worlds.set(input.id, ctx.worldOf(input.id))
+    const selected = { worldOf: id => worlds.get(id) ?? ctx.worldOf(id) }
+    if (measureLaws(laws, selected).status === 'valid') return { ok: true, worlds }
+
+    const arms = Array.from(spokes, ([id, bar]) => {
+        const rows = cuts.get(id) ?? []
+        const radius = boundTerm(bar).radius
+        return { id, bar, radius, rows: [bar, ...rows], set: coordinateDomain(rows) }
+    })
+    const name = id => ctx.frameOf(id)?.name ?? id
+    const unavailable = (id, arm) => unsupported(ctx,
+        `could not place '${name(id)}' under its coordinates and the distance ${arm.radius} at ${ownerLabel(arm.bar)}`)
+
+    function place(id, domain, about, radius) {
+        const near = meetNearest(radialContact(domain, selected.worldOf(about), radius), ctx.worldOf(id))
+        if (near.ok) worlds.set(id, near.at)
+        return near.ok
+    }
+
+    if (centre.kind === 'point') worlds.set(p, centre.at)
+    else if (support) {
+        const spans = arms.map(({ set, radius }) => ({ set, min: radius, max: radius }))
+        const at = nearestReach(support, spans, wish)
+        if (!at) {
+            const shape = ['point', 'rail', 'plane', 'volume'][support.free.length]
+            return unsupported(ctx, `no shared reach found for '${name(p)}' in its ${shape}`)
+        }
+        worlds.set(p, at)
+    } else {
+        const [arm] = arms
+        if (!place(p, centre, arm.id, arm.radius)) return unavailable(p, arm)
+    }
+    for (const arm of arms) {
+        if (measureLaws(arm.rows, selected).status === 'valid') continue
+        if (!place(arm.id, arm.set, p, arm.radius) ||
+            measureLaws(arm.rows, selected).status !== 'valid') return unavailable(arm.id, arm)
+    }
+    return { ok: true, worlds }
 }
 
 function placeAtMeet(spec, candidate, comp, pump, scope, world, point) {
@@ -1036,7 +1144,7 @@ export function applyLaw(spec, pump, world) {
             ? spec.observer.receiver.id : spec.observer.id),
         predicate: spec.term ? (payloadOf(spec.feature, spec.term) ?? spec.value) : spec.value,
         owner: spec.owner, source: spec.source ?? spec.expression ?? null,
-        expression: spec.term, axis: spec.axis, op: spec.op,
+        expression: spec.term, axis: spec.axis, op: spec.op, cue: spec.cue ?? null,
     })
     return realizeReach(spec, [candidate], pump, world)
 }
@@ -1100,6 +1208,30 @@ export function placementRevisions(target, pump, world) {
     }
     return readings
 }
+function reachProposal(row, envelope, candidates, siblings, registry, scope) {
+    const { law: candidate, owner, target, observer } = envelope
+    if (siblings?.operation && candidate.feature === 'distance') {
+        return placeSiblings(siblings, envelope, envelope.worldOf(siblings.hub))
+    }
+    const placed = row.propose(envelope, candidates)
+    if (!placed.ok) {
+        if (placed.kind === 'obstructed' || placed.kind === 'contradiction') {
+            return { kind: placed.kind, message: placed.reason, span: owner,
+                guides: placed.guides,
+                candidate: placed.world ? { frame: target.id, world: placed.world } : null,
+                residual: placed.residual ?? null,
+                members: affectedMembers(registry, scope,
+                    candidate.endpoints, [target, observer]) }
+        }
+        return { kind: placed.kind ?? 'relation', message: placed.reason, span: owner }
+    }
+    const check = row.validate({ ...envelope, world: placed.world, worlds: placed.worlds })
+    if (!check.ok) return { kind: check.kind ?? 'relation', message: check.reason, span: owner }
+    if (!siblings?.operation) return placed
+    if (placed.worlds != null) return { kind: 'rejected', message: 'a coordinate proposal must name only its target', span: owner }
+    return placeSiblings(siblings, envelope, placed.world)
+}
+
 function realizeReach(spec, candidates, pump, world) {
     const [candidate] = candidates
     const row = AUTHORED[candidate.feature]
@@ -1117,10 +1249,8 @@ function realizeReach(spec, candidates, pump, world) {
     }
     const surviving = pump.laws.active().filter(law => !candidates.some(c => c.address === addressOf(law)))
     const scope = [...surviving, ...candidates]
-    const operation = reachOperation(spec, row, candidate)
-    if (operation.kind) return operation
-    const policy = operation.policy
-    spec = { ...spec, operation }
+    const requested = reachOperation(spec, row, candidate)
+    if (requested.kind) return requested
     const pinWorld = (id) => pump.registry.get(id) ? pinPosition(pinnedLaw(surviving, id)) : null
     for (const current of candidates) {
         const others = candidates.length > 1 ? scope.filter(law => law !== current) : surviving
@@ -1131,9 +1261,12 @@ function realizeReach(spec, candidates, pump, world) {
                 span: current.owner ?? spec.owner, members: affectedMembers(pump.registry, scope, references) }
         }
     }
-    if (policy === 'balanced') {
+    let siblings = siblingReach(spec, candidate, scope, pump, requested)
+    let operation = siblings?.operation ?? requested
+    spec = { ...spec, operation }
+    if (operation.policy === 'balanced') {
         const current = lawViolation(scope, new Map(), pump.registry, world)
-        if (current.status === 'valid') {
+        if (current.status === 'valid' && !siblings?.input) {
 
             const retained = (id) => pump.hands?.hasInput(pump.registry.get(id)) === true
             if ((operation.movable ?? []).some(retained)) {
@@ -1188,11 +1321,16 @@ function realizeReach(spec, candidates, pump, world) {
                     }
                 }
             }
-            return unsupported(spec, 'free-pair initialization cannot reconfigure coupled obligations yet')
+            siblings = siblingReach(spec, candidate, scope, pump, requested, comp)
+            if (!siblings) return unsupported(spec, 'free-pair initialization cannot reconfigure coupled obligations yet')
+            operation = siblings.operation
+            spec = { ...spec, operation }
         }
     }
+    const { policy } = operation
     const subjects = candidate.feature === 'affine' ? spec.participants ?? [] : [spec.target]
-    const selection = policy === 'target-only' ? (pump.hands?.selectionWorld(...subjects) ?? world) : world
+    const selection = siblings?.input ? pump.hands.selectionWorld(siblings.input)
+        : policy === 'target-only' ? pump.hands?.selectionWorld(...subjects) ?? world : world
     const ctx = lawCtx(pump.registry, null, selection, {
         pinWorld,
         conflictAt: (target, worldPos) => conflictAt(target, worldPos, pump.laws, pump.registry, world),
@@ -1203,22 +1341,9 @@ function realizeReach(spec, candidates, pump, world) {
     const proposalScope = free.length ? motionScope(scope, free).laws : scope
     const envelope = reachEnvelope(spec, candidate, proposalScope, ctx, operation, pump.registry,
         lawCtx(pump.registry, null, world))
-    const placed = row.propose(envelope, candidates)
-    if (!placed.ok) {
-        if (placed.kind === 'obstructed' || placed.kind === 'contradiction') {
-            return { kind: placed.kind, message: placed.reason, span: spec.owner,
-                guides: placed.guides,
-                candidate: placed.world ? { frame: spec.target.id, world: placed.world } : null,
-                residual: placed.residual ?? null,
-                members: affectedMembers(pump.registry, scope,
-                    candidate.endpoints, [spec.target, spec.observer]) }
-        }
-        return { kind: placed.kind ?? 'relation', message: placed.reason, span: spec.owner }
-    }
-    const check = row.validate({ ...envelope, world: placed.world, worlds: placed.worlds })
-    if (!check.ok) return { kind: check.kind ?? 'relation', message: check.reason, span: spec.owner }
-
-    const worlds = placed.worlds ?? new Map([[operation.movable[0], placed.world]])
+    const proposal = reachProposal(row, envelope, candidates, siblings, pump.registry, scope)
+    if (!proposal.ok) return proposal
+    const worlds = proposal.worlds ?? new Map([[operation.movable[0], proposal.world]])
     if (policy === 'balanced' && (worlds.size !== new Set(references).size ||
         [...worlds.keys()].some((id) => !references.includes(id)))) {
         return { kind: 'relation', message: 'a free-pair proposal must name only its bound participants', span: spec.owner }
@@ -1226,9 +1351,9 @@ function realizeReach(spec, candidates, pump, world) {
 
     const outcome = settle(spec, candidate, worlds, pump, scope, world, {
 
-        plan: placed.plan,
+        plan: proposal.plan,
         permitted: [...operation.movable, ...(spec.privateMovers ?? [])],
-        fail: (gate, poses) => {
+        fail: siblings?.operation ? null : (gate, poses) => {
             if (candidate.feature === 'affine') return unsupported(spec, conflictMessage(gate.law, candidate))
             if (policy === 'balanced') return { kind: 'relation', message: 'the free-pair proposal failed its original predicates', span: spec.owner }
 
@@ -1245,5 +1370,5 @@ function realizeReach(spec, candidates, pump, world) {
     })
     return { ...outcome, ...(candidates.length > 1 && outcome.kind === 'commit' ? { laws: candidates } : {}),
         operation: envelope.operation,
-        ...(placed.selection ? { selection: placed.selection } : {}) }
+        ...(proposal.selection ? { selection: proposal.selection } : {}) }
 }

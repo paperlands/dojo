@@ -3,6 +3,7 @@ import { frameWorldTransform, worldTransform } from './frame_tree.js'
 import { bindWorld, boundTerm, inputPosition } from './laws/authored.js'
 import { displacement } from './laws/outcome.js'
 import { startFrameTrace } from './profile/trace_spans.js'
+import { startHandTrace } from './profile/hand_trace.js'
 
 const LAW_FIELDS = ['address', 'feature', 'relation', 'endpoints', 'scope', 'frame', 'predicate',
     'owner', 'axis', 'expression', 'kind', 'guards', 'bounds', 'sourceIds']
@@ -52,7 +53,20 @@ export function pinDeltas(before, after) {
 
 export function attachProbe(turtle, law, { authoredOf } = {}) {
     let stopTrace = null
+    let hand = null
     window.__probe = {
+        hand(enabled) {
+            if (enabled === true) {
+                hand?.stop()
+                hand = startHandTrace(turtle)
+            }
+            const snapshot = hand?.read() ?? null
+            if (enabled === false) {
+                hand?.stop()
+                hand = null
+            }
+            return snapshot
+        },
         trace: enabled => {
             if (enabled) stopTrace ??= startFrameTrace(turtle)
             else {
@@ -199,6 +213,7 @@ export function attachProbe(turtle, law, { authoredOf } = {}) {
         },
     }
     return () => {
+        hand?.stop()
         stopTrace?.()
         delete window.__probe
     }

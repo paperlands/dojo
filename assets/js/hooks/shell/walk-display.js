@@ -26,13 +26,13 @@ export function createWalkDisplay({
         light = gestureLight(light, now(), x, y)
     }
 
-    function show(bufferId, source, reading, aim = null) {
+    function show(bufferId, source, reading, aim = null, priorFrameId = null) {
         if (!reading?.cue) return clear()
         const { cue, measure, diff, pivotPose, status } = reading
         const at = now()
         beat = scrubBeat(beat, measure, at)
         const sample = {
-            kind, scrubbing, cue, diff, pivotPose, measure, aim, light, partial: status === "partial",
+            kind, scrubbing, cue, diff, pivotPose, measure, aim, priorFrameId, light, partial: status === "partial",
             startedAt: beat?.startedAt ?? at, immediate: true, reducedMotion: reducedMotion(),
         }
         const painted = makeProposalCue(sample)

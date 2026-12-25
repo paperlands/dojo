@@ -4,6 +4,19 @@
 :END:
 #+title: One of these parallelograms is lying
 
+For a younger player: serve the repository root with
+=python3 -m http.server 8147 --bind 127.0.0.1= and open
+[[http://127.0.0.1:8147/scripts/play/challenges/firefly-ferry.html][Firefly Ferry]]. Try dragging a bead or using its arrow keys. One pull is
+a challenge, not a limit. Open the drawer below the river to change a
+knot. The [[file:../rungs/firefly-ferry.plang][drawing]] also plays directly in Dojo. [[id:firefly-knots][Why does it work?]]
+
+[[http://127.0.0.1:8147/scripts/play/challenges/which-turn.html][Three pegs, one peg]] runs the [[file:../rungs/one-peg.plang][One Peg drawing]]. Touch 2. Move either red
+bead until the two gold arrows point straight up. Now touch 1, then 3,
+then Shortcut. Which arrows have you seen before? Bring the walks
+together, light one turn, and predict where it will go when they part.
+The miniature turns show direction, not distance. Compare lengths on
+the dotted paper. [[id:nav-peg-letter][Check the six turns and the shortcut.]]
+
 Can you move just one corner to tell the real construction from the one that
 only looked right? Make a guess before asking the checker.
 

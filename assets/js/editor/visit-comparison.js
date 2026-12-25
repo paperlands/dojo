@@ -3,8 +3,7 @@ import { answer } from './expression-question.js'
 import { sameReading } from './series-reading.js'
 import { enclosingValues } from './witness-field.js'
 
-export { alignedReadings } from './expression-question.js'
-
+export { alignedReadings, scrubWitness } from './expression-question.js'
 
 export function createVisitComparison() {
     let reference = null, captured = null, sincePause = null
@@ -12,6 +11,7 @@ export function createVisitComparison() {
 
     function project() {
         if (!selected) return null
+        if (preview?.unaligned) return preview
         const values = preview?.values ?? selected.values
         const old = baseline ?? (preview ? selected.values : null)
         const changed = old?.findIndex((v, i) => !sameReading(v, values[i])) ?? -1
@@ -42,7 +42,8 @@ export function createVisitComparison() {
             return baseline !== previous
         },
         select(state, doc, scrubbing = false) {
-            const active = !state.family && state.values.length &&
+            const active = (!state.family || (state.watching && !state.following && state.visitIndex != null)) &&
+                state.values.length &&
                 (keepsAttention(state) || (scrubbing && state.phase === 'active'))
             if (active && selected?.values === state.values && selected.watching === state.watching) {
                 const followChanged = selected.following !== state.following
@@ -77,8 +78,9 @@ export function createVisitComparison() {
                 values: result.values,
                 output: operand ? enclosingValues(result.rows, result.term) : null,
                 scrub: scrub && result.rows ? { witness: result.witness, visits: result.rows,
-                    term: result.term, back: changes?.invertedDesc } : null,
-            } : null
+                    term: result.term, family: result.family, back: changes?.invertedDesc } : null,
+            } : candidate && selected?.family && scrub
+                ? { unaligned: true, holding: true, preview: true, values: selected.values } : null
             plot = project()
             return preview !== prior
         },

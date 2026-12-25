@@ -1,4 +1,4 @@
-import { readCuePalette } from '../palette.js'
+import { readCuePalette, resolveColorRgb, rgbStr } from '../palette.js'
 
 const TAU = Math.PI * 2
 
@@ -6,6 +6,10 @@ const DOT_REST = 2.5
 const DOT_HELD = 3.5
 const FACING_MIN = 4
 const ARM_MIN = 4
+const LAMP_ALPHA = 0.45
+const LAMP_WEIGHT = 0.3
+const liftAlpha = (alpha, lit) => alpha + (1 - alpha) * LAMP_ALPHA * lit
+const liftWidth = (width, lit) => width + LAMP_WEIGHT * lit
 let tripleCache = null
 let tripleKey = null
 
@@ -87,10 +91,26 @@ export function nameBox(ctx, { cx, cy, right = 0, lines = [], gap = 0, dy = 0 })
         : Object.freeze({ x0: x, y0: top, x1: x + width, y1: bottom, flip })
 }
 
-export function drawPin(ctx, { cx, cy, name = '', right = 0, withHead = false, kind = 'point', active = false,
-    touchable = false, held = false, accepted = null, cue = null, ghost = null, facing = null, ink = null,
-    lampIntensity = 0, lampColor = null, labelDy = 0 }) {
-    const label = pinLabelGeometry({ cx, cy, name, kind, active, withHead, touchable, held, accepted, cue, ghost })
+export function drawPin(ctx, options, label = pinLabelGeometry(options)) {
+    const { cx, cy, right = 0, kind = 'point', active = false,
+        touchable = false, held = false, facing = null, ink = null,
+        lampIntensity = 0, lampColor = null, palette = null, labelDy = 0 } = options
+    const lit = lampIntensity > 0 ? Math.min(1, lampIntensity) : 0
+    const baseInk = ink || palette?.ink || paper()
+    let markInk = baseInk, nameInk = baseInk
+    if (lit > 0) {
+        const cues = palette ?? readCuePalette()
+        const baseRgb = resolveColorRgb(baseInk, cues.inkRgb)
+        const lampRgb = resolveColorRgb(lampColor ?? cues.sun, cues.sunRgb)
+        markInk = rgbStr(baseRgb.map((c, i) => Math.round(c + (lampRgb[i] - c) * .3 * lit)))
+        nameInk = rgbStr(baseRgb.map((c, i) => Math.round(c + (lampRgb[i] - c) * .72 * lit)))
+    }
+    let lines = label.lines
+    if (lit > 0 && lines.length && !lines[0].ink) {
+        const [first, ...rest] = lines
+        const alpha = first.alpha ?? 0.52
+        lines = [{ ...first, ink: nameInk, alpha: alpha + (.96 - alpha) * lit }, ...rest]
+    }
     ctx.save()
     if (kind === 'origin') {
         const arm = active ? 7 : 5
@@ -99,22 +119,15 @@ export function drawPin(ctx, { cx, cy, name = '', right = 0, withHead = false, k
         ctx.lineTo(cx + arm, cy)
         ctx.moveTo(cx, cy - arm)
         ctx.lineTo(cx, cy + arm)
-        ctx.strokeStyle = inkAt(ctx, ink, active ? 0.5 : 0.22)
-        ctx.lineWidth = 1
+        ctx.strokeStyle = inkAt(ctx, markInk, liftAlpha(active ? 0.5 : 0.22, lit))
+        ctx.lineWidth = liftWidth(1, lit)
         ctx.stroke()
-        drawName(ctx, { cx, cy: label.cy, right, ink, gap: label.gap, dy: labelDy, lines: label.lines })
+        drawName(ctx, { cx, cy: label.cy, right, ink: baseInk, gap: label.gap, dy: labelDy, lines })
         ctx.restore()
         return label
     }
     const headed = label.headed
     const radius = label.radius
-    if (lampIntensity > 0) {
-        ctx.beginPath()
-        ctx.arc(cx, cy, radius + 3, 0, TAU)
-        ctx.strokeStyle = inkAt(ctx, lampColor, 0.55 * lampIntensity)
-        ctx.lineWidth = 1.2
-        ctx.stroke()
-    }
     const dot = held ? DOT_HELD : DOT_REST
 
     const reach = radius - 5
@@ -128,34 +141,34 @@ export function drawPin(ctx, { cx, cy, name = '', right = 0, withHead = false, k
         ctx.lineTo(cx + ux * reach, cy + uy * reach)
         ctx.lineTo(cx + ux * base + uy * half, cy + uy * base - ux * half)
         ctx.closePath()
-        ctx.fillStyle = inkAt(ctx, ink, held ? 0.75 : 0.62)
+        ctx.fillStyle = inkAt(ctx, markInk, liftAlpha(held ? 0.75 : 0.62, lit))
         ctx.fill()
     }
 
     ctx.beginPath()
     ctx.arc(cx, cy, radius, 0, TAU)
-    ctx.strokeStyle = inkAt(ctx, ink, touchable ? (held ? 0.85 : 0.5) : 0.28)
-    ctx.lineWidth = touchable && held ? 1.6 : 1
+    ctx.strokeStyle = inkAt(ctx, markInk, liftAlpha(touchable ? (held ? 0.85 : 0.5) : 0.28, lit))
+    ctx.lineWidth = liftWidth(touchable && held ? 1.6 : 1, lit)
     ctx.stroke()
 
     if (!headed) {
         ctx.beginPath()
         ctx.arc(cx, cy, dot, 0, TAU)
-        const dotAlpha = held ? 0.95 : 0.82
+        const dotAlpha = liftAlpha(held ? 0.95 : 0.82, lit)
         if (facing && span < FACING_MIN) {
 
-            ctx.strokeStyle = inkAt(ctx, ink, dotAlpha)
-            ctx.lineWidth = 1
+            ctx.strokeStyle = inkAt(ctx, markInk, dotAlpha)
+            ctx.lineWidth = liftWidth(1, lit)
             ctx.stroke()
         } else {
-            ctx.fillStyle = inkAt(ctx, ink, dotAlpha)
+            ctx.fillStyle = inkAt(ctx, markInk, dotAlpha)
             ctx.fill()
         }
     }
 
     drawName(ctx, {
-        cx, cy: label.cy, right, ink, gap: label.gap, dy: labelDy,
-        lines: label.lines,
+        cx, cy: label.cy, right, ink: baseInk, gap: label.gap, dy: labelDy,
+        lines,
     })
     ctx.restore()
     return label

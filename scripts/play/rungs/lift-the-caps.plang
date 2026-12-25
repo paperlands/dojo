@@ -1,0 +1,46 @@
+hide
+jmpto 0 0 -80
+let A
+jmpto -60 0 0
+let B
+jmpto 60 0 0
+let C
+jmpto 0 -60 0
+let D
+jmpto 0 60 0
+let E
+
+let B.x = -60
+let B.y = 0
+let C.x = 60
+let C.y = 0
+let D.x = 0
+let D.y = -60
+let E.x = 0
+let E.y = 60
+
+let B.z >= -40
+let B.z <= 40
+let C.z >= -40
+let C.z <= 40
+let D.z >= -40
+let D.z <= 40
+let E.z >= -40
+let E.z <= 40
+
+let distance(A,B) = 100
+let distance(A,C) = 100
+let distance(D,A) = 100
+let distance(E,A) = 100
+
+color silver
+let rim = path((-60,0,0),(0,-60,0),(60,0,0),(0,60,0),(-60,0,0))
+color teal
+let eastwest = path((B.x,B.y,B.z),(A.x,A.y,A.z),(C.x,C.y,C.z))
+let northsouth = path((D.x,D.y,D.z),(A.x,A.y,A.z),(E.x,E.y,E.z))
+color gold
+let shadow = path((0,0,0),(A.x,A.y,0),(A.x,A.y,A.z))
+let rise = A.z
+
+wait 1
+let A.z >= 0

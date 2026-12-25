@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Firefly Ferry · PaperLang</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0c1925;color:#f6f1da;font:16px/1.5 system-ui,sans-serif}
+main{width:min(860px,94%);margin:clamp(12px,5vh,50px) auto}
+header,footer,.actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+h1{font:normal clamp(32px,6vw,56px) Georgia,serif;margin:0}
+small,label{font-weight:700;letter-spacing:.12em;color:#8adbc9}
+h2{margin:.6em 0;font-size:clamp(16px,3vw,22px);font-weight:500;min-height:1.5em}
+#river{display:grid;grid-template-columns:1.22fr 1fr;border:1px solid #355269;border-radius:24px;overflow:hidden;background:linear-gradient(#172641,#174350 83%,#122d3a)}
+svg{width:100%;height:100%;max-height:390px;display:block}
+.goal{stroke:#f7e6aa;fill:none;stroke-width:1.4;stroke-dasharray:3 4}
+.goal.lit{stroke:#feffab;stroke-width:3;stroke-dasharray:none;fill:#fff99a30}
+#beads{display:flex;justify-content:space-evenly;gap:4px;background:#09172755;padding:27px 10px 16px}
+label{display:flex;flex-direction:column;align-items:center;gap:8px;letter-spacing:0;color:var(--c)}
+label:nth-child(n+3){--c:#ff997e}
+input{writing-mode:vertical-lr;direction:rtl;appearance:none;background:transparent;width:44px;height:clamp(210px,33vw,306px);touch-action:none;cursor:grab}
+input:active{cursor:grabbing}
+input::-webkit-slider-runnable-track{background:#80a9af66;border-radius:5px;width:4px}
+input::-moz-range-track{background:#80a9af66;border-radius:5px;width:4px}
+input::-webkit-slider-thumb{appearance:none;width:30px;height:30px;margin-left:-13px;border-radius:50%;background:var(--c);border:6px double #102a37;box-shadow:0 0 0 1px var(--c)}
+input::-moz-range-thumb{width:22px;height:22px;border-radius:50%;background:var(--c);border:5px double #102a37}
+footer{margin:16px 0;font-size:15px;color:#c3d8d7}
+button,select{font:inherit;background:#162e40;color:inherit;border-radius:20px;border:1px solid #527584;padding:7px 17px;cursor:pointer}
+button:not(:disabled):hover,select:hover{border-color:#f6f1da}
+button:disabled{opacity:.45;cursor:default}
+#next:not(:disabled){background:#fcf495;color:#152235;border-color:transparent;font-weight:bold}
+details{border-top:1px solid #355269;padding:12px 0;color:#d0e1df}
+summary{cursor:pointer;color:#95dbc9}
+pre{font-size:14px;overflow:auto;padding:1em;background:#09151e;border-radius:12px}
+a{color:#95dbc9}
+@media(max-width:600px){#river{grid-template-columns:1fr}svg{height:232px}#beads{padding:12px 8px 6px}input{height:170px}footer{margin:10px 0}h2{min-height:3em}}
+</style>
+<main>
+<header><h1>Firefly Ferry</h1><small id="round"></small></header>
+<h2 id="challenge" aria-live="polite">Finding the fireflies…</h2>
+<div id="river">
+<svg viewBox="0 0 320 260" role="img" aria-label="Two fireflies and their glowing destinations">
+<defs>
+ <radialGradient id="glow"><stop stop-color="#fff58d" stop-opacity=".53"/><stop offset="1" stop-color="#fff58d" stop-opacity="0"/></radialGradient>
+ <g id="fly">
+  <circle r="30" fill="url(#glow)"/>
+  <g stroke="#132a36" stroke-width="1.4" stroke-linecap="round">
+   <path d="M-3 -6 Q-14 -19 -21 -11 Q-22 0 -5 1 M3 -6 Q14 -19 21 -11 Q22 0 5 1" fill="#c0f7ef"/>
+   <ellipse cy="3" rx="9" ry="12" fill="#fff581"/><path d="M-8 4 Q0 7 8 4" fill="none"/>
+   <path d="M-4 -10 Q-5 -17 -10 -17 M4 -10 Q5 -17 10 -17" stroke="#ffe694" fill="none"/>
+   <ellipse cy="-5" rx="11" ry="8" fill="#153244"/>
+  </g>
+  <path d="M-4 -6v2 M4 -6v2" stroke="#fff" stroke-width="2.8" stroke-linecap="round"/>
+ </g>
+</defs>
+<g fill="#d5eadf" opacity=".6"><circle cx="33" cy="58" r="1.5"/><circle cx="137" cy="83" r="1"/><circle cx="187" cy="34" r="2"/><circle cx="271" cy="104" r="1.5"/><circle cx="144" cy="193" r="1.5"/><circle cx="295" cy="64" r="1"/><circle cx="54" cy="164" r="1"/><circle cx="192" cy="121" r="1"/></g>
+<path fill="#ffefb8" d="M40 14a14 14 0 1 0 13 22A16 16 0 0 1 40 14"/>
+<path fill="#0f2837" d="M0 210Q40 245 92 239T181 237T320 206V260H0Z"/>
+<path d="M6 235l-3 -44 12 29 7 -25 1 47 M283 235l2 -31 10 21 16 -41 -3 50" fill="#0f2837"/>
+<g stroke="#6c9da1" stroke-width="1.2" stroke-linecap="round"><path d="M51 245h36m41 5h55m-11 -7h17m34 3h22"/></g>
+<g stroke="#bedfd545" stroke-dasharray="1 5" stroke-linecap="round"><path d="M92 40V220 M228 40V220"/></g>
+<circle class="goal" id="goalA" cx="92" r="24"/><circle class="goal" id="goalB" cx="228" r="24"/>
+<use id="flyA" href="#fly" x="92"/><use id="flyB" href="#fly" x="228"/>
+</svg>
+<div id="beads" style="--c:#79e0c6"></div>
+</div>
+<footer><span id="note" role="status"></span><div class="actions"><button id="reset">Start over</button><button id="next" disabled>Next trip →</button></div></footer>
+<details><summary>What ties the beads together? · Free play</summary>
+<p>Each knot ties two arrows together. Tie two knots to make a pair. Now use the pair again, this time on the middle beads. Pull P or Q. Can you see which movements cancel?</p>
+<p>Use <select id="link" aria-label="Relationship in the second pair"><option>same</option><option>twice</option></select> for the second pair. Try M again. Does the other green bead stay still?</p>
+<a href="../rungs/firefly-ferry.plang">Open the PaperLang drawing</a>
+<pre id="source"></pre></details>
+</main>
+<script type="module">
+import { ferry, trips } from './ferry.mjs'
+const $ = id => document.getElementById(id)
+let template, world, trip = 0
+const beads = ['M','D','P','Q']
+function show() {
+    const won = world.home(), sandbox = $('link').value !== 'same'
+    for (const key of ['A','B']) {
+        const y = world.height(key), target = world.target(key)
+        $('fly'+key).setAttribute('y',130-y)
+        $('goal'+key).setAttribute('cy',130-target)
+        $('goal'+key).classList.toggle('lit',Math.abs(y-target)<.001)
+    }
+    for (const key of beads) $(key).value = world.height(key)
+    $('challenge').textContent = sandbox ? 'Pull M again. Does D still stay put?' : trips[trip][2]
+    $('note').textContent = won ? 'Both home! You found a way.' : sandbox ? 'Switch back to same to play the trips.' : 'Slide the beads to bring both friends into their rings.'
+    $('next').disabled = !won || sandbox
+    $('next').textContent = trip+1 === trips.length ? 'Play again' : 'Next trip →'
+    $('round').textContent = sandbox ? 'FREE PLAY' : `TRIP ${trip+1} / ${trips.length}`
+    $('river').querySelector('svg').setAttribute('aria-label',['A','B'].map((k,i) => {
+        const dy = world.target(k)-world.height(k)
+        return `${i?'Right':'Left'} firefly: ${Math.abs(dy)<.001?'home':Math.abs(dy).toFixed(0)+(dy>0?' below':' above')+' its ring'}`
+    }).join('. '))
+}
+function reset() {
+    world = ferry(template,trip,$('link').value)
+    $('source').textContent = world.source
+    show()
+}
+try {
+    const res = await fetch('../rungs/firefly-ferry.plang')
+    if (!res.ok) throw Error(res.status)
+    template = await res.text()
+    for (const key of beads) {
+        const label = document.createElement('label')
+        const input = document.createElement('input')
+        Object.assign(input,{type:'range',id:key,min:-90,max:90,step:'any'})
+        const pull = y => { world.pull(key,y); show() }
+        input.oninput = () => pull(Math.round(input.value/5)*5)
+        input.onkeydown = e => {
+            if (!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) return
+            e.preventDefault()
+            pull(world.height(key)+(['ArrowUp','ArrowRight'].includes(e.key)?5:-5))
+        }
+        label.append(input,key)
+        $('beads').append(label)
+    }
+    $('link').onchange = $('reset').onclick = reset
+    $('next').onclick = () => { trip=(trip+1)%trips.length; reset() }
+    reset()
+} catch (error) {
+    $('challenge').textContent = `Could not start the ferry: ${error.message}`
+}
+</script>
+</html>

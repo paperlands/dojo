@@ -1,0 +1,97 @@
+def turn p a q do
+  let a.position-p.position = q.position-a.position
+end
+
+def through step p a b c s do
+  let q
+  let r
+  step p a q
+  step q b r
+  step r c s
+  fn afterA q.position
+  fn afterB r.position
+end
+
+fn dial(t) t
+
+def remember ink do
+  hide
+  fn answer [0,0,0]*dial
+  loop p in ink do
+    fn answer dial*answer+p
+  end
+end
+
+def listen step rule m start finish do
+  hide
+  fn last rule(0)
+  fn middle (rule(1)-rule(-1))/2
+  fn first (rule(1)+rule(-1))/2-last
+
+  let P
+  let Q
+  let R
+  let P.position = first
+  let Q.position = middle
+  let R.position = last
+  let closed = through step m P Q R m
+  let open = through step start P Q R finish
+  fn nearStop closed.afterA
+  fn farStop closed.afterB
+  fn front open.afterA
+  fn back open.afterB
+end
+
+hide
+let O = (-100,0)
+jmpto -130 10
+let A
+jmpto -100 40
+let B
+jmpto -70 -10
+let C
+jmpto 0 0
+let O.position-A.position = C.position-O.position
+let A.z = 0
+let B.z = 0
+let C.z = 0
+
+bold 2
+color teal
+let ink = path(A.position,B.position,C.position)
+let shell = remember ink
+let away = -shell.answer
+
+let M
+jmpto 125 65
+let X
+jmpto 0 0
+let W
+let X.z = 0
+let W.z = 0
+let copy = listen turn away M X W
+
+bold 1
+color silver
+let triangle = path(M.position,copy.nearStop,copy.farStop,M.position)
+bold 2
+color teal
+let trail = path(X.position,copy.front,copy.back,W.position)
+color gold
+let shortcut = path(X.position,M.position+(M.position-X.position))
+
+fn mark(p) path((p.x-4,p.y),(p.x+4,p.y))
+fn pin(p) path((p.x,p.y-4),(p.x,p.y+4))
+bold 4
+color steelblue
+let P = pin(copy.first)
+let Q = pin(copy.middle)
+let R = pin(copy.last)
+color gold
+let centre = pin(M.position)
+color coral
+let left = mark(A.position)
+let middleGrip = mark(B.position)
+let right = mark(C.position)
+let entry = mark(X.position)
+let exit = mark(W.position)

@@ -28,7 +28,7 @@ if config_env() == :local do
       port: String.to_integer(System.get_env("PORT") || "4000")
     ],
     http: [ip: {0, 0, 0, 0}, port: String.to_integer(System.get_env("PORT") || "4000")],
-    check_origin: false,
+    check_origin: :conn,
     secret_key_base: secret_key_base
 else
   if System.get_env("PHX_SERVER") do
@@ -119,7 +119,7 @@ config :dojo, :guest_seats, local_network? or config_env() == :test
 if local_network? do
   # ── Dev/Local: mDNS multicast discovery ────────────────────────────
   # UUID identity survives WiFi roaming; mDNS TXT records carry the name.
-  partisan_port = 53627 - :rand.uniform(100)
+  partisan_port = Enum.random(53_528..53_627)
   System.put_env("PARTISAN_PORT", "#{partisan_port}")
   partisan_name = "admin@" <> Ecto.UUID.generate()
   System.put_env("PARTISAN_NAME", partisan_name)

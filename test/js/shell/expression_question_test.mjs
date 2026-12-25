@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import * as cm6 from '../../../priv/static/vendor/cm6.js'
 import { createClearing } from '../../../assets/js/hooks/shell/clearing.js'
 import { createVisitComparison } from '../../../assets/js/editor/visit-comparison.js'
@@ -9,17 +10,30 @@ import { projectWitnessView } from '../../../assets/js/editor/witness-field.js'
 import { visitAxis, visitLayout } from '../../../assets/js/nerve/visit-rail.js'
 import { projectAttention } from '../../../assets/js/nerve/sill-attention.js'
 
-function editor(t, doc, play = null, comparison = createVisitComparison()) {
-    t.mock.timers.enable({ apis: ['setTimeout'] })
-    const view = { dispatch(spec) { this.state = this.state.update(spec).state } }
+import { recordTerms } from '../../../assets/js/editor/term-focus.js'
+import { sightingsAtLine } from '../../../assets/js/turtling/witness.js'
+const timed = new WeakSet()
+function editor(t, doc, play = null, comparison = createVisitComparison(), { pass = false } = {}) {
+    if (!timed.has(t)) { timed.add(t); t.mock.timers.enable({ apis: ['setTimeout'] }) }
+    const rootStyle = new Map()
+    const view = {
+        dom: { style: {
+            setProperty(name, value) { rootStyle.set(name, String(value)) },
+            removeProperty(name) { rootStyle.delete(name) },
+            getPropertyValue(name) { return rootStyle.get(name) ?? '' },
+        } },
+        dispatch(spec) { this.state = this.state.update(spec).state },
+    }
     const cues = new Map()
-    const frames = new Set()
+    const frames = new Set(), passWatchers = new Set()
+    let reads = 0, currentPlay = play
     const clearing = createClearing({
         cm6, viewOf: () => view, turtle: {
             setCue: (key, cue) => cues.set(key, cue),
             onViewFrame(fn) { frames.add(fn); return () => frames.delete(fn) },
+            ...(pass ? { onPass(fn) { passWatchers.add(fn); return () => passWatchers.delete(fn) } } : null),
         },
-        readPlay: () => play,
+        readPlay: () => { reads += 1; return currentPlay },
         visitComparison: comparison, onVisitChange() {},
     })
     view.state = cm6.EditorState.create({ doc, extensions: clearing.extensions })
@@ -39,8 +53,9 @@ function editor(t, doc, play = null, comparison = createVisitComparison()) {
     }
     return {
         field, clearing, comparison, source, select, edit, cues, frames,
-        axis: () => visitAxis(field, play), settle: () => t.mock.timers.tick(100),
-        view, play(patch) { Object.assign(play, patch); clearing.onPlay() },
+        pass: passWatchers, reads: () => reads, resetReads() { reads = 0 }, setPlay(next) { currentPlay = next },
+        axis: () => visitAxis(field, currentPlay), settle: () => t.mock.timers.tick(100),
+        view, play(patch) { Object.assign(currentPlay, patch); clearing.onPlay() },
         focus(text) { const at = source().indexOf(text); select(at, at + text.length) },
         replace(text, insert) {
             const from = source().indexOf(text)
@@ -48,6 +63,8 @@ function editor(t, doc, play = null, comparison = createVisitComparison()) {
         },
     }
 }
+
+const receiverOf = cue => cue?.layers?.find(layer => layer.measure?.kind === 'spark')?.measure?.receiver ?? null
 
 const walk = `fn x 0
 loop 360 do
@@ -60,6 +77,122 @@ end`
 const paused = (source = walk, tMs = 1251) => ({
     phase: 'paused', authorized: true, alone: true, canScrub: true, key: 'one',
     admittedSource: source, tMs, caughtUp: true,
+})
+
+const looks = readFileSync(new URL('../../../scripts/play/rungs/two-hundred-looks.plang', import.meta.url), 'utf8')
+
+test('a mixed-axis calculation follows the visit without pretending it is a span', t => {
+    const source = looks.replace('label beacon.x', 'label beacon.x-seeker.y')
+    const clock = { ...paused(source, 200), phase: 'running', canScrub: false }
+    const e = editor(t, source, clock)
+    e.focus('beacon.x-seeker.y')
+    assert.equal(e.field.observe().value, null)
+    e.play({ tMs: 1150 })
+    assert.equal(e.field.observe().value, 20)
+    assert.equal(e.cues.get('witness')?.figure ?? null, null)
+    e.play({ tMs: 1700 })
+    assert.equal(e.field.observe().value, 30)
+})
+
+test('one look can widen into a difference and a half without borrowing a later position', t => {
+    const source = readFileSync(new URL('../../../scripts/play/rungs/half-a-look.plang', import.meta.url), 'utf8')
+    const clock = { ...paused(source, 1000), phase: 'running', canScrub: false }
+    const e = editor(t, source, clock)
+    const cue = () => e.cues.get('witness')
+    e.focus('beacon.x')
+    assert.equal(cue(), null)
+    e.play({ tMs: 2000 })
+    assert.equal(e.field.observe().value, 140)
+    assert.deepEqual(cue().figure.guides, [{ from: [140,80,0], to: [140,0,0] }])
+    e.focus('beacon.x-seeker.x')
+    assert.equal(e.field.observe().value, 220)
+    assert.deepEqual(cue().figure.spans, [{ from: [-80,0,0], to: [140,0,0], directed: true }])
+    e.focus('(beacon.x-seeker.x)/2')
+    assert.equal(e.field.observe().value, 110)
+    assert.equal(clock.tMs, 2000)
+    const { sources, spans, guides } = cue().figure
+    assert.deepEqual(sources.map(s => s.position), [[140,80,0],[-80,-80,0]])
+    assert.deepEqual(spans, [{ from: [-80,0,0], to: [30,0,0], directed: true }])
+    assert.deepEqual(guides.at(-1), { from: [30,0,0], to: [140,0,0] })
+    assert.equal(cue().animating(2100), false)
+    e.field.watch(e.field.read().term)
+    e.play({ tMs: 6000 })
+    assert.equal(e.field.observe().value, 110)
+    assert.deepEqual(cue().figure.sources, sources)
+    assert.equal(e.axis().source, null, 'two inputs do not masquerade as a single supplier')
+    e.play({ phase: 'paused', canScrub: true, tMs: 1999 })
+    assert.equal(cue(), null)
+    assert.equal(e.field.observe().value, null)
+    e.play({ tMs: 2000 })
+    assert.deepEqual(cue().figure.spans, spans)
+    e.play({ authorized: false })
+    assert.equal(cue(), null)
+})
+
+test('a running watch receives all 200 looks without revealing a future label or seeking', t => {
+    const clock = { ...paused(looks, 100), phase: 'running', canScrub: false }
+    const e = editor(t, looks, clock)
+    const read = e.field.read
+    const cue = () => e.cues.get('witness')
+    e.view.hasFocus = true
+    const head = looks.indexOf('beacon.x') + 3
+    e.select(head)
+    t.mock.timers.tick(300)
+    assert.equal(read().term.text, 'beacon.x')
+    assert.equal(read().following, true)
+    assert.equal(read().visits.length, 200)
+    assert.equal(read().visitIndex, -1)
+    assert.equal(e.field.observe().value, null)
+    assert.equal(cue(), null)
+    e.field.watch(read().term)
+    assert.ok(read().watching)
+    const lights = now => {
+        const heads = []
+        cue().paint({ now, projectPoint: ([x,y]) => [x,y], sink: {
+            fillPoly(_, style) {
+                heads.push({ origin: style.fanOrigin, alpha: style.afterStrokes[0].paint.alpha })
+            },
+            fillDisc() { assert.fail('the sampled head and the receiving label need no floating points') },
+        } })
+        return heads
+    }
+    e.play({ tMs: 500 })
+    const first = lights(0)
+    assert.deepEqual(first.map(head => head.origin), [[10, 0]])
+    e.play({ tMs: 690, phase: 'paused', canScrub: true })
+    const held = lights(190)
+    assert.ok(held.at(-1).alpha < first.at(-1).alpha)
+    assert.deepEqual(lights(9000), held)
+    e.play({ phase: 'running', canScrub: false, tMs: 1000, caughtUp: false })
+    assert.deepEqual(lights(9300), held)
+    e.play({ caughtUp: true })
+    for (let i = 2; i <= 200; i++) {
+        e.play({ tMs: i * 500 })
+        assert.equal(e.field.observe().value, i * 10)
+        assert.equal(read().selectedSighting.inscription.text, String(i * 10))
+        assert.equal(cue().spark.atMs, clock.tMs)
+        const silhouettes = lights(i * 500)
+        assert.equal(silhouettes.length, 1)
+        assert.deepEqual(silhouettes[0].origin, [i * 10, 0])
+        assert.equal(read().selectedSighting.position[0], i * 30)
+    }
+    assert.equal(clock.phase, 'running')
+    assert.equal(e.view.state.selection.main.head, head)
+    e.play({ phase: 'finished' })
+    assert.equal(e.field.observe().value, 2000)
+    e.field.watch(read().term)
+    assert.equal(cue(), null)
+})
+
+test('selecting a facet mid-run joins the current look, not the first or last', t => {
+    const clock = { ...paused(looks, 61510), phase: 'running', canScrub: false }
+    const e = editor(t, looks, clock)
+    e.focus('beacon.x')
+    assert.equal(e.field.observe().value, 1230)
+    e.play({ tMs: 62000 })
+    assert.equal(e.field.observe().value, 1240)
+    e.play({ authorized: false })
+    assert.equal(e.cues.get('witness'), null)
 })
 
 test('resting on a timed expression follows confirmed visits without pinning or seeking', t => {
@@ -800,4 +933,404 @@ test('the automatic caller never invents a second argument, free binding or defe
     for (const text of ['fn a 10', 'fn a[x,y] x+y', 'fn a[x] x+z', 'fn a[x] 50random']) {
         assert.equal(functionTrial({ from: 0, number: 1, text }), null, text)
     }
+})
+
+test('rail withholds pre-callback evidence and guards retained instant steps', () => {
+    const witness = recordTerms(looks)
+    assert.ok(witness)
+    const visits = sightingsAtLine(witness, 5)
+    const selected = visits.find(v => v.atMs === 1500)
+    const from = looks.indexOf('beacon.x')
+    const term = { from, to: from + 8, text: 'beacon.x', label: 'beacon.x' }
+    const state = { phase: 'active', following: true, watching: true, witness, visits,
+        values: visits.map(v => v.scalar), selectedSighting: selected, visitIndex: visits.indexOf(selected),
+        term, followKey: 'a' }
+    const play = extra => ({ key: 'a', phase: 'running', tMs: 1550, authorized: true, alone: true,
+        caughtUp: true, admittedSource: looks, can: { hold: true }, ...extra })
+    const field = { read: () => state, follow: () => true }
+    const good = visitAxis(field, play())
+    assert.equal(good.hasWitness, true)
+    assert.equal(good.reading.number, String(selected.scalar))
+    assert.ok(good.source)
+    assert.ok(good.trace(1550, 100))
+    for (const [name, patch] of [
+        ['new run key', { key: 'b' }],
+        ['revoked authority', { authorized: false }],
+        ['paused without scrub', { phase: 'paused', canScrub: false, can: {} }],
+    ]) {
+        const axis = visitAxis(field, play(patch))
+        assert.equal(axis.hasWitness, false, name)
+        assert.equal(axis.reading, null, name)
+        assert.equal(axis.source, null, name)
+        assert.equal(axis.trace(1550, 100), null, name)
+        assert.equal(axis.catchTime, null, name)
+    }
+    const held = visitAxis(field, play({ caughtUp: false }))
+    assert.equal(held.reading.number, String(selected.scalar))
+    assert.ok(held.trace(1550, 100))
+    assert.equal(held.adjacent(1), null, 'held lag evidence cannot step into unconfirmed future')
+    const pending = { ...state, selectedSighting: null, visitIndex: -1 }
+    const pendingAxis = visitAxis({ read: () => pending, follow: () => true },
+        { ...play(), phase: 'paused', tMs: 250, canScrub: true })
+    assert.equal(pendingAxis.reading, null)
+    assert.ok(pendingAxis.stepInstant(1), 'paused time navigation survives before the first read')
+    const lagPending = visitAxis({ read: () => ({ ...pending, followKey: null }), follow: () => true },
+        play({ key: 'b', caughtUp: false, tMs: 850 }))
+    assert.equal(lagPending.catchTime, null, 'lagging pending without a confirmed selection cannot offer catch')
+})
+
+test('paused pre-look selections reject invalid timed cross-actor reads but keep detached exploration', t => {
+    const head = looks.indexOf('beacon.x')
+    for (const patch of [{ authorized: false }, { caught: true }, { canScrub: false },
+        { admittedSource: `${looks}\n` }]) {
+        const play = { key: 'a', phase: 'paused', tMs: 100, authorized: true, alone: true,
+            caughtUp: true, canScrub: true, admittedSource: looks, ...patch }
+        const e = editor(t, looks, play)
+        e.view.hasFocus = true
+        e.focus('beacon.x')
+        assert.equal(e.field.read().phase, 'idle', JSON.stringify(Object.keys(patch)))
+        assert.equal(e.axis(), null)
+        assert.equal(e.cues.get('witness') ?? null, null)
+    }
+    const held = editor(t, looks, { key: 'a', phase: 'paused', tMs: 100, authorized: true, alone: true,
+        caughtUp: true, canScrub: false, admittedSource: looks })
+    held.view.hasFocus = true
+    held.focus('loop')
+    assert.equal(held.field.read().phase, 'active')
+    held.focus('beacon.x')
+    assert.equal(held.field.read().phase, 'idle')
+    assert.equal(held.axis(), null)
+    const play = { key: 'a', phase: 'paused', tMs: 100, authorized: false, alone: true,
+        caughtUp: true, canScrub: false, admittedSource: 'fw 10+5' }
+    const det = editor(t, 'fw 10+5', play)
+    det.view.hasFocus = true
+    det.focus('10+5')
+    assert.equal(det.field.read().phase, 'active')
+    assert.equal(projectWitnessView(det.field.read()).lens.reading.number, '15')
+})
+
+test('pass delivery owns a read-only cut and receiver paint never reads play', t => {
+    const clock = { key: 'a', phase: 'running', tMs: 100, authorized: true, alone: true,
+        caughtUp: true, canScrub: false, admittedSource: looks, can: { hold: true }, pause() {} }
+    const e = editor(t, looks, clock, undefined, { pass: true })
+    e.view.hasFocus = true
+    const head = looks.indexOf('beacon.x') + 3
+    e.select(head)
+    t.mock.timers.tick(200)
+    assert.equal(e.pass.size, 1, 'running following uses onPass')
+    assert.equal(e.frames.size, 0, 'onViewFrame is not also subscribed')
+    assert.equal(e.field.read().following, true)
+    assert.equal(e.field.read().visitIndex, -1, 'pending before the first look')
+    e.resetReads()
+    Object.assign(clock, { caughtUp: false, tMs: 500 })
+    for (const fn of [...e.pass]) fn()
+    assert.equal(e.reads(), 1, 'late pending pass reads play once')
+    assert.equal(e.field.read().visitIndex, -1, 'pending survives a late frame')
+    assert.equal(e.field.read().following, true)
+    e.resetReads()
+    Object.assign(clock, { caughtUp: true, tMs: 500 })
+    for (const fn of [...e.pass]) fn()
+    assert.equal(e.reads(), 1)
+    assert.equal(e.field.read().visitIndex, 0)
+    const term = e.field.read().term
+    assert.equal(e.field.watch(term), true)
+    assert.equal(e.pass.size, 1, 'pinning keeps the single pass subscription')
+    const cue = e.cues.get('witness')
+    assert.ok(cue)
+    const receiver = cue.layers.find(l => l.measure?.kind === 'spark')?.measure?.receiver
+    assert.ok(receiver, 'spark receiver published with the cue')
+    e.resetReads()
+    assert.equal(receiver.age(), 0, 'first look arrives at its own cut')
+    assert.equal(receiver.age(), 0)
+    assert.equal(e.reads(), 0, 'receiver paint never pulls play')
+    Object.assign(clock, { tMs: 650 })
+    for (const fn of [...e.pass]) fn()
+    assert.equal(e.reads(), 1, 'one read for the next pass')
+    assert.equal(e.cues.get('witness'), cue, 'advancing within the same look does not rebuild the cue')
+    assert.equal(receiver.age(), 150)
+    e.resetReads()
+    Object.assign(clock, { tMs: 900, caughtUp: false })
+    for (const fn of [...e.pass]) fn()
+    assert.equal(e.reads(), 1)
+    assert.equal(receiver.age(), 150, 'lag holds the last confirmed age')
+    assert.equal(e.cues.get('witness'), cue, 'lag does not rebuild the cue')
+    Object.assign(clock, { tMs: 900, caughtUp: true })
+    for (const fn of [...e.pass]) fn()
+    assert.equal(receiver.age(), 400, 'confirmed cut advances the receiver without a rebuild')
+    assert.equal(e.cues.get('witness'), cue)
+    e.resetReads()
+    receiver.age()
+    assert.equal(e.reads(), 0)
+    assert.equal(e.field.watch(term), true)
+    assert.equal(receiver.age(), null, 'releasing the watch clears the confirmed receipt')
+    e.clearing.dispose()
+    assert.equal(e.pass.size, 0)
+})
+
+test('play signal releases on loss or clear and falls back to view frames', t => {
+    const clock = { key: 'a', phase: 'running', tMs: 100, authorized: true, alone: true,
+        caughtUp: true, canScrub: false, admittedSource: looks, can: { hold: true } }
+    const e = editor(t, looks, clock, undefined, { pass: true })
+    e.view.hasFocus = true
+    const head = looks.indexOf('beacon.x') + 3
+    e.select(head)
+    t.mock.timers.tick(200)
+    assert.equal(e.pass.size, 1)
+    e.setPlay(null)
+    for (const fn of [...e.pass]) fn()
+    assert.equal(e.pass.size, 0, 'lost play releases the pass subscription')
+    assert.equal(e.field.read().phase, 'idle')
+    e.setPlay({ ...clock })
+    e.select(head)
+    t.mock.timers.tick(200)
+    assert.equal(e.pass.size, 1, 'a new selection re-subscribes after loss')
+    e.clearing.clear()
+    assert.equal(e.pass.size, 0, 'clearing releases the signal')
+
+    const play2 = { key: 'a', phase: 'paused', tMs: 1550, authorized: true, alone: true,
+        canScrub: true, caughtUp: true, admittedSource: looks }
+    const f = editor(t, looks, play2)
+    f.view.hasFocus = true
+    f.select(head)
+    t.mock.timers.tick(200)
+    assert.equal(f.frames.size, 0, 'paused following needs no frame subscription')
+    assert.equal(f.field.watch(f.field.read().term), true)
+    assert.equal(f.frames.size, 1, 'pinned watch falls back to view frames without onPass')
+    f.clearing.dispose()
+    assert.equal(f.frames.size, 0)
+})
+
+test('a fresh question during valid running lag waits pending for confirmation', t => {
+    const clock = { key: 'a', phase: 'running', tMs: 500, authorized: true, alone: true,
+        caughtUp: false, canScrub: false, admittedSource: looks, can: { hold: true } }
+    const e = editor(t, looks, clock, undefined, { pass: true })
+    e.view.hasFocus = true
+    const head = looks.indexOf('beacon.x') + 3
+    e.select(head)
+    t.mock.timers.tick(200)
+    const pending = e.field.read()
+    assert.deepEqual([pending.phase, pending.glance, pending.following, pending.visitIndex, pending.selectedSighting],
+        ['active', true, true, -1, null])
+    const axis = e.axis()
+    assert.equal(axis?.reading ?? null, null)
+    assert.equal(axis?.hasWitness ?? false, false)
+    assert.equal(axis?.trace?.(500, 100) ?? null, null)
+    assert.equal(axis?.catchTime ?? null, null)
+    assert.equal(axis?.stepInstant?.(1) ?? null, null)
+    Object.assign(clock, { tMs: 510, caughtUp: true })
+    for (const fn of [...e.pass]) fn()
+    assert.equal(e.field.read().visitIndex, 0)
+    assert.equal(e.field.read().selectedSighting.atMs, 500)
+    assert.equal(projectWitnessView(e.field.read()).lens.reading.number, '10')
+
+    const lag = { ...clock, caughtUp: false, tMs: 500 }
+    const s = editor(t, looks, lag, undefined, { pass: true })
+    s.view.hasFocus = true
+    s.focus('beacon.x')
+    assert.deepEqual([s.field.read().phase, s.field.read().following, s.field.read().visitIndex],
+        ['active', true, -1])
+    assert.equal(s.axis()?.reading ?? null, null)
+    assert.equal(s.axis()?.trace?.(500, 100) ?? null, null)
+    Object.assign(lag, { tMs: 510, caughtUp: true })
+    for (const fn of [...s.pass]) fn()
+    assert.equal(s.field.read().visitIndex, 0)
+    assert.equal(projectWitnessView(s.field.read()).lens.reading.number, '10')
+
+    const foreign = editor(t, looks, { ...lag, caughtUp: false, tMs: 500, admittedSource: `${looks}\n` },
+        undefined, { pass: true })
+    foreign.view.hasFocus = true
+    foreign.select(head)
+    t.mock.timers.tick(200)
+    assert.equal(foreign.field.read().phase, 'idle')
+    const pausedLag = editor(t, looks, { key: 'a', phase: 'paused', tMs: 1550, authorized: true, alone: true,
+        canScrub: false, caughtUp: false, admittedSource: looks }, undefined, { pass: true })
+    pausedLag.view.hasFocus = true
+    pausedLag.select(head)
+    t.mock.timers.tick(200)
+    assert.equal(pausedLag.field.read().phase, 'idle')
+    pausedLag.focus('beacon.x')
+    assert.equal(pausedLag.field.read().phase, 'idle')
+    foreign.focus('beacon.x')
+    assert.equal(foreign.field.read().phase, 'idle')
+})
+
+test('a pending lag question is released on move-away or Escape before confirmation', t => {
+    const make = () => {
+        const clock = { key: 'a', phase: 'running', tMs: 500, authorized: true, alone: true,
+            caughtUp: false, canScrub: false, admittedSource: looks, can: { hold: true } }
+        const e = editor(t, looks, clock, undefined, { pass: true })
+        e.view.hasFocus = true
+        const head = looks.indexOf('beacon.x') + 3
+        e.select(head)
+        t.mock.timers.tick(200)
+        assert.equal(e.field.read().visitIndex, -1)
+        assert.equal(e.pass.size, 1)
+        return { e, clock, head }
+    }
+    const moved = make()
+    const stale = [...moved.e.pass]
+    moved.e.select(0)
+    assert.equal(moved.e.field.read().phase, 'idle')
+    assert.equal(moved.e.pass.size, 0)
+    Object.assign(moved.clock, { tMs: 510, caughtUp: true })
+    stale[0]()
+    assert.equal(moved.e.field.read().phase, 'idle')
+
+    const escaped = make()
+    const late = [...escaped.e.pass]
+    assert.equal(escaped.e.clearing.handleEscape(null, { inEditor: true }), true)
+    assert.equal(escaped.e.field.read().phase, 'idle')
+    assert.equal(escaped.e.pass.size, 0)
+    Object.assign(escaped.clock, { tMs: 510, caughtUp: true })
+    late[0]()
+    assert.equal(escaped.e.field.read().phase, 'idle')
+})
+test('receipts and subscriptions belong to their visit rather than a timestamp', t => {
+    const clock = { key: 'a', phase: 'running', tMs: 1550, authorized: true, alone: true,
+        caughtUp: true, canScrub: false, admittedSource: looks, can: { hold: true } }
+    const e = editor(t, looks, clock, undefined, { pass: true })
+    e.view.hasFocus = true
+    const head = looks.indexOf('beacon.x') + 3
+    e.select(head)
+    t.mock.timers.tick(200)
+    const watcher = [...e.pass][0]
+    assert.equal(e.field.read().selectedSighting.atMs, 1500)
+    const cue30 = e.cues.get('witness')
+    const receiver30 = receiverOf(cue30)
+    assert.equal(receiver30.age(), 50)
+
+    Object.assign(clock, { tMs: 2010, caughtUp: true })
+    watcher()
+    assert.equal(e.field.read().selectedSighting.atMs, 2000)
+    assert.equal(e.pass.size, 1)
+    assert.equal([...e.pass][0], watcher, 'receipts within a following visit keep one subscription')
+    assert.equal(receiver30.age(), null, 'the old visit closure goes inert after the next receipt')
+    const receiver40 = receiverOf(e.cues.get('witness'))
+    assert.equal(receiver40.age(), 10)
+
+    Object.assign(clock, { caughtUp: false, tMs: 2050 })
+    watcher()
+    assert.equal(receiver40.age(), 10, 'same authorized watch holds its prior cut during lag')
+    assert.equal([...e.pass][0], watcher)
+    Object.assign(clock, { caughtUp: false, tMs: 1000 })
+    watcher()
+    assert.equal(receiver40.age(), null, 'a late rewind cannot borrow a future age')
+    assert.equal(receiver30.age(), null)
+    assert.equal(e.field.read().phase, 'idle')
+    assert.equal(e.pass.size, 0)
+})
+
+test('release and reselect at the same paused instant is a new subscription and receipt', t => {
+    const play = { key: 'a', phase: 'paused', tMs: 1550, authorized: true, alone: true,
+        canScrub: true, caughtUp: true, admittedSource: looks }
+    const e = editor(t, looks, play, undefined, { pass: true })
+    e.view.hasFocus = true
+    const head = looks.indexOf('beacon.x') + 3
+    e.select(head)
+    assert.equal(e.field.read().phase, 'active')
+    assert.equal(e.field.read().selectedSighting.atMs, 1500)
+    const term = e.field.read().term
+    assert.equal(e.field.watch(term), true)
+    assert.equal(e.pass.size, 1)
+    const expired = [...e.pass][0]
+    const oldReceiver = receiverOf(e.cues.get('witness'))
+    assert.equal(oldReceiver.age(), 50)
+
+    Object.assign(play, { tMs: 1650 })
+    expired()
+    assert.equal(e.pass.size, 1)
+    assert.equal([...e.pass][0], expired, 'paused receipts within one visit keep the subscription')
+    assert.equal(oldReceiver.age(), 150)
+
+    assert.equal(e.field.watch(term), true)
+    assert.equal(e.field.read().phase, 'idle')
+    assert.equal(e.pass.size, 0)
+    assert.equal(oldReceiver.age(), null)
+
+    Object.assign(play, { tMs: 1550 })
+    e.select(head)
+    assert.equal(e.field.read().phase, 'active')
+    assert.equal(e.field.read().selectedSighting.atMs, 1500)
+    assert.equal(e.field.watch(e.field.read().term), true)
+    assert.equal(e.pass.size, 1)
+    const fresh = [...e.pass][0]
+    assert.notEqual(fresh, expired)
+    const newReceiver = receiverOf(e.cues.get('witness'))
+    assert.notEqual(newReceiver, oldReceiver)
+    assert.equal(oldReceiver.age(), null, 'the old closure stays dead after reselect at the same time')
+    assert.equal(newReceiver.age(), 50)
+    e.resetReads()
+    expired()
+    assert.equal(e.reads(), 0, 'an expired pass callback is inert before reading play')
+    assert.equal(e.field.read().phase, 'active')
+    assert.equal(e.field.read().selectedSighting.atMs, 1500)
+    assert.equal(newReceiver.age(), 50)
+})
+
+test('paused same-instant step hands the cut to the new receiver without rotating the subscription', t => {
+    const source = `as beacon do
+  speed 100
+  loop 2 do
+    wait 1/2
+    jmp 10
+  end
+end
+as seeker do
+  wait 1/2
+  loop 2 do
+    loop 2 do
+      label beacon.x
+    end
+  end
+end`
+    const play = { key: 'a', phase: 'paused', tMs: 500, authorized: true, alone: true,
+        canScrub: true, caughtUp: true, admittedSource: source }
+    const e = editor(t, source, play, undefined, { pass: true })
+    e.view.hasFocus = true
+    const at = source.indexOf('beacon.x') + 3
+    e.select(at)
+    assert.equal(e.field.read().phase, 'active')
+    assert.equal(e.field.read().selectedSighting.atMs, 500)
+    assert.equal(e.field.watch(e.field.read().term), true)
+    assert.equal(e.pass.size, 1)
+    const watcher = [...e.pass][0]
+    const oldReceiver = receiverOf(e.cues.get('witness'))
+    assert.equal(oldReceiver.age(), 0)
+    const axis = e.axis()
+    const step = axis.stepInstant(-1)
+    assert.ok(step)
+    assert.equal(step.apply(play), true)
+    const newReceiver = receiverOf(e.cues.get('witness'))
+    assert.notEqual(newReceiver, oldReceiver)
+    assert.equal(oldReceiver.age(), null, 'the stepped-away receiver is dead')
+    assert.equal(newReceiver.age(), 0, 'the new receiver inherits the existing paused cut')
+    assert.equal(e.pass.size, 1)
+    assert.equal([...e.pass][0], watcher, 'same-instant step keeps the same observer')
+})
+
+test('receipt warmth follows the confirmed cut age and freezes on lag and pin', t => {
+    const clock = { key: 'a', phase: 'running', tMs: 500, authorized: true, alone: true,
+        caughtUp: true, canScrub: false, admittedSource: looks, can: { hold: true } }
+    const e = editor(t, looks, clock, undefined, { pass: true })
+    e.view.hasFocus = true
+    const head = looks.indexOf('beacon.x') + 3
+    e.select(head)
+    t.mock.timers.tick(200)
+    assert.equal(e.field.read().selectedSighting.atMs, 500)
+    const age = () => e.view.dom.style.getPropertyValue('--witness-receipt-age')
+    assert.equal(age(), '0')
+    const watcher = [...e.pass][0]
+    Object.assign(clock, { tMs: 650 })
+    watcher()
+    assert.equal(age(), '150')
+    Object.assign(clock, { tMs: 900, caughtUp: false })
+    watcher()
+    assert.equal(age(), '150', 'lag holds the receipt age')
+    const term = e.field.read().term
+    assert.equal(e.field.watch(term), true)
+    assert.equal(age(), '150', 'pin keeps the same instantaneous age')
+    assert.equal(e.pass.size, 1)
+    assert.equal(e.field.watch(term), true)
+    assert.equal(e.field.read().phase, 'idle')
+    assert.equal(age(), '', 'release removes the receipt age')
 })

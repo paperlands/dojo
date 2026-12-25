@@ -73,6 +73,13 @@ export function createAmbientStore({
     isLiveBeing,
 }) {
     const entries = new Map()
+    let consultations = 0
+
+    function get(name) {
+        const entry = entries.get(name)
+        if (entry) consultations++
+        return entry ?? null
+    }
 
     const noted = (entry, from = null) => {
         if (!entry.observed) return
@@ -97,6 +104,7 @@ export function createAmbientStore({
 
     const delegateOf = (frame) => {
         if (!frame?.isAmbient) return null
+        consultations++
         return resolveDelegate(frame, frame.delegate, frame.delegateName).frame
     }
 
@@ -194,7 +202,7 @@ export function createAmbientStore({
     }
 
     const read = (name) => {
-        const entry = entries.get(name)
+        const entry = get(name)
         if (!entry || !entry.frame.present) return false
         const pose = entry.frame.transform.deref()
         return Object.freeze({
@@ -240,7 +248,7 @@ export function createAmbientStore({
     }
 
     const observe = (name) => {
-        const entry = entries.get(name)
+        const entry = get(name)
         if (!entry) return null
         entry.observed = true
         return entry.frame
@@ -248,15 +256,17 @@ export function createAmbientStore({
 
     const forEachPresent = (fn) => {
         for (const entry of entries.values()) {
-            if (entry.frame.present) fn(entry.frame)
+            if (!entry.frame.present) continue
+            consultations++
+            fn(entry.frame)
         }
     }
 
     const list = () => Object.freeze([...entries.keys()].sort())
     const isObserved = (name) => entries.get(name)?.observed === true
-    const get = (name) => entries.get(name) ?? null
 
     const store = Object.freeze({
+        get consultations() { return consultations },
         mount,
         unmount,
         update,

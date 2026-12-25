@@ -1,0 +1,12 @@
+let A
+jmp 1
+let K
+jmp 2
+let J
+jmp 4
+let B
+
+let distance(A,J) = 3
+let distance(J,B) = 4
+let distance(A,K) = 1
+let distance(K,B) = 6

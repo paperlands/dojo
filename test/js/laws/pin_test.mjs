@@ -17,7 +17,7 @@ const stub = () => {
         lineTo(x, y) { calls.push(['lineTo', x, y]) },
         closePath() { calls.push(['close']) },
         setLineDash() {},
-        stroke() { calls.push(['stroke', ctx.strokeStyle, ctx.globalAlpha]) },
+        stroke() { calls.push(['stroke', ctx.strokeStyle, ctx.globalAlpha, ctx.lineWidth]) },
         fill() { calls.push(['fill', ctx.fillStyle, ctx.globalAlpha]) },
         save() { calls.push(['save']) },
         restore() { calls.push(['restore']) },
@@ -31,6 +31,11 @@ const texts = (calls) => calls.filter(c => c[0] === 'text').map(c => c[1])
 const arcs = (calls) => calls.filter(c => c[0] === 'arc')
 const fills = (calls) => calls.filter(c => c[0] === 'fill').length
 const strokes = (calls) => calls.filter(c => c[0] === 'stroke').length
+const paintOps = calls => calls.filter(c => c[0] === 'fill' || c[0] === 'stroke')
+const fillOps = calls => calls.filter(c => c[0] === 'fill')
+const strokeOps = calls => calls.filter(c => c[0] === 'stroke')
+const textOps = calls => calls.filter(c => c[0] === 'text')
+const paintedInks = calls => [...paintOps(calls).map(c => c[1]), ...textOps(calls).map(c => c[5])]
 
 test('a held pin draws either the declaring origin or its truth spokes in screen space', () => {
     const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
@@ -234,4 +239,98 @@ test("only a point or a head wears the ring; an origin wears a crosshair", () =>
     drawPin(reborn.ctx, { cx: 100, cy: 50, name: 'line', right: 200, kind: 'origin', active: true })
     const weight = (calls) => calls.find(c => c[0] === 'stroke')[2]
     assert.ok(weight(reborn.calls) > weight(rest.calls), 'a rebuild is louder than a resting origin')
+})
+
+test("zero is exact; lit contour/blade/dot mix .30 and name .72 toward lamp", () => {
+    const custom = '#123456', lamp = 'rgb(245,165,82)'
+    const args = { cx: 100, cy: 50, name: 'A', right: 200, touchable: true, facing: { x: 30, y: 0 }, ink: custom }
+    const base = stub(), zero = stub(), lit = stub()
+    drawPin(base.ctx, args)
+    drawPin(zero.ctx, { ...args, lampIntensity: 0, lampColor: lamp })
+    drawPin(lit.ctx, { ...args, lampIntensity: 0.5, lampColor: lamp })
+    assert.deepEqual(zero.calls, base.calls)
+    assert.deepEqual(arcs(lit.calls).map(a => a[3]), [18, 2.5])
+    const paints = paintOps(lit.calls)
+    assert.ok(paints.every(op => op[1] === 'rgb(52,69,85)'))
+    const name = textOps(lit.calls)[0]
+    assert.equal(name[5], 'rgb(100,93,85)')
+    assert.ok(Math.abs(name[6] - 0.74) < 1e-9)
+    assert.ok(strokeOps(lit.calls)[0][3] > strokeOps(base.calls)[0][3])
+    paintOps(base.calls).forEach((op, i) => assert.ok(paints[i][2] > op[2]))
+})
+
+test("lit sun keeps hue; held stays strongest and composition is not flattened", () => {
+    const sun = 'rgb(245,165,82)', ink = '#123456'
+    const args = { cx: 100, cy: 50, name: 'A', right: 200, touchable: true, facing: { x: 30, y: 0 } }
+    const sb = stub(), sl = stub(), rb = stub(), rl = stub(), hb = stub(), hl = stub()
+    drawPin(sb.ctx, { ...args, ink: sun })
+    drawPin(sl.ctx, { ...args, ink: sun, lampIntensity: 1, lampColor: sun })
+    assert.ok(paintedInks(sl.calls).every(c => c === sun))
+    assert.ok(textOps(sl.calls)[0][6] <= 0.96 + 1e-9 && textOps(sl.calls)[0][6] > textOps(sb.calls)[0][6])
+    for (const [ctx, extra] of [[rb, {}], [rl, { lampIntensity: 1, lampColor: sun }],
+        [hb, { held: true }], [hl, { held: true, lampIntensity: 1, lampColor: sun }]])
+        drawPin(ctx.ctx, { ...args, ink, ...extra })
+    const parts = c => ({ arm: fillOps(c)[0], ring: strokeOps(c)[0], dot: fillOps(c)[1], name: textOps(c)[0] })
+    const RB = parts(rb.calls), RL = parts(rl.calls), HB = parts(hb.calls), HL = parts(hl.calls)
+    for (const [b, l] of [[RB, RL], [HB, HL]])
+        assert.ok(l.arm[2] > b.arm[2] && l.dot[2] > b.dot[2] && l.ring[2] > b.ring[2] && l.ring[3] > b.ring[3] && l.name[6] > b.name[6])
+    assert.ok(HL.arm[2] > RL.arm[2] && HL.dot[2] > RL.dot[2] && HL.ring[2] > RL.ring[2] && HL.ring[3] > RL.ring[3])
+    assert.ok(HL.arm[2] < 1 && HL.dot[2] < 1 && HL.ring[2] < 1)
+    assert.ok(Math.abs((HL.ring[3] - RL.ring[3]) - (HB.ring[3] - RB.ring[3])) < 1e-12)
+})
+
+test("ghost, coordinate and wait lines stay untouched while paper and name warm", () => {
+    const lamp = 'rgb(245,165,82)'
+    const gargs = { cx: 100, cy: 50, name: 'A', right: 200, touchable: true, ghost: { text: 'rejected', fade: 0.5 } }
+    const gb = stub(), gl = stub()
+    drawPin(gb.ctx, gargs)
+    drawPin(gl.ctx, { ...gargs, lampIntensity: 0.5, lampColor: lamp })
+    assert.ok(paintOps(gl.calls).every(op => op[1] === 'rgb(243,226,202)'))
+    const gt = textOps(gl.calls), gbt = textOps(gb.calls)
+    assert.equal(gt[0][5], 'rgb(244,211,172)')
+    assert.ok(gt[0][6] > 0.52 && gt[0][6] <= 0.96)
+    assert.deepEqual(gt[1], gbt[1]); assert.equal(gt[1][5], 'rgb(243,237,223)')
+    const held = { cx: 100, cy: 50, name: 'A', right: 300, touchable: true, held: true,
+        accepted: [1, 2, 0], cue: { text: 'Move refused', uncertain: true }, ink: '#123456' }
+    const hb = stub(), hl = stub()
+    drawPin(hb.ctx, held); drawPin(hl.ctx, { ...held, lampIntensity: 0.8, lampColor: lamp })
+    assert.deepEqual(textOps(hl.calls).slice(1), textOps(hb.calls).slice(1))
+    assert.notEqual(textOps(hl.calls)[0][5], textOps(hb.calls)[0][5])
+    assert.ok(textOps(hl.calls)[0][6] > textOps(hb.calls)[0][6])
+})
+
+test("origin and hollow dot warm own pieces; no invented ring, arm or fill", () => {
+    const lamp = 'rgb(245,165,82)', custom = '#123456'
+    const origin = { cx: 100, cy: 50, name: 'line', right: 200, kind: 'origin', active: true, ink: custom }
+    const ob = stub(), ol = stub()
+    drawPin(ob.ctx, origin); drawPin(ol.ctx, { ...origin, lampIntensity: 0.75, lampColor: lamp })
+    assert.deepEqual(arcs(ol.calls), []); assert.equal(fills(ol.calls), 0)
+    assert.equal(ol.calls.some(c => c[0] === 'close'), false)
+    const os = strokeOps(ol.calls)[0], obs = strokeOps(ob.calls)[0]
+    assert.ok(os[2] > obs[2] && os[3] > obs[3] && os[1] !== custom)
+    assert.ok(textOps(ol.calls)[0][6] > textOps(ob.calls)[0][6] && textOps(ol.calls)[0][6] <= 0.96)
+    const hollow = { cx: 100, cy: 50, name: 'A', right: 200, touchable: true, facing: { x: 2, y: 0 }, ink: custom }
+    const hb = stub(), hl = stub()
+    drawPin(hb.ctx, hollow); drawPin(hl.ctx, { ...hollow, lampIntensity: 0.5, lampColor: lamp })
+    assert.equal(fills(hl.calls), 0); assert.equal(strokes(hl.calls), 2)
+    const [hr, hd] = strokeOps(hl.calls), [bhr, bhd] = strokeOps(hb.calls)
+    assert.ok(hr[2] > bhr[2] && hd[2] > bhd[2] && hr[3] > bhr[3] && hd[3] > bhd[3])
+    assert.equal(hr[1], 'rgb(52,69,85)'); assert.equal(hd[1], 'rgb(52,69,85)')
+})
+
+test("an unlit authored pin does not probe the palette", () => {
+    const priorDocument = globalThis.document, priorStyles = globalThis.getComputedStyle
+    let probes = 0
+    globalThis.document = { documentElement: { getAttribute: () => 'dark' } }
+    globalThis.getComputedStyle = () => { probes += 1; return { getPropertyValue: () => '' } }
+    try {
+        drawPin(stub().ctx, { cx: 100, cy: 50, name: 'A', right: 200, touchable: true,
+            facing: { x: 30, y: 0 }, ink: '#123456', lampIntensity: 0, lampColor: '#f5a552' })
+        assert.equal(probes, 0)
+    } finally {
+        if (priorDocument === undefined) delete globalThis.document
+        else globalThis.document = priorDocument
+        if (priorStyles === undefined) delete globalThis.getComputedStyle
+        else globalThis.getComputedStyle = priorStyles
+    }
 })

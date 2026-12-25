@@ -4,6 +4,9 @@ import { readFileSync } from 'node:fs'
 import { createReaderSelection } from '../../../assets/js/hooks/shell/core-play-cues.js'
 import { indexWalkCursor, resolveSelection } from '../../../assets/js/turtling/walk_cursor.js'
 import { createSeatCueObserver } from '../../../assets/js/turtling/cue_ledger.js'
+import { makeRelationLayer } from '../../../assets/js/turtling/cue_primitives.js'
+import { kindleEnvelope } from '../../../assets/js/turtling/cue_light.js'
+import { createClearance } from '../../../assets/js/turtling/clearance.js'
 import { makeLiveWalkLampCue } from '../../../assets/js/turtling/play_cue_paint.js'
 import { at, buildWorld, fork } from '../laws/harness.mjs'
 
@@ -70,6 +73,36 @@ test('the same equality survives either hand and disappears with its admitted bo
     assert.equal(observer.read(), null)
 })
 
+test('an affine caller relation survives live factor reweight and clears on removal', () => {
+    const page = `def divide a m b k do
+  let m.position-a.position = k*(b.position-a.position)
+end
+def rig a m b q do
+  divide a m b q
+end
+let A=(0,0)
+jmp 30
+let B
+let C
+jmpto 10 0
+let M
+let figure = rig A M B (C.x/90)`
+    const { s, cue, point } = play(page)
+    const def = cue(5), call = cue(13)
+    const ends = observer => observer.read().spans.map(span => span.to[0])
+    const nearX = (observer, x) => ends(observer).forEach(end => assert.ok(Math.abs(end - x) < 1e-6))
+    nearX(def, 10); nearX(call, 10)
+    for (const [name, x, expected] of [['C', 180, 20], ['B', 60, 120]]) {
+        assert.equal(s.requestMotion(point(name), at(x, 0), s.motionRevision, 'world').kind, 'accept')
+        for (let n = 0; n < 6; n++) s.tick(s.lastTickTime + 1)
+        nearX(def, expected); nearX(call, expected)
+    }
+    s.removeChild('host')
+    assert.equal(def.read(), null)
+    assert.equal(call.read(), null)
+    assert.equal(s.laws.active().length, 0)
+})
+
 test('two nested equalities read one instant; repeated looking changes neither journey', () => {
     const { s, cue, point } = play(half), control = play(half)
     const observer = cue([7,8])
@@ -97,6 +130,20 @@ test('two nested equalities read one instant; repeated looking changes neither j
     }
 })
 
+test('a standing coordinate projects the current pin; a ratio leaves the rest of its interval visible', () => {
+    const { cue, point, s } = play('jmpto 40 70\nlet A\nlet A.x = 40')
+    const lamp = cue(3)
+    for (const y of [70, -50]) {
+        assert.equal(s.requestMotion(point('A'), at(40,y), s.motionRevision, 'world').kind, 'accept')
+        assert.deepEqual(lamp.read().guides, [{ from: [40,y,0], to: [40,0,0] }])
+        assert.deepEqual(lamp.read().spans, [span(0,40)])
+    }
+    const text = 'let M.position - A.position = (B.position - M.position)/2'
+    const bar = play(`let A=(0,0)\nlet B=(90,0)\nlet M=(30,0)\n${text}`)
+    const half = bar.cue(selection(text, '(B.position - M.position)/2'))
+    assert.deepEqual(half.read().guides, [{ from: [60,0,0], to: [90,0,0] }])
+    assert.deepEqual(half.read().spans, [span(30,60)])
+})
 test('the term, its half and the equality are three readings, not three placements', () => {
     const text = 'let M.position - A.position = (B.position - M.position)/2'
     const { cue } = play(`let A=(0,0)\nlet B=(90,0)\nlet M=(30,0)\n${text}`)
@@ -183,4 +230,103 @@ test('distance has no direction; a sum is not a route', () => {
     assert.deepEqual(paint(play(page + 'let distance(A,B)=100').cue(5)), [ab])
     assert.deepEqual(paint(play(page + 'let distance(A,B)+distance(C,D)=200').cue(5)), [ab,cd])
     assert.deepEqual(paint(play(page + 'let length(A,C,D)=150').cue(5)), [[[0,0],[30,40]],cd])
+})
+
+const pinAdmission = sourceRev => ({ docId: 'pin-lamp', sourceRev })
+const pinData = (ids, sourceAdmission, extra = {}) => ({ version: 1, provenance: sourceAdmission, matchMask: null,
+    hasStrokes: false, segments: [], segmentsOverflow: false, turns: [], glides: [], heads: [],
+    pins: new Set(ids), sourceAdmission, frameId: null, ...extra })
+const pinCue = (ids, { sourceAdmission = pinAdmission(1), startedAt = 0, reducedMotion = false, exhaling = null } = {}) =>
+    makeLiveWalkLampCue({ read: () => pinData(ids, sourceAdmission), sourceAdmission, startedAt, reducedMotion, exhaling })
+const levelsAt = (cues, now) => {
+    const levels = new Map()
+    for (const cue of [].concat(cues)) cue.lightPins?.(levels, now)
+    return levels
+}
+const near = (levels, id, value) => assert.ok(Math.abs((levels.get(id) ?? NaN) - value) < 1e-9, `${id}: ${levels.get(id)} != ${value}`)
+const flatProject = (a, b) => [[a[0], a[1]], [b[0], b[1]]]
+const trimSpan = (from = [0, 0], to = [100, 0], directed = false) => ({ from, to, directed })
+const trimPins = (...pins) => {
+    const clearance = createClearance()
+    for (const pin of pins) clearance.reserveCircle({ ...pin, kind: 'pin' })
+    return clearance
+}
+const paintRelation = (spans, { trimPins = true, clearance = null } = {}) => {
+    const layer = makeRelationLayer({ spans, envelope: kindleEnvelope(0, { reducedMotion: true }), tone: 'hearth', trimPins })
+    const runs = []
+    layer.paint({ now: 0, project: flatProject, clearance, sink: { strokePolyline: lines => runs.push(...lines) } })
+    return runs
+}
+
+test('lamp timeline keeps shared pins lit, fades departures, kindles arrivals and merges max', () => {
+    const admission = pinAdmission(1), A = 1, M = 2, B = 3, C = 4
+    const first = pinCue([A, M], { sourceAdmission: admission, startedAt: 0 })
+    const snap = first.snapshotForExhale(1000)
+    assert.equal('pins' in snap, false)
+    const second = pinCue([M, B], { sourceAdmission: admission, startedAt: 1000, exhaling: snap })
+    const start = levelsAt(second, 1000)
+    near(start, M, 1); near(start, A, 1); near(start, B, 0.18)
+    const rise = levelsAt(second, 1040)
+    assert.ok(rise.get(A) > 0 && rise.get(A) < 1 && rise.get(B) > 0.18 && rise.get(B) < 1)
+    const snap2 = second.snapshotForExhale(1040)
+    assert.equal(snap2.pinLevels.has(A), false)
+    const third = pinCue([M, C], { sourceAdmission: admission, startedAt: 1040, exhaling: snap2 })
+    const rapid = levelsAt(third, 1040)
+    near(rapid, M, 1); near(rapid, B, rise.get(B)); near(rapid, C, 0.18)
+    assert.equal(rapid.has(A), false)
+    const settled = levelsAt(second, 1250)
+    assert.equal(settled.has(A), false); near(settled, B, 1)
+    const dim = pinCue([M, B], { sourceAdmission: admission, startedAt: 1000 })
+    const merged = levelsAt([dim, first], 1000)
+    near(merged, M, 1); near(merged, A, 1); near(merged, B, 0.18)
+})
+
+test('lamp clips old pins on mismatch or null read while read-free clear fades and reduced motion is immediate', () => {
+    const adm1 = pinAdmission(1), adm2 = pinAdmission(2), A = 1, M = 2, B = 3
+    const first = pinCue([A, M], { sourceAdmission: adm1, startedAt: 0 })
+    const snap = first.snapshotForExhale(1000)
+    const clear = makeLiveWalkLampCue({ startedAt: 1000, exhaling: snap })
+    near(levelsAt(clear, 1000), A, 1)
+    const half = levelsAt(clear, 1110)
+    assert.ok(half.get(A) > 0 && half.get(A) < 1 && levelsAt(clear, 1250).size === 0)
+    const mismatch = pinCue([M, B], { sourceAdmission: adm2, startedAt: 1000, exhaling: snap })
+    const m0 = levelsAt(mismatch, 1000)
+    assert.equal(m0.has(A), false); near(m0, M, 0.18); near(m0, B, 0.18)
+    const reduced = pinCue([M, B], { sourceAdmission: adm1, startedAt: 1000, reducedMotion: true, exhaling: snap })
+    const r0 = levelsAt(reduced, 1000)
+    assert.equal(r0.has(A), false); near(r0, M, 1); near(r0, B, 1)
+    let open = true
+    const live = makeLiveWalkLampCue({ read: () => open ? pinData([B], adm1) : null,
+        sourceAdmission: adm1, startedAt: 1000, exhaling: snap })
+    assert.ok(levelsAt(live, 1010).has(A))
+    open = false
+    assert.equal(levelsAt(live, 1050).size, 0)
+})
+
+test('live relation layers clip coincident endpoints only and refresh under cached views', () => {
+    const span = trimSpan([0, 0], [100, 0], true)
+    const edges = trimPins({ x: 0, y: 0, r: 9 }, { x: 100, y: 0, r: 18 })
+    const clipped = paintRelation([span], { clearance: edges })
+    assert.deepEqual(clipped[0], [[10, 0], [81, 0]])
+    assert.deepEqual(clipped[1][1], [45.5, 0])
+    for (const clearance of [trimPins({ x: 2, y: 0, r: 18 }), trimPins({ x: 0, y: 0, r: 0 }), null])
+        assert.deepEqual(paintRelation([span], { clearance })[0], [[0, 0], [100, 0]])
+    assert.equal(paintRelation([trimSpan([0, 0], [30, 0], true)],
+        { clearance: trimPins({ x: 0, y: 0, r: 20 }, { x: 30, y: 0, r: 20 }) }).length, 0)
+    assert.deepEqual(paintRelation([span], { trimPins: false, clearance: edges })[0], [[0, 0], [100, 0]])
+    const admission = pinAdmission(1), data = pinData([1], admission, { spans: [span] })
+    const live = makeLiveWalkLampCue({ read: () => data, startedAt: 0, reducedMotion: true })
+    const matrix = Object.freeze(Array.from({ length: 16 }, (_, i) => i % 5 === 0 ? 1 : 0))
+    const view = { status: 'ready', width: 100, height: 100, dpr: 1, worldToView: matrix, projection: matrix }
+    let projects = 0
+    const paintLive = clearance => {
+        const out = []
+        live.paint({ now: 0, view, clearance,
+            project: (a, b) => { projects++; return flatProject(a, b) },
+            sink: { strokePolyline: lines => out.push(...lines) } })
+        return out
+    }
+    assert.deepEqual(paintLive(edges)[0], [[10, 0], [81, 0]])
+    assert.deepEqual(paintLive(trimPins({ x: 0, y: 0, r: 20 }, { x: 100, y: 0, r: 18 }))[0], [[21, 0], [81, 0]])
+    assert.equal(projects, 1, 'same view identity reuses cached projection while trim refreshes')
 })

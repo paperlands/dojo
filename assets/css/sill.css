@@ -879,7 +879,6 @@
 .cm-editor button.cm-witness-lens .cm-witness-reel > [data-probe] {
   color: var(--visit-ink);
   font-weight: 650;
-  text-shadow: 0 0 .55em var(--helios-sun);
   opacity: 1;
   background: var(--helios-glow-18);
   border-radius: .35em;
@@ -888,7 +887,6 @@
 .cm-editor button.cm-witness-lens .cm-witness-reel:not(:has([data-probe])) .cm-witness-now {
   opacity: 1;
   color: var(--visit-ink);
-  text-shadow: 0 0 .55em var(--helios-sun);
 }
 @media (prefers-reduced-motion: no-preference) {
   .cm-editor .cm-witness-reel > span {
@@ -912,6 +910,9 @@
   vertical-align: middle;
   opacity: .55;
   pointer-events: none;
+}
+.cm-editor button.cm-witness-lens:has(.cm-witness-reel) {
+  --witness-gap: 1ch;
 }
 .cm-editor button.cm-witness-lens {
   appearance: none;
@@ -958,9 +959,268 @@
 .cm-editor button.cm-witness-lens:focus-visible {
   outline: 1px solid var(--helios-sun);
 }
+.cm-editor .cm-lineNumbers .cm-gutterElement.cm-witness-step {
+  color: var(--helios-moon);
+  font-weight: 700;
+  text-shadow: 0 0 .18em var(--helios-sun), 0 0 .65em var(--helios-sun);
+}
+:root[data-theme="light"] .cm-editor .cm-lineNumbers .cm-gutterElement.cm-witness-step {
+  color: var(--helios-ink);
+  text-shadow: none;
+}
+.cm-editor .cm-return-hook {
+  appearance: none;
+  margin-inline-start: .6ch;
+  padding: .05em .45ch;
+  border: none;
+  border-radius: .32em;
+  background: var(--helios-glow-12);
+  color: var(--helios-caption);
+  font: inherit;
+  font-size: .86em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cm-editor .cm-line[data-call-flow] {
+  position: relative;
+}
+.cm-editor .cm-line[data-call-flow]::before {
+  content: "";
+  position: absolute;
+  left: max(-.36ch, var(--call-indent) - .75ch);
+  top: .8em;
+  width: min(1.9em, 1.2em + var(--call-indent));
+  height: 1.4em;
+  pointer-events: none;
+  transform-origin: 30% 50%;
+  translate: -30% -50%;
+  rotate: var(--lean, 0deg);
+  background:
+    radial-gradient(circle at 30% 50%, var(--helios-moon) 0 .09em, var(--helios-sun) .18em, transparent .25em),
+    radial-gradient(ellipse 52% 18% at 47% 50%, var(--helios-sun), transparent),
+    radial-gradient(ellipse 64% 46% at 50% 50%, var(--helios-glow-42), transparent);
+}
+.cm-editor .cm-line[data-call-flow="down"] { --lean: 90deg; }
+.cm-editor .cm-line[data-call-flow="wait"]::before {
+  background: radial-gradient(circle at 30% 50%, var(--helios-sun) .1em, var(--helios-glow-42) .19em, transparent .5em);
+}
+.cm-editor button.cm-return-hook {
+  cursor: pointer;
+}
+.cm-editor button.cm-return-hook:hover {
+  text-decoration: underline dotted;
+}
+.cm-editor .cm-return-hook:is([data-ready=true], :focus-visible),
+.cm-editor button.cm-witness-lens[data-reading][data-resumed] > .cm-witness-now {
+  color: var(--helios-moon);
+  text-shadow: 0 0 .45em var(--helios-sun);
+}
+.cm-editor .cm-wait-tether[data-source]::before {
+  content: attr(data-source);
+}
+@supports (top: anchor(--observed-term bottom)) {
+  .cm-editor .cm-witness-term { anchor-name: --observed-term; }
+  .cm-editor .cm-line:has(.cm-witness-term) button.cm-wait-tether[data-source] {
+    position: absolute;
+    position-anchor: --observed-term;
+    left: anchor(left);
+    top: anchor(bottom);
+    width: anchor-size(width);
+    height: .48em;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    z-index: 1;
+  }
+  .cm-editor .cm-line:has(.cm-witness-term) button.cm-wait-tether[data-source]::before {
+    display: none;
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 1.45em);
+    padding: .1em .6ch;
+    border-radius: .35em;
+    color: var(--helios-ink);
+    background: var(--color-base-100);
+    pointer-events: none;
+  }
+  .cm-editor .cm-line:has(.cm-witness-term) button.cm-wait-tether[data-source]:is(:hover, :focus-visible)::before {
+    display: block;
+  }
+}
+.cm-editor .cm-wait-tether[data-winding]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: .4em;
+  height: .4em;
+  border-radius: 50%;
+  background: var(--helios-moon);
+  box-shadow: 0 0 .48em var(--helios-sun);
+  translate: var(--flight);
+  pointer-events: none;
+}
+.cm-editor .cm-observed {
+  position: relative;
+  margin-inline-start: 1ch;
+  padding: 0 .3ch 0 1.45em;
+  color: var(--helios-caption);
+  font: inherit;
+  font-size: .86em;
+  font-variant-numeric: tabular-nums;
+}
+.cm-editor .cm-observed:is(:hover, :focus) {
+  color: var(--helios-moon);
+  text-shadow: 0 0 .45em var(--helios-sun);
+}
+.cm-editor .cm-scrub-observation {
+  display: inline-block;
+  position: relative;
+  margin-left: .6em;
+  padding-left: 1.3em;
+  font-size: .88em;
+  font-variant-numeric: tabular-nums;
+  color: var(--helios-caption);
+  pointer-events: none;
+  user-select: none;
+}
+.cm-editor .cm-scrub-observation::before {
+  content: "";
+  z-index: 1;
+  position: absolute;
+  inset: 50% auto auto 0;
+  width: .35em;
+  height: .35em;
+  border-radius: 50%;
+  translate: 0 -50%;
+  pointer-events: none;
+  background: var(--helios-sun);
+}
+.cm-editor .cm-observed::before {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto .55em;
+  width: .35em;
+  height: .35em;
+  border-radius: 50%;
+  translate: 0 -50%;
+  background: var(--helios-sun);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cm-editor .cm-line[data-call-flow]:not([data-call-flow="wait"])::before {
+    animation: witness-kindle 240ms ease-out;
+  }
+  @keyframes witness-kindle {
+    from { scale: .75; }
+  }
+  .cm-editor button.cm-witness-lens[data-resumed] > .cm-witness-now {
+    animation: witness-resume 350ms ease-out 70ms forwards;
+  }
+  @keyframes witness-resume {
+    to {
+      color: var(--helios-sun);
+      text-shadow: none;
+    }
+  }
+}
+.cm-editor .cm-line.cm-witness-skipped {
+  opacity: .48;
+}
+.cm-editor .cm-sleeping-code > :not([contenteditable=false]) {
+  opacity: .58;
+}
+.cm-editor .cm-witness-binding {
+  white-space: pre;
+  color: var(--helios-caption);
+}
+.cm-editor button.cm-witness-lens:has(> .cm-witness-binding:first-child) {
+  --witness-gap: .6ch;
+  min-inline-size: min(14ch, 100%);
+  flex-wrap: nowrap;
+  cursor: ew-resize;
+}
+.cm-editor .cm-fork-link,
+.cm-editor .cm-passage-link {
+  appearance: none;
+  pointer-events: auto;
+  cursor: pointer;
+  margin-inline-start: 1ch;
+  border: none;
+  border-radius: .35em;
+  padding: 0 .4ch;
+  background: none;
+  color: var(--ack-ink);
+  font: inherit;
+  font-size: .82em;
+  font-variant-numeric: tabular-nums;
+  text-decoration: underline dotted;
+  text-underline-offset: .25em;
+  white-space: nowrap;
+}
+.cm-editor .cm-line:has(.cm-family-read) .cm-passage-link {
+  margin-inline-start: .45ch;
+}
+.cm-editor .cm-passage-link[data-direction] > span {
+  display: inline-block;
+  font: 600 1.15em/0 system-ui, sans-serif;
+  color: var(--helios-sun);
+}
+.cm-editor .cm-passage-link[data-direction] {
+  font-weight: 600;
+  background: color-mix(in srgb, var(--helios-sun) 9%, transparent);
+  text-decoration: none;
+}
+.cm-editor .cm-fork-link:is(:hover, :focus-visible),
+.cm-editor .cm-passage-link:is(:hover, :focus-visible) {
+  color: var(--helios-sun);
+  background: var(--helios-glow-18);
+}
 .cm-editor .cm-witness-effect {
   white-space: pre-wrap;
   color: var(--ack-ink);
+}
+.cm-editor .cm-witness-group {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: baseline;
+  white-space: nowrap;
+  max-inline-size: 100%;
+}
+.cm-editor .cm-witness-group > button.cm-witness-lens {
+  flex-wrap: nowrap;
+  max-inline-size: none;
+}
+.cm-editor .cm-witness-group > .cm-witness-binding {
+  font-size: .88em;
+}
+.cm-editor .cm-term-step {
+  appearance: none;
+  pointer-events: auto;
+  cursor: pointer;
+  margin-inline-start: .45ch;
+  border: none;
+  border-radius: .35em;
+  padding: .05em .4ch;
+  background: none;
+  color: var(--ack-ink);
+  font: inherit;
+  font-size: .88em;
+  font-variant-numeric: tabular-nums;
+  text-decoration: underline dotted;
+  text-underline-offset: .25em;
+  white-space: nowrap;
+}
+.cm-editor .cm-term-step:is(:hover, :focus-visible) {
+  color: var(--helios-sun);
+  background: var(--helios-glow-18);
+}
+.cm-editor .cm-term-step:focus-visible {
+  outline: 1px solid var(--helios-sun);
+}
+.cm-editor .cm-term-step-target {
+  background: var(--helios-glow-18);
+  border-radius: .2em;
 }
 .cm-editor .cm-witness-input {
   color: var(--helios-caption);
@@ -978,9 +1238,29 @@
   display: inline-flex;
   vertical-align: top;
 }
+.cm-editor button.cm-witness-lens .cm-witness-binding + .cm-witness-now,
 .cm-editor button.cm-witness-lens .cm-witness-join:first-child + .cm-witness-now,
-.cm-editor button.cm-witness-lens:has(.cm-witness-effect) .cm-witness-now {
+.cm-editor button.cm-witness-lens:has(.cm-witness-effect) .cm-witness-now,
+.cm-editor .cm-witness-group > button.cm-witness-lens .cm-witness-now {
   min-inline-size: 0;
+}
+.cm-editor button.cm-witness-lens:has(+ .cm-wait-tether[data-source]),
+.cm-editor .cm-witness-group:has(+ .cm-wait-tether[data-source]) > button.cm-witness-lens {
+  --witness-gap: 1ch;
+  padding-inline-start: 1ch;
+}
+.cm-editor button.cm-witness-lens:has(+ .cm-wait-tether[data-source])::before,
+.cm-editor .cm-witness-group:has(+ .cm-wait-tether[data-source]) > button.cm-witness-lens::before {
+  left: -.25ch;
+}
+.cm-editor button.cm-witness-lens:has(+ .cm-wait-tether[data-source]):not(:hover, :focus-visible, [aria-pressed=true])::before,
+.cm-editor .cm-witness-group:has(+ .cm-wait-tether[data-source]) > button.cm-witness-lens:not(:hover, :focus-visible, [aria-pressed=true])::before {
+  content: none;
+}
+.cm-editor button.cm-witness-lens:has(+ .cm-wait-tether[data-source]) > .cm-witness-now:only-child,
+.cm-editor .cm-witness-group:has(+ .cm-wait-tether[data-source]) > button.cm-witness-lens > .cm-witness-now:only-child {
+  min-inline-size: 0;
+  margin-inline-start: 0;
 }
 .cm-editor button.cm-witness-lens > .cm-witness-now:first-child {
   margin-inline-start: 1.8ch;
@@ -1004,9 +1284,6 @@
 @media (prefers-reduced-motion: no-preference) {
   .cm-editor button.cm-witness-lens::before {
     transition: transform var(--helios-light-in), opacity var(--helios-light-in), box-shadow var(--helios-light-in);
-  }
-  .cm-editor .cm-witness-watching {
-    animation: witness-warm var(--helios-light-in);
   }
   .cm-editor .cm-witness-afterglow {
     animation: witness-warm 260ms ease-in reverse both;
@@ -1039,6 +1316,21 @@
   cursor: pointer;
 }
 .nerve-sill .sill-difference:hover .sill-difference-now { stroke-width: 1.2; }
+.nerve-sill .sill-rail-siblings {
+  fill: none;
+  stroke: var(--sill-held);
+  stroke-width: 1.1;
+  stroke-linecap: round;
+  opacity: .42;
+}
+.nerve-sill .sill-rail-breath {
+  fill: none;
+  stroke: var(--helios-sun);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 1.8 2.6;
+  opacity: .48;
+}
 .nerve-sill .sill-rail-memory {
   fill: none;
   stroke: var(--sill-held);
@@ -1054,6 +1346,7 @@
 .nerve-sill .sill-rail-values {
   stroke: var(--helios-sun);
   stroke-width: 1.45;
+  stroke-linecap: round;
   fill: none;
 }
 .nerve-sill .sill-rail-thread {
@@ -1091,7 +1384,6 @@
 .cm-editor .cm-witness-use {
   background: var(--helios-glow-18);
   border-radius: .2em;
-  text-shadow: 0 0 .5em var(--helios-sun);
 }
 .cm-editor .cm-line:has(.cm-witness-use) > span.cm-witness-lens[data-focused] {
   color: var(--helios-sun);
@@ -1112,11 +1404,16 @@
   text-shadow: 0 0 .5em color-mix(in srgb, currentColor 50%, transparent);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .cm-editor button.cm-witness-lens[aria-pressed=false]:not([data-continuing])::before {
-    animation: witness-ember 1.6s ease-out;
-  }
-  .cm-editor button.cm-witness-lens[aria-pressed=false]:not([data-roll], [data-continuing]) > .cm-witness-now {
-    animation: witness-reading 1.6s ease-out;
+  .cm-editor .cm-line:not(:has(.cm-wait-tether[data-kind="source"])) {
+    & .cm-witness-watching {
+      animation: witness-warm var(--helios-light-in);
+    }
+    & button.cm-witness-lens[aria-pressed=false]:not([data-continuing])::before {
+      animation: witness-ember 1.6s ease-out;
+    }
+    & button.cm-witness-lens[aria-pressed=false]:not([data-roll], [data-continuing]) > .cm-witness-now {
+      animation: witness-reading 1.6s ease-out;
+    }
   }
   @keyframes witness-ember {
     0% { opacity: 0; }
@@ -1124,7 +1421,7 @@
   }
   @keyframes witness-reading {
     0% { opacity: 0; }
-    20%, 35% { opacity: 1; text-shadow: 0 0 .55em currentColor; }
+    20%, 35% { opacity: 1; text-shadow: 0 0 .55em var(--helios-sun); }
   }
 }
 .cm-editor .cm-witness-term {
@@ -1140,6 +1437,18 @@
   white-space: pre;
 }
 
+.cm-editor .cm-probe-reading {
+  position: relative;
+  display: inline-block;
+}
+.cm-editor .cm-probe-reading::before {
+  content: attr(data-reserve);
+  visibility: hidden;
+}
+.cm-editor .cm-probe-reading > span {
+  position: absolute;
+  inset: 0 auto auto 0;
+}
 .cm-editor .cm-witness-lens[data-focused] {
   color: var(--ack-ink);
   opacity: 1;
@@ -1153,10 +1462,53 @@
   text-decoration: underline dashed;
   text-underline-offset: .22em;
 }
+.cm-editor .cm-line:has(.cm-wait-tether[data-kind="source"]) {
+  --age: var(--witness-receipt-age, 360);
+  --read: clamp(0, (210 - var(--age)) / 165, 1);
+  --pass: clamp(0, 1 - abs(var(--age) - 90) / 115, 1);
+  --arrive: clamp(0, min((var(--age) - 45) / 90, (360 - var(--age)) / 175), 1);
+
+  & .cm-witness-term {
+    text-decoration-color: color-mix(in oklch, var(--helios-moon) calc(var(--pass) * 85%), var(--helios-sun));
+    text-decoration-thickness: calc(1px + var(--pass) * 1.3px);
+    text-shadow:
+      0 0 .17em color-mix(in srgb, var(--helios-sun) calc(var(--read) * 100%), transparent),
+      0 0 .62em color-mix(in srgb, var(--helios-sun) calc(var(--read) * 95%), transparent);
+  }
+  & .cm-witness-term span:not(.cm-block-caret) {
+    color: color-mix(in oklch, var(--helios-moon) calc(var(--read) * 100%), var(--helios-sun));
+  }
+  & .cm-witness-reel:not([data-center=""])::before {
+    background: linear-gradient(115deg, var(--helios-glow-28), var(--helios-glow-8));
+    box-shadow: inset 0 1px var(--helios-glow-55), inset 1px 0 var(--helios-glow-20);
+  }
+  & button.cm-witness-lens[data-reading] .cm-witness-now {
+    opacity: 1;
+    color: var(--helios-moon);
+    text-shadow:
+      var(--helios-rest-light),
+      0 0 .22em color-mix(in srgb, var(--helios-sun) calc(var(--arrive) * 100%), transparent),
+      0 0 .6em color-mix(in srgb, var(--helios-sun) calc(var(--arrive) * 90%), transparent);
+  }
+  & :is(.cm-witness-before, .cm-witness-neighbor):not([data-probe]) {
+    color: oklch(from var(--helios-moon) l 0 h);
+    opacity: .78;
+    transform: none;
+  }
+  & .cm-witness-reel:has(> .cm-witness-neighbor:last-child:empty) {
+    grid-template-columns: repeat(2, minmax(max-content, 1fr)) 0 auto;
+  }
+  & .cm-witness-neighbor:last-child:empty {
+    display: none;
+  }
+}
 .cm-editor .cm-witness-now { font-weight: 650; }
 .cm-editor .cm-witness-join { color: var(--helios-caption); }
-.cm-editor .cm-witness-now,
-.cm-editor .cm-number-scrub-ghost { color: var(--helios-sun); }
+.cm-editor .cm-witness-now { color: var(--helios-sun); }
+.cm-editor .cm-number-scrubbing.cm-number-scrub-ghost {
+  color: var(--helios-moon);
+  text-shadow: var(--helios-glyph-glow-live);
+}
 .cm-editor span.cm-witness-lens[data-reading] {
   margin-inline-start: 1.2ch;
 }
@@ -1168,6 +1520,14 @@
     top: anchor(--reading-line bottom) !important;
     position-try-fallbacks: flip-block;
   }
+}
+.cm-editor button.cm-witness-lens[data-preview] > .cm-witness-before {
+  color: var(--helios-caption);
+}
+.cm-editor button.cm-witness-lens[data-preview] > .cm-witness-now {
+  opacity: 1;
+  color: var(--helios-moon);
+  text-shadow: var(--helios-rest-light);
 }
 .cm-editor .cm-witness-lens[data-preview] .cm-witness-now {
   text-decoration: underline dotted;

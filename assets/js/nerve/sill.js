@@ -4,6 +4,7 @@ import { CLOSED, LAP_MS, OPEN, START_DEG, TRACK, dialAngle, nearestAngle, openAt
 import { canScrubNow, projectAttention } from './sill-attention.js'
 import { RAIL_CENTER, RAIL_LABEL_COUNT, RAIL_WIDTH, railEdgeRate, railEndMs, railLabel, railLayout, railLimitMs, railMsAt, railScale, railTime, snapOrigin } from './sill-rail.js'
 import { visitAxis, visitLayout } from './visit-rail.js'
+import { handTrace } from '../turtling/profile/hand_trace.js'
 
 const EXIT_MS = 700
 const SEAL_MS = 620
@@ -134,6 +135,8 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
               <line class="sill-rail-origin" x1="0" y1="2" x2="0" y2="7" hidden/>
               <line class="sill-rail-hover" x1="0" y1="8" x2="0" y2="21" hidden/>
               <g class="sill-rail-series">
+                <path class="sill-rail-breath" d=""/>
+                <path class="sill-rail-siblings" d=""/>
                 <path class="sill-rail-memory" d=""/>
                 <path class="sill-rail-values" d=""/>
               </g>
@@ -185,6 +188,8 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
     const railCursor = el.querySelector('.sill-rail-cursor')
     const railSelection = el.querySelector('.sill-rail-selection')
     const railSeries = el.querySelector('.sill-rail-series')
+    const railBreath = el.querySelector('.sill-rail-breath')
+    const railSiblings = el.querySelector('.sill-rail-siblings')
     const railMemory = el.querySelector('.sill-rail-memory')
     const railPrior = el.querySelector('.sill-rail-prior')
     const difference = el.querySelector('.sill-difference')
@@ -221,6 +226,7 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
     let railHoverX = null
     let domRuler = 'hidden'
     let domPlot = null
+    let drawn = null
     let paintGen = 0
 
     let faceKey = null
@@ -347,6 +353,8 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         railCursor?.removeAttribute('transform')
         el.style?.removeProperty?.('--visits')
         railValues?.setAttribute('d', '')
+        railSiblings?.setAttribute('d', '')
+        railBreath?.setAttribute('d', '')
         railMemory?.setAttribute('d', '')
         railSeries?.removeAttribute?.('transform')
         railPrior?.setAttribute('hidden', '')
@@ -355,6 +363,7 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         railProbe?.setAttribute('hidden', '')
         railValue?.removeAttribute('transform')
         domPlot = null
+        drawn = null
     }
 
     function clearRailChrome() {
@@ -505,6 +514,10 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         if (differenceTitle) paintText(differenceTitle, action ? `${action} (Shift+Enter)` : 'First difference')
         return action
     }
+    function drawPath(node, path = '') {
+        node?.setAttribute('d', path)
+        handTrace?.paths(path.length)
+    }
     function paintRail(r, moon, hoverMs, scale, digits, axis, rawAxis, proj) {
         if (revertBtn) revertBtn.hidden = moon.revert == null
         if (clearRefBtn) clearRefBtn.hidden = moon.clearReference == null
@@ -539,8 +552,11 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
             rail?.toggleAttribute?.('data-visits', true)
             rail?.toggleAttribute?.('data-visit-probe', !!axis?.probing)
             if (trace || domRuler !== 'visits' || domPlot !== axis.plot) {
-                railValues?.setAttribute('d', plot.path ?? '')
-                railMemory?.setAttribute('d', plot.ghost ?? '')
+                if (drawn?.path !== plot.path) drawPath(railValues, plot.path)
+                if (drawn?.siblings !== plot.siblings) drawPath(railSiblings, plot.siblings)
+                if (drawn?.breath !== plot.breath) drawPath(railBreath, plot.breath)
+                if (drawn?.ghost !== plot.ghost) drawPath(railMemory, plot.ghost)
+                drawn = plot
                 domPlot = axis?.plot ?? null
             }
             railSeries?.setAttribute('transform', `translate(${plot.offset} 0)`)
@@ -578,11 +594,30 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         railTrack?.setAttribute('x2', String(layout.trackEnd))
         railTicksMajor?.setAttribute('d', ticksPath(layout.ticks, true))
         railTicksMinor?.setAttribute('d', ticksPath(layout.ticks, false))
+        const seconds = (ms) => `${Math.round(ms) / 1000}s`
+        const instant = axis?.selectedAtMs == null ? null : seconds(axis.selectedAtMs)
+        const axisLocal = axis?.localMs == null ? null : `τ ${seconds(axis.localMs)}`
+        const axisActor = axis?.multiOwner && axis.actor ? axis.actor : null
+        const traceSubject = probe ?? rawAxis
+        const traceStep = !probe && rawAxis?.instant ? `${rawAxis.instant.pos + 1}/${rawAxis.instant.size}` : null
+        const tracing = !axis && trace && !layout.beyondEnd
+        const source = tracing ? traceSubject?.source : null
+        const delay = source?.waitMs > 0 ? seconds(source.waitMs) : null
+        const actor = traceSubject?.multiOwner ? traceSubject.actor : null
+        const traceTag = tracing
+            ? [
+                source ? `${actor ? actor + ' ' : ''}✦ ${source.name}` : actor,
+                delay,
+                traceSubject?.localMs != null ? `τ ${seconds(traceSubject.localMs)}` : null,
+                traceStep,
+            ].filter(Boolean).join(' · ')
+            : ''
         const endX = layout.endX
         const endLabelX = endX >= 18 && endX <= RAIL_WIDTH - 18 &&
             (!layout.beyondEnd || Math.abs(endX - RAIL_CENTER) >= 28) ? endX : null
         const marks = layout.ticks.filter((tick) => tick.major &&
-            (!(layout.beyondEnd || axis) || Math.abs(tick.x - cursor) >= (axis?.selectedAtMs != null ? 58 : 34)) &&
+            (!(layout.beyondEnd || axis || traceTag) ||
+                Math.abs(tick.x - cursor) >= (axis?.selectedAtMs != null || traceTag ? 58 : 34)) &&
             (endLabelX == null || Math.abs(tick.x - endLabelX) >= 20))
         if (railEnd) {
             railEnd.toggleAttribute('hidden', endLabelX == null)
@@ -601,18 +636,20 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         pointLine(railHover, layout.hoverX)
         pointLine(railOrigin, layout.originX)
         const now = railTime(r)
-        const instant = axis?.selectedAtMs == null ? null : `${Math.round(axis.selectedAtMs) / 1000}s`
         if (railSelection) {
-            railSelection.toggleAttribute('hidden', !axis && !layout.beyondEnd)
+            railSelection.toggleAttribute('hidden', !axis && !layout.beyondEnd && !traceTag)
             railSelection.toggleAttribute('data-seekable', canSeek)
-            if (axis) paintText(railSelection, instant ? `${axis.count} · ${instant}` : axis.count)
+            if (axis) paintText(railSelection, [axisActor, axis.count, instant, axisLocal].filter(Boolean).join(' · '))
             else if (layout.beyondEnd) {
                 const text = reading(Math.round(now / 1000 * 10 ** digits), digits).join('')
                 paintText(railSelection, text)
+            } else if (traceTag) {
+                paintText(railSelection, traceTag)
             } else if (railSelection.textContent) {
                 railSelection.textContent = ''
             }
         }
+        handTrace?.stage('railMs')
         if (rail) {
             rail.setAttribute('aria-label', axis?.label ?? 'Scrub time')
             if (axis) {
@@ -645,14 +682,22 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
                 rail.setAttribute('aria-valuenow', String(axis.at + axis.first))
                 rail.setAttribute('aria-valuemax', String(axis.end + axis.first))
                 const here = axis.difference === axis.at ? ', first difference' : ''
-                rail.setAttribute('aria-valuetext', axis.description + (instant ? ` at ${instant}` : '') + here)
+                const who = axisActor ? `, ${axisActor}` : ''
+                const age = axis.localMs != null ? `, age ${seconds(axis.localMs)}` : ''
+                rail.setAttribute('aria-valuetext', axis.description + (instant ? ` at ${instant}` : '') + who + age + here)
                 rail.setAttribute('aria-disabled', String(r.handGrabbing === true || axis.end === 0))
                 return
             }
             rail.toggleAttribute?.('data-beyond-end', layout.beyondEnd)
             rail.setAttribute('aria-valuenow', String(now / 1000))
             const text = `${Math.round(now) / 1000} seconds`
-            const base = layout.beyondEnd ? `${text}; playback ends at ${Math.round(r.tMs ?? r.ms) / 1000} seconds` : text
+            const who = trace && actor ? `, ${actor}` : ''
+            const provenance = !source ? '' : source.waitMs == null ? `, from ${source.name}`
+                : `, waited${delay ? ' ' + delay : ''} for ${source.name}`
+            const age = trace && traceSubject?.localMs != null ? `, age ${seconds(traceSubject.localMs)}` : ''
+            const stepText = trace && !probe && rawAxis?.instant
+                ? `, step ${rawAxis.instant.pos + 1} of ${rawAxis.instant.size}` : ''
+            const base = layout.beyondEnd ? `${text}; playback ends at ${Math.round(r.tMs ?? r.ms) / 1000} seconds` : `${text}${who}${age}${provenance}${stepText}`
             rail.setAttribute('aria-valuetext', base)
             const limit = railLimitMs(r)
             if (Number.isFinite(limit) && now <= limit) rail.setAttribute('aria-valuemax', String(limit / 1000))
@@ -858,6 +903,7 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         return {
             at: railTime(r), end: railEndMs(r), limit: railLimitMs(r),
             adjacent: raw?.adjacent,
+            stepInstant: raw?.stepInstant,
             origin: proj.magnet,
             unit: scale.msPerPx, minor: scale.minorMs, major: scale.majorMs, scale,
             seek: value => value === r.originMs && r.goToOrigin ? r.goToOrigin() : r.scrubTo(value),
@@ -876,6 +922,11 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         : Math.min(limit, Math.max(0, Math.round(target)))
 
     function scrubRail(r, target, exact = false) {
+        if (handTrace) return handTrace.input('seek', () => seekRail(r, target, exact))
+        return seekRail(r, target, exact)
+    }
+
+    function seekRail(r, target, exact) {
         const now = r.at
         const limit = r.limit
         const next = exact ? Math.min(limit, target) : railTarget(r, target, limit)
@@ -1085,6 +1136,25 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         const r = offer.take ? offer.take() : offer
         if (!r) return
         const direction = backward ? -1 : 1
+        if (horizontal && !e.shiftKey && r.stepInstant) {
+            const step = r.stepInstant(direction)
+            if (step?.sameInstant) {
+                e.preventDefault?.()
+                resetRailDrag()
+                step.apply(read())
+                paint()
+                return
+            }
+            if (step) {
+                e.preventDefault?.()
+                resetRailDrag()
+                if (scrubRail(r, step.atMs, true)) {
+                    step.apply(read())
+                    paint()
+                }
+                return
+            }
+        }
         const instant = horizontal && !e.shiftKey ? r.adjacent?.(direction) : null
         const step = e.shiftKey ? r.major : r.minor
         let next

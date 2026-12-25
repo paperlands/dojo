@@ -5,7 +5,7 @@
 //! reads as "broken" and invites the child to click four more times.
 //!
 //! `file://` cannot solve this: `location.origin` is `"null"` there, a static
-//! file cannot know which port `pick_port()` chose, and probing
+//! file cannot know the saved browser port, and probing
 //! `http://127.0.0.1:4000` blind would happily adopt some other local service.
 //! So the shell serves one page from its own loopback listener and redirects
 //! when the BEAM says it is ready.
@@ -31,16 +31,21 @@ pub struct BootServer {
     state: Arc<State>,
 }
 
+pub fn browser_url(local: Option<String>, boot: Option<&BootServer>) -> Option<String> {
+    local.or_else(|| boot.map(BootServer::url))
+}
 struct State {
+    port: u16,
     ready_url: Mutex<Option<String>>,
     stop: AtomicBool,
 }
 
 impl BootServer {
-    pub fn start() -> std::io::Result<Self> {
+    pub fn start(port: u16) -> std::io::Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let addr = listener.local_addr()?;
         let state = Arc::new(State {
+            port,
             ready_url: Mutex::new(None),
             stop: AtomicBool::new(false),
         });
@@ -126,7 +131,11 @@ fn respond(mut stream: TcpStream, state: &State) {
     let (status, content_type, body) = match path {
         "/status" => ("200 OK", "application/json", status_json(state)),
         "/" => ("200 OK", "text/html; charset=utf-8", LOADER.to_string()),
-        _ => ("404 Not Found", "text/plain; charset=utf-8", "not found".to_string()),
+        _ => (
+            "404 Not Found",
+            "text/plain; charset=utf-8",
+            "not found".to_string(),
+        ),
     };
 
     let response = format!(
@@ -134,9 +143,10 @@ fn respond(mut stream: TcpStream, state: &State) {
          Content-Type: {content_type}\r\n\
          Content-Length: {}\r\n\
          Cache-Control: no-store\r\n\
-         Access-Control-Allow-Origin: *\r\n\
+         Access-Control-Allow-Origin: http://127.0.0.1:{}\r\n\
          Connection: close\r\n\r\n{body}",
-        body.len()
+        body.len(),
+        state.port
     );
 
     let _ = stream.write_all(response.as_bytes());
@@ -222,9 +232,16 @@ mod tests {
     }
 
     #[test]
+    fn missing_loader_waits_for_the_bound_endpoint() {
+        assert_eq!(browser_url(None, None), None);
+        let url = "http://127.0.0.1:4001/welcome".to_string();
+        assert_eq!(browser_url(Some(url.clone()), None), Some(url));
+    }
+    #[test]
     fn serves_the_loader_and_flips_status_when_the_beam_is_ready() {
-        let server = BootServer::start().expect("boot server");
+        let server = BootServer::start(4000).expect("boot server");
         let addr = server.addr;
+        assert_eq!(browser_url(None, Some(&server)), Some(server.url()));
 
         let (head, body) = get(addr, "/");
         assert!(head.starts_with("HTTP/1.1 200"), "{head}");
@@ -233,7 +250,10 @@ mod tests {
 
         let (head, body) = get(addr, "/status");
         assert!(head.contains("application/json"), "{head}");
-        assert!(head.contains("Access-Control-Allow-Origin: *"), "{head}");
+        assert!(
+            head.contains("Access-Control-Allow-Origin: http://127.0.0.1:4000"),
+            "{head}"
+        );
         assert_eq!(body, "{\"ready\":false}");
 
         server.set_ready("http://127.0.0.1:4000/welcome");
