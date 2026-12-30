@@ -7,6 +7,12 @@
 :TYPE: reference
 :END:
 
+*Seat rule (the cut this directory exists to keep).* =scripts/verify/= holds *gates*:
+silent when green, a non-zero exit when not, safe to run from a hook or CI.
+Everything that measures — prints a table, writes artifacts, needs a browser, or
+asserts a machine's numbers — lives *here*, next to the reading that interprets it.
+A rig in =scripts/verify/= is a gate that cannot gate; a gate here is invisible.
+
 Two instruments for the turtle runtime, built to diagnose *persistent high CPU*
 and memory growth on low-compute clients (see [[file:../../../specs/turtle-rearchitecture.org]]
 ALLOCATION DISCIPLINE). They split the pipeline at the WebGL boundary:
@@ -18,6 +24,920 @@ ALLOCATION DISCIPLINE). They split the pipeline at the WebGL boundary:
 
 The headless harness drains each ambient channel through a *counting stub* in
 place of the materializer, isolating executor/scheduler cost from rendering.
+
+* Who actually owes work at this instant?
+:PROPERTIES:
+:ID: scheduler-frontier-profile
+:MODULE: test/js/profile/frontier.mjs test/js/profile/frontier_bench.mjs assets/js/turtling/scheduler.js assets/js/turtling/execution.js
+:LENS: causality
+:END:
+
+=node --expose-gc test/js/profile/binding_cost_bench.mjs= separates a
+literal, arithmetic, a changing =count= and a loop with no binding. The
+proxy counts calls on a separate pass. Bytes per move cover the tick, not
+just the readout; compare on a V8 build with =total_allocated_bytes=.
+=node test/js/profile/frontier_bench.mjs= starts with two actors in
+separate worlds. Both resume at 500 ms. Hold each before it gets there.
+
+| Paperlang             | 499 ms | 500 ms while held | Release at 500 ms |
+|-----------------------+--------+-------------------+-------------------|
+| wait 0.5, then fw 50  | clear  | clear             | draws             |
+| speed 100, then fw 50 | clear  | owes a landing    | lands             |
+
+Clear means settled through that instant, not finished. A deferred command
+has not started. A flight already has. Likewise a blocked deposit still
+owns its instant. =observeCut= samples one tick, not a catch-up loop; the
+position is committed, not an interpolated screen pose. Try another tick at
+the /same/ horizon before advancing the clock. See
+[[file:../runtime/frontier_test.mjs][the paired tests]] for credit, nested holds and catch-up.
+
+** Vary one cause at a time
+:PROPERTIES:
+:ID: scheduler-frontier-controls
+:END:
+
+=score({active: 64, phases: 8, held: 0, strokes: 12})= gives the Paperlang
+and the exact horizons. Each active actor draws every 100 ms. Assign the
+first stroke to one of eight offsets, 1 through 8 ms. =chorus= stages it;
+=play= stops just after the last stroke, not the last wait. No actor reads
+another. This independence is an experimental control, not a language rule.
+
+- Hold the ink fixed: 64 actors × 12 strokes, 1, 8 or 64 distinct offsets.
+- Hold the active schedule fixed: 32 actors × 12 strokes, 32 offsets.
+  Add 0, 1, 8 or 32 directly deferred siblings. The last is a stress case.
+- =gets= counts registry lookups, not frames visited. Count in a separate
+  synchronous pass; never time the wrapper. Timing excludes assembly,
+  deferral, position checks and release. Check every actor, including the
+  still ones. Do not compare these numbers with end-to-end frame latency.
+
+The cost of a lookup can itself grow with the number of held inputs.
+Check time before permission, direct membership before dependencies.
+Neither requires a cached dependency graph. The scheduler still visits
+the tree. Compare =hand_cost_bench.mjs=, which uses the same score but
+includes recording, initial construction and final waits.
+
+** What an index would have to preserve
+:PROPERTIES:
+:ID: scheduler-frontier-obligations
+:END:
+
+[[https://simpy.readthedocs.io/en/stable/topical%5Fguides/time%5Fand%5Fscheduling.html][SimPy's time queue]] breaks equal-time ties by insertion order. Dojo's
+[[file:../../../specs/decisions/011-causal-logical-time.decision.md][logical clock]] needs tree order, active motion and same-instant reads.
+An index might answer /when/, not decide /who goes first/. Before caching
+the next instant, enumerate [[https://www.gameprogrammingpatterns.com/dirty-flag.html][what invalidates it]]: a new child, replacement,
+a landing, deferred input release, and work owed by a receiver rather than
+its author. Compare each intermediate cut, not merely the last drawing.
+* Dojo Observatory · ask from a terminal or the shell
+:PROPERTIES:
+:ID: dojo-observer
+:MODULE: test/js/profile/observe.mjs assets/js/turtling/profile/observatory.js assets/js/turtling/profile/observatory_report.js assets/js/turtling/profile/observatory_model.js assets/js/turtling/profile/observatory_topology.js assets/js/turtling/profile/observatory_panel.js assets/js/turtling/profile/trace_spans.js
+:LENS: introspection
+:END:
+
+To compare experiments, start at [[id:observer-inquiry][the inquiry desk]]. Run
+=node test/js/profile/inquire.mjs= to find two histories with identical
+evidence but different answers. The terminal below inspects one history.
+Start with a question, not a dump. The default world has a point A
+walking at speed 4. Its square k supplies B; B carries a tip five units
+away. After half a second B's local committed x is still 0, but the
+observed world x is 4 and the tip is at 9. These are different readings.
+
+#+begin_src sh
+node test/js/profile/observe.mjs 'why B' hot
+printf 'let A\nlet third=A.x/3\n' | node test/js/profile/observe.mjs --stdin --move=A:1,0 --measure=third
+node test/js/profile/observe.mjs --json | node test/js/profile/observe.mjs --load=- 'why k' 'timeline project'
+printf 'let A\nlet k=A.x*A.x\nlet B=(k,3,0)\nwait 2\n' | node test/js/profile/observe.mjs --stdin --move=A:2,0 --move=A:-2,0 --ask=B 'why B' 'timeline readout'
+node test/js/profile/observe.mjs --load=first.json --compare=second.json 'why B'
+node scripts/verify/observatory_panel_browser.mjs
+node --test test/js/profile/observatory*_test.mjs
+#+end_src
+
+=--stdin= runs the score in the test world, not a browser session.
+The recorder attaches before admission. =--at= is logical milliseconds
+(default 500); each =--move= requests a world position (x,y,0) and settles again
+at that instant. Only =--ask= explicitly requests a batch on a user
+score. =--json= emits one capture. =--load= reads that capture or a panel
+export; it does not run a score. Compare uses the file named by
+=--compare= as the before side. Match question, window and omissions
+before interpreting deltas. A frame ID wins over a name; use =@f3= for
+a being literally named f3. A name collision asks you to pick an ID.
+
+Use =--trace= when a score reads its own drawn path. Recording Observatory
+events alone does not retain a participant's ink. Long scores can take
+several batches of ticks to settle; the CLI drains up to 32 batches at
+the same requested instant, never substituting a later clock reading.
+Try [[id:keepers-wager-cuts][The keeper’s wager]] before and after he sees the answer:
+
+#+begin_src sh
+for ms in 3625 4625; do
+  keys=spacing,forecast
+  if [ "$ms" = 4625 ]; then keys=$keys,result; fi
+  node test/js/profile/observe.mjs --stdin --trace --at="$ms" --measure="$keys" < scripts/play/rungs/the-keepers-wager.plang
+done
+#+end_src
+
+** Who asked for another draw?
+:PROPERTIES:
+:ID: dojo-observer-wake
+:MODULE: assets/js/turtling/profile/wake.js assets/js/turtling/profile/experience.js assets/js/turtling/turtle.js test/js/profile/observatory_wake_test.mjs test/js/profile/wake_browser.mjs
+:LENS: experimentalist implementer
+:END:
+
+In =/shell?perf=observatory= let the score come to rest. Mark, make one
+gesture, wait for rest. Choose *Frames → Why another draw?* or inspect
+=journey wake= in World. Try a click without a drag before a long pan.
+The console, the panel and the retained JSON use the same reading:
+
+#+begin_src js
+__probe.inspect('wake')
+__probe.inspect('timeline cadence')
+#+end_src
+
+#+begin_src sh
+node test/js/profile/observe.mjs --load=draws.json wake
+node --test test/js/profile/observatory_wake_test.mjs
+ROWS=1 node test/js/profile/wake_browser.mjs
+node test/js/profile/wake_browser.mjs --walk
+#+end_src
+
+Both browser experiments need the development server. =--walk=
+contrasts a stationary wait with a moving point at a fixed camera.
+Compare the old draw-every-pass control, a clock-only wait and a
+flight. Check the point itself and the measured logical interval.
+See [[id:runtime-clock-without-draw][proof and fallbacks]].
+Without =--walk=, the rig reinstates the
+old 700 ms window only in the comparison page and checks the final
+camera position, target and quaternion after click, wheel, pan and orbit.
+See [[id:runtime-observer-wake]]. Running a score without a renderer
+cannot answer this question. An empty report is not zero work.
+
+- *Requests* counts calls received at draw entry, not draws. Several
+  sources can share one draw. A request during drawing is for a later
+  draw. =other= includes unlabelled requests; requests before recording
+  began are unknown. Sources are not call stacks.
+- *Present* lists overlapping facts, not causes: retaining a hand mark,
+  having a future reflection or encoding an image need not animate.
+- *Decision* is the joint set of immediate demands at frame end, or
+  =park= (a timer), =capture= (busy without another immediate demand)
+  or =rest=. =request= means another render was requested during the
+  pass. =controls+request= is one decision, not two frames.
+- *Next* joins only the consecutive retained render and its receipt.
+  =same/view= compares its ready camera projection to the prior one.
+  A fixed camera can watch moving ink. =onFrame ms (n)= sums only
+  matching successor timings in the independent last-120-draw ring.
+  This is wall time inside instrumented callbacks, not exclusive CPU,
+  avoided cost or presentation. A fresh external request may join.
+  A missing successor or missing timing is not a zero.
+- *Clock only* counts =wait-clock= pulses, not draws. =fromMs=,
+  =toMs= and =dueMs= are logical milliseconds. Use =timeline wait-clock=
+  for the interval evidence. A clock-only continuation breaks the link
+  from the preceding draw decision to the eventual next picture.
+- *Wait proof* counts successful pulses. =checked= is the number of
+  registry entries inspected by the scheduler to prove that pulse;
+  zero means reuse. Missing evidence is unknown. This is not a count
+  of all scans by the shell, the panel or the rest of the application.
+  A recording may begin after the proof was established.
+
+#+begin_src sh
+node test/js/profile/wait_proof_bench.mjs
+node test/js/profile/wake_browser.mjs --audit-wait
+#+end_src
+
+The first command alternates rebuilding and reusing the proof in one
+world. The second warms a stationary wait in Chromium without opening
+the panel, then traps full registry iterations for 1.1 seconds. It
+reports caller stacks on failure. It cannot see point lookups, unrelated
+collections or work outside the sampling window. See
+[[id:runtime-wait-proof][what the proof covers]].
+- Select an event number or =v= identity to check the exceptions.
+  Compare =hot= for repeated evaluation, =journey rhythm= for batched
+  service, =diff= for different demands with equal counts and
+  [[id:hand-pipeline-joins][Chromium feedback]] for missed display opportunities.
+  A suspicion becomes a finding only after a matched intervention
+  preserves the answer, including its later behaviour.
+** Same work, different invitation
+:PROPERTIES:
+:ID: observer-selection
+:MODULE: assets/js/turtling/laws/readers.js assets/js/turtling/laws/readout.js assets/js/turtling/profile/world_flow.js assets/js/turtling/profile/observatory_diff.js test/js/profile/selection_test.mjs test/js/profile/path_answers_test.mjs
+:LENS: experiment
+:END:
+
+Move A vertically, then B. The answer reads B.x, which did not move.
+The two windows contain the same retained work. Should we investigate
+the same thing?
+
+#+begin_src sh
+node test/js/profile/observe.mjs --stdin --move=A:0,5 --move=B:0,5 \
+  'diff move1 move2' 'why answer' 'why twice' hot <<'PLANG'
+let A
+let B
+let bias=10
+as gate do
+  fn read(p) p.x+bias
+end
+let answer=gate.read(B)
+let twice=answer*2
+PLANG
+#+end_src
+
+=selection= on a readout records one sufficient route in the *prior*
+index. Its inputs describe the *new* reading. Follow the same distinction
+when [[id:observer-inquiry-authority][a ten changes suppliers without changing value]].
+
+| selection | evidence before evaluation |
+|-----------+----------------------------|
+| revision | a revised owner or caller was already in the batch |
+| frame / binding | an indexed frame or binding slot addressed this reader |
+| downstream | following value consumers from those seeds reaches it |
+| fallback | only admitting unproved readers and their consumers reaches it |
+| full | the scheduler did not use local selection |
+| demand | read during a local pass but outside its initial batch |
+
+Direct revisions take precedence over frame or binding hits. A join
+reached both ways belongs to the known route. Recording walks the same
+index from the known seeds *before* including unproved readings. It
+doesn't run a second evaluation or try a less safe admission policy.
+The extra traversal and route map cost something; time with recording off.
+
+On A, both readings are fallback. On B, one is a frame hit and the
+other downstream. This is frame membership, not proof of sensitivity
+to y. On a recording without selection, =hot= uses a dash rather than
+reporting zero fallback evaluations. =diff= compares selection within
+the matching work prefix, separately from the work itself.
+
+Try a drawing, with an unrelated hand as a control:
+
+#+begin_src sh
+{ echo 'let spectator'; cat scripts/play/rungs/whose-field.plang; } |
+  node test/js/profile/observe.mjs --stdin --trace --at=0 \
+    --move=spectator:1,0 --move=spectator:2,0 --move=spectator:3,0 \
+    'why orbit' hot 'timeline mark'
+#+end_src
+
+Exclude construction. The six paths used to receive three fallback
+evaluations each. With [[id:being-facets-path-selection][constructor and nested subject evidence]] the
+three spectator moves owe no path reads or replacement marks. The
+initial answers and their marks remain visible. Compare with a real
+carrier move, a new namesake and a travelling pole in
+=node --test test/js/profile/{selection,path_answers}_test.mjs=.
+
+** What diverged? Compare work, suppliers and answers separately
+:PROPERTIES:
+:ID: dojo-observer-diff
+:MODULE: assets/js/turtling/profile/observatory_diff.js test/js/profile/observatory_diff_test.mjs
+:LENS: differential-observation
+:END:
+
+#+begin_src sh
+node test/js/profile/observatory_experiment.mjs --diff
+printf 'let A\nlet U\nlet k=A.x*A.x\nlet B=(k,3,0)\nwait 2\n' |
+  node test/js/profile/observe.mjs --stdin --move=A:2,0 --move=A:-2,0 --move=U:8,0 'diff move1 move2' 'diff move2 move3'
+node test/js/profile/observe.mjs --load=after.json --compare=before.json 'diff ask ask'
+node test/js/profile/observe.mjs --load=after.json 'event #31'
+#+end_src
+
+Read − as the left window and + as the right. =--compare= supplies
+the left file, =--load= or a fresh run the right. Omit =--compare=
+to compare windows in one capture. With =--json= a single diff returns
+structured evidence instead of a report. The matched scrub above shows
+why: both returns can take zero ticks, but only one reuses the series
+and lens. Inspect the first differing events; follow their IDs.
+
+- =diff h2 h4= compares hands, including late submissions. =diff #1..8 #9..16=
+  selects inclusive sequence ranges. =move1= is the first CLI request
+  through settlement; =ask= is the final explicit observation, not setup.
+  A missing range is not an empty run. A gap warning applies conservatively
+  to the whole capture; the first retained difference may not be the first
+  actual difference. A hand window can end before a late submission.
+- In the panel click Mark, repeat the gesture, then Diff. Mark does not
+  pin the ring. Diff opens both sides. [[id:observer-path-readings][Follow a path across the mark]].
+  All and Since change the window without moving the mark. Profile
+  shows count deltas only in Since. The World prompt and
+  =__probe.inspect('diff h2 h4')= also work without Mark. Pass a saved
+  =__probe.observatory()= as the second argument to =__probe.inspect('diff', prior)=
+  to compare whole cuts. =diff= alone inside one capture splits at Mark.
+- Work is an ordered projection, not elapsed time. Compare stage, outcome,
+  work counts, changes, masks and recorded source links. Ignore raw IDs,
+  clocks and revisions. Within the common prefix check directed roles and
+  alias recurrence separately. Only in the /same/ capture do frame, slot
+  and definition IDs carry across windows. A match is not proof of reuse.
+- Whole CLI captures and paired asks also compare ordered subject addresses,
+  logical time and exact returned positions. For matching questions the
+  supplier view follows parent transport and frame reads through readout
+  chains at the final cut. It compares /sets/ of named inputs, not laws,
+  multiplicity, or historical topology. An ambiguous or incomplete inventory
+  does not justify a match. Change B from A.x to U.x at equal speeds, then
+  slow U alone: the wiring differs before the positions do.
+- The common prefix and suffix bound the changed middle. A longest common
+  subsequence aligns at most 1,048,576 pairs; larger middles stay unaligned.
+  Repeat matches are not unique. Show six blocks, four events per side,
+  plus total sizes and adjacent matches. Narrow the range for more detail.
+  Two useful precedents: [[https://git-scm.com/docs/git-diff][Git's contextual hunks]] and [[https://www.brendangregg.com/blog/2014-11-09/differential-flame-graphs.html][differential flame graphs]].
+  Keep both sides visible even when a stage disappears entirely.
+** Catch it live
+:PROPERTIES:
+:ID: dojo-observer-live
+:MODULE: assets/js/turtling/probe.js assets/js/hooks/shell/inner.js
+:LENS: interaction
+:END:
+
+Open =/shell?perf=observatory=. Or in a =?perf=trace= shell:
+
+#+begin_src js
+__probe.observatory(true)
+console.log(__probe.inspect('why B'))
+console.log(__probe.inspect('hot'))
+console.log(__probe.inspect('timeline f3'))
+console.log(__probe.inspect('flow h2'))
+const cut = __probe.observatory()
+__probe.observatory(false)
+#+end_src
+
+The inspector waits for the first scheduler. Deep recording has a cost;
+the panel polls at 2 Hz, and its timings include instrumentation. Use
+separate uninstrumented controls for performance claims. The joint probe
+and legacy frame, hand and world recorders are alternative modes.
+Starting a legacy recording closes the joint panel. Closing stops capture;
+minimizing does not. Freeze holds a detached cut /without pausing the
+world/; the rolling recorder continues until closed or displaced.
+New capture starts an independent identity space. Export is local JSON
+of the retained window, including frame names, topology and mark metadata,
+not a screenshot or a copy of the source. Treat names as potentially private.
+
+- World: =why B= follows installed direct inputs upward and consumers down.
+  A dot suffix is a recorded axis mask; a broad mask does not prove all
+  axes were read. Anchored edges cut parent transport. Follow an ID to
+  move the focus. Branches and depth are bounded. This is the inventory
+  at the cut, /not/ a reconstruction of topology at an earlier event.
+  Readout-slot counts may span redefinitions; =hot= separates definitions.
+- Beings and Laws: local committed state, parentage, active laws and their
+  source lines. The Observatory never samples a curve to fill these tables.
+  At most 256 beings, laws and readouts per inventory; per-node lists
+  can truncate. No observed change means none in the retained evidence.
+  =why= shows up to four recent refusal events separately from changes:
+  a projection can fail its guard and a proposal can contradict a law.
+  An unsupported plan target or isolated sampler indicates a fallback,
+  not by itself a refusal.
+- Flow shows event-local roles, not causality guessed from neighboring
+  timestamps. Timeline includes events with no connecting arrows. Search
+  by stage, status, identity or #sequence. Select an event to freeze it.
+  =h= hand, =hN.M= offer, =o= object, =f= being, =r= readout slot,
+  =d= definition, =w= world request, =u= observation completion and
+  =v= render. See [[id:observer-path-readings][one batch from both ends]]. Do not join equal numbers
+  across domains or sessions. A hand can submit after finish.
+- Memory shows retained evidence, not JS heap liveness. The event ring
+  holds 1,024 events. Read gap codes before inferring absence.
+- Frames links a measured submission to its actual draw, never the nearest
+  timestamp. Its independent 120-draw window measures time inside
+  =onFrame=, not the preceding preview, compositor presentation or scanout.
+  Nested spans can overlap. Use [[id:scrub-browser-presentation]] for CDP feedback.
+- Profile: select a hand or stage to inspect its timeline. Mark compares
+  counts before and after a cut, not durations normalized for unequal
+  workloads. A missed submission is a dash, not zero. Preview submits
+  exclude withdrawals and other channels.
+
+See [[id:hand-information-flow]], [[id:world-information-flow]] and
+[[id:observer-experiments][matched interventions and footprint]].
+
+* Where did the eye open?
+:PROPERTIES:
+:ID: eye-proposal-study
+:MODULE: test/js/profile/eye_browser.mjs test/js/profile/eye_study.mjs test/js/profile/eye_study_test.mjs
+:LENS: experimentalist implementer
+:END:
+
+Follow [[id:wet-ink-proposal][the wet proposal]] for B in =scripts/play/shapes/shut-eye.plang=.
+With the development server running, the browser rig in =scripts/vendor=
+and Chromium available, run:
+
+#+begin_src sh
+node test/js/profile/eye_browser.mjs --software --json > /tmp/eye.json
+node test/js/profile/eye_study.mjs < /tmp/eye.json
+node test/js/profile/eye_browser.mjs --software --mode=timer
+node test/js/profile/eye_browser.mjs --software --mode=before-draw
+node test/js/profile/eye_browser.mjs --software --mode=gate-second
+node test/js/profile/eye_browser.mjs --software --mode=no-ghosts
+node test/js/profile/eye_browser.mjs --software --mode=no-guides
+node --test test/js/profile/eye_study_test.mjs
+#+end_src
+
+Omit =--software= to require verified hardware. =CHROMIUM_PATH= chooses
+the binary. =--url=http://localhost:4000= selects the development origin.
+The rig instruments only the copy of the bundle served to that page.
+It refuses absent or ambiguous sites. Never run these controls in a live
+learner session. =base= uses production scheduling and the [[id:visit-sketch][visit sketch]].
+Three controls disable the sketch so the effect of scheduling can be
+measured with an ordered prefix. =timer= uses the original timer from the
+first slice. =before-draw= puts only the first slice before drawing.
+=gate-second= waits for a second draw opportunity on that revision before
+refining by timer, like production. =no-ghosts= omits ghost paint and
+=no-guides= prepares the guides but skips their render call. Both keep
+production sampling. =firstOffer= in the interior comparison measures the
+actual first partial publication at the final held position, not necessarily
+the first submission. Compare =firstCount= with the offline sample size.
+
+Fit, grab B, send twelve inward mouse moves, wait for a finished proposal
+at the wet sink, then release. =--gap=50= adds 50 ms between sends, not
+between acceptances. Each row runs to the next accepted motion; only the
+last row includes the hold. A landing's sequence number joins the row to
+the raw Observatory capture. The accepted world position must match:
+the local hand displacement is not the moving focus. The two foci are
+A at the origin and B at the landing. A stitch starts at M=(B+P)/2,
+not the vector sum B+P. The centre of the rim of starts is C=(A+B)/2.
+Project C itself; do not take the midpoint of the projected foci.
+
+- =yielded= and =offered= are the last slice and publication counts.
+  =wet= is the peak count of projected wet runs offered to the guide sink.
+  =first= and =last= count wet runs in the first and last submissions for
+  this revision. These are guide render calls, not GPU completion, scanout
+  or a claim about the pixels a learner saw. Repeated submissions count.
+  =fullMs= is the first submission of the non-partial offer.
+- =requestMs= precedes acceptance. =window= and submission times start at
+  acceptance. =work= measures elapsed time inside generator steps. =parked=
+  sums the waits for callbacks that ran, clipped to acceptance. It can
+  include render time and is not GPU time. An unserved timer is not billed.
+- =byFirst= counts step time through first submission. Separately,
+  =initial / refinement / unseen= partition the work at the producing steps
+  of the first and last submitted offers. A newer result can finish before
+  an older one draws. A trial can finish and still go entirely unseen.
+  =stale= counts submissions for a previous revision, not superseded work.
+- =frames / afterOffer / hatchOnly= count frame ends, those later than a
+  nonempty publication and those kept alive only by hatch debt. =ghosts=
+  and =proposal= are peak guide instance deltas. =paintMs= and =submitMs=
+  time cue painting and the guide render calls, not presentation.
+- The twelve sectors start at screen right and turn counterclockwise about
+  projected C. =gap= is the largest angle in degrees without a projected
+  stitch start, including the wrap. The offline comparison selects 32
+  starts in order or spaced by index from the same completed held image.
+  =focusGap= measures the same first submission about projected B.
+  These readings neither execute nor license a reordered walk.
+
+In one SwiftShader run all eleven moving revisions finished 193 stitches
+yet none reached guide submission before supersession. The first-slice
+control submitted 32 each time, leaving 305–309° empty about the projected
+rim centre (255–260° about the moving focus). At rest 32 starts in order
+left 305° empty, 32 spaced starts left 17°, the full drawing left 3°.
+In one =gate-second= run the unseen cost was zero. In another the first
+revision alone incurred 70.5 ms of unseen work. Surviving a second frame
+does not promise a third. Keep the first revision. None of these timings
+is a threshold for another machine.
+
+Does a well-covered rim imply a well-described eye? For this page alone,
+when |B| < 100, test the held world segments *before* subtraction. Omit the
+repeated closing visit. The ellipse centred at C has semiaxes 50 along
+AB and sqrt(100²−|B|²)/2 across it. =interiorNearPercent= counts which
+of 4096 equally spaced parameter samples lie within one world unit of
+a finite segment. Compare the first 32 visits, every sixth visit and
+a cyclic block centred on the start closest to B. This is one-sided
+proximity, not arclength, topology, pixel coverage or proof of an opening.
+
+The released walks in =eye_study_test.mjs= give a reversal. At B=(58,15)
+the prefix reaches 36.2% and the spaced visits reach 96.7%. At B=(99.9,1)
+the same choices reach 71.2% and 54.6%; a block starting at visit 176
+reaches 100%. The angular spacing on the paper has not changed.
+
+* From the hand to the next draw
+:PROPERTIES:
+:ID: hand-cost-profile
+:MODULE: assets/js/turtling/profile/hand_trace.js assets/js/turtling/probe.js assets/js/nerve/rail-history.js test/js/profile/hand_cost_bench.mjs
+:LENS: interaction
+:END:
+
+Open =/shell?perf=trace= (the query value is =trace=). In the console:
+
+#+begin_src js
+window.__probe.hand(true)
+#+end_src
+
+Roll a recursive call, drag a number or seek on the Sill. Then:
+
+#+begin_src js
+const { total, rows } = window.__probe.hand(false)
+console.table(rows)
+#+end_src
+
+=hand()= reads without stopping. Starting again resets the window. The
+ring keeps the last 256 requests, not the source, geometry or recordings.
+An id belongs to an accepted input or follow update, not a physical frame.
+Times are milliseconds from that request, except =at= (performance clock),
+=computeMs= (sum of evaluation slices) and =longestMs= (largest slice).
+=finishMs= ends synchronous work or evaluation; =publishMs= begins the last
+preview publication. =editorMs= and =railMs= mark the corresponding patches
+during that request. =submitMs= marks the next completed canvas cue pass,
+not GPU completion or display. A cue replaced before drawing has no such
+receipt. Missing timings are not zero. Use =__probe.trace(true)= separately
+for frame spans; tracing invalidations in Chromium can distort times severely.
+
+A whole preview with a visible, comparable reference may abandon one
+superseded sample. The replacement gets to finish even under continuous
+input. =behind= means a newer sample was waiting at completion. Check the
+final edit after release, not just how many samples finished.
+
+=node test/js/profile/hand_cost_bench.mjs= separates first projection from
+200 warm Sill cuts, then records 768 strokes with aligned and staggered
+births. =indexed= counts rows used to build a chart, =svgChars= characters
+submitted for changed series paths. =ticks=, =inspected= and =drained= count
+detached candidate ticks, frames inspected after those ticks and nonempty
+channels drained, not scheduler-internal visits. The benchmark checks work
+counts and geometry, not machine-dependent latency thresholds.
+
+* What does a new number cost?
+:PROPERTIES:
+:ID: scrub-cost-profile
+:MODULE: test/js/profile/scrub_cost_bench.mjs assets/js/hooks/shell/walk-preview.js assets/js/editor/expression-question.js
+:LENS: implementer
+:END:
+
+Run =node test/js/profile/scrub_cost_bench.mjs= from the root. The hand changes
+=angle+38= while a loop walks and turns. Three gestures see the same edits in
+rotating order. Discard six warmups, measure 24 replacements per gesture.
+Each publication checks the stroke count and the last dependent value.
+
+| Case    | Mounted inputs       | Series comes from                 |
+|---------+----------------------+-----------------------------------|
+| alone   | none                 | candidate readings                |
+| mounted | absent view, pointer | same readings if neither was read |
+| replay  | as mounted           | forced second recording (control) |
+
+The first candidate and reference are full recordings. After the reference
+establishes a scalar definition, the next samples still draw the whole walk
+but skip per-visit poses. A preview answers a question; it cannot supply the
+recording on release. =test/js/shell/walk_preview_test.mjs= follows visit 200
+to its reader on turn 201 and checks the final unconsumed write.
+
+Now reverse over the last seven values, twice in each direction. =returnMs=
+and =returnMB= include comparison and lens projection. The trial must take
+zero scheduler ticks; =replay= still pays for a second, independent editor
+recording. A novel value is not a return: the parser may adopt unchanged
+cells but the actor must earn its new result. Timings are not pass gates.
+
+=trial_reading.js::createTrialFrontier= owns one set of captured inputs.
+It retains at most 12 settled samples / 24,000 top-level cue and witness
+records, not a fixed byte allowance. A single unfinished whole sample can
+wait while the hand crosses known values. A different miss closes that
+continuation; release closes the frontier. The tests compare tick counts,
+poses and visit times against cold execution.
+
+The preview owns its reference. Drain its callbacks immediately: this is
+synchronous work, not time waiting for frames. =longestTaskP90Ms= takes the
+longest callback per edit, including final comparison and publication.
+=allocatedMB= is median V8 allocation traffic, not retained memory (n/a
+without =total_allocated_bytes=). GC time is the mean of durations charged
+to the sample in which collection began; another sample may have made the
+garbage. Repeat under comparable load. Do not gate on milliseconds.
+
+This probe excludes DOM, GPU, first-grip setup and release. Check the real
+dial in =scripts/verify/typing_browser.mjs=. Compare the same wheel gesture
+in Chromium's UpdateLayoutTree events: the cursor changes; the command
+deck should not need restyling. See [[id:authoring-visit-reel]].
+
+** Why did the recorder ask for an unrelated rail?
+:PROPERTIES:
+:ID: scrub-scope-profile
+:MODULE: test/js/profile/scrub_scope.mjs assets/js/turtling/executor.js assets/js/turtling/witness.js assets/js/turtling/laws/readout.js
+:LENS: experimentalist
+:END:
+
+Run =node test/js/profile/scrub_scope.mjs= in its own process. It wraps
+the evaluator only during a synchronous measurement. Scrub the last
+=fw=, not the rail. =paths= counts completed path expressions, =answers=
+their distinct result objects, =visits= the total length of returned
+=steps= lists, /not/ evaluations of the curve. The first edit includes
+the original. =carried= asks whether a path object seen in the preceding
+sample was returned by an expression in this one. The fourth returns to
+a retained edit without asking the expression at all.
+
+Hold the drawing fixed and change the witness request. =rows= counts
+retained sightings; =omitted= counts rows explicitly omitting the rail.
+Then remove geometry. The scalar table subtracts helper calls without
+recording from calls with recording. =oneMoreStatement= measures the
+difference that remains after appending just =fw 1=. See
+[[id:being-facets-witness-scope][the original failure]] and [[id:being-facets-one-sample][the controls on sharing]].
+
+The recorder must not ask for more path expressions than the unrecorded
+walk on this score. At 32 names one more statement should cost at most
+32 additional =inc= calls, whether the names form a chain or not. Change
+the helper or introduce a nearer name before assuming the path can be
+retained. See =test/js/turtling/detached_eval_test.mjs=.
+
+** What can cross a new scrub value?
+:PROPERTIES:
+:ID: scrub-transfer-profile
+:MODULE: test/js/profile/scrub_replay.mjs test/js/profile/scrub_transfer.mjs assets/js/turtling/trial_reading.js assets/js/turtling/sweep.js
+:LENS: experimentalist
+:END:
+
+#+begin_src sh
+node test/js/profile/scrub_replay.mjs
+node test/js/profile/scrub_transfer.mjs --bench
+#+end_src
+
+The first instrument exercises the actual frontier. For each of 28
+scores try eleven edits with reversals, four time cuts and four
+recording requests. Compare a sliced answer to a fresh unsliced
+=observeTrial=, not =runTrial=: the latter deliberately withholds a
+bounded preview. Compare the final result, not intermediate prefixes.
+Check the cue, basis, terminal pose, error, witness, tuple kinds and
+write links. For epochs compare metadata and samples at the beginning,
+middle and end of each interval and run. This is not continuous equality.
+
+The second instrument compares the actual frontier with the same
+incremental parser and sweep sharing disabled. Run it in its own Node
+process: each series temporarily wraps the evaluator. =reused= counts
+first reads of the preceding immutable path in a new evaluator. Five
+distinct inputs give four opportunities. A new typed literal, a different
+traversal or a change in a helper can veto the offer. In =sameHelper=
+the parser gives a fresh helper entry but the recorded computation is
+unchanged. The sweep now survives all four edits.
+
+=wrongByName= and =wrongByStructure= count incorrect drawings from
+two deliberately unsound experimental controls. They are not failures
+of production replay. A third control bypasses reading the operands;
+it draws the right curve but loses five terms. See
+[[id:being-facets-between-trials][the counterexamples]] and [[id:being-facets-closed-sweeps][the sharing boundary]].
+Run =node --test test/js/profile/sweep_transfer_test.mjs= for the
+keeper, changing names, identical calls, refusal, cancellation and close.
+
+=--bench= reports medians for eight distinct edits per series, seven
+pairs after one warmup, alternating order. It times synchronous detached
+trials, not a browser draw. Both sides use the same instrumentation.
+No threshold or portable speedup is asserted.
+
+** Did the reading survive the trip?
+:PROPERTIES:
+:ID: hand-information-flow
+:MODULE: assets/js/turtling/profile/information_flow.js assets/js/turtling/profile/hand_trace.js test/js/profile/information_flow.mjs
+:LENS: performance
+:END:
+
+#+begin_src sh
+node test/js/profile/information_flow.mjs
+node test/js/profile/information_flow.mjs 50 --json
+printf 'fn n 38\nfn f(x) n+x\nfn d f(f(1))\nfw d\n' | node test/js/profile/information_flow.mjs --stdin
+node --test test/js/profile/information_flow_test.mjs
+#+end_src
+
+The first two commands follow =39 → 40 → 41 → 40= through the same
+gesture as [[id:scrub-cost-profile]]. Time stands still; do not time this
+run. The pre-existing editor selection is outside the trace. A full
+candidate and reference start the gesture. New values need new observations.
+The last 40 asks what survived. Compare IDs *within* a run, never across
+modes. Equal values or text do not establish identity.
+
+- =record= marks new evidence received by the candidate, reference or
+  editor, not a request or a cache hit. =rows= counts sightings. An
+  abandoned evaluation that never returned a witness has no such event.
+- =offer= names the preview witness, its reference and cue. =answer= names
+  what comparison received and what actually supplied its series. =project=
+  identifies the lens. =reuse-answer= and =reuse-view= are actual cache hits.
+- =follow= counts seeds and reader rows inspected by =unfold=, not distinct
+  reads. Consecutive successful traversals over the same witness add their
+  work together (=calls=). A null move count means traversal exhausted its
+  budget. Keep these counts separate from the preview scheduler's =ticks=.
+
+With 500 turns, returning to 40 reuses the witness, series and lens.
+The =replay= control deliberately withholds the offered witness. Both
+report zero preview ticks; only the control records 1,502 sightings and
+inspects 998 reader rows again. A second recording is a question, not a
+verdict: an ambient-dependent view may need independent evidence.
+
+=--stdin= asks about one Paperlang score. The links join recorded scalar
+writes to active operands by token identity, then group by source line.
+=reads= counts linked operand spans, including nested selectable ranges.
+=readerPairs= counts distinct (write token, consumer sighting) pairs. For
+=fw (((n)))= they are four and one. Neither counts instructions executed.
+A finite count is one input to the loop, not a new read per turn. A loop
+head with no term evidence (=unobservedLoops=) withholds the unread count.
+=via= is the rule body for a captured operand. =firstWrite= and =firstRead=
+are zero-based sighting sequences; lines start at one. The loop reads its
+previous write on the same line. Its final write has no recorded reader.
+That does not make the statement dead. Missing terms, truncation, filtering
+or an unresolved origin withhold the unread count. This is not a graph of
+all effects or control dependencies.
+
+In a shell with the probe attached, call =__probe.hand("flow")=, scrub,
+then =__probe.hand(false)= to take the snapshot and stop. =__probe.hand()=
+peeks. Normal =__probe.hand(true)= keeps timing only. The deep pass uses
+weak identities and keeps counts and locations, not the program or its
+objects. At most 256 gestures, 32 events per row and 24 line links per
+recording survive. Check =omittedEvents= and =omittedReads= before
+interpreting absence. See [[id:hand-cost-profile]] for frame timing.
+
+A single request can offer a ready walk twice: first before its reference,
+then with the comparison. Even when witness and raw cue IDs match, follow
+the offer number. Each =cue= event names the previously installed paint
+and its replacement, not necessarily what reached the screen. Only a
+change still pending at submission gets =submitMs=, relative to its row.
+For a scrub offer, the row summary follows the /latest/ =number-scrub=
+publication, not an earlier submission or a change to the witness layer.
+Cancellation does not erase a previously submitted partial. =scrub-return=
+means the original value was restored. =scrub-release= and =scrub-cancel=
+name the end of the gesture. Look for the same paint leaving =number-scrub=
+and entering =core-landing= to verify a transfer. Submission does not prove
+browser presentation.
+
+** Did changing the input change the world?
+:PROPERTIES:
+:ID: world-information-flow
+:MODULE: assets/js/turtling/profile/world_flow.js assets/js/turtling/laws/readout.js assets/js/turtling/laws/reading_plan.js assets/js/turtling/passage_reading.js assets/js/turtling/optics.js
+:LENS: causality
+:END:
+
+#+begin_src sh
+node test/js/profile/world_flow.mjs --coverage 1 4 16 64
+node test/js/profile/world_flow.mjs --forms --coverage 16
+node test/js/profile/world_flow.mjs --json 4
+node --test test/js/profile/world_flow_test.mjs
+#+end_src
+
+In a shell with a scheduler and probe attached, =__probe.worldFlow(true)=
+starts a fresh ring for that world. Ask or move, =__probe.worldFlow()= to
+peek, =__probe.worldFlow(false)= to take the snapshot and stop. Re-arm
+after replacing the scheduler. In Node, =startWorldFlow(scheduler)=
+returns =read()= and =stop()=. Keep the trace off the stopwatch. Events
+carry IDs, not answers, documents or frame objects. The default ring holds
+512 events; check =dropped= and the =…= after 32 inputs before drawing
+conclusions from an absence. The IDs belong to one scheduler. =seq= orders
+work, not play time.
+
+Start with =k=A.x*A.x=, =B=(k,3,0)= and a tip five units ahead of B.
+Ask three questions at the same instant. A moves to 2, then −2, then an
+unrelated U moves. The tip ends at 9 every time. Only the first change
+publishes B. The second evaluates k but its answer does not change. The
+third bypasses k; B still checks its captured question. Distinguish:
+
+- =dataflow= records a reader's =blocked= and =cleared= transitions.
+  Pair them by =wait= within one recording. A missing participant has
+  no target ID; two successive missing names can still be distinct
+  waits. A retry on the same dependency is not a new wait. Clearing
+  can mean retirement, not success. Check the subsequent action.
+  See [[id:observatory-question-time][when a reading earns the right to survive]].
+- =request= / =reply= bracket a hand motion. Stale or busy may never
+  reach a =gate=. A valid gate is not a pose write. An accepted input
+  can return before a dependent move is serviced.
+- =invalidate= records the candidate set size. =readout= reports scalar
+  work and whether the answer changed before cycle settlement. =reuse=
+  means the input proof held; =same-question= compares a captured question.
+  Follow =f3:1= (frame 3, x mask; y is 2 and z is 4) through =r1= (readout
+  1) to its targets. A slot may get a new =definition= after replacement.
+- =queue= is intent, =propose= is a derived law verdict, =publish= is the
+  publication outcome. Look for =write= with =moved= to find changed local
+  poses. =support= shows placement heads, not proof that each one moved.
+- =ask= / =answer= bracket motion or history reads. =dependencies= counts
+  readout nodes visited in source discovery. =plan= includes unsupported
+  targets, =supply= counts source poses requested by that plan, =project=
+  means arithmetic actually ran. A missing axis can leave committed
+  placement in force. A failed guard (=deny= with its line) can instead
+  withhold the whole batch. The trace is not a proof of all law predicates.
+
+The second control asks for every point in a chain, with the same inputs
+alone and together. Compare every returned field. =--coverage= uses V8
+precise call counts independently of the recorder. In this fixture one
+supply calls the curve once for the scalar fixture. A supplied pose may
+also be stationary; count actual sampler calls separately.
+At 64 points the first shared plan cut projection calls from 2,144 to 65,
+but =readout.js:visitFrame= still counted 4,160 visits. Sharing the search
+reduced those to 128 too. These are work counts, not a speedup estimate.
+
+=--forms= asks for the same positions five ways. A.x and K.x travel
+together for the pair; K is fixed at 2 in the point and axes cases.
+These are controlled inputs, not interchangeable expressions in general.
+The first point adds one to the expression below. Each following point
+adds one to its predecessor. At 16 points:
+
+| Seed       | Declaration | Projections alone | Together | Supplied poses | Curve calls |
+|------------+-------------+-------------------+----------+----------------+-------------|
+| A.x/2      | point       |               136 |       16 |              1 |           1 |
+| A.x/k      | k=2         |               152 |       17 |              1 |           1 |
+| A.x/K.x    | K=(2,0,0)   |               136 |       16 |              2 |           1 |
+| (A.x+K.x)/4 | two flights |               136 |       16 |              2 |           2 |
+| A.x/K.x    | x, y, z     |               272 |       32 |              2 |           1 |
+
+Axis declarations project both the changing coordinate and the assembled
+point. A shared plan propagates movement forward, then follows only the
+requested moving answers back to their inputs. Look at =plan.required=
+versus =plan.steps=, then count actual =project= events. A stationary input
+can be required even when none of its other consumers is. The plan's
+sources and targets are sets, not an assertion that every source supplied
+every target.
+
+=isolate= records why independent sampling was
+kept: an opaque sampler or a moving or aimed carrier. No plan, pose map
+or validity proof crosses into the next question. Try an untagged sampler
+that changes the world on its second read: the batch must still withdraw.
+
+Two design priors: [[https://rustc-dev-guide.rust-lang.org/queries/incremental-compilation-in-detail.html][rustc's red-green algorithm]] separates re-evaluation
+from a changed answer; [[https://mobx.js.org/analyzing-reactivity.html][MobX's dependency and observer trees]] suggest following
+a reading both upstream and downstream. Dojo records the edges of the
+existing evaluation rather than running the expressions again to explain it.
+
+** Did the editor and the drawing arrive together?
+:PROPERTIES:
+:ID: scrub-browser-presentation
+:MODULE: test/js/profile/scrub_browser.mjs assets/js/hooks/shell/walk-preview.js assets/js/turtling/turtle.js assets/js/hooks/shell/inner.js assets/css/shell-arrival.css
+:LENS: interaction
+:END:
+
+With a local dev shell and the Playwright vendor installed, run separately:
+
+#+begin_src sh
+node test/js/profile/scrub_browser.mjs --turns=5
+node test/js/profile/scrub_browser.mjs --turns=50
+node test/js/profile/scrub_browser.mjs --turns=500 --rows
+node test/js/profile/scrub_browser.mjs --turns=500 --gap=100
+#+end_src
+
+Thirty-six CDP mouse moves at 16 ms intervals by default, after the first
+preview. Do not await each mouse move before sending the next one: that
+slows the hand when the program gets behind. Count delivered events,
+accepted requests, submitted cues and matched presentations separately.
+=discardedMs= counts work already spent on cancelled requests. A pending
+request can be replaced before it runs at no evaluation cost. Finishing
+/behind/ the hand does not reset the preemption allowance; catching up does.
+A return to a known result can still interrupt the work.
+
+=eventToPresentation= pairs the last delivered pointer timestamp before
+a request with Chromium's presentation feedback for the animation frame
+containing its cue submission. A User Timing mark aligns the clocks.
+Missing feedback is not a zero, and this does not measure physical display
+scanout. Use hardware results for comparisons; =--software= is a diagnostic.
+Repeat in both orders on an idle machine. The two clock readings are a
+warning about drift, not evidence that the clock stayed fixed throughout.
+
+Two isolating experiments on Intel UHD, Chromium 159:
+
+- The gesture fade originally wrote an inherited property on the desk.
+  Only the deck and strip consume it. Restricting the write and inheritance
+  reduced a large style pass from 719 elements to about 15. Hover and
+  focus still take precedence. The probe simulates a patch removing a
+  panel's style, then clears the scrub and the remaining witness separately.
+- With separate animation callbacks, the editor could publish /after/
+  the scheduled canvas pass. In a five-turn control, 0/14 single-slice
+  submissions shared their publication frame. =Turtle.beforeDraw= gave
+  14/14, with median editor-to-cue time 25.9 → 3.6 ms. The callback
+  consumes a single frame request, not all future slices. Reentrant work
+  belongs to the next frame. No such guarantee for a 500-turn candidate
+  that yields to the scheduler between slices. Inspect =longestMs= and
+  =publishMs= separately from =editorToCue=.
+
+** The number moves; which work follows it?
+:PROPERTIES:
+:ID: pressure-overview-history
+:MODULE: assets/js/editor/binding-passage.js assets/js/turtling/walk_diff.js assets/js/turtling/placement_passage.js assets/js/turtling/optics.js
+:LENS: performance
+:END:
+
+#+begin_src sh
+node --expose-gc test/js/profile/scrub_cost_bench.mjs --mounted
+node test/js/profile/history_cost_bench.mjs
+node test/js/profile/hand_scan_bench.mjs 500 300 --pointer --flush
+#+end_src
+
+The first fixture edits a scalar in a 500-turn walk with the editor
+comparison mounted. Sixteen warm changes, sixty distinct candidates, then
+a separate return trip. The callback scheduler runs to completion without
+waiting for a display. =medianMs= is compute through publication, not
+input-to-pixel latency; =longestTaskP90Ms= asks how long the largest slice
+can keep the next input waiting. Measure the browser separately with
+[[id:hand-cost-profile]]. A task near 13 ms leaves little of a 16.7 ms frame.
+
+On Node 26.15, an alternating before/after/after/before pass gave medians
+22.28 / 16.56 / 16.60 / 20.79 ms and 13.22 / 10.37 / 10.35 / 13.23 MB
+allocated per new sample. These are local observations, not thresholds.
+Profile CPU and sampled allocation separately; neither profiler belongs in
+the stopwatch run. In the original profile, look under =walkBody= →
+=witness.js::observe=, =projectWitnessView= → =bindingPassage= →
+=unfold=, and =compareWholeWalks= → =diffWalkCoverage=. The useful controls:
+
+- One edit still records 1,502 sightings. Avoid conditional object spreads
+  in the hot row constructors. The ordinary row has no =generated= property.
+- The scrub overview needs the union of downstream uses of the same written
+  site, not a parent/child graph per visit. =scalarOverview= seeds =unfold=
+  once, not 500 times. A selected visit still needs its individual lineage.
+  Compare with a forced full passage through an edit that changes width:
+  =test/js/editor/fn_passage_test.mjs=.
+- A line needs a sweep only when another interval reaches it. A quantized
+  key finds candidates, not equality. Bound drift at /both/ ends of their
+  combined extent. Repeated strokes on one line remain cheap; a fan with
+  thousands of distinct long rays in one cell can exhaust the comparison
+  budget. Refuse that coverage, never report unchanged or partial ink. The
+  terminal pose remains independently comparable.
+
+The second fixture counts timestamp reads separately from timing. Each
+millisecond lands one unit of a straight flight. Scanning all retained
+cuts on every landing used 3,968 / 65,024 / 261,120 prior timestamp reads
+at 64 / 256 / 512 steps. The new window walks backward only over cuts in
+=(from,to]=, seeking the upper bound when needed. About 190 / 770 / 1,540
+reads on the same scores. This bounds the /search/, not the cost of
+drawing or retaining all visible samples. The 1,024-step case crosses
+the retention limit. Do not time the getter-instrumented scene.
+
+To observe many subjects at one instant, compare repeated =motion(being)=
+with =motions(beings)=. Each settlement proof can inspect the registry:
+400 separate reads require 800 checks; the group takes two, one on each
+side. Neither proof nor result map survives the request. Recheck the
+revision /after/ the closing proof. A translated origin can change spatial
+revision without changing motion revision. See =test/js/host/motion_batch_test.mjs=.
 
 * HEADLESS HARNESS
 :PROPERTIES:
@@ -33,6 +953,7 @@ node test/js/profile/numeric_cost_bench.mjs             # the numerics units, pe
 node test/js/profile/breath_cost_bench.mjs              # what the preemption boundary costs
 node test/js/profile/frontend_bench.mjs                # reader · parser · lexer · evaluator
 node test/js/profile/live_loop_bench.mjs               # the user loops, against a frame budget
+node --expose-gc test/js/profile/ambient_cadence_bench.mjs  # timed nested circles, cues on/off, retained heap
 node test/js/profile/point_read_bench.mjs              # scan · shared snapshot · prepared point pass
 node --expose-gc test/js/profile/movement_latency_bench.mjs  # movement, against a frame budget
 node test/js/profile/touch_step_bench.mjs /path/to/touch-mendel  # isolated M1, see [[id:touch-step-performance]]
@@ -42,6 +963,13 @@ node test/js/profile/touch_step_bench.mjs /path/to/touch-mendel  # isolated M1, 
   includes preparation in timing, and counts snapshots/records separately. =POINTS= and =SAMPLES=
   configure it. Run alone; it measures model interpretation, not projection, DOM or GPU.
   Deterministic fences live in =test/js/laws/point_read_test.mjs=; [[id:runtime-prepared-point-read]].
+  Its pinned points are independent. For connected points, run
+  =node --test --test-name-pattern='zero-span chain' test/js/laws/point_read_test.mjs=.
+  A chain of N free points used to ask each neighbour to rediscover the whole chain:
+  5,000 / 20,000 / 80,000 / 320,000 registry lookups at N = 50 / 100 / 200 / 400.
+  One prepared pass now asks once per coincidence component: 100 / 200 / 400 / 800.
+  The hold expires with the pass. Attaching a body at the far end must pin every partner;
+  detaching it must offer them again, even when no law or coordinate changed.
 - =harness.mjs= — =profileProgram(src, { ticks, frameMs })=: builds a real
   scheduler exactly as =turtle._ensureScheduler=, runs a batch flush then N
   animation ticks, brackets heap with =global.gc()=, walks the live frame tree
@@ -252,8 +1180,10 @@ ratios and monotonic trends are valid.
 | RAF loop                    | running forever | *stopped*                |
 
 Wake-on-demand verified: =requestRender()= → 1 frame then stop; camera
-interaction → renders through the ~700ms damping settle window then stop;
-animated program (=wait= → never done) → renders continuously, =done=false=.
+interaction → rendered through a ~700ms settle window here (now
+[[id:dojo-observer-wake][stops when the controller settles]]);
+unfinished program (=wait=) → previously rendered continuously; now a
+[[id:runtime-clock-without-draw][proven quiet interval]] advances the clock without a draw.
 
 *Cause #3 — material cache leak.* Redraw same buffer with distinct =bold N=
 (thickness → distinct (color,thickness) key):
@@ -271,7 +1201,7 @@ is still unbounded by design (legitimate cache; spec A3 assumes few combos) —
 reclaimed on reset/navigate.
 
 *Cause #4 — draw-call explosion (the real scaling wall).* =wait= returns
-=stroke:"break"=, so an animated =loop do fw 1 wait end= emits one path event per
+=stroke:"break"=, so an animated =loop forever do fw 1 wait end= emits one path event per
 tick. The materializer made one persistent Line2 mesh per event → tens of
 thousands of meshes/draw-calls for long animations. Observed on a pursuit-curve
 program (8 mice × =loop 3600 ... wait=, + spinning parents):
@@ -312,6 +1242,17 @@ throttles:
 Per-frame after: onFrame 5.6ms (was 33ms) — headroom for 60fps. Idle still
 0 renders / RAF stopped.
 
+* CDP timeline and replay soak
+:PROPERTIES:
+:ID: chrome-lab-profile-index
+:END:
+
+[[id:chrome-lab-orbit][Chrome lab]] drives real orbit and replay/erase with
+separate frame traces, heap captures, and optional MemoryInfra dumps. Use it
+when a CPU profile can't explain frame cadence or Three.js counts don't explain
+native-memory growth. It records real hardware/fallback status and keeps the
+untraced control alongside the trace.
+
 * AUTOMATED CAPTURE — chrome-devtools-mcp
 :PROPERTIES:
 :TYPE: reference
@@ -337,7 +1278,7 @@ Tools surface only after a Claude Code restart. Protocol per session:
 2. =evaluate_script= the probe (=__turtle= is exposed on the canvas):
    #+BEGIN_SRC js
    () => { const t = document.getElementById('core-canvas').__turtle; return {
-     raf: t.renderLoop.state.animationFrameId != null,
+     raf: t.frameScheduled,
      done: t.scheduler ? t.scheduler.done : null,
      ambients: t.scheduler ? t.scheduler.registry.size - 1 : 0,
      mem: t.stage.renderer.info.memory, calls: t.stage.renderer.info.render.calls,
@@ -350,6 +1291,1298 @@ Tools surface only after a Claude Code restart. Protocol per session:
 4. *Leak (cause #3):* snapshot =mem.geometries= + mat-cache, re-draw a
    color-varying program (=color [count]=) ~15×, re-snapshot. Growth that never
    recedes = the unbounded material cache.
+
+* Who pays for the point I did not touch?
+:PROPERTIES:
+:ID: hand-room-cost
+:MODULE: test/js/profile/hand_room_bench.mjs test/js/laws/hand_work_test.mjs
+:LENS: experiment maintainer
+:END:
+
+From the root, without a competing suite:
+
+#+begin_src sh
+b=test/js/profile/hand_room_bench.mjs
+CASES=pair,ink COUNTS=200 SAMPLES=350 node --expose-gc "$b"
+ACCESSOR=1 RECHECK=1 CASES=pair,ink COUNTS=200 SAMPLES=350 node --expose-gc "$b"
+PHASE=drag BG=eq CASES=pair COUNTS=0,120 node --expose-gc "$b"
+PHASE=read CASES=solo,pair,chain COUNTS=0,200 node --expose-gc "$b"
+BREAKDOWN=1 CASES=ink COUNTS=0,200,500 SAMPLES=350 node --expose-gc "$b" --pointer
+CASES=chain,ink COUNTS=0 SAMPLES=600 CPU=1 node "$b"
+CASES=ink COUNTS=0 PHASE=drag SAMPLES=4 EXCEPTIONS=1 node "$b"
+node --test test/js/laws/hand_work_test.mjs
+#+end_src
+
+=solo= moves a free point. =pair= transmits x to another y. =stops=
+clips that reading. =fold= and =ink= use the same circle and rail,
+without and with two standing pencils. =chain= transmits one reading
+through eleven edges. Background points are pins or, with =BG=eq=,
+independent diagonal planes. =reused= counts identical returned states
+on two initial unchanged passes, NOT cache hits while moving.
+
+=drag= includes a local request, acceptance, synchronous publication
+and draining the moving points' channels. =read= asks the complete
+overlay for an unchanged world. The default =frame= combines one drag
+and one fresh overlay pass; =meanHandMs= stops on return from the request.
+100 warmups; one 96-step revolution repeats. By default no ticks, browser
+input queues, redraw, DOM or GPU. =--pointer= substitutes a synthetic
+orthographic pointer with the real gesture handler (grab established
+before timing) and adds two ticks with full channel and readout drains
+after every move. =meanHandMs= then includes pointer projection but
+excludes those ticks. Pressure, Inspector CPU samples and
+pause-on-exception counts are separate runs; never time the debugger.
+
+=ACCESSOR= installs an equal-valued getter instead of an inert equation
+field. =RECHECK= wraps the pin measurement with a delegating method.
+These controls deliberately withdraw evidence of stability without
+changing the geometry. Run controls, normal, normal, controls in separate
+processes. Compare allocation, tails and rejection tests as well as
+medians. See [[id:runtime-hand-room-cost][what the three cuts actually removed]].
+
+=BREAKDOWN= adds phase clocks. Divide the four totals (=handMs=, =tickMs=,
+=drainMs=, =overlayMs=) by samples to get *means*. One local Node 26.15
+pointer run, ms per move including two ticks and two drains:
+
+| idle pins | gesture + request | ticks | drains | overlay | total p95 | >16.67 ms |
+|-----------+-------------------+-------+--------+---------+-----------+-----------|
+|         0 |              1.02 |  0.02 |   0.01 |    0.62 |      3.01 |         0 |
+|       200 |              1.35 |  0.03 |   0.54 |    2.41 |      6.43 |         0 |
+|       500 |              1.32 |  0.04 |   1.72 |    4.33 |     11.86 |         2 |
+
+Both long steps at 500 overlapped reported GC. The per-point check
+still reads the current pose even on a hit. The fixture deliberately
+drains *every* channel, not just rooms with new mail. These costs grow
+with the inspected population even when only A and B move. Do not
+attribute the cost of that drain policy to the solver or assume the
+browser uses the same policy.
+
+** Which paper is waiting, and what survives?
+:PROPERTIES:
+:ID: hand-room-paper
+:MODULE: test/js/profile/hand_room_bench.mjs assets/js/turtling/sheet.js assets/js/turtling/publication.js
+:LENS: experiment
+:END:
+
+=--pointer --paper= claims the same exclusive stage port as the compositor,
+drains only the owners returned by =pendingPaper()= and takes pending sheet
+updates even when the event channel is empty. It discards the deliveries;
+it does not materialize, project or draw. =--pointer= alone remains the
+old full-channel-sweep control, NOT the browser policy. =owners= counts
+visits to that queue, =events= the individual channel events and =sheets=
+the updates taken. Totals exclude warmup. =--paper= requires =--pointer=.
+
+#+begin_src sh
+b=test/js/profile/hand_room_bench.mjs
+(
+  export COUNTS=500 CASES=ink SAMPLES=160
+  for arg in --paper "" "" --paper; do
+    BREAKDOWN=1 node --expose-gc "$b" --pointer $arg
+  done
+  for PHASE in read frame; do
+    for HEAP in all live; do
+      PHASE=$PHASE HEAP=$HEAP node --expose-gc "$b" --pointer --paper
+    done
+  done
+)
+#+end_src
+
+=HEAP=all= asks V8 to include collected objects; =HEAP=live= samples
+allocations still reachable after forced GC with the world still open.
+The two fresh processes are independent samples, not a cohort subtraction.
+=bytes= and =top= are estimates for the entire window, not per-step or
+total heap residency. =pressure= separately reports total allocation
+per step and change in heap used after collection. No latency inference
+from a sampler run. See [[id:runtime-hand-paper]].
+
+** Did the ring reach a presented frame?
+:PROPERTIES:
+:ID: hand-browser-feedback
+:MODULE: test/js/profile/hand_browser.mjs test/js/profile/cdp_profiles.mjs
+:LENS: interaction experiment
+:END:
+
+Run with the local dev shell serving the current bundle and the Playwright
+vendor present. This uses a fresh browser context, intercepts only that
+page's dev bundle, and checks the graphics backend. No probe in production.
+
+#+begin_src sh
+b=test/js/profile/hand_browser.mjs
+COUNTS=0,500 GAP=16 SAMPLES=72 node "$b"
+COUNTS=500 GAP=100 SAMPLES=48 node "$b"
+COUNTS=500 GAP=16 SAMPLES=48 node "$b"
+COUNTS=500 MODES=normal,no-pins CPU=1 node "$b"
+#+end_src
+
+The first handle is grabbed before tracing. CDP sends points on a fixed
+2.6-radian arc without waiting for individual replies. Mouse dispatch,
+coalesced samples, acceptances, submissions and matched presentations
+are different populations. =delivered= counts pointer events; =samples=
+counts coalesced samples including the ordinary single-event fallback.
+=owners= and =sheetOnly= are per application draw. The final model must
+have crossed the fold and still satisfy the circle and rail agreement.
+
+=queue= is event timestamp to capture listener. =toAccept= ends at the
+last accepted sample in the submitted batch. =frame= starts at Turtle's
+frame entry and ends after pin and cue drawing. =afterCues= goes from
+there to the matching Chromium animation-frame end; =feedback= from
+there to its presentation timestamp. =presentation= starts at the
+associated delivered event timestamp, not the CDP sender's clock.
+Missing presentations do not become zeroes. The samples sent between
+draws still count as visits, not as individually presented images.
+Medians of separate phases do not add. =ROWS=1= shows individual rows.
+
+=CPU=1= samples self time and can severely distort timing. =MODES=no-pins=
+bypasses the pin drawing pass after capture, changing clearance and cue
+work too; use for attribution only. =--software= is diagnostic, not a
+hardware comparison. =ORIGIN= selects another local shell origin.
+Repeat with populations reversed and record clock drift before comparing.
+No claim about physical scanout. See [[id:runtime-hand-browser]].
+*** Follow one drawing beyond the canvas
+:PROPERTIES:
+:ID: hand-pipeline-joins
+:MODULE: test/js/profile/hand_browser.mjs test/js/profile/hand_pipeline.mjs test/js/profile/hand_pipeline_test.mjs
+:LENS: experimentalist
+:END:
+
+Use Node 26 and a current Chromium dev shell. These are local page-only
+experiments. Do not compare a CPU profile with a stopwatch run.
+
+#+begin_src sh
+b=test/js/profile/hand_browser.mjs
+node --test test/js/profile/hand_pipeline_test.mjs
+PIPELINE=1 COUNTS=0 SAMPLES=36 GAP=83 ROWS=1 node "$b"
+PIPELINE=1 COUNTS=500 SAMPLES=48 GAP=25 node "$b"
+PIPELINE=1 COUNTS=0 SAMPLES=24 GAP=83 HOLD=1200 MODES=normal,poll,poll,normal node "$b"
+PIPELINE=1 COUNTS=0 SAMPLES=22 GAP=83 MODES=poll,no-hatch-clock,neither-clock,no-flash-clock node "$b"
+PIPELINE=1 COUNTS=0 SAMPLES=30 GAP=83 MODES=normal,quiet,stamp,stamp,quiet,normal node "$b"
+#+end_src
+
+The ordinary run measures Blink feedback. =PIPELINE=1= adds compositor,
+Viz and GPU-process events and insists on at least one complete path.
+=SAVE= optionally names a new private file for a *single* case with raw
+events and page snapshot. It can include page content and URLs. Traces
+are temporary by default. The JSON stream is read after tracing stops;
+unsafe integer IDs stay decimal strings. Never reparse a trace after
+rounding IDs with a plain JSON reader.
+
+- =accepted= counts samples, =drawn= counts cue-pass returns carrying
+  new acceptances, not compositor submissions. =callbacks= counts all
+  Turtle frames between first dispatch and last such draw. =reasons=
+  are simultaneous demands measured before any experimental suppression;
+  =afterLastDraw= covers the remaining capture, including =HOLD= ms
+  (default 600). =flash= records retained state, =fading= a request for
+  the next animation frame. =captures= lists actual snapshot starts,
+  delay since the last change and result at the end of the hold. A
+  pending result is not a failure; allow time for the encoder.
+- =blink= counts callbacks with one matching feedback ID. =timestamps=
+  counts distinct feedback times. =shared= gives oldest and newest cue
+  ages in each collision. =displays= counts joined display tokens;
+  =verified= excludes shared timestamps/tokens and ambiguous or missing
+  stages. =status= records why a row stopped. A rejected join is not a
+  zero-duration stage or proof the user did not see anything.
+- =stats= covers all available observations. =phases= reports the
+  verified subset. From the cue return add, *within a row only*:
+  =toCommit=, =commit=, =toReady=, =readyWait=, =activate=,
+  =drawWait=, =toSubmit=, =transport=, =vizActivate=, =toAggregate=,
+  =compose=, =toPost= and =toFeedback=. The sum is =tail=.
+  =afterCues= and =feedback= are an alternative split, never extras.
+  =ticks= is the first-draw minus originating BeginFrame sequence,
+  not a count of dropped frames. =tasks= and =tileWork= count and sum
+  candidate renderer raster slices for the activated source frame;
+  tasks can overlap, be noncritical, or finish after activation.
+- =timing= groups by whether an earlier related aggregation deadline
+  started after the matching display BeginFrame. Compare signed
+  =rendererActiveAfterPrevious= and =activeAfterPrevious= on that
+  same output proxy, not on arbitrary neighbouring trace events.
+  =initialMode= and =activationMode= are Chromium's raw deadline codes
+  when nested in the corresponding events, not portable enums.
+  =pendingAt*= counts observed send→finish intervals in that GPU
+  process, not per-output depth or display scanout. =finishMinusFeedback=
+  compares clocks; it is not added to latency.
+
+=normal= uses [[id:runtime-hand-wake][the production wake-up policy]].
+=poll= restores the former continuous redraw for reflection, readback
+and retained feedback. =quiet= suppresses the continue-render flag.
+The historical controls =no-hatch-clock= and
+=no-flash-clock= remove individual reasons from =poll=; =neither-clock=
+removes both. They can miss a promised fade or reflection. =stamp=
+substitutes a small changing patch for rendering the scene, pins and cues.
+=no-ink= omits the scene render; =ink-on-motion= omits it only on
+callbacks without a new acceptance. Neither disables every GPU pass.
+All controls change the experiment. See [[id:runtime-hand-latch]].
+* Pressure per edit: who owes this work?
+:PROPERTIES:
+:ID: pressure-per-edit
+:MODULE: test/js/profile/pressure.mjs test/js/profile/movement_pressure_bench.mjs test/js/profile/movement_fixture.mjs test/js/profile/drag_bench.mjs test/js/profile/fold_cost_bench.mjs
+:LENS: lifecycle
+:END:
+
+Node 26.15, shared development machine. Run one process per condition;
+reverse the order on a second run. These are readings, not thresholds.
+
+#+begin_src sh
+cd test/js/profile
+for k in 0 50 200; do
+    node --expose-gc movement_pressure_bench.mjs "$k"
+    node --expose-gc movement_pressure_bench.mjs "$k" --bare
+done
+for n in 1 8; do
+    SAMPLES=$n FRAMES=600 PASSES=5 node --expose-gc drag_bench.mjs
+done
+node --expose-gc fold_cost_bench.mjs
+#+end_src
+
+=pressure= brackets a synchronous burst. Bytes are V8 allocation traffic
+per step, null without =total_allocated_bytes=. =liveAfter= is whole-process
+JS heap after forced GC; only compare successive windows of the same world.
+Forced collections are outside timing. GC entries arrive asynchronously:
+drain before disconnecting. =over16= counts steps over 1000/60 ms;
+=overlap= counts how many of those intersect a reported GC interval.
+Overlap does not mean attribution. Neither captures concurrent worker
+cost, GPU pressure or real input-to-pixel time. The old drag reader caught
+a failed CommonJS import in ESM, disconnected before delivery and held
+every drained event. Its zero collections and per-frame retention were
+not evidence.
+
+** One edit, many driven points: count the second visit
+:PROPERTIES:
+:ID: pressure-placement-fanout
+:MODULE: test/js/profile/placement_fanout.mjs test/js/profile/placement_fanout_test.mjs assets/js/turtling/laws/readout.js assets/js/turtling/laws/reactive.js assets/js/turtling/laws/verdict.js assets/js/turtling/scheduler.js
+:LENS: differential-observation
+:END:
+
+#+begin_src sh
+p=test/js/profile/placement_fanout.mjs
+node "$p" 4 16 64:0 64:1 64:32 64
+for flags in '--wide --full --recheck' '--wide --recheck' '--full --recheck' '--recheck'; do
+  node --expose-gc "$p" --steps=32 32 64 $flags
+done
+node "$p" --cpu 32
+node "$p" --json 64
+node --test test/js/profile/placement_fanout_test.mjs test/js/laws/projection_vacancy_test.mjs
+#+end_src
+
+=N:M= declares N positions; the first M read A.x, the rest U.x.
+Alternate A.x between 0 and 1 at logical 500 ms, settle and check
+every position. =--full= withholds the committed-input proof and
+write set. =--wide= restores the whole proposal snapshot. These are
+controls in the current program, not runs of a previous checkout.
+Timing (12 warmups) excludes coverage and the Observatory. Count calls
+on a separate edit with V8 precise coverage, including position checks
+and proposal snapshot entries. Count publications with the Observatory
+on another. The table below holds =--recheck= on for both columns;
+see [[id:pressure-placement-certification]] for the native path. =--cpu= instead
+samples self time for at least 750 ms, not inclusive time.
+
+| N:M   | full+wide captures | local | wide pose entries | narrow | law checks both |
+|-------+--------------------+-------+-------------------+--------+-----------------|
+|  64:0 |                 64 |     0 |                 0 |      0 |              64 |
+|  64:1 |                128 |     1 |                67 |      3 |             129 |
+| 64:32 |               2112 |    32 |              2144 |     96 |            2144 |
+| 64:64 |               4160 |    64 |              4224 |    192 |            4224 |
+
+Three different reasons to see a quadratic curve:
+
+1. A hand and M separate publications asked N questions apiece.
+   =same-question= still runs the expression. A local projection may
+   instead prove its committed inputs, including binding vacancies
+   and parser currency. That alone replaces quadratic evaluation with
+   quadratic verification. Carry the actual write set, including owned
+   descendants, through derived publication as well. Uncertain readers
+   still run; facings, stale snapshots and invalid topology fall back.
+   This is not permission to sample a captured reading as a pure one.
+2. =reachEnvelope= froze unrelated poses for each position proposal.
+   The position proposer consumes its participants and a conflict
+   query. Other methods and sibling proposals keep their wider view.
+   The retained conjunction and final gate are not narrowed. For 64:64
+   world readings fell from 8,450 to 386 [ev_6adc8abcf2c6].
+3. With =--recheck= there are N + M(N + 1) position measurements.
+   A law can be broken /after/ the hand succeeds but /before/ the queue
+   drains. The obstruction test changes a distant distance in precisely
+   that interval. Never interpret the readout write set as a certificate
+   of every law's truth. See [[id:propagation-change-discovery]].
+
+Node 26.15.0, N=M=64, opposite process orders on a shared host:
+45.4–45.5 MB allocated per edit in the combined control, 8.3–8.6 MB
+with both cuts. Median ms 95.8 → 48.1 and 54.6 → 13.5; the latter
+still exceeded 16.67 ms twice in 36 steps. The former did so in all
+32. Trust the counts over the clock [ev_e62bdc100a22]. This includes
+the walk harness's channel drains, not pointer-to-screen latency.
+
+A value lookup that found no binding is evidence. If =A= later
+aliases U, an equal current value does not license using A's flight.
+The vacancy test compares early and late shadowing. A unary callable
+probe is distinct: a later trace of the same name need not invalidate
+the borrowed function. A late /callable/ alias replacing a function
+still needs its own dispatch and lifetime study.
+
+*** Which positions must be measured again?
+:PROPERTIES:
+:ID: pressure-placement-certification
+:MODULE: assets/js/turtling/laws/verdict.js assets/js/turtling/laws/replacement.js assets/js/turtling/scheduler.js test/js/profile/placement_fanout.mjs test/js/laws/placement_certification_test.mjs
+:LENS: verification
+:END:
+
+#+begin_src sh
+p=test/js/profile/placement_fanout.mjs
+node --expose-gc "$p" --steps=36 64 128 256
+node --expose-gc "$p" --steps=36 64 128 256 --recheck
+node --expose-gc "$p" --steps=36 256 128 64 --recheck
+node --expose-gc "$p" --steps=36 256 128 64
+node "$p" --json 512
+node "$p" --cpu 128
+node --test test/js/laws/placement_certification_test.mjs
+node test/js/profile/conservation/experiment.mjs
+#+end_src
+
+B's proposal passed. B was published. Does that guarantee B still
+satisfies its pin? No. It guarantees the /rest/ still holds if only B
+could change. When C proposes, measure the actual installed B and the
+proposed C. On success the only uncertain address is now C. Never
+transfer permission to publish: prepared stated placements retain
+their own gate.
+
+The first implementation saved a proof per pin. At 128 independent
+points it measured 638 positions instead of 16,640 [ev_2f1c7ba1ee56],
+but still inspected 128×127 background rows. A single exception to
+the conjunction is cheaper than a table of individual answers:
+
+| Proposal | Reopen before acceptance | May be wrong after publication |
+|----------+--------------------------+--------------------------------|
+| B        | all, replacing B         | B                              |
+| C        | installed B, proposed C  | C                              |
+| E        | installed C, proposed E  | E                              |
+
+=independentPins= checks the premises once: a distinct owned target
+for each fixed position, with data fields rather than getters, finite
+numeric coordinates and an unbroken chain of owned origins. An origin
+reads the parent's basis, not its local motion. No other pin can move
+when this target's local pose changes. The native position proposal
+then needs only its bound value: there is no distance conflict and no
+reason to capture poses. Wrapped proposals receive their full retained
+list and normal snapshots. Hands with an effective input, mixed laws,
+carried points, active cycle samples, standing aims, changed readers
+and custom measurement methods use the general path.
+
+The scheduler discards this proof on a write outside the last target,
+a law change outside its address, bulk replacement, membership or
+placement change, changed observation, nested drain or drain exit.
+Only a successful gate leaves a new exception. Recheck the actual
+installed row's shape and identity before advancing. A refusal can
+require the full scope to explain the obstruction. The next trial
+starts cold. In a mixed gate even a coordinate reading can leave a
+sample in the candidate memo after the cycle that supplied it ends.
+Do not enroll that sample against a later committed pose.
+
+[[id:observer-conservation][Conservation]] crosses six orders with nine disturbance histories.
+Of 162 decisions, forgetting the previous target would get 18 wrong;
+ignoring outside drift would get 24 wrong [ev_71a3d01b634e]. Its Lean
+theorem checks the implication, not that JS detects every possible write.
+
+| Driven | Survivor lists, full → native | Position measures, full → native | Native published |
+|--------+-------------------------------+----------------------------------+------------------|
+|     64 |                        64 → 1 |                      4,224 → 318 |               64 |
+|    128 |                       128 → 1 |                     16,640 → 638 |              128 |
+|    256 |                       256 → 1 |                   66,048 → 1,278 |              256 |
+|    512 |                       —   → 1 |                   —      → 2,558 |              512 |
+
+=--recheck= wraps the built-in measure without changing its result.
+It disables both the proof and the reduced proposal. =scopes= counts
+=survivingLaws= calls; =active= counts requests, not allocations.
+For N=M≥2, native measurements are 5N−2: the hand, the first whole
+proposal, two rows per later proposal and local validation work.
+=worldReading= counts full poses, not candidate position reads.
+There were six active requests and two full pose reads in every
+native row. This is a work bound for the flat fixture, not for an
+arbitrary tree, coupled constraints, or a sequence of interruptions.
+
+Node 26.15.0, shared host [ev_725047a47e56]. At 256 the two process
+orders gave paired medians 162.6 → 39.8 and 142.6 → 27.0 ms; traffic
+57.8–58.4 → 14.0–14.4 MB/edit. =cpuMs= is mean calling-thread CPU
+time per edit where Node supports it; p50/p95 are elapsed. All 36
+edits at 256 points missed a 60 Hz interval in both runs. At 128, 33 and 15 of 36
+missed. These measurements exclude rendering. The next self samples
+cluster around =bindLaw=, =snapshotPayload=, index ids and collection
+[ev_71a3d01b634e].
+
+*** A new value need not be a new declaration
+:PROPERTIES:
+:ID: pressure-placement-values
+:MODULE: assets/js/turtling/laws/replacement.js assets/js/turtling/laws/authored.js assets/js/turtling/laws/verdict.js test/js/laws/placement_value_test.mjs
+:LENS: identity
+:END:
+
+For =let B=(A.x+1,3,0)=, changing A does not change who B is, who
+supplies its value, or which law it replaces. Three identities matter:
+
+- The declaration fixes the address, endpoints, references, owner,
+  guards and bounds. Source ids follow [[id:reading-memory][the accepted reading]]; where
+  that support is unchanged, native position and coordinate rows
+  can share these parts, including the coordinate axis and comparison.
+- The reading is a fresh term. The predicate and the term point at the
+  same owned value. A point is copied once, not borrowed from its caller.
+- The installation is a fresh frozen row even on a return to an equal
+  value. An old replacement request stays stale. Both indexes can use
+  the same single endpoint for membership, but must still publish new
+  buckets. Historical snapshots must return their own rows.
+
+=bindDeclaration= verifies the binding and marks the actual owned row
+privately. =reviseLaw= changes the value only while those binding
+methods still apply. A spread copy, an accessor, or a custom method
+is not evidence of unchanged binding. A custom payload method can
+redirect the reference; the full binder must derive a new address
+and source ids. A self-restoring method can disappear before the
+call returns. Inspect the contract before binding and verify the
+result. =fixedPosition= uses the same ownership fact for
+[[id:pressure-placement-certification][certification]]. A coordinate may share its declaration without
+qualifying for the position-only gate.
+
+#+begin_src sh
+p=test/js/profile/placement_fanout.mjs
+node --test test/js/laws/placement_value_test.mjs test/js/laws/placement_certification_test.mjs
+node --expose-gc "$p" --steps=48 64 128 256
+node --expose-gc "$p" --steps=48 64 128 256 --rebind
+node --expose-gc "$p" --steps=48 256 128 64 --rebind
+node --expose-gc "$p" --steps=48 256 128 64
+#+end_src
+
+=--rebind= wraps only =replacePayload=, preserving the answer but
+forcing declaration construction. Unlike =--recheck= it keeps the
+same geometric checks. =copies= counts recursive =snapshotPayload=
+visits, not objects allocated. These counters exclude initial binding.
+
+| N   | Binds, rebind → native | Snapshot visits | Measurements both | Published both |
+|-----+------------------------+-----------------+-------------------+----------------|
+|  64 |                 64 → 0 |       1,472 → 0 |               318 |             64 |
+| 128 |                128 → 0 |       2,944 → 0 |               638 |            128 |
+| 256 |                256 → 0 |       5,888 → 0 |             1,278 |            256 |
+
+Node 26.15.0, two orders [ev_ee1ac82d977d]. At 256, median ms
+28.47 → 24.56 and 24.97 → 18.39; allocation traffic 13.1–13.6 →
+11.2–11.5 MB/edit. At 64 the timing advantage reversed between runs.
+At 512 the native edit issued 512 revisions without a bind. At 128
+=realizeReach=, GC and the contract check =nativePlacement= now lead
+self samples. No guarantee of a frame deadline follows.
+
+*** Is it still the same measurement?
+:PROPERTIES:
+:ID: pressure-method-authority
+:MODULE: assets/js/turtling/laws/authority.js assets/js/turtling/laws/authored.js assets/js/turtling/laws/verdict.js assets/js/turtling/laws/replacement.js assets/js/turtling/scheduler.js test/js/laws/method_authority_test.mjs
+:LENS: verification
+:END:
+
+X is read before U. U should be at 7 but has drifted to 9. During B's
+gate, reading X installs a measurement which answers for U once and
+immediately restores the old method. At the start and end of the gate
+the method is identical. What B saw was not.
+
+| Reuse rule                | B      | C          | D          | Final B,C,D |
+|---------------------------+--------+------------+------------+-------------|
+| Compare before and after  | commit | commit     | commit     |       5,6,7 |
+| Remeasure every time      | commit | obstructed | obstructed |       5,2,3 |
+| Require unbroken authority | commit | obstructed | obstructed |       5,2,3 |
+
+The test deliberately changes the answer B receives. The fix protects
+the /next/ proposal. Repeat with the world reader and the catalog entry
+instead of the measurement. [[id:pressure-placement-certification][The one remaining exception]] has to travel
+with its measurement history, not just its geometry.
+
+=methodTable= observes writes on four public surfaces: the catalog,
+position, coordinate and law world. Defining or deleting a property or
+changing a prototype advances one shared epoch, even through a restore.
+A successful check may leave evidence only in the same epoch. Method
+groups inspect their own descriptors on first use after a write.
+Absence is different: a prototype can supply a previously missing
+method without writing to the table. Keep the membership test and
+decline a changed prototype. This does not detect changes in arbitrary
+closed-over state; only known built-ins qualify.
+
+#+begin_src sh
+node --test test/js/laws/method_authority_test.mjs
+p=test/js/profile/placement_fanout.mjs
+node "$p" --json 8 128 512
+node "$p" --json --renew 8 128 512
+#+end_src
+
+=--renew= reinstalls the same term descriptor once before the counted
+edit, /after/ timing. =inspect= counts descriptor-group inspections,
+not gate calls. At 8, 128 and 512 points: originally four after renewal,
+now five including [[id:pressure-position-sample][the position reading contract]], zero warm.
+Every proposal still visits the gate. In a temporary poll-only control
+at 128, the same groups were inspected 1,405 times. The two-order run
+allocated 5.85–5.89 MB/edit polling vs 5.40 MB tracking. Median elapsed
+times overlapped; under =--recheck= they were 35.8–38.4 vs 37.4–37.9 ms
+[ev_c1c447384b3b]. These figures do not establish a latency win.
+
+Reads matter too. Routing the repeated term and measurement lookups
+through the public proxies slowed the broad control. =boundTerm= and
+=measureBound= read the backing table privately with the /public/
+receiver. Returning the backing table to an accessor or a method as
+=this= would give it a write path the epoch cannot see.
+
+*** When is the request already the proposal?
+:PROPERTIES:
+:ID: pressure-placement-request
+:MODULE: assets/js/turtling/laws/verdict.js assets/js/turtling/laws/authored.js test/js/profile/placement_fanout.mjs test/js/laws/placement_certification_test.mjs
+:LENS: verification
+:END:
+
+A distance gives a locus. A position gives one point. If B alone may
+move and its new position is p, there is no choice to make. There is
+still a question to answer: /can the prepared pose actually stand?/
+
+=realizeReach= takes the direct route only within a certified run of
+[[id:pressure-placement-certification][independent pins]]. The endpoints must be the very array shared by
+[[id:pressure-placement-values][a value revision]], not a newly bound array with equal contents.
+An explicit operation, even ={}=, or a private mover list returns to
+discovery. An explicit empty permission list means do not move B.
+=finishReach= sends both routes through the same =settle=, including
+localization, hand preparation, measurement and obstruction evidence.
+
+[[id:pressure-method-authority][Method history]] starts /before/ looking up the proposer. A catalog
+getter can restore itself while returning a different row. The row
+that was actually returned still has a vote. Even the name matters:
+reading it to obtain the payload can change the next allowed policy.
+
+#+begin_src sh
+p=test/js/profile/placement_fanout.mjs
+node "$p" --json 128 256 512
+node "$p" --json --rediscover 128 256 512
+node --test test/js/laws/placement_certification_test.mjs
+#+end_src
+
+=--rediscover= supplies an empty private mover list. It adds no
+permission and leaves policy selection implicit. Explicitly requesting
+target-only would mask a custom policy, spoiling that control.
+=--recheck= instead also forces the full geometric gate.
+
+| Per edit at 512 drivers | Rediscover | Direct |
+|-------------------------+------------+--------|
+| General operations      |        512 |      0 |
+| Sibling searches        |        512 |      0 |
+| Checked value terms     |       2560 |    512 |
+| Geometric measurements  |       2558 |   2558 |
+| Settlements             |        512 |    512 |
+| Publications            |        512 |    512 |
+
+Term counts include [[id:pressure-position-sample][owned position samples]] [ev_5313df30eeb5].
+
+The sibling pass was already an immediate return for a driver. These
+counts describe removed calls, not a change in complexity. At 256,
+two paired runs allocated 10.51–10.59 MB/edit rediscovering vs 10.25 MB
+directly. Timing was noisy and reversed at 128. On the 54 histories
+in [[id:observer-conservation][the conservation experiment]], all 162 decisions agreed with both
+the full gate and an independent rediscovery control [ev_63aebbdb3eda].
+
+*** The requested point is stable; the observed point is not
+:PROPERTIES:
+:ID: pressure-position-sample
+:MODULE: assets/js/turtling/laws/replacement.js assets/js/turtling/laws/authored.js assets/js/turtling/laws/verdict.js test/js/laws/placement_value_test.mjs test/js/profile/position_sample.mjs
+:LENS: measurement
+:END:
+
+The gate needs two different facts: where the law says B belongs,
+and where B actually is. Only the first belongs to the installed
+row. =positionSample= consults [[id:pressure-placement-values][that row's existing ownership proof]].
+=measureBound= asks for the sample of /this/ law, not a point saved
+from a previous revision. There is no second cache.
+
+Both routes use =measureValue=. For native positions, the checked
+reference supplies the world query and the checked value supplies
+the expectation. Query the world every time. If a read changes the
+[[id:pressure-method-authority][method history]], resolve the expectation again. Custom methods and
+unowned rows still take the ordinary path. A coordinate has an
+operator and an axis to check; this proof does not discharge them.
+
+Ownership requires more than freezing. A getter can supply different
+arrays on two reads. An array can override =map= to return itself,
+including a live getter at index zero. Sample the fields once and
+copy the references by index. If iterating the new value changes a
+binding method, rebind the captured point without replaying its source.
+
+#+begin_src sh
+node test/js/profile/position_sample.mjs
+node test/js/profile/placement_fanout.mjs --json 128 256 512
+node --test test/js/laws/placement_value_test.mjs
+#+end_src
+
+| Drivers | Term checks, ordinary | With sample | Measurements, both |
+|---------+-----------------------+-------------+--------------------|
+|     128 |                  1404 |         128 |                638 |
+|     256 |                  2812 |         256 |               1278 |
+|     512 |                  5628 |         512 |               2558 |
+
+The ordinary control omitted the projector at =measureBound=; it did
+/not/ force full geometric rechecking. The remaining check per driver
+is the proposal payload gate. On 128 laws with a fixed lookup, five
+paired blocks of 256,000 measurements per column took 389–419 ns
+ordinary vs 163–178 ns with the sample (thread CPU/measurement).
+At 256 drivers whole-edit medians overlapped; allocation traffic was
+10.34–10.36 vs 10.07–10.21 MB/edit [ev_5313df30eeb5].
+
+*** Why did one old snapshot keep every later edit?
+:PROPERTIES:
+:ID: pressure-index-history
+:MODULE: assets/js/turtling/laws/replacement.js test/js/laws/store_lifecycle_test.mjs test/js/profile/index_history.mjs
+:LENS: retention
+:END:
+
+Keep a picture of two pins. Revise the first 20,000 times. Which
+version of the second pin did that picture contain? The former index
+walked *forward* through 20,000 changes to say that nothing happened.
+The picture also kept every intermediate version reachable. A late
+enumeration started from today's keys, not the keys in the picture.
+
+=incidentLaws(store, id)= now takes the current frozen bucket directly.
+A snapshot records the ordered identities and a directory of pages of
+frozen buckets. It has no pointer to the live index. The endpoint and
+incident indexes have separate layouts: a numeric reference can matter
+for reading without granting permission to move its subject.
+
+With N stable identities and page width w, changing one bucket costs
+one page of w references plus a directory of about N/w references at
+the next snapshot. Their sum is smallest near √N. Invalidate the page
+on write; fill it only when another snapshot is requested. The first
+capture after membership changes rebuilds the layout in O(N), even
+if a removal and addition leave N unchanged. The first keyed lookup
+or value change builds offsets once per layout. Further lookups do
+not depend on how many edits followed. =active()= still copies the
+ordered law list.
+
+All store operations use a single address write. Replacing a row at
+its address keeps its place; removing it before insertion moves it to
+the end. A batch publishes once. The installed row stays distinct
+from the proposal: a custom method can retain the offered object, and
+an old installation must not authorize another replacement.
+
+#+begin_src sh
+node --expose-gc test/js/profile/index_history.mjs
+node --test test/js/laws/store_lifecycle_test.mjs
+#+end_src
+
+| One retained active array, 20,000 edits | Forward history | Paged snapshot |
+|-----------------------------------------+-----------------+----------------|
+| Heap growth after collection            | 18011–18028 KiB |         31 KiB |
+| Untouched bucket lookup, thread CPU     |      420–425 µs |       0.144 µs |
+
+Two reverse-order pairs, Node 26 [ev_22d79c90b433]. Heap deltas include
+VM noise; =releasedKiB= can be negative. The breadth control charges
+one write plus one read. At 4096 identities asking for a full incident
+snapshot after every write cost 5.0–9.6 µs vs 3.7–4.0 µs before. At 256
+driven points whole-edit medians were 22.6–23.3 ms vs 21.3–22.4 ms.
+Use a live read when the caller needs one bucket now, a snapshot when
+it needs a particular version later.
+
+*** Which part of a measurement should follow the hand?
+:PROPERTIES:
+:ID: reading-memory
+:MODULE: assets/js/turtling/declarations.js assets/js/turtling/value_bindings.js assets/js/turtling/laws/readout.js assets/js/turtling/laws/replacement.js assets/js/turtling/laws/verdict.js assets/js/turtling/scheduler.js test/js/laws/reading_memory_test.mjs scripts/play/rungs/remember-a-tangent.plang
+:LENS: observation
+:END:
+
+#+begin_src text
+fn first hand.x
+let remembered=first
+let now=hand.x
+#+end_src
+
+Both say 30 at the start. Move the hand. The first reading locates
+the contact of a golden tangent with the teal parabola; the second
+says where to measure the coral gap. Replace =let remembered=first=
+with =let remembered=hand.x= to make the contact follow the hand.
+The gap should vanish everywhere.
+
+#+begin_src sh
+node test/js/profile/observe.mjs --stdin --measure=remembered,now,offset,gap,error \
+  --move=hand:90,-115 --move=hand:-30,-115 --move=hand:60,-115 --move=hand:30,-115 \
+  memory < scripts/play/rungs/remember-a-tangent.plang
+node --test test/js/laws/reading_memory_test.mjs
+#+end_src
+
+For f(x) = x²/120 − 30 and contact a, subtract the tangent
+f(a) + 2a(x−a)/120. What remains is (x−a)²/120. Offsets +60 and −60
+both gave 30; +30 gave 15/2. The error was zero at all five cuts
+[ev_d53c1fdc4669].
+
+A less visible pair: let a ratio become sampled after it was named.
+=followBinding= must keep the value /and/ how to read it. A lookup
+records its support after reading because the read itself can settle
+that sample. At a coherent read the inputs used to obtain a held
+answer cease to be subscriptions. A later product can still depend
+on a live multiplier. Sampling the entire product would hold both.
+Mixed samples inside live figures keep their conservative refusal;
+driven stochastic laws still follow [[id:laws-reactive-randomness][their own sampling rule]].
+
+An installed position or coordinate answers a different question:
+which sources supplied its /accepted/ value? A first supplies 30, B
+supplies 32, C requests 40 against an upper bound of 35. The current
+reader names C but the installed law belongs to B's reading. Retiring B
+retracts that law; retiring A or C does not. A scalar read, a change
+with no proposal, and a refusal cannot replace an installation. A
+queued answer must still have its driver, its inputs and its current
+value before publication. See [[id:pressure-placement-values][declaration and installation]].
+
+** Four points move; whose distance is checked?
+:PROPERTIES:
+:ID: movement-pressure-pairs
+:END:
+
+Move P0 of the same four-point chain one unit back and forth. Each extra
+pair adds two settled frames, either with or without a private distance
+law. One step includes the hand, two settlement ticks, counting drains
+and checking the resulting pose. 36 warmups, then three passes of 140;
+last pass below. V8 precise coverage counts ten more steps /after/ timing.
+
+| extra pairs | registry | p50 ms | p95 ms | kB/step | measure | compose | allDone | meetAll |
+|-------------+----------+--------+--------+---------+---------+---------+---------+---------|
+|           0 |        6 |   0.43 |   1.33 |     125 |       9 |      48 |      12 |       6 |
+|          50 |      106 |   1.56 |   3.36 |     310 |     159 |     448 |     212 |       6 |
+|    200 bare |      406 |   2.35 |   5.33 |     146 |       9 |      48 |     812 |       6 |
+|         200 |      406 |  13.67 |  22.22 |     908 |     609 |    1648 |     812 |       6 |
+
+At 200 laws, 30/140 steps exceeded a frame. None overlapped a reported
+collection (3 minor, 3.86 ms total in 2007 ms). The hand alone took
+1514 ms vs 122 ms bare [ev_ec6e17338661]. A busier run gave 116/140,
+two overlaps [ev_e97488af362a]; an earlier control gave 22/140, one
+overlap [ev_54b8d3502e0d]. Trust the slopes in /calls/ over wall time.
+The bare slope includes the harness walking every channel.
+
+For these independent pairs, one added law costs three measurements
+and eight SE3 compositions. In the separate 200-pair profiler pass,
+=authored.js::measure= was on 64% of CPU samples and 86% of sampled
+allocation stacks. Quaternion multiply and rotate accounted for 36% of
+sampled bytes directly; =meet.js= about 1% [ev_e3fac64e0a68]. Inclusive
+shares overlap. Three different questions account for the slope:
+
+1. =continueLaws::checkUnaffected= validates the rest once per attempt,
+   not once per bisection. This decides which proposals can be tried.
+2. =scheduler.requestMotion= checks the effective laws with proposed
+   overrides after live replacements, before accepting the hand.
+3. =publishAccepted= checks the prepared world for stated placements.
+   Re-expressing a pose changes its origin; descendants may see a
+   different world. This is not a duplicate host certification (D063).
+
+*** Ask for the point, not the whole pose
+:PROPERTIES:
+:ID: pressure-point-projection
+:MODULE: assets/js/turtling/laws/verdict.js assets/js/turtling/laws/authored.js assets/js/turtling/scheduler.js
+:LENS: experiment
+:END:
+
+The 200-pair pressure experiment above, before and after the cut.
+Same number of accepted edits, same laws measured. Counts are per edit
+from the separate coverage pass, allocation from the third timing pass.
+
+| Operation                       | Before | After |
+|---------------------------------+--------+-------|
+| Law measurements                |    609 |   609 |
+| Full SE3 compositions           |   1648 |   436 |
+| Geometric reductions (=meetAll=) |      6 |     6 |
+| Tree completion visits          |    812 |   812 |
+| V8 bytes/step, including drains | 893697 | 430828 |
+
+[ev_e247697f6b67] [ev_042e689d78b0]. The 1,212 missing compositions are
+1,212 applications to points: same translation arithmetic, no new
+quaternion. The zero-pair control still needs 36 compositions; the other
+400 are the two prepared bases per unrelated pair. The law term is checked
+once on entry, not again to tell whether every span joins a point to itself.
+=checkedDistanceTerm= rose by 600 calls, not 1,200, over the zero-pair
+control [ev_a90fefe65b4d]. Door counts include both reads [ev_48820b4f207c].
+
+=oncePerFrame= means one reading per /spatial frame/ in a particular view,
+not per animation frame. =byDep= already gives the distinct consumers.
+A law listing one endpoint under three names does not justify a cache.
+Only the structural index follows the frozen active array. No verdict
+survives a new candidate. See [[id:propagation-aim-reading][the target that changed a different frame]].
+
+To isolate just the optional position reader, run the benchmark in four
+fresh processes, full/light/light/full. For full only, delete
+=lawWorld.position= in the process before importing the bench, leaving
+the prepared placement reader intact. The last batches used 599–600 kB
+vs 432–436 kB per edit. Median times in order: 1.35, 1.07, 9.64, 11.17 ms
+[ev_4b198719df1b]. Load moved more than the effect. In the first post-cut
+200-pair run, 34 of 140 steps exceeded 16.67 ms, one overlapping GC.
+After the indirect-aim correction, a repeat used 428,189 B/step,
+with 5/140 late, one overlap, and the same 436 compositions and 609
+measurements [ev_d8d1f014ee87].
+Allocation fell; unrelated laws still cost work. Do not infer frame safety.
+
+*** Whose rotation does the origin need?
+:PROPERTIES:
+:ID: pressure-origin-projection
+:MODULE: assets/js/turtling/scheduler.js assets/js/turtling/laws/authored.js assets/js/turtling/frame_tree.js
+:LENS: falsification
+:END:
+
+A head at its own origin has exactly its placement's position. Its
+parent still rotates that placement. Its /own/ rotation cannot move
+the origin. In =posedWorld= the same edge supplies both the point and
+the pose, including a stated edit or an originless carried child.
+For a nonzero local point, even a tiny one, compose as before. Do not
+reassociate the two transforms: rounding can change a boundary test.
+
+Repeat =movement_pressure_bench.mjs 200= on the four-point chain:
+
+| Third batch per edit        | Compositions | Measurements | V8 bytes |
+|-----------------------------+--------------+--------------+----------|
+| Previous projection         |          436 |          609 |   427699 |
+| Omit the last rotation      |           32 |          609 |   312010 |
+| Add fixed arity and leaf cut |           32 |          609 |   292047 |
+
+[ev_5d1c035c6684] [ev_8c5a1d22e4bf] [ev_d149bd5ed08d]. For zero,
+50 and 200 unrelated pairs, compositions are now 32 in all three cases.
+The newest run was faster /with/ 200 laws than without, so the wall
+clock cannot establish an interaction speedup. The comparison against
+24,000 full pose readings checked rotations, carried and stated bases,
+zero, signed zero and nonzero local points. The regression in
+=test/js/laws/whole_law_gate_test.mjs= checks both readers during a hand edit.
+
+We also tried saving a valid distance by exact displacement, radius
+and self-span status, keyed weakly by expression. Every check still
+had to read both endpoints. It took 291,115 B/edit [ev_2ea8a6fb15b5].
+A paired control alternated cached, plain, plain, cached in one process,
+six rounds of 55 sweeps over 200 laws per cell. Median thread ns/law
+(cached vs plain) were 11,356 vs 11,544 at rest and 11,307 vs 9,646
+with alternating tiny displacements [ev_f20ea1f74473]. The stationary
+difference was small beside run-to-run variation. Discard the cache.
+Check exactly two inputs, preserve =Math.hypot= and the exact self-span
+rule, and share only the immutable success value.
+
+At this stage completion still visited all 812 frames across two ticks.
+A leaf needs no iterator but it still needs a rest, flight and comparison
+check. An installation counts as a child.
+
+*** Who still has a choice?
+:PROPERTIES:
+:ID: pressure-finished-tree
+:MODULE: assets/js/turtling/laws/verdict.js assets/js/turtling/frame_tree.js assets/js/turtling/scheduler.js
+:LENS: experiment
+:END:
+
+#+begin_src sh
+node --expose-gc test/js/profile/movement_pressure_bench.mjs 200
+node --expose-gc test/js/profile/movement_pressure_bench.mjs 200 --recheck
+#+end_src
+
+For three connected distances and 200 unrelated ones:
+
+| Per accepted edit and two ticks | Previous | Now | Now, --recheck |
+|---------------------------------+----------+-----+----------------|
+| Private trial, local            |        3 |   3 |              3 |
+| Private trial, unrelated        |      200 |   0 |              0 |
+| Effective proposal              |      203 | 203 |            203 |
+| Prepared placement              |      203 | 203 |            203 |
+| Completion visits               |      812 |   0 |            812 |
+
+[ev_d149bd5ed08d] [ev_f975d7503e2d] [ev_65eebb8d43eb]. A shared origin
+is not a reason to trust a previous verdict. The subtraction here is
+a question of /when a check can change a choice/, not a cache. See
+[[id:propagation-branch-proof][the branch argument]] and the negative controls in
+=test/js/laws/whole_law_gate_test.mjs=.
+
+=--recheck= asserts that the scheduler is done, then reasserts that
+value through the public setter before each tick. The setter cannot
+vouch for the tree. Inspector counts in four fresh processes were
+812, 0, 0, 812. The clock varied even between identical controls.
+Use the counts, not a promised frame time. The fixture still drains
+all channels; zero completion visits does not mean zero settlement cost.
+
+=allDone= collects the command count on the same walk, excluding
+installation subtrees from that count but not from completion.
+A parked tree still needs to be asked: mail or presence can wake it.
+Only a tree of finished runs with no flight or comparison outstanding
+can skip a repeat walk. Check =test/js/runtime/scheduler_test.mjs=.
+
+*** Replay only what the placement can change
+:PROPERTIES:
+:ID: pressure-placement-replay
+:MODULE: assets/js/turtling/scheduler.js assets/js/turtling/laws/verdict.js
+:LENS: experiment
+:END:
+
+#+begin_src sh
+node --expose-gc test/js/profile/movement_pressure_bench.mjs 200 --cold
+node --expose-gc test/js/profile/movement_pressure_bench.mjs 200 --frozen
+#+end_src
+
+=--frozen= supplies one unrelated endpoint with a current observation
+equal in value to its mechanical pose. This must disable sharing even
+though the answers happen to match. Run frozen, ordinary, ordinary,
+frozen in fresh processes. The benchmark separately collects inspector
+counts after the timing batches [ev_f067c8638238].
+
+| Per edit                         | Frozen | Ordinary |
+|----------------------------------+--------+----------|
+| Private trial                    |      3 |        3 |
+| Effective proposal               |    203 |      203 |
+| Prepared placement               |    203 |        2 |
+| Total measurements               |    409 |      208 |
+| Applications of a pose to a point |    812 |      411 |
+
+The 200 independent distances and one unmoved chain span do not need
+a second measurement. The previous unguarded full sweep also took 409
+[ev_463d0fe9bee2]. This isolates the placement cut: the original
+ordinary case is now =--cold=, without [[id:pressure-hand-background][cross-request evidence]].
+The paired third batches allocated 267/280 kB frozen and 218/244 kB ordinary.
+These figures include two ticks and drains, not a browser frame.
+
+See [[id:propagation-placement-replay][what can be shared]] and the accessor, frozen observation,
+moved ancestor, mixed pin and aimed carrier cases in
+=test/js/laws/whole_law_gate_test.mjs=.
+
+*** What survives the next stated world edit?
+:PROPERTIES:
+:ID: pressure-hand-background
+:MODULE: assets/js/turtling/scheduler.js assets/js/turtling/laws/verdict.js
+:LENS: experiment
+:END:
+
+#+begin_src sh
+for args in '200 --cold' '200' '200' '200 --cold' '0' '50' '200 --drift' '200 --frozen'; do
+  node --expose-gc test/js/profile/movement_pressure_bench.mjs $args
+done
+#+end_src
+
+=--cold= withholds the finished-tree flag only during admission. It
+disables cross-request evidence, not the earlier placement cut or the
+idle-tick shortcut. This is the previous algorithm, not the cost of
+building a new background. =--drift= moves both ends of one unrelated
+distance by the same amount, alternating between its original y and
+one unit higher, without bumping any revision. =--frozen= forces both
+full gates. Separate inspector counts from timing [ev_0020af5b5267].
+
+| 200 pairs per edit | Measurements | Pose applications | Third-batch kB/edit |
+|--------------------+--------------+-------------------+---------------------|
+| Frozen             |          409 |               812 |                 271 |
+| Cold               |          208 |               411 |             229/222 |
+| Same hand          |            7 |                10 |             145/143 |
+| One pair drifting  |          7.5 |                11 |                 143 |
+
+The half is an average: 8 away, 7 home. Throwing away the entire
+background for each such movement cost 409 kB/edit [ev_b741005e8af1].
+Keep the original evidence and reopen the moved points' laws instead.
+
+The paired cold medians were 0.560 and 0.549 ms; warm, 0.384 and
+0.401 ms. These are Node steps, not frame times. The warm counts
+stayed at seven with 0, 50 and 200 unrelated pairs, but the medians
+did not: the [[id:propagation-hand-background][input comparisons]] are still linear. A new cohort
+or a changed placement can also require rebuilding the evidence.
+
+*** Before shared admission: the same landing is not the same drag
+:PROPERTIES:
+:ID: pressure-pointer-frontier
+:MODULE: test/js/profile/hand_scan_bench.mjs assets/js/turtling/laws/gesture.js assets/js/turtling/scheduler.js
+:LENS: experiment
+:END:
+
+The preceding seven measurements apply to an explicit =world=
+request. They are not the cost of a pointer move. To separate the
+reference from the drag intent, vary them independently and then run
+=createGesture.pointerMove= with a fixed camera and a single candidate.
+=--unstated= means null, not the string =own=. The pointer path asserts
+that every sample actually reached admission with null and drag intent.
+
+#+begin_src sh
+p=test/js/profile/hand_scan_bench.mjs
+for args in '' '--drag' '--unstated' '--unstated --drag' '--pointer'; do
+  node --jitless "$p" 200 $args --readouts --blocks
+  node "$p" 200 $args --paper
+done
+node --jitless "$p" 200 --pointer --readouts --return --blocks
+node "$p" 200 --pointer --return --paper
+#+end_src
+
+One accepted sample from x=0 to x=1, after 250 warmups. The counts
+are from the readout fixture; the pose columns are a separate paper
+inspection without readouts. Both fixtures have four connected
+points and 200 independent distances [ev_a46d91eac893].
+
+| Request             | distance.measure | readout.unchanged | origin x | local x | handBase |
+|---------------------+------------------+-------------------+----------+---------+----------|
+| world               |                7 |                 0 |        1 |       0 | no       |
+| world + drag        |                7 |                 0 |        1 |       0 | no       |
+| null                |              206 |               200 |        0 |       1 | yes      |
+| null + drag         |              206 |               200 |        0 |       1 | yes      |
+| pointerMove         |              206 |               200 |        0 |       1 | yes      |
+
+On the return sample the hand base clears; the same count difference
+persists [ev_b654f120dbe3]. =unchanged= counts comparisons, not 200
+changed values. At 0, 200 and 500 unrelated pairs without readers,
+pointer measurements were 6, 206 and 506. The explicit world route
+still ran 503 witness predicates at 500 pairs. =--blocks= reports
+[file, function, entry count, hottest range count, source offset];
+it omits small counts except for selected functions. Use jitless for
+counts only; optimized code can lose inspector coverage.
+
+**** Which clock?
+:PROPERTIES:
+:ID: pressure-hand-clocks
+:MODULE: test/js/profile/movement_fixture.mjs assets/js/turtling/compositor.js
+:LENS: experiment
+:END:
+
+#+begin_src sh
+p=test/js/profile/hand_scan_bench.mjs
+for args in '0' '200 --bare' '200' '500 --bare' '500' '200 --pointer' '200 --pointer --readouts'; do
+  node "$p" $args
+done
+node "$p" 200 --pointer --readouts --cpu
+node "$p" 500 2500 --cpu
+#+end_src
+
+Default: 1,600 steps. Times below are medians in microseconds for
+admission (including pointer dispatch if selected), two ticks and two
+drains, measured separately. Ranges are two process medians, not
+confidence intervals. The harness also prints p95. =--bare= leaves
+the same number of extra points but removes their distances.
+
+| World route       | hand    | ticks | drains  |
+|-------------------+---------+-------+---------|
+| 0                 | 108–119 |     2 |       2 |
+| 200 bare          | 111–117 |     3 |   93–95 |
+| 200 constrained   | 217–233 |     3 | 107–113 |
+| 500 bare          |     115 |     3 |     280 |
+| 500 constrained   | 399–416 |   3–4 | 328–333 |
+
+At 500 pairs, =proposalRows= accounted for 6,881 of 10,508 samples
+inside the world hand; the harness drain took another 7,804 of 18,806
+total samples [ev_26db386a4fbf]. In a separate 200-pair comparison,
+pointer admission took 406–470 µs, or 644–694 µs with 200 independent
+readouts. With readouts, =lawViolation= and =recompute= respectively
+accounted for 2,624 and 2,833 of 7,733 pointer-hand samples
+[ev_081ccdd17d50]. CPU counts include descendants; do not add nested
+counts or treat samples as elapsed times.
+
+The fixture drains each non-root channel, even when empty. The
+production compositor also visits the registry but checks pending
+sheets as well. A separate =--paper= take found two head updates and
+zero channel events at 0, 200 and 500 pairs [ev_f4c7baaad9f9]. A
+dirty-channel list alone would miss the visible change. These runs
+exclude DOM, real picking, the renderer and browser scheduling.
+See [[id:propagation-change-discovery][what a negative answer requires]].
+
+*** Five checks on the pointer path
+:PROPERTIES:
+:ID: pressure-shared-hand
+:MODULE: test/js/profile/hand_scan_bench.mjs assets/js/turtling/scheduler.js
+:LENS: experiment
+:END:
+
+Use the [[id:pressure-pointer-frontier][same pointer harness]] after the cut. The original =--full=
+control below withheld the finished-tree proof and dropped the
+readout hint, but still allowed =unchanged= to skip arithmetic.
+The [[id:pressure-paper-membership][current control]] also withholds the readout basis. Neither
+substitutes a stated placement or changes the reference.
+
+#+begin_src sh
+p=test/js/profile/hand_scan_bench.mjs
+for args in '--full' '' '' '--full'; do
+  node "$p" 200 --pointer --readouts $args
+done
+for args in '0' '200 --readouts --full' '200 --readouts' '200 --readouts --return' '500'; do
+  node --jitless "$p" $args --pointer --blocks
+done
+node "$p" 200 --pointer --paper
+node "$p" 200 --pointer --paper --return
+#+end_src
+
+The same pointer sample, 200 independent distances and 200 independent
+readouts. Counts are function entries, not estimates of elapsed time.
+
+| Admission                | distance.measure | readout.unchanged | pointSubjects |
+|--------------------------+------------------+-------------------+---------------|
+| Original                 |              206 |               200 |           221 |
+| Shared proposal alone    |                5 |               200 |           221 |
+| Both controls withheld   |              206 |               200 |           221 |
+| Shared scope and notices |                5 |                 0 |            20 |
+
+Sources: original [ev_314355610c59], proposal alone
+[ev_1f02c090968e], paired controls [ev_c3ff87c65ac9].
+The five are three private measurements and two affected proposal
+measurements. No stated placement gate runs. The number held at 0,
+200 and 500 unrelated pairs and on the return sample. The landing
+still uses a local pose at x=1 with the original origin and a retained
+base, which clears on return [ev_262c0f4d4c38].
+
+With the 200 readers, two full-control hand medians were 1,155 and
+698 µs; the two ordinary medians were 328 and 246 µs [ev_f3cd5573b1c2].
+These are 1,600-step Node runs, not browser frame times. Timing was
+noisy; use the paired work counts to locate the change. Before
+[[id:pressure-owned-hand][owned poses]], warm reads scaled with scene size: 30, 430 and 1,030 atom dereferences
+at 0, 200 and 500 pairs respectively [ev_c3ff87c65ac9]. The
+[[id:pressure-hand-clocks][fixture drain]] is not the live compositor.
+
+*** Who is waiting for paper?
+:PROPERTIES:
+:ID: pressure-paper-membership
+:MODULE: test/js/profile/hand_scan_bench.mjs assets/js/turtling/sheet.js assets/js/turtling/laws/readout.js
+:LENS: experiment
+:END:
+
+#+begin_src sh
+p=test/js/profile/hand_scan_bench.mjs
+node --jitless "$p" 500 --pointer --readouts --flush
+node --jitless "$p" 500 --pointer --readouts --flush --return
+node --jitless "$p" 200 --pointer --readouts --full --blocks
+#+end_src
+
+=--paper= inventories a headless fixture by draining every channel.
+=--flush= instead gives the compositor the stage, flushes once to
+consume earlier work, then measures a movement and an idle pass.
+It counts frames yielded to materialization, channel drains and
+calls to the readout store's eligibility predicate. It does not count
+GPU work. On 1,006 frames and 500 scalar readers [ev_e502fd130181]:
+
+| Pass           | Paper offered | Channels drained | Readout drains | Eligibility checks |
+|----------------+---------------+------------------+----------------+--------------------|
+| Outward/return | P0, P1        |                0 |              3 |                  0 |
+| Idle           | none          |                0 |              3 |                  0 |
+
+Flight discovery, presenting layers and positioning groups can still
+walk the registry. A drain with waiting builders retains its original
+identity snapshot. A catch that wakes a new frame during materialization
+can force a live registry walk for the remainder of that pass.
+
+At 200 pairs the stronger =--full= control runs 206 distance measurements
+and 200 scalar computations. The ordinary move runs five measurements
+and no unrelated scalar arithmetic [ev_e502fd130181]. Compare
+[[id:propagation-pending-work][what a drain is allowed to skip]].
+
+*** The warm hand no longer polls the world
+:PROPERTIES:
+:ID: pressure-owned-hand
+:MODULE: test/js/profile/hand_scan_bench.mjs test/js/profile/movement_pressure_bench.mjs
+:LENS: experiment
+:END:
+
+#+begin_src sh
+p=test/js/profile/hand_scan_bench.mjs
+for n in 0 50 200 500; do
+    node --jitless "$p" "$n" --pointer --readouts --blocks
+done
+node --jitless "$p" 200 --pointer --readouts --full --blocks
+node --jitless "$p" 500 --pointer --readouts --flush
+node --expose-gc test/js/profile/movement_pressure_bench.mjs 200 --drift
+#+end_src
+
+Count hand entries for =observable.js:deref=, =frame.js:get parent=,
+=frame.js:get origin= and =authored.js:measure=. Each unrelated pair
+adds two points, one distance and one independent reader. The hand
+sample is outward after 250 warm-up cycles. The final column gives
+two medians from separate 1,600-step runs /without/ coverage.
+
+| Pairs | Atom reads | Parents | Origins | Distances | Hand µs |
+|-------+------------+---------+---------+-----------+---------|
+|     0 |         32 |     132 |      42 |         5 | 130/126 |
+|    50 |         32 |     132 |      42 |         5 | 140/140 |
+|   200 |         32 |     132 |      42 |         5 | 148/151 |
+|   500 |         32 |     132 |      42 |         5 | 160/163 |
+
+Coverage [ev_fcd83c125acb]; timings [ev_98e3349560d5].
+At 200 pairs the full control made 633 atom reads, measured 206
+distances and ran 200 scalar computations. At 500 the return sample
+made 31 atom reads. The live flush received two heads and drained no
+channels. Flat counts are not flat elapsed time; these are not browser
+frame times. The headless fixture still explicitly drains all channels.
+
+=--drift= now replaces both positions through the atom before the
+timed hand. It no longer edits published coordinates. See
+[[id:propagation-hand-enrollment][what survives a hand and what must wake a law]].
+
+*** A turn does not interrogate fixed siblings
+:PROPERTIES:
+:ID: pressure-placement-basis
+:MODULE: test/js/profile/placement_basis_bench.mjs assets/js/turtling/frame_tree.js
+:LENS: experiment
+:END:
+
+#+begin_src sh
+node --jitless test/js/profile/placement_basis_bench.mjs
+node --test test/js/runtime/world_transform_test.mjs
+#+end_src
+
+Warm one carried tip and 0, 50 or 500 fixed siblings. Turn the rider,
+read the tip, then deliberately revisit every sibling. Before the
+[[id:propagation-placement-basis][basis change]], the turn read 1, 51 or 501 origins, respectively
+[ev_3a5fa74cc54b]. Now it reads none. Reading the tip checks three
+edges and makes two compositions, including the tip's own motion.
+Reading all 500 siblings still checks 500 edges but composes none
+and preserves each answer's identity [ev_4597dceea46d].
+
+With 0, 200 and 500 independent spans the warm pointer still makes
+32 atom reads and five distance measurements [ev_31639e043991].
+Shifting one independent pair twice and returning it home costs
+six, six and five measurements, with no full-array filter to restore
+[[id:propagation-ordered-obligations][declaration order]] [ev_4597dceea46d]. This is a work count, not a
+claim that drawing all visible objects is constant time.
+
+** Eight samples, one rebuild
+:PROPERTIES:
+:ID: pressure-drag-life
+:END:
+
+=moveGesture= visits coalesced samples. The bench starts farther downstream:
+each sample is an accepted motion, with the same final x per batch. The
+readout drains and the scheduler ticks once. Five windows of 600 batches
+per world; last window in decimal kB [ev_4981ba1a5cfa]:
+
+| requests/batch | point only | with petal | petal rebuilds/batch | hand share with petal |
+|----------------+------------+------------+----------------------+------------------------|
+|              1 |         33 |        105 |                    1 |                    37% |
+|              8 |        216 |        396 |                    1 |                    69% |
+
+At eight samples the petal's post-GC heap ran from 15.11 to 15.42 MB
+over all five windows, with four frames, four registry entries and no
+mailbox growth. No evidence of retention proportional to the hundreds
+of MB allocated per window; not proof of no leak. The burst does not
+estimate browser sample frequency. Keep path-dependent choices, reversals
+and refusal history; coalesce presentation, not a mathematical path.
+
+** The editor and the clock
+:PROPERTIES:
+:ID: pressure-fold-life
+:END:
+
+In software Chromium, alternate 2 and Backspace after =fw 1= following
+80 prose/code chapters. In a separate allocation pass over 32 keys,
+19% of bytes were under the fold search callback. It asked CodeMirror
+which line contains the same offset for each candidate opener. Read it
+once per query. Real CM Text, warm outline, 40 tail lines per pass:
+
+| cells | allocated before → after | median ms before → after |
+|-------+--------------------------+--------------------------|
+|    80 |       188 kB → 12.8 kB   |           0.269 → 0.035 |
+|   800 |      1800 kB → 10.0 kB   |           6.722 → 0.274 |
+
+[ev_69aa997357a8] [ev_0895d7101762]. The cheap scan still grows with
+cell count. Browser sampled allocation fell from 17.7 to 14.7 MB; the
+leading remaining sites were two whole-document string reads and the
+outline rebuilt for each new document. Keydown to next RAF p95 went
+83 → 104 ms, /not/ a demonstrated frame win. SwiftShader, varying load,
+different dev builds; RAF is not presentation [ev_15ec18297156]
+[ev_c6ffbfb180b7]. Measure a shared immutable text view per document
+before adding a cross-edit cache.
+
+=gc_profile.mjs --software --native-edit --window=2000= found no traced
+GC pause or listener growth in core wait, two visible waits and core
+wait after removal. These are running clocks, not idle pages. The
+=renderedDeg= style read appeared in all three CPU passes; it must see
+the pre-retarget transform (D079). Compare a paused clock before blaming
+layout or changing read order [ev_b40010b414d4].
+
+** What the recent geometry change cost
+:PROPERTIES:
+:ID: pressure-meet-comparison
+:END:
+
+Two temporary ABBA comparisons, ten 30k-call batches per implementation
+per mix, equal outputs. Finite mixes rose from about 2260 to 2375 B/call
+and 1.37–1.40 to 1.48–1.51 µs. Guarded mixes fell from 3359 to 2979 B;
+timing was mixed. Common cuts rose by 40–51 B [ev_2523650b5621]. Real
+regression, wrong scale to explain a 200-pair drag. Likewise, holding
+768 strokes fixed but changing 12 to 768 scheduler cuts raised the
+headless median from 25 to 61 ms for the /whole score/ [ev_39e3076ec059].
+Count obligations, instants and requests separately from visible ink.
 
 * MOVEMENT LATENCY
 :PROPERTIES:

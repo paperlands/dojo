@@ -1,0 +1,16 @@
+hide
+fn note(t) (90*cos(t),90*sin(2*t),t/3-60)
+fn floor(p) (p.x,p.y,-92)
+fn wall(p) (p.x,118,p.z)
+fn side(p) (-118,p.y,p.z)
+
+color teal
+bold 2
+let song = path(note,0..360)
+bold 1
+color silver
+let shadow = path(floor,song)
+color steelblue
+let across = path(wall,song)
+color coral
+let rise = path(side,song)

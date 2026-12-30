@@ -1,0 +1,59 @@
+* FOOTPRINTS **
+:PROPERTIES:
+:ID: frag-footprints
+:TYPE: pattern
+:INVARIANCE: invariant
+:THEME: Movement
+:STATE: interwoven
+:TOWARD: [[id:codex-vision-movement]]
+:LINEAGE: [[id:codex-prim-se3]] [[id:codex-corpus-beast-fable]] [[id:codex-vision-movement]]
+:END:
+#+title: Footprints
+#+FILETAGS: :codex:fragment:movement:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+There were two who could not reach the spot over /there/.
+
+The first would only step. Straight. Forever. A road that never bends. "I go," it said, "and I never
+waste a breath on turning."
+
+The second would only turn. On the spot. Facing every way there is. "I aim," it said, "and I never
+waste a breath on leaving."
+
+The page was full of spots over there. They wanted them all. Neither, alone, could have one.
+
+So they tried together. Turn to aim. Step to spend the aim.
+
+#+BEGIN_SRC paperlang
+fw 50
+rt 90
+fw 50
+#+END_SRC
+
+The turn draws nothing. Watch what it does to the next step. The aim is spent. A corner is born.
+That little L is the proof: two moves, and the flat world opens.
+
+They have been walking together ever since. One behaviour each, and the world between them. Nothing
+else is ever added. Every figure is only these two, stitched. Step. Turn. Step. Turn.
+
+Follow any animal's tracks in snow and you can tell which of the two was spent, and when. The hare
+leaves mostly step, proud and straight. The fox leaves step and turn braided so fine no eye can say
+where one mending ends and the next begins. The snow keeps every aim. The page does too.
+
+- Never turn. Only =fw=. What trail? (The first, alone, still going.)
+- Only turn. Only =rt=. Where does the head go? (The second, alone, still aiming.)
+- Change the corner. =rt 120=, =rt 144=, a number you invent. Which turns come home, and which never
+  do? ([[id:frag-roundness][Roundness]] closes when the full spin is true.)
+- Make both tiny. What happens to the corners when they almost vanish?
+
+The first looked at the L.
+
+"I thought stepping was the whole of it."
+
+"I thought turning was," said the second.
+
+They have not finished the argument. They only walk it.
+
+This is the floor. [[id:prim-fw]] · [[id:prim-rt]] · [[id:prim-lt]] · [[id:gettingstarted]] ·
+[[id:frag-roundness]] · [[id:frag-a-corner]].

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Where is home? · Geometry Garden</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="garden.css">
+<style>
+main{max-width:890px}
+h1{font-size:clamp(30px,4vw,43px)}
+section{display:grid;grid-template-columns:1.4fr 1fr;gap:24px;margin:18px auto;align-items:start}
+#board{width:100%;display:block;stroke:none;cursor:crosshair;user-select:none}
+#board text{font:14px system-ui;fill:#657476;text-anchor:middle}
+#board .dot{fill:#cecbbd;stroke:none}
+#board .home{fill:var(--paper);stroke:var(--plum);stroke-width:2.5}
+#board .tip{fill:var(--blue);stroke:var(--paper);stroke-width:2}
+#board .at{font-weight:bold;fill:var(--plum)}
+#compass, .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#compass{justify-content:center;margin-bottom:6px}
+button{font-size:15px;padding:7px 12px}
+#test{background:var(--blue);color:white}
+#board:focus-visible{outline:2px dotted var(--blue)}
+#note{margin:.6em auto;font:21px/1.32 Georgia,serif;min-height:2.6em}
+#lead{max-width:740px}
+small{display:block;font-size:14px;line-height:1.45;margin:8px 0}
+#legend{text-align:center}
+.gold{color:#925f00}
+.blue{color:var(--blue)}
+#program{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+pre{margin:0;font:16px/1.55 monospace}
+input{background:#fff2c9;border:1px solid #caa14c;color:#754900;border-radius:4px;padding:1px 4px;width:10ch;font:inherit}
+#known{font:15px/1.4 monospace;color:var(--plum);margin-top:8px}
+#peek{color:var(--blue);margin:12px 0}
+details{margin:15px 0}
+details p{margin:.7em 0}
+[hidden]{display:none}
+@media(max-width:700px){section{display:block;margin-top:10px}main{max-width:470px}#board{max-height:43vh}#note{font-size:19px}#legend{font-size:13px}#program{font-size:14px}#compass button{padding:5px 10px}#lead{font-size:14px}}
+#dial{stroke:none;width:100%;max-height:320px}
+#dial .nest{fill:var(--paper);stroke:var(--plum);stroke-width:3}
+#dial .landing{fill:var(--blue)}
+#dial .peg{fill:var(--gold)}
+#angle{width:min(100%,300px);accent-color:var(--blue)}
+#generator select{font:inherit;color:var(--ink);background:#fff2c9;border:1px solid var(--gold)}
+</style>
+<main>
+<div class="top"><a href="index.html">← Garden</a><button id="reset">First drawing</button></div>
+<h1>One drawing, two instructions</h1>
+<p id="lead">I hid one line of my walk. Your turtle tries <code>fw 1</code> in its place. Both draw the same two wings. How could you tell if you guessed my line?</p>
+<section>
+<div>
+<div id="compass"></div>
+<svg id="board" viewBox="0 0 480 416" tabindex="0" aria-label="Choose the start by tapping a dot or using the arrow keys. Enter runs the hidden walk."></svg>
+<small id="legend"><b class="gold">Dashes · your prediction</b> &nbsp; <b class="blue">Ink · my walk</b><br>Tap a dot to move the start, or use the arrow keys.</small>
+<div id="known"></div>
+</div>
+<div>
+<div class="row"><button id="test">Run my walk</button><button id="land" hidden>Start at my landing</button></div>
+<p id="note" role="status"></p>
+<small id="invite"></small>
+<div id="program"><pre>def wing do
+  fw 2
+  lt 90
+  <input id="line" value="fw 1" aria-label="Your guess for the missing instruction" spellcheck="false" maxlength="12">
+  rt 90
+  fw 2
+  lt 90
+  fw 1
+  lt 90
+end</pre><pre id="call"></pre></div>
+<small>Edit the gold line to change your prediction. Try <code>fw n</code> or <code>goto x y</code> with whole numbers from −6 to 6.</small>
+<details><summary>See my hidden line</summary><pre id="peek"></pre><p>Can you keep the first drawing but make a walk that comes home from <em>every</em> start?</p></details>
+</div>
+</section>
+<details id="generator">
+<summary>Make a home for every angle</summary>
+<p>Start at the fixed dot (2, 1). Two jumps without ink will place the purple ring. Can you choose their lengths so my walk always lands in the ring? Negative jumps travel backwards.</p>
+<section>
+<div><svg id="dial" viewBox="0 0 360 320" aria-label="Purple starting ring and blue landing around the fixed gold dot"></svg>
+<small>Purple ring · your start &nbsp; Gold · fixed dot &nbsp; Blue · landing</small></div>
+<div>
+<label for="angle">Turn the page: <output id="degrees"></output></label><br>
+<input id="angle" type="range" min="0" max="360" value="45">
+<pre>jmpto 2 1
+lt <span id="theta"></span>
+jmp <select id="across" aria-label="First jump"></select>
+lt 90
+jmp <select id="up" aria-label="Second jump"></select>
+rt 90
+let nest</pre>
+<small id="measure" role="status"></small>
+<button id="try">Run both wings</button>
+</div></section>
+<details><summary>Take this program into Dojo</summary><pre id="made"></pre></details>
+</details>
+<details><summary>Why does a different home appear when you turn?</summary>
+<p>One turtle walks a distance. The other goes to a fixed dot, (2, 1). At first they visit that dot at exactly the same moment, twice. They can repeat this picture forever without showing you the difference.</p>
+<p>After the last visit to that dot, the turtle always walks two steps and then one around a corner. Moving the start cannot move the landing. Turning the start swings that little tail around the fixed dot. The four landings make a square.</p>
+<p>Try the reverse: start at one of those landings, facing the way that found it. Now the walk closes. Can you predict a fifth home if turns of 45° were allowed?</p>
+<p>With <code>fw 1</code> instead, no instruction refers to a fixed place. Each wing turns the turtle halfway around. The second wing then cancels the first wing’s displacement, even when you change that forward distance.</p>
+</details>
+<details><summary>Copy your whole prediction into Dojo</summary><pre id="copy"></pre></details>
+<footer><a href="home.html">Facing east again. Am I home?</a></footer>
+</main>
+<script type="module" src="two-homes.js"></script>
+</html>

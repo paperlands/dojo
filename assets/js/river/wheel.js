@@ -1,43 +1,19 @@
-// The meridian — the sun is pinned; the river slides beneath (id:kr-meridian).
-//
-// PRIMARY: drag-to-pan. Secondary: wheel step / restAt (instant detent).
-// Chrome (onCenter) tracks the sun mid-motion; setValue waits for onSettle.
-//
-//   onCenter — nearest seat changed (caption, corners) — never setValue
-//   onSettle — drum still — stand or restore once
-
 import { temporal } from "../utils/temporal.js"
 import { DRAG_PX } from "../utils/pan.js"
 import { nearness, shadeOf } from "./light.js"
 
-/** Quiet after the last non-drag scroll before we trust the rest (ms). */
 export const SETTLE_MS = 96
 
-// The hand's one threshold lives in utils/pan.js; re-exported so every caller
-// that names it through the wheel keeps working.
 export { DRAG_PX }
 
-/**
- * @param {HTMLElement} rail
- * @param {{
- *   onCenter?: (at: {key: string, id: string|null} | null) => void,
- *   onSettle?: (at: {key: string, id: string|null} | null) => void,
- *   onTap?: (at: {key: string, id: string|null}) => boolean,
- * }} [hooks]
- * onTap — when the finger lifts on the *already-centered* seat, return true
- * to claim the tap (e.g. keep when the caption word is ready). False/absent
- * falls through to restAt (idempotent re-seat).
- */
 export function mountWheel(rail, { onCenter, onSettle, onTap } = {}) {
     let centered = null
-    /** Last key committed to onSettle — skip re-standing the same rest. */
+
     let settled = undefined
     let queued = false
     let dead = false
     let owed = null
 
-    // One rest in flight: every scroll restarts the quiet, so the drum speaks
-    // once, when it has actually stopped.
     const settleSoon = temporal.quiet(flushSettle, SETTLE_MS)
 
     let dragging = false
@@ -139,7 +115,6 @@ export function mountWheel(rail, { onCenter, onSettle, onTap } = {}) {
         requestAnimationFrame(update)
     }
 
-    /** Seat a column under the sun (instant). Default: east-most / present. */
     function restAt(key) {
         if (dead) return
         if (rail.clientWidth === 0) {
@@ -166,8 +141,6 @@ export function mountWheel(rail, { onCenter, onSettle, onTap } = {}) {
         if (want && want.dataset.key !== centered) restAt(want.dataset.key)
     }
 
-    // Capture only after DRAG_PX so a tap still produces a clean click/seat.
-
     function onPointerDown(e) {
         if (dead || e.button !== 0) return
         if (e.target?.closest?.("[data-message], input, textarea, button, a")) return
@@ -188,7 +161,7 @@ export function mountWheel(rail, { onCenter, onSettle, onTap } = {}) {
         try {
             rail.setPointerCapture?.(e.pointerId)
         } catch {
-            /* optional */
+
         }
     }
 
@@ -223,12 +196,11 @@ export function mountWheel(rail, { onCenter, onSettle, onTap } = {}) {
         try {
             if (e?.pointerId != null) rail.releasePointerCapture?.(e.pointerId)
         } catch {
-            /* already released */
+
         }
 
         if (!wasMoved) {
-            // Tap → seat the pressed keep. Already under the sun: onTap may
-            // claim it (ready keep). Water is left for the river click (swap).
+
             const col = target?.closest?.(".river-col")
             if (col?.dataset.key && !target?.closest?.(".river-water")) {
                 if (col.dataset.key === centered && onTap?.(whereOf(col))) return

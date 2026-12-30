@@ -1,0 +1,33 @@
+* shout — CALL INTO THE ROOM
+:PROPERTIES:
+:ID: prim-shout
+:TYPE: primitive
+:PRIMITIVE: gesture
+:OF: codex-prim-communication
+:TOWARD: [[id:codex-vision-shared-room]]
+:PART_OF: [[id:codex-prim-communication]]
+:GROUND: =deck.ex:18= /(Shout a Message)/ · =communication_test.mjs:583= /(=shout 'beat' 120= — the call as it leaves)/ · =scheduler.js= /(=deliverShout= — one letterbox each, the caller's too; never the same word twice)/.
+:END:
+#+title: shout — Shout a Message
+#+FILETAGS: :codex:primitive:command:communication:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*=shout 'beat' 120= throws a word into the room. Every walker hears it land in their letterbox —
+and not one of them is made to do a thing. A call is a gift, never a command.*
+
+It is the call across the playground: /coo-ee!/ The word in quotes is the call's name; the second
+thing rides along with it — a number, or another word (=shout 'color' 'red'=). A bare =shout 'go'=
+is a call with nothing riding it, which is sometimes all a game needs.
+
+#+BEGIN_SRC paperlang
+shout 'beat' 120
+#+END_SRC
+
+Watch: /nothing moves./ That is the truth of a call — it has no hands. The word lies now in every
+letterbox in the room, even your own, waiting. The figure begins when somebody /chooses an ear/
+([[id:prim-when]]) — and nobody has to.
+
+What would you call into the room — and what would you send riding on it?
+
+/will serve./ The answer ([[id:prim-when]]) and every game of call-and-answer · the helper who wants to /tell everyone something/ ([[id:frag-follow-the-leader]]).

@@ -1,0 +1,22 @@
+hide
+let C = (3,24,0)
+jmpto 18 24
+let P
+let P.z = 0
+let distance(C,P) = 15
+
+let Q = (P.x,C.y,0)
+let R = (C.x,P.y,0)
+let K = (C.x - (Q.x - C.x)/5,0,0)
+beColour silver
+let spokes = path C P Q C R P
+beColour gold
+let thread = path K Q R
+
+let span = Q.x - K.x
+let lift = R.y - Q.y
+let reach = sqrt(span^2 + Q.y^2)
+let area = (Q.x - R.x)*lift
+let gauge = (span,reach,0)
+let rise = 2*area/15
+let tip = (span,rise,0)

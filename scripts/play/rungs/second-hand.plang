@@ -1,0 +1,11 @@
+hide
+bold 2
+color teal
+let mine = trace pointer
+color coral
+let yours = flip([1,0],mine)
+fn fold [0,1]
+color steelblue
+let ours = flip(fold,mine)
+color goldenrod
+let theirs = flip([1,0],ours)

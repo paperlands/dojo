@@ -1,0 +1,49 @@
+hide
+fn start 14
+fn trim 0
+jmp start
+
+let coralPen = when "coral" p do
+  hide
+  color coral
+  bold 2
+  goto p
+end
+
+let bluePen = when "blue" p do
+  hide
+  color steelblue
+  bold 3
+  goto p
+end
+
+jmp (0-start)
+wait 0
+
+as together do
+  hide
+  jmp start
+  wait 0
+  loop 6 do
+    jmp (my.y-trim*my.x)
+    lt 90
+    jmp (0-my.x-trim*my.y)
+    rt 90
+    wait 0.4
+    shout "coral" my.position
+  end
+end
+
+as inTurn do
+  hide
+  jmp start
+  wait 0
+  loop 6 do
+    jmp (my.y-trim*my.x)
+    lt 90
+    jmp (0-x-trim*my.y)
+    rt 90
+    wait 0.4
+    shout "blue" my.position
+  end
+end

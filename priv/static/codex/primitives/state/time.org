@@ -1,0 +1,43 @@
+* time — ONE MOMENT AFTER THE NEXT
+:PROPERTIES:
+:ID: prim-time
+:TYPE: primitive
+:PRIMITIVE: member
+:OF: codex-prim-ambient
+:TOWARD: [[id:codex-vision-movement]]
+:PART_OF: [[id:codex-prim-ambient]]
+:LINEAGE: [[id:codex-prim-communication]]
+:GROUND: =scheduler.js= /(the tick loop advances each walk until it yields a/ wait/, then resumes it at a future moment; each frame's/ =elapsedTime= /is what/ =world.time= /reads)/ · PaperLang · [[id:gettingstarted]] (=gs-time=).
+:END:
+#+title: time — One Moment After the Next
+#+FILETAGS: :codex:primitive:state:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*Your walk happens in order. This step, then that step, never both at once. That order is time, and
+the arrowhead lives one moment after the next, just as you do.*
+
+Most of the time the head walks too fast to follow, so the finished figure seems to appear all at
+once. Ask it to linger a heartbeat between steps. Now you don't just see the shape. You /watch it being
+drawn/, moment by moment:
+
+#+BEGIN_SRC paperlang
+loop 36 do
+  fw 20
+  rt 10
+  wait 1/24    # let each moment land — and watch the circle arrive in time
+end
+#+END_SRC
+
+Where the head /is/ and which way it /faces/ are where it stands in space; time is where it stands in
+the walk. Spend a moment, and it moves on to the next.
+
+You never /set/ the moment. The world keeps the true beat, and =wait= is how you spend it. When you
+want to /count/ moments, you keep a tally of your own: a name you grow one tick at a time
+([[id:prim-fn]]), a little clock riding beside the world's. The world's own clock you can read
+straight, by name. Say =world.time=, the one moment everyone in the room shares. That shared beat is
+what lets two walks move /together/.
+
+/spent by./ [[id:prim-wait]] (let a moment pass) · /counted by./ a tally you grow yourself ([[id:prim-fn]]) · /read by./ name, =world.time= · paces every walk, seen or unseen.
+/will serve./ The shared beat that lets two coupled walks move /together/ — reading another's clock to fall in step (=bird.sync=), the rhythm beneath pursuit and coordination ([[id:prim-world]]).
+/See also./ [[id:prim-state]] · [[id:gettingstarted]].

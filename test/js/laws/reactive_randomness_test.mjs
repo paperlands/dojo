@@ -39,6 +39,59 @@ function scene({ expr = 'B.x+random', feature = 'x', prefix = '', extra = '', no
     return { scheduler, host, A, B, C, tick, idle, move, samples: () => samples }
 }
 
+test('waiting behind a driven place reuses the last draw, not a new evaluation or an intermediate push', () => {
+    const { scheduler, A, B, move, samples, tick } = scene({
+        program: 'let B\nlet A\nlet C\nlet A.x >= B.x - C.x + random\nlet C.x = B.x',
+        noise: n => n / 8,
+    })
+    move(B, [10, 0, 0])
+    tick()
+    const drawn = samples()
+    assert.ok(drawn > 1)
+    drive(scheduler)
+    assert.equal(samples(), drawn)
+    near(pos(A)[0], drawn / 8)
+})
+
+test('a limit admitting a refused equality uses the draw that was refused', () => {
+    const { scheduler, A, B, move, samples, idle } = scene({
+        program: 'let B\nlet A\nlet A.x=B.x+random\nlet A.x>=B.x-2\nlet A.x<=B.y+2',
+        noise: n => n / 8,
+    })
+    move(B, [6, 0, 0])
+    drive(scheduler)
+    idle()
+    assert.equal(samples(), 2)
+    near(pos(A)[0], 0.125)
+    move(B, [6, 6, 0])
+    drive(scheduler)
+    idle()
+    assert.equal(samples(), 2)
+    near(pos(A)[0], 6.25)
+})
+
+test('a refused window keeps its draw: a new upper answer can admit the same sampled lower answer', () => {
+    const { scheduler, A, B, move, samples, idle } = scene({
+        program: 'let B\nlet A\nlet A.x >= B.x + random - 2\nlet A.x <= B.y + 2',
+        noise: n => n / 8,
+    })
+    const bounds = () => scheduler.laws.active().map(law => law.predicate).sort((a, b) => a - b)
+    assert.equal(samples(), 1)
+    assert.deepEqual(bounds(), [-1.875, 2])
+    move(B, [6, 0, 0])
+    drive(scheduler)
+    const revision = scheduler.motionRevision
+    idle()
+    assert.equal(scheduler.motionRevision, revision)
+    assert.equal(samples(), 2)
+    assert.deepEqual(bounds(), [-1.875, 2])
+    move(B, [6, 6, 0])
+    drive(scheduler)
+    assert.equal(samples(), 2)
+    assert.deepEqual(bounds(), [4.25, 8])
+    near(pos(A)[0], 4.25)
+})
+
 test('the real authored law samples exactly once at installation and settles', () => {
     const s = scene()
     assert.equal(s.samples(), 1)
@@ -159,6 +212,106 @@ test('a whole-position input preserves its point kind and snapshot', () => {
     assert.equal(s.samples(), 2)
 })
 
+test('checking a changed helper for dependencies cannot spend its first draw', () => {
+    const s = scene({ program: 'fn scale[v] 2*v\nlet held = scale[10]' })
+    const [node] = s.scheduler.readouts.list()
+    s.host.deps.mathParser.defineFunction('scale[v]', 'v*random')
+    const r = s.scheduler.readouts
+    r.dependsOnFrame(() => r.value(node.id), s.host)
+    assert.equal(s.samples(), 0)
+    s.idle()
+    near(s.scheduler.readScalar('held').value, .01)
+    assert.equal(s.samples(), 1)
+})
+test('when a live helper starts sampling, the let keeps its first realization', () => {
+    const s = scene({ program: `fn scale[v] v*2
+let held = scale[10]
+fn scale[v] v*random` })
+    assert.equal(s.samples(), 1)
+    s.idle()
+    near(s.scheduler.readScalar('held').value, .01)
+    assert.equal(s.samples(), 1)
+})
+
+test('waiting for the hand keeps the draws already made, including when an earlier call had to wait', () => {
+    for (const op of ['=', '.position =']) {
+        const s = scene({ program: '', run: false })
+        const pointer = s.scheduler.ambients.mount('pointer', { spatial: true })
+        const host = s.scheduler.hotSwapChild('second', fork('second', `fn jitter[v] v+random
+${op === '=' ? '' : 'let P'}
+let P${op} (random,jitter[pointer.x],random)`))
+        drive(s.scheduler)
+        assert.equal(s.samples(), 1, op)
+        pointer.update({ position: [10,0,0], rotation: host.transform.deref().rotation })
+        drive(s.scheduler)
+        s.idle()
+        assert.equal(host.error, null)
+        assert.deepEqual(pos(host.children.get('P')), [.001,10.002,.003])
+        assert.equal(s.samples(), 3)
+    }
+})
+test('a replaced helper cannot make its figure ask for a fresh draw on every comparison', () => {
+    const s = scene({ program: `fn scale[v] v*2
+def ray radius do
+  fw radius
+end
+let flake = ray scale[10]` })
+    s.host.deps.mathParser.defineFunction('scale[v]', 'v*random')
+    s.idle()
+    assert.equal(s.samples(), 1)
+    near(pos(s.host.children.get('flake'))[0], .01)
+})
+test('a sampled figure argument survives idle comparison and rebuilds driven by a sibling input', () => {
+    for (const argument of ['10*random', 'jitter[10]']) {
+        const s = scene({ program: `fn jitter[v] v*random
+def ray radius offset do
+  jmpto offset 0
+  fw radius
+end
+let B
+let flake = ray ${argument} B.x` })
+        const flake = s.host.children.get('flake')
+        const run = flake.runIncarnation
+        s.idle()
+        assert.equal(s.samples(), 1, argument)
+        assert.equal(flake.runIncarnation, run)
+        near(pos(flake)[0], .01)
+        s.move(s.B, [20,0,0])
+        drive(s.scheduler)
+        s.idle()
+        assert.equal(s.samples(), 1, argument)
+        assert.equal(flake.runIncarnation, run + 1)
+        near(pos(flake)[0], 20.01)
+    }
+})
+test('a sampled let retains one realization even through nested helpers and interpolation', () => {
+    const s = scene({ program: `fn jitter[v] v+random
+fn nested[t] jitter[t]
+let unused = nested[0]
+let held = nested[10]
+let text = "p[nested(0)]"` })
+    assert.equal(s.samples(), 3)
+    for (let i = 0; i < 3; i++) {
+        near(s.scheduler.readScalar('held').value, 10.002)
+        assert.equal(s.scheduler.readScalar('text').value, 'p0.003')
+        s.idle()
+    }
+    assert.equal(s.samples(), 3)
+})
+
+test('the same helper is sampled in a point declaration and driven in an explicit law', () => {
+    const s = scene({ program: `fn jitter[v] v+random
+let B
+let P = (jitter[B.x],2)
+let A
+let A.position = (jitter[B.x],2)` })
+    const P = s.host.children.get('P')
+    assert.equal(s.samples(), 2)
+    s.move(s.B, [7,0,0]); s.tick(); s.idle()
+    near(pos(P)[0], .001)
+    near(pos(s.A)[0], 7.003)
+    assert.equal(s.samples(), 3)
+})
 test('a sampled point declaration remains sampled while an explicit driven law reacts', () => {
     const s = scene({ extra: 'let P=(B.x+random,2)' })
     const P = s.host.children.get('P')

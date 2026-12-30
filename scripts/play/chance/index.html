@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chance by hand · PaperLang</title>
+<link rel="icon" href="data:,">
+<style>
+* { box-sizing:border-box }
+body { margin:0; color:#253734; background:#f7f5ec; font:16px/1.5 system-ui,sans-serif }
+main { width:min(94%,1140px); margin:3vh auto }
+header,nav,footer { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap }
+header { justify-content:space-between; border-bottom:1px solid #cbc9bb; padding-bottom:1rem }
+h1,h2,p { margin:0 }
+h1 { font:normal clamp(32px,4vw,46px) Georgia,serif }
+h2 { font:normal 24px/1.2 Georgia,serif; margin-bottom:.5em }
+small { font:bold 11px system-ui; letter-spacing:.16em; color:#526760 }
+button { border:1px solid #c8c9bc; padding:.48em .9em; color:inherit; font:inherit; background:transparent; border-radius:24px; cursor:pointer }
+button:hover { border-color:#00645c }
+button[aria-pressed=true], #run { background:#00645c; border-color:#00645c; color:white }
+article { display:grid; grid-template-columns:1.18fr 1fr; align-items:start; gap:clamp(18px,3vw,38px); margin-top:22px }
+article>* { min-width:0 }
+canvas { display:block; width:100%; background:#0c1928; border-radius:10px }
+label { display:grid; grid-template-columns:5em auto 4em; align-items:center; margin:.65em 0; gap:.5em }
+input { accent-color:#00645c; width:100%; margin:0; min-width:0; cursor:ew-resize }
+output { text-align:right; font-variant-numeric:tabular-nums }
+label,p,footer,nav { font-size:15px }
+[hidden] { display:none }
+#status { margin-right:auto; font-size:14px; color:#824327 }
+#try { margin:.65rem 0; color:#005e54 }
+textarea { display:block; width:100%; min-height:260px; height:clamp(300px,43vh,555px); padding:14px; resize:vertical; font:14px/1.52 ui-monospace,monospace; color:#253734; background:#fffef9; border:1px solid #cbc9bb; border-radius:8px }
+footer { margin:.7em 0 }
+@media (max-width:780px) { article { grid-template-columns:1fr } nav { font-size:14px } }
+</style>
+<main>
+<header><div><small>PAPERLANG &nbsp; / &nbsp; FIELD STUDIES</small><h1>Chance by hand</h1></div><nav aria-label="Studies"></nav></header>
+<article>
+<div>
+<canvas id="sky" width="1260" height="1152" role="img"></canvas>
+<label id="motion">Hand x<input id="hand" type="range" step="1"><output for="hand"></output></label>
+<label id="tilt">Tilt<input id="angle" type="range" min="-90" max="90" value="0"><output for="angle"></output></label>
+<label>Show first<input id="count" type="range" min="1"><output for="count"></output></label>
+</div>
+<div>
+<h2 id="question"></h2>
+<p id="story"></p><p id="try"></p>
+<textarea id="source" aria-label="Edit the PaperLang drawing" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="soft"></textarea>
+<footer><span id="status" role="status"></span><button id="reset">Restore</button><button id="run" title="Ctrl or ⌘ + Enter">Run</button></footer>
+</div>
+</article>
+</main>
+<script type="module" src="./study.mjs"></script>
+</html>

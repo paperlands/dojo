@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Two hands, one pen · PaperLang</title>
+<link rel="icon" href="data:,">
+<style>
+* {box-sizing:border-box}
+:root {--ink:#213d3a;--teal:#00695c;--blue:#245e9a;--red:#b24422;--rule:#c8c9bc;--paper:#faf8ef}
+body {margin:0;color:var(--ink);background:var(--paper);font:16px/1.45 system-ui,sans-serif}
+main {width:min(94%,1010px);margin:clamp(12px,3vh,32px) auto}
+header,nav,.row,.controls {display:flex;align-items:center;gap:.55em;flex-wrap:wrap}
+header {border-bottom:1px solid var(--rule);padding-bottom:.7em;font-size:14px}
+small {margin-right:auto;letter-spacing:.14em;font-weight:700}
+a {color:var(--teal);text-underline-offset:3px}
+h1 {font:normal clamp(34px,5vw,56px)/1 Georgia,serif;letter-spacing:-.035em;margin:.55em 0 .25em}
+p {margin:.35em 0 .8em}
+button {font:inherit;border:1px solid var(--rule);border-radius:8px;color:inherit;background:transparent;padding:.36em .8em;cursor:pointer;min-height:38px}
+button:enabled:hover {border-color:currentColor;background:#eaece3}
+button[aria-pressed=true],#play {color:white;background:var(--teal);border-color:var(--teal)}
+#play:hover {background:#004e43}
+button:disabled {opacity:.45;cursor:default}
+section {display:grid;grid-template-columns:1.32fr 1fr;align-items:center;gap:clamp(18px,4vw,48px);margin:1.2em 0}
+svg {width:100%;display:block;overflow:visible}
+path {fill:none;stroke-linecap:round;stroke-linejoin:round;stroke:currentColor}
+.blue {color:var(--blue)} .red {color:var(--red)}
+#stage {background:#fffdf7;border:1px solid var(--rule);border-radius:12px;cursor:crosshair}
+#stage text {font-size:7px;fill:currentColor;font-weight:650;letter-spacing:1px}
+#song {stroke:var(--teal);stroke-width:1.8}
+#prior {stroke:#978250;stroke-dasharray:2 2;stroke-width:1.15}
+#guides {stroke:#84938c;stroke-dasharray:2 2;stroke-width:.8}
+#pen {fill:var(--teal);stroke:var(--paper);stroke-width:1.4}
+#blue,#red {stroke-width:2.5}
+#beat {width:100%;margin:12px 0 4px;accent-color:var(--teal)}
+input {min-width:0;flex:1;cursor:ew-resize;accent-color:currentColor;min-height:26px}
+.row {font-variant-numeric:tabular-nums}
+.row label {font-weight:650;min-width:80px}
+output {text-align:right;font-weight:650;min-width:3.4em;font-variant-numeric:tabular-nums}
+#play {width:5.5em}
+#time {margin-left:auto}
+.controls {margin-top:1em}
+.voice {margin:1em 0}
+.voice svg {margin-top:6px;height:72px;background:linear-gradient(transparent 49%,#dfdfd4 49% 51%,transparent 51%);cursor:ew-resize;touch-action:none}
+.voice line {stroke:var(--ink);stroke-width:1.3;vector-effect:non-scaling-stroke}
+.voice path {stroke-width:2;vector-effect:non-scaling-stroke}
+.voice circle,#A,#B {fill:currentColor}
+aside p {font-size:15px}
+#question {font:normal 22px/1.35 Georgia,serif;min-height:2.7em}
+#status {color:var(--red)}
+details {border-top:1px solid var(--rule);padding:.75em 0} summary {cursor:pointer;font-weight:600}
+pre {overflow:auto;background:white;padding:1em;font-size:14px}
+@media(max-width:705px){section{grid-template-columns:1fr;gap:8px} main{max-width:490px}.voice svg{height:50px} header small{font-size:10px}button{font-size:14px}nav{gap:.32em}aside p{font-size:14px}}
+</style>
+<main>
+<header><small>PAPERLANG · FOOTPRINTS</small><a href="./bench.html">Machine garden</a></header>
+<h1>Two hands, one pen</h1>
+<p>Blue only goes sideways. Red only goes up and down. Where will their lines meet?</p>
+<nav aria-label="Choose a rhythm">
+<button data-pair="1,1,0">Together</button><button data-pair="1,1,90">In step</button><button data-pair="1,2,0">Double</button><button data-pair="3,4,0">Three against four</button>
+</nav>
+<p id="status" role="alert"></p>
+<section>
+<div>
+<svg id="stage" viewBox="-132 -112 244 244" role="img" aria-label="Two perpendicular sliders and the trail of their meeting point">
+<defs><pattern id="grid" width="15" height="15" patternUnits="userSpaceOnUse"><circle fill="#d5d7cd" r=".55" cx="0.6" cy="0.6"/></pattern></defs>
+<g transform="scale(1 -1)">
+<rect x="-90" y="-90" width="180" height="180" fill="url(#grid)" stroke="#d5d7cd" stroke-width=".55"/>
+<path d="M-90 0H90 M0 -90V90" style="stroke:#dbddd2;stroke-width:.55"/>
+<path d="M-90 -110H90 M-110 -90V90" style="stroke:#d5d7cd;stroke-width:2.5"/>
+<path id="prior"/><path id="song"/><path id="guides"/>
+<g class="blue"><path id="blue"/><circle id="A" r="4.2"/></g>
+<g class="red"><path id="red"/><circle id="B" r="4.2"/></g>
+<circle id="pen" r="3.8"/>
+</g>
+<text x="0" y="125" text-anchor="middle" class="blue">ACROSS</text>
+<text transform="translate(-121,0) rotate(-90)" text-anchor="middle" class="red">UP</text>
+</svg>
+<input id="beat" type="range" min="0" max="360" value="270" aria-label="Beat, degrees">
+<div class="row"><button id="play" disabled>Play</button><button id="start">Rewind</button><button id="end">Finish</button><output id="time" for="beat"></output></div>
+</div>
+<aside>
+<p id="question"></p>
+<div class="voice blue"><div class="row"><label for="across">Across</label><input id="across" type="range" min="1" max="6" value="1"><output id="xrate" for="across"></output></div>
+<svg viewBox="0 -105 360 210" preserveAspectRatio="none" aria-label="Sideways position by beat"><path id="xs"/><line y1="-105" y2="105"/><circle r="4"/></svg></div>
+<div class="voice red"><div class="row"><label for="rise">Up</label><input id="rise" type="range" min="1" max="6" value="2"><output id="yrate" for="rise"></output></div>
+<svg viewBox="0 -105 360 210" preserveAspectRatio="none" aria-label="Vertical position by beat"><path id="ys"/><line y1="-105" y2="105"/><circle r="4"/></svg></div>
+<div class="row red"><label for="phase">Head start</label><input id="phase" type="range" min="-180" max="180" value="0"><output id="lag" for="phase"></output></div>
+<p>Drag either wave to conduct. Tap the trail to find a beat. Tap again to find another visit. Try moving red’s head start while playing.</p>
+<div class="controls"><button id="keep">Keep a print</button><button id="clear" disabled>Lift print</button></div>
+<p id="kept" aria-live="polite">A print stays put as the players change.</p>
+</aside>
+</section>
+<details><summary>Take this score into PaperLang</summary>
+<p>On the page, pull the lower handle to conduct and the upper handle to change the head start. Try changing <code>rise</code> and leave <code>across</code> alone.</p>
+<a id="download" download="orchestra.plang">Save this score</a><pre id="source"></pre>
+</details>
+<details><summary>Play with somebody else</summary>
+<p>One person takes the beat, the other the head start. Can you flatten a circle without shortening either rail? Keep the drawing. Can you play the same drawing twice as fast without speeding up the beat?</p>
+<p><a href="../rungs/same-rails.plang">Same rails, different journeys</a> · Pull the hand across its box. At halfway, who arrived first? Move the hand up until neither player leads.</p>
+</details>
+</main>
+<script type="module" src="./orchestra.mjs"></script>
+</html>

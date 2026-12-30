@@ -5,6 +5,29 @@ import { labInputs } from '../../../assets/js/turtling/lab.js'
 
 const value = value => ({ kind: 'value', value })
 
+test('a public reading preserves the exact answer even when two fractions project to the same number', async () => {
+    const { world, turtle } = headlessWorld()
+    const run = await world.play(`let s = 1/2
+wait 1
+let s = 2/4
+wait 1
+let s = 9007199254740993/18014398509481984
+wait 1
+let s = 9007199254740993`)
+    const samples = []
+    world.interaction.subscribe('s', sample => samples.push(sample))
+    for (const t of [1000, 2000, 3000]) turtle.advance(t)
+    await run.finished
+    assert.deepEqual(samples, [
+        { kind: 'value', value: 0.5, exact: '1/2' },
+        { kind: 'value', value: 0.5, exact: '9007199254740993/18014398509481984' },
+        { kind: 'value', value: 9007199254740992, exact: '9007199254740993' },
+    ])
+    assert.deepEqual(world.interaction.read('s'), samples.at(-1))
+    assert.ok(samples.every(Object.isFrozen))
+    world.dispose()
+})
+
 test('subscribe after play observes delayed availability, before finished', async () => {
     const { world, turtle } = headlessWorld()
     const run = await world.play('wait 1\nlet s = 7\nwait 1')

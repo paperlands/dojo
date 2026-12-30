@@ -1,0 +1,24 @@
+let paper
+jmpto 0 0 600
+let lamp
+jmpto 50 0 300
+let mark
+let shadow = cast(lamp, mark)
+let ink = trace shadow
+as lamp do
+  speed 200
+  fw 100
+  speed 400
+  fw 200
+end
+as mark do
+  speed 40
+  fw 20
+  speed 140
+  fw 70
+end
+as paper do
+  turnSpeed 90
+  lt 90
+end
+wait 2

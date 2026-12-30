@@ -1,0 +1,50 @@
+hide
+let share = 1/2
+let breath = 1/2
+let earth = (0,-90)
+let sun = (0,90)
+jmpto earth
+let grass
+jmpto sun
+let sky
+jmpto 0 0
+
+fn length(v) sqrt(dot(v,v))
+
+def answer next do
+  when length(next-my.position) == 0 do
+    wait breath
+  end
+  when length(next-my.position) > 0 do
+    speed length(next-my.position)/breath
+    goto next
+  end
+end
+
+def lean home other k do
+  hide
+  color transparent
+  loop 8 do
+    wait breath
+    answer home.position+k*(other.position-home.position)
+  end
+end
+
+color silver
+let horizon = path(earth.position,sun.position)
+let soil = path((-35,earth.y),(35,earth.y))
+let light = path((-35,sun.y),(35,sun.y))
+
+fn wing(p,k) path(p,p+k*[-7,9,0],p+k*[-18,14,0],p+k*[-31,14,0],p+k*[-21,4,0],p+k*[-10,1,0],p,p+k*[-19,9,0])
+bold 3
+color teal
+let blade = wing(grass.position,1)
+color steelblue
+let feather = wing(sky.position,-1)
+
+as grass do
+  lean earth sky share
+end
+as sky do
+  lean sun grass share
+end

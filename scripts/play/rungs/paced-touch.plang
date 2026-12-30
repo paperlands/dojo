@@ -1,0 +1,22 @@
+# Paced screen stop — one continuous walk at `speed 100` cut cleanly at `guide.path`,
+# while Witness samples the walker mid-flight without knotting its trail.
+beColour slategray
+as guide do
+  path (120, -60, 0) (120, 60, 0)
+end
+
+as Walker do
+  speed 100
+  beColour tomato
+  loop until touch(guide.path) do
+    fw 200
+  end
+  label hit
+end
+
+as Witness do
+  wait 0.4
+  beColour gold
+  goto Walker.x Walker.y
+  label saw
+end

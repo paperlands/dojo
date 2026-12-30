@@ -1,14 +1,3 @@
-// Socket edge: one .catch, no outbox (lvdx-4).
-// wire.say shape (id:kc-c-wire): fire and forget; a drop is a fact, never an
-// exception. Always Promise<void> — never "ok", never undefined on the throw path.
-
-/**
- * @param {{ pushEvent?: Function, pushEventTo?: Function }} el
- * @param {string} eventName
- * @param {object} [payload]
- * @param {string | null} [selector]
- * @returns {Promise<void>}
- */
 export function safePush(el, eventName, payload = {}, selector = null) {
     let result
     try {

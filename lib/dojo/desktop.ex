@@ -1,15 +1,8 @@
 defmodule Dojo.Desktop do
   @moduledoc """
-  The one-way bridge to the Tauri shell.
-
-  The shell sets `ELIXIRKIT_PUBSUB` when it spawns the release, so seeing that
-  variable means "we are the desktop app": the shell owns the browser tab, the
-  tray and the updater, and this node only has to say when the endpoint is up.
-  On a server release the variable is unset and every function here is a no-op,
-  which is why nothing in `config/runtime.exs` has to know about it.
-
-  Messages are JSON on a single topic; the shell subscribes to `"dojo"` and
-  ignores anything it does not recognise, so adding an event is additive.
+  The desktop bridge. Tauri owns the browser tab. The release announces its
+  bound HTTP port and updates the LAN link independently of cluster rebinding.
+  Without an ElixirKit connection the shell process is absent.
   """
 
   @topic "dojo"
@@ -18,25 +11,15 @@ defmodule Dojo.Desktop do
   @spec enabled?() :: boolean()
   def enabled?, do: System.get_env("ELIXIRKIT_PUBSUB") not in [nil, ""]
 
-  @doc """
-  Announces that the endpoint is bound.
+  def network(ips), do: GenServer.cast(Dojo.Desktop.Shell, {:network, List.first(ips)})
 
-  `local_url` is what the shell opens; `lan_url` is what it offers as "Copy LAN
-  Address" — the address a peer on the same network would dial (`nil` when this
-  machine has no routable IPv4).
-  """
-  @spec ready(String.t(), String.t() | nil) :: :ok
-  def ready(local_url, lan_url) when is_binary(local_url) do
-    if enabled?() do
-      publish(%{"event" => "ready", "local_url" => local_url, "lan_url" => lan_url})
-    end
+  def announce(event, port, ip) do
+    message = %{
+      event: event,
+      local_url: "http://127.0.0.1:#{port}/welcome",
+      lan_url: if(ip, do: "http://#{:inet.ntoa(ip)}:#{port}/welcome")
+    }
 
-    :ok
-  end
-
-  defp publish(message) do
-    # A cast: with `connect: :ignore` the PubSub server is not started, and
-    # gen_server swallows the send rather than raising.
     ElixirKit.PubSub.broadcast(@topic, Jason.encode!(message))
   end
 end

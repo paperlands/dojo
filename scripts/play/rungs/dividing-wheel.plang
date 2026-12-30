@@ -1,0 +1,166 @@
+hide
+let squeeze = 1/20
+let limit = 23
+let beats = 56
+let radius = 80
+let spin = 2
+let spring = 0.27
+let rest = 2*radius*sin(11.25)
+let push = radius*(cos(spin)-1+2*spring*(1-cos(22.5)))
+let roll = sin(spin)/(2*sin(22.5))
+
+fn seed(k) (radius*cos(22.5*k+11.25),radius*sin(22.5*k+11.25))
+fn lengthOf(d) sqrt(dot(d,d))
+fn right(d) [d.y,-d.x,0]
+fn positive(a) (abs(a)+a)/2
+fn wind(p) [squeeze*p.x,-squeeze*p.y,0]
+fn follow(p,q,r) p+spring*((q-p)+(r-p))+push*right(q-r)/lengthOf(q-r)+roll*(q-r)
+fn neighbour(p,q,on) (p.x+on*(q.x-p.x),p.y+on*(q.y-p.y))
+fn crush(a,b,c,d) positive(rest-(lengthOf(a-b)+lengthOf(c-d))/2)
+
+jmpto seed(0)
+let A
+jmpto seed(1)
+let B
+jmpto seed(2)
+let C
+jmpto seed(3)
+let D
+jmpto seed(4)
+let E
+jmpto seed(5)
+let F
+jmpto seed(6)
+let G
+jmpto seed(7)
+let H
+jmpto seed(8)
+let I
+jmpto seed(9)
+let J
+jmpto seed(10)
+let K
+jmpto seed(11)
+let L
+jmpto seed(12)
+let M
+jmpto seed(13)
+let N
+jmpto seed(14)
+let O
+jmpto seed(15)
+let P
+jmpto -90 -106
+let flank
+jmpto -90 -116
+let crown
+jmpto 0 0
+
+let across = (flank.x+90>=3*limit)
+let upright = (crown.x+90>=3*limit)
+let whole = (1-across)*(1-upright)
+
+def feel a b c d do
+  hide
+  loop beats do
+    wait 0.0625
+    jmp (3*whole*crush(a.position,b.position,c.position,d.position))
+    wait 0.1875
+  end
+end
+
+def land p do
+  wait 0.125
+  jmpto p
+end
+
+def bead ahead behind do
+  hide
+  loop beats do
+    wait 0.125
+    land (follow(my.position,ahead.position,behind.position)+whole*wind(my.position))
+  end
+end
+
+let beforeA = neighbour(P.position,H.position,across)
+let afterD = neighbour(E.position,M.position,upright)
+let beforeE = neighbour(D.position,L.position,upright)
+let afterH = neighbour(I.position,A.position,across)
+let beforeI = neighbour(H.position,P.position,across)
+let afterL = neighbour(M.position,E.position,upright)
+let beforeM = neighbour(L.position,D.position,upright)
+let afterP = neighbour(A.position,I.position,across)
+color silver
+let gauge = path((-90,-106),(-90+3*limit,-106),(-90+3*limit,-116),(-90,-116))
+color coral
+bold 3
+let loadX = path((-90,-106),flank.position)
+let northEast = path(A.position,B.position,C.position,D.position)
+color steelblue
+let loadY = path((-90,-116),crown.position)
+let northWest = path(E.position,F.position,G.position,H.position)
+color teal
+let southWest = path(I.position,J.position,K.position,L.position)
+color goldenrod
+let southEast = path(M.position,N.position,O.position,P.position)
+color slategray
+bold 2
+let seamD = path(D.position,afterD.position)
+let seamH = path(H.position,afterH.position)
+let seamL = path(L.position,afterL.position)
+let seamP = path(P.position,afterP.position)
+
+as flank do
+  feel P A H I
+end
+as crown do
+  feel D E L M
+end
+as A do
+  bead B beforeA
+end
+as B do
+  bead C A
+end
+as C do
+  bead D B
+end
+as D do
+  bead afterD C
+end
+as E do
+  bead F beforeE
+end
+as F do
+  bead G E
+end
+as G do
+  bead H F
+end
+as H do
+  bead afterH G
+end
+as I do
+  bead J beforeI
+end
+as J do
+  bead K I
+end
+as K do
+  bead L J
+end
+as L do
+  bead afterL K
+end
+as M do
+  bead N beforeM
+end
+as N do
+  bead O M
+end
+as O do
+  bead P N
+end
+as P do
+  bead afterP O
+end

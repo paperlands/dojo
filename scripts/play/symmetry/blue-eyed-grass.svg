@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="474" viewBox="0 0 1040 474" font-family="DejaVu Sans,sans-serif" stroke-linecap="round" stroke-linejoin="round">
+<title>Two half-promises</title>
+<desc>At rest, grass and sky divide the distance between earth and sun into thirds. On each beat the moving pair answer their previous positions: they touch, separate, then approach the thirds.</desc>
+<defs><linearGradient id="day" x2="0" y2="1"><stop stop-color="#eaf6f9"/><stop offset="0.54" stop-color="#fffaf0"/><stop offset="1" stop-color="#f8edd4"/></linearGradient></defs>
+<rect width="1040" height="474" rx="16" fill="url(#day)"/>
+<text x="177" y="40" font-size="22" fill="#193d4c" font-weight="700" text-anchor="middle">Keep both promises</text>
+<text x="697" y="40" font-size="22" fill="#193d4c" font-weight="700" text-anchor="middle">Answer on the next beat</text>
+<path stroke="#cad4cb" stroke-width="1" fill="none" d="M348,24L348,446" />
+<path stroke="#137564" stroke-width="3" fill="none" d="M112,374.1L147.76,284.7" />
+<path stroke="#193d4c" stroke-width="2" fill="none" d="M123.88,327L135.88,331.8" />
+<path stroke="#929e9f" stroke-width="3" fill="none" d="M147.76,284.7L183.52,195.3" />
+<path stroke="#193d4c" stroke-width="2" fill="none" d="M159.64,237.6L171.64,242.4" />
+<path stroke="#d88e13" stroke-width="3" fill="none" d="M183.52,195.3L219.28,105.9" />
+<path stroke="#193d4c" stroke-width="2" fill="none" d="M195.4,148.2L207.4,153" />
+<path d="M112 374 Q88 367 75 334 Q105 345 112 374 M112 374 Q118 340 149 334 Q134 366 112 374" fill="#5e9666" opacity=".8"/>
+<path stroke="#2d67ac" stroke-width="2.2" fill="#aac9f0" d="M174.58,284.7L173.84,282.99L171.75,281.54L168.65,280.54L165.03,280.07L161.45,280.05L158.44,280.28L156.39,280.44L155.5,280.23L155.76,279.36L156.93,277.66L158.63,275.17L160.4,272.06L161.8,268.68L162.49,265.5L162.28,262.97L161.17,261.47L159.32,261.26L157.02,262.34L154.61,264.53L152.39,267.43L150.58,270.52L149.27,273.24L148.39,275.1L147.76,275.76L147.13,275.1L146.25,273.24L144.94,270.52L143.13,267.43L140.91,264.53L138.5,262.34L136.2,261.26L134.35,261.47L133.24,262.97L133.03,265.5L133.72,268.68L135.12,272.06L136.89,275.17L138.59,277.66L139.76,279.36L140.02,280.23L139.13,280.44L137.08,280.28L134.07,280.05L130.49,280.07L126.87,280.54L123.77,281.54L121.68,282.99L120.94,284.7L121.68,286.41L123.77,287.86L126.87,288.86L130.49,289.33L134.07,289.35L137.08,289.12L139.13,288.96L140.02,289.17L139.76,290.04L138.59,291.74L136.89,294.23L135.12,297.34L133.72,300.72L133.03,303.9L133.24,306.43L134.35,307.93L136.2,308.14L138.5,307.06L140.91,304.87L143.13,301.97L144.94,298.88L146.25,296.16L147.13,294.3L147.76,293.64L148.39,294.3L149.27,296.16L150.58,298.88L152.39,301.97L154.61,304.87L157.02,307.06L159.32,308.14L161.17,307.93L162.28,306.43L162.49,303.9L161.8,300.72L160.4,297.34L158.63,294.23L156.93,291.74L155.76,290.04L155.5,289.17L156.39,288.96L158.44,289.12L161.45,289.35L165.03,289.33L168.65,288.86L171.75,287.86L173.84,286.41L174.58,284.7" />
+<circle cx="147.76" cy="284.7" r="9" fill="#fff9ea"/>
+<path transform="translate(147.76 284.7) rotate(-68.2)" d="M-4,-4 L14,0 -4,4Z" fill="#193d4c"/>
+<path stroke="#cd523f" stroke-width="2.2" fill="#ffd8ab" d="M205.87,195.3L205.22,193.88L203.46,192.67L201.06,191.81L198.63,191.25L196.79,190.8L195.91,190.17L196.08,189.1L197.07,187.48L198.39,185.37L199.48,183.05L199.87,180.96L199.32,179.5L197.86,178.95L195.77,179.34L193.45,180.43L191.34,181.75L189.72,182.74L188.65,182.91L188.02,182.03L187.57,180.19L187.01,177.76L186.15,175.36L184.94,173.6L183.52,172.95L182.1,173.6L180.89,175.36L180.03,177.76L179.47,180.19L179.02,182.03L178.39,182.91L177.32,182.74L175.7,181.75L173.59,180.43L171.27,179.34L169.18,178.95L167.72,179.5L167.17,180.96L167.56,183.05L168.65,185.37L169.97,187.48L170.96,189.1L171.13,190.17L170.25,190.8L168.41,191.25L165.98,191.81L163.58,192.67L161.82,193.88L161.17,195.3L161.82,196.72L163.58,197.93L165.98,198.79L168.41,199.35L170.25,199.8L171.13,200.43L170.96,201.5L169.97,203.12L168.65,205.23L167.56,207.55L167.17,209.64L167.72,211.1L169.18,211.65L171.27,211.26L173.59,210.17L175.7,208.85L177.32,207.86L178.39,207.69L179.02,208.57L179.47,210.41L180.03,212.84L180.89,215.24L182.1,217L183.52,217.65L184.94,217L186.15,215.24L187.01,212.84L187.57,210.41L188.02,208.57L188.65,207.69L189.72,207.86L191.34,208.85L193.45,210.17L195.77,211.26L197.86,211.65L199.32,211.1L199.87,209.64L199.48,207.55L198.39,205.23L197.07,203.12L196.08,201.5L195.91,200.43L196.79,199.8L198.63,199.35L201.06,198.79L203.46,197.93L205.22,196.72L205.87,195.3" />
+<circle cx="183.52" cy="195.3" r="9" fill="#fff9ea"/>
+<path transform="translate(183.52 195.3) rotate(111.8)" d="M-4,-4 L14,0 -4,4Z" fill="#193d4c"/>
+<circle cx="112" cy="374.1" r="6" fill="#137564"/>
+<circle cx="219.28" cy="105.9" r="15" fill="#ffe3a5"/>
+<circle cx="219.28" cy="105.9" r="9" fill="#d88e13"/>
+<text x="98" y="379" font-size="15" fill="#137564" font-weight="700" text-anchor="end">Earth</text>
+<text x="245" y="111" font-size="15" fill="#975c12" font-weight="700" text-anchor="start">Sun</text>
+<text x="109" y="290" font-size="15" fill="#2d67ac" font-weight="700" text-anchor="end">Grass</text>
+<text x="218" y="201" font-size="15" fill="#cd523f" font-weight="700" text-anchor="start">Sky</text>
+<path stroke="#d3d7cd" stroke-width="1" fill="none" d="M372,374.1L1015,374.1" />
+<path stroke="#acafa2" stroke-width="1" fill="none" d="M372,284.7L1015,284.7" stroke-dasharray="4 6"/>
+<path stroke="#acafa2" stroke-width="1" fill="none" d="M372,195.3L1015,195.3" stroke-dasharray="4 6"/>
+<path stroke="#d3d7cd" stroke-width="1" fill="none" d="M372,105.9L1015,105.9" />
+<text x="412" y="79" font-size="14" fill="#193d4c" font-weight="600" text-anchor="middle">Start</text>
+<path stroke="#d1d3c9" stroke-width="1.25" fill="none" d="M412,105.9L412,374.1" />
+<path stroke="#137564" stroke-width="2" fill="#a7d7bf" d="M412,374.1L401.57,360.69L385.18,353.24L365.81,353.24L380.71,368.14L397.1,372.61L412,374.1L383.69,360.69" />
+<circle cx="412" cy="374.1" r="3.5" fill="#137564"/>
+<path stroke="#2d67ac" stroke-width="2" fill="#aecfeb" d="M412,105.9L422.43,119.31L438.82,126.76L458.19,126.76L443.29,111.86L426.9,107.39L412,105.9L440.31,119.31" />
+<circle cx="412" cy="105.9" r="3.5" fill="#2d67ac"/>
+<text x="524" y="79" font-size="14" fill="#193d4c" font-weight="600" text-anchor="middle">Beat 1</text>
+<path stroke="#d1d3c9" stroke-width="1.25" fill="none" d="M524,105.9L524,374.1" />
+<path stroke="#137564" stroke-width="2" fill="#a7d7bf" d="M524,240L513.57,226.59L497.18,219.14L477.81,219.14L492.71,234.04L509.1,238.51L524,240L495.69,226.59" />
+<circle cx="524" cy="240" r="3.5" fill="#137564"/>
+<path stroke="#2d67ac" stroke-width="2" fill="#aecfeb" d="M524,240L534.43,253.41L550.82,260.86L570.19,260.86L555.29,245.96L538.9,241.49L524,240L552.31,253.41" />
+<circle cx="524" cy="240" r="3.5" fill="#2d67ac"/>
+<text x="636" y="79" font-size="14" fill="#193d4c" font-weight="600" text-anchor="middle">Beat 2</text>
+<path stroke="#d1d3c9" stroke-width="1.25" fill="none" d="M636,105.9L636,374.1" />
+<path stroke="#137564" stroke-width="2" fill="#a7d7bf" d="M636,307.05L625.57,293.64L609.18,286.19L589.81,286.19L604.71,301.09L621.1,305.56L636,307.05L607.69,293.64" />
+<circle cx="636" cy="307.05" r="3.5" fill="#137564"/>
+<path stroke="#2d67ac" stroke-width="2" fill="#aecfeb" d="M636,172.95L646.43,186.36L662.82,193.81L682.19,193.81L667.29,178.91L650.9,174.44L636,172.95L664.31,186.36" />
+<circle cx="636" cy="172.95" r="3.5" fill="#2d67ac"/>
+<text x="748" y="79" font-size="14" fill="#193d4c" font-weight="600" text-anchor="middle">Beat 3</text>
+<path stroke="#d1d3c9" stroke-width="1.25" fill="none" d="M748,105.9L748,374.1" />
+<path stroke="#137564" stroke-width="2" fill="#a7d7bf" d="M748,273.52L737.57,260.12L721.18,252.66L701.81,252.66L716.71,267.56L733.1,272.03L748,273.52L719.69,260.12" />
+<circle cx="748" cy="273.52" r="3.5" fill="#137564"/>
+<path stroke="#2d67ac" stroke-width="2" fill="#aecfeb" d="M748,206.47L758.43,219.88L774.82,227.34L794.19,227.34L779.29,212.44L762.9,207.97L748,206.47L776.31,219.88" />
+<circle cx="748" cy="206.47" r="3.5" fill="#2d67ac"/>
+<text x="860" y="79" font-size="14" fill="#193d4c" font-weight="600" text-anchor="middle">Beat 4</text>
+<path stroke="#d1d3c9" stroke-width="1.25" fill="none" d="M860,105.9L860,374.1" />
+<path stroke="#137564" stroke-width="2" fill="#a7d7bf" d="M860,290.29L849.57,276.88L833.18,269.43L813.81,269.43L828.71,284.33L845.1,288.8L860,290.29L831.69,276.88" />
+<circle cx="860" cy="290.29" r="3.5" fill="#137564"/>
+<path stroke="#2d67ac" stroke-width="2" fill="#aecfeb" d="M860,189.71L870.43,203.12L886.82,210.57L906.19,210.57L891.29,195.67L874.9,191.2L860,189.71L888.31,203.12" />
+<circle cx="860" cy="189.71" r="3.5" fill="#2d67ac"/>
+<text x="972" y="79" font-size="14" fill="#193d4c" font-weight="600" text-anchor="middle">Beat 5</text>
+<path stroke="#d1d3c9" stroke-width="1.25" fill="none" d="M972,105.9L972,374.1" />
+<path stroke="#137564" stroke-width="2" fill="#a7d7bf" d="M972,281.91L961.57,268.5L945.18,261.05L925.81,261.05L940.71,275.95L957.1,280.42L972,281.91L943.69,268.5" />
+<circle cx="972" cy="281.91" r="3.5" fill="#137564"/>
+<path stroke="#2d67ac" stroke-width="2" fill="#aecfeb" d="M972,198.09L982.43,211.5L998.82,218.95L1018.19,218.95L1003.29,204.05L986.9,199.58L972,198.09L1000.31,211.5" />
+<circle cx="972" cy="198.09" r="3.5" fill="#2d67ac"/>
+<text x="177" y="432" font-size="15" fill="#193d4c" font-weight="600" text-anchor="middle">Two halves make three equal gaps.</text>
+<text x="692" y="432" font-size="16" fill="#193d4c" font-weight="600" text-anchor="middle">They touch on beat one. Have they found their resting places?</text>
+</svg>

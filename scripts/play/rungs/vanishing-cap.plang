@@ -1,0 +1,15 @@
+hide
+jmpto 20 -75
+let K
+let K.y = -75
+let K.z = 0
+let K.x >= -50
+let K.x <= 50
+
+jmpto 0 0
+let A
+let A.distance = 50
+let A.y >= K.x
+
+color teal
+let ink = trace A world

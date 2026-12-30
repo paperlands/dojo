@@ -1,7 +1,19 @@
 // Motion — restart an animation, and survive one that never runs.
 import { describe, test } from "node:test"
 import assert from "node:assert/strict"
-import { createEffect, pulse, whenDone } from "../../../assets/js/kernel/motion.js"
+import { createEffect, paintText, pulse, whenDone } from "../../../assets/js/kernel/motion.js"
+
+test("frequent readings update the existing text node without replacing children", () => {
+    const node = { nodeType: 3, data: '1' }
+    const label = { firstChild: node, set textContent(_) { assert.fail("replaced a live reading") } }
+    paintText(label, 2)
+    assert.equal(node.data, '2')
+    paintText(label, '')
+    assert.equal(node.data, '')
+    const empty = { textContent: '' }
+    paintText(empty, 0)
+    assert.equal(empty.textContent, '0')
+})
 
 /** Enough of Element: classes, one reflow counter, real listener bookkeeping. */
 function makeEl() {

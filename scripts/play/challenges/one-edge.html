@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One word, half a twist · Dojo</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="garden.css">
+<link rel="stylesheet" href="crystal.css">
+<style>
+#world{max-height:360px}
+#tools button{font:20px Georgia,serif;border-radius:12px;background:#fffdf7}
+#tools b{color:var(--blue);text-decoration:underline;text-underline-offset:.2em}
+#tools [aria-pressed=true] b{color:var(--red)}
+#tools button:hover{background:#f9f2df}
+#tools button[aria-pressed=true]{color:var(--ink)}
+#truth{margin:18px 0 8px}
+#truth button{font:20px Georgia,serif}
+#history{font:17px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;min-height:3em;margin:10px auto;text-align:center}
+#where{min-height:2.8em}
+#steps{margin-top:14px}
+#steps button{font-size:16px}
+#count{font:21px Georgia,serif}
+#probe{margin-top:14px}
+#probe button{font-family:system-ui,sans-serif;font-size:14px}
+#source{margin-top:8px}
+</style>
+<main>
+  <div class="top"><a href="index.html">← Geometry garden</a><span class="kicker">DOJO &nbsp; / &nbsp; STRANGE LOOPS</span></div>
+  <header><h1>One word, half a twist</h1>
+    <p>Two sentences speak about each other. Change a word. Watch the strip.</p>
+  </header>
+  <div id="tools" role="group" aria-label="Change what the sentences say">
+    <button id="a">A: B is <b>false</b>.</button>
+    <button id="b">B: A is <b>true</b>.</button>
+  </div>
+  <p id="error" role="alert">Walking the first edge…</p>
+  <article>
+    <figure>
+      <div class="top"><span id="count"></span><button id="above" aria-pressed="false">From above</button></div>
+      <svg id="world" viewBox="0 0 500 436" role="img" aria-label="A strip with the first lap teal and the other rim or continuation coral. Drag to turn the view."></svg>
+      <label>Turn <input type="range" id="angle" min="-180" max="180" value="-147"></label>
+      <div class="row" id="steps"><button data-stop="0">Start</button><button data-stop="96">One lap</button><button data-stop="192">Two laps</button></div>
+      <label>Walk <input type="range" id="lap" min="0" max="192" value="96"></label>
+      <figcaption id="travel" role="status"></figcaption>
+    </figure>
+    <section>
+      <h2>Can both labels fit?</h2>
+      <p>Give each sentence a truth value. A label fits if it matches what the sentence says about the other label.</p>
+      <div id="truth" class="row"><button id="labelA"></button><button id="labelB"></button></div>
+      <div id="record" role="status"><p id="word"></p><p id="where"></p></div>
+      <h2>What if they answer together?</h2>
+      <p>On each beat both read the old pair, then answer together. How many beats until the first pair returns?</p>
+      <div class="row" id="stepsTime"><button id="next">One beat</button><button id="reset">Start at TT</button></div>
+      <p id="history" aria-live="polite"></p>
+      <p class="small">One “false” means one reversal. A half-twist is our way of drawing that rule.</p>
+    </section>
+  </article>
+  <aside>
+    <h2>Did the turtle read its own trail?</h2>
+    <p>Teal draws the first lap. Coral can reflect the actual walk across the middle of the strip, or follow a copy of the original plan. Can you tell which it did?</p>
+    <div id="probe" class="row"><button id="dent" aria-pressed="false">Pinch the first lap</button><button id="copy" aria-pressed="false">Use the plan instead</button></div>
+    <p id="source" class="small"></p>
+  </aside>
+  <details><summary>Read the Paperlang walk</summary>
+    <p>At the seam, did the turtle return on the same side of the centreline? If so, it lifts the pen to reach the other rim. Otherwise it keeps drawing. Try changing <code>0..360</code> to <code>180..540</code> in Dojo. Does moving the start change the number of edges?</p>
+    <pre id="code"></pre>
+  </details>
+  <details><summary>Where does self-reference enter?</summary>
+    <p>The strip has no beliefs. A half-twist exchanges two local sides. A point on the centreline returns after one lap; a point on the rim needs two. Truth and falsehood have no middle value in this game.</p>
+    <p>The sentences do more than exchange marks. Each makes a claim about the truth of the other. With one denial the pair says, indirectly, that a sentence is false if and only if it is true. Making the labels change over time gives a dance, not a consistent assignment.</p>
+    <p>The turtle reads a finite record of its own activity. It does not rewrite the language interpreting that record. These are different ways of returning.</p>
+    <p>Inspired by Douglas Hofstadter’s <i>Gödel, Escher, Bach</i>: the two-sentence paradox in the Introduction, the opening of Chapter VIII, and the distinction between feedback and strange loops in Chapter XX.</p>
+  </details>
+  <footer><a href="screws.html">The third staircase</a><a href="glide.html">The mirror that walks</a></footer>
+</main>
+<script type="module" src="one-edge.js"></script>
+</html>

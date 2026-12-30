@@ -1,0 +1,31 @@
+* hide — TUCK THE HEAD AWAY
+:PROPERTIES:
+:ID: prim-hide
+:TYPE: primitive
+:PRIMITIVE: state
+:OF: codex-prim-arrowhead
+:PART_OF: [[id:codex-prim-arrowhead]]
+:LINEAGE: [[id:turtle-prim-commands]]
+:GROUND: =deck.ex:25= · [[id:turtle-prim-commands]]
+:END:
+#+title: hide — Hide the Head
+#+FILETAGS: :codex:primitive:command:form:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*The drawing is done. Tuck the little arrow away, and see the figure whole.*
+
+While you walk, the arrow is a gift. It shows where you are and which way you face. But a finished
+shape wants no arrow on it. The hand that drew it is the last thing in its way. =hide= sends it
+quietly offstage.
+
+#+BEGIN_SRC paperlang
+loop 4 do
+  fw 100
+  rt 90
+end
+hide        # the square is drawn — now admire it without the arrow
+#+END_SRC
+
+/changes./ [[id:prim-head]] (tucks the arrow out of view; it walks on, still carrying all).
+/will serve./ Part of /the pen and the head/ — tidying the body away from the trace it made. Its partner is [[id:prim-show]].

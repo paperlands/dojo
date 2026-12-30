@@ -1,0 +1,56 @@
+def dancer do
+  lt 45
+  fw 18
+  rt 90
+  fw 18
+  jmp -18
+  lt 135
+  fw 22
+  rt 120
+  fw 16
+  jmp -16
+  lt 165
+  fw 21
+  jmp -21
+  rt 45
+  jmp 4
+  rt 45
+  loop 4 do
+    fw 9
+    lt 90
+  end
+end
+
+def place drawing spot do
+  hide
+  jmpto spot
+  drawing
+end
+
+
+hide
+let O = (0,0,0)
+jmpto 120 0
+let A
+jmpto 120 90
+let B
+let A.z = 0
+let B.z = 0
+let distance(A,O) = 120
+let distance(B,O) = 150
+
+jmpto 80 10
+let S
+let S.z = 0
+
+beColour cadetblue
+let first = path(O.position-(A.position-O.position),A.position)
+beColour lightsalmon
+let second = path(O.position-(B.position-O.position),B.position)
+bold 3
+beColour goldenrod
+let original = place dancer S.position
+beColour teal
+let middle = act([-A.y,A.x],original)
+beColour coral
+let echo = act([-B.y,B.x],middle)

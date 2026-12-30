@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Carry a jump · Dojo</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+:root{--paper:#fffbf1;--ink:#243f45;--blue:#147582;--red:#c54432;--gold:#bd7300;--plum:#755192;--rule:#e2ddcd}
+body{background:var(--paper);color:var(--ink);font:16px/1.45 system-ui,sans-serif;margin:0}
+main{margin:clamp(16px,6vh,65px) auto;width:min(96%,980px)}
+h1,h2,p{margin:0;text-wrap:balance}
+h1,h2,#question{font-family:Georgia,serif;font-weight:400}
+header{text-align:center}
+h1{font-size:clamp(34px,5vw,52px);letter-spacing:-.04em}
+header p{margin:.2em 0 1em}
+article{display:grid;grid-template-columns:1.8fr 1fr;align-items:center;gap:3%}
+#paper{display:block;width:100%;stroke-linejoin:round;stroke-linecap:round;user-select:none;-webkit-user-select:none}
+#paper text{font:bold 17px Georgia,serif;paint-order:stroke;stroke:var(--paper);stroke-width:5;fill:var(--ink)}
+#paper .small{fill:var(--plum);font:italic bold 18px Georgia,serif}
+#hand{cursor:grab;touch-action:none}
+#hand:active{cursor:grabbing}
+#hand:focus{outline:none}
+#hand:focus-visible .ring{stroke-width:3.5}
+button,input,summary{cursor:pointer;font:inherit;color:inherit}
+button{border:1px solid var(--rule);background:none;border-radius:2em;padding:8px 16px}
+button:hover{background:#eee9dd}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+aside{padding:0 12px}
+h2{font-size:23px}
+#question{font-size:23px;line-height:1.35;min-height:3em;margin:14px 0}
+.controls{display:flex;align-items:center;gap:8px;margin:10px 0}
+input{min-width:0;width:100%;height:32px;accent-color:var(--gold)}
+.controls button{padding:7px 12px;font:bold 18px Georgia,serif}
+#join{margin:4px 0 14px;display:flex;width:100%;border-radius:9px;font:17px/1.6 monospace;white-space:pre;text-align:left;align-items:center;justify-content:space-between;gap:10px}
+#join strong{color:var(--plum);background:#efe5f3;border-radius:4px}
+#join span+span{font:15px system-ui;color:var(--blue)}
+#peek{background:var(--blue);border-color:var(--blue);color:white}
+#reset{float:right}
+#reason{padding:14px 0;margin:8px auto 0;text-align:center;border-top:1px solid var(--rule);font:21px/1.4 Georgia,serif;color:#563976}
+details{margin:14px 10px}
+summary,a{color:var(--blue)}
+details p{margin:10px 0}
+@media(max-width:750px){
+main{max-width:550px;margin:10px auto}article{display:block}header p{font-size:15px;margin-bottom:.3em}
+#paper{max-height:43vh}#question{font-size:20px;min-height:2.7em;margin:6px 0}h2{font-size:20px}
+.controls{margin:5px 0}#join{margin-bottom:10px}#reason{font-size:18px;padding:10px}aside{padding:0 4%}}
+</style>
+<main>
+<a href="index.html">← Garden</a>
+<header>
+<h1>Carry a jump</h1>
+<p>Take the jump from A to C. Without turning it, start it at D.</p>
+</header>
+<article>
+<svg id="paper" viewBox="-180 -130 360 260" aria-label="Two threads. The blue jump goes from A to C. Drag B or use arrow keys.">
+<defs><pattern id="dots" width="12" height="12" patternUnits="userSpaceOnUse"><circle r=".79" cx="1" cy="1" fill="#e2ddcd"/></pattern></defs>
+<rect x="-180" y="-130" width="360" height="260" fill="url(#dots)"/>
+<g id="drawing"></g>
+<line id="lift" stroke="transparent" stroke-width="26" style="cursor:ew-resize;touch-action:none"/>
+<g id="hand" tabindex="0" role="button" aria-label="B. Use arrow keys to move, Enter to lift, Home to return.">
+<circle r="21" fill="transparent"/>
+<circle r="11" class="ring" stroke="var(--red)" fill="var(--paper)" stroke-width="1.4"/>
+<circle r="8" fill="var(--red)"/>
+<text x="0" y="-15" text-anchor="middle">B</text>
+</g>
+</svg>
+<aside>
+<h2>Where will it land?</h2>
+<div class="controls">
+<button id="back" aria-label="Place the jump at A">A</button>
+<input id="travel" type="range" value="0" min="0" max="100" aria-label="Slide the jump from A to D">
+<button id="there" aria-label="Place the jump at D">D</button>
+</div>
+<p id="question" role="status">Finding the threads…</p>
+<button id="join" aria-label="Change the second middle"><span id="lines"></span><span id="switch"></span></button>
+<button id="peek" aria-pressed="false">See the middles</button>
+<button id="reset">Reset</button>
+</aside>
+</article>
+<p id="reason" hidden></p>
+<details><summary>Why does it land there?</summary>
+<p>Name the two middles P and Q. If the jump lands at L, then L − D = C − A.</p>
+<p>From B to the landing, the gap is <b>L − B = (C + D) − (A + B) = 2Q − 2P</b>.</p>
+<p>Tie the threads through the same middle and the gap has to vanish. The jump from A to C is now the jump from D to B. Trace A → C → B → D → A with your finger.</p>
+<a href="../rungs/crossed-threads.plang">Open the drawing</a>
+</details>
+</main>
+<script type="module" src="carry.js"></script>
+</html>

@@ -12,9 +12,11 @@ import assert from "node:assert/strict"
 
 import { Parser } from "../../../assets/js/turtling/mafs/parse.js"
 import { Evaluator } from "../../../assets/js/turtling/mafs/evaluate.js"
+import { rational } from '../../../assets/js/turtling/mafs/rational.js'
 import {
     createTower,
     installVectorFloor,
+    installScalarFloor, kindOf,
     DomainRefusal,
     TowerRefusal,
 } from "../../../assets/js/turtling/mafs/tower.js"
@@ -53,8 +55,8 @@ describe("scaling and addition — ordered pairs through the one door", () => {
     })
 
     test("division by a scalar is the same shape — v/s scales the vector", () => {
-        assert.deepEqual(ev("[1,2,3]/2"), [0.5, 1, 1.5])
-        assert.deepEqual(ev("[7,8]/2"), [3.5, 4])
+        assert.deepEqual(ev("[1,2,3]/2"), [rational(1n, 2n), 1, rational(3n, 2n)])
+        assert.deepEqual(ev("[7,8]/2"), [rational(7n, 2n), 4])
         // s/v and vector/vector have no meaning yet; they refuse by name.
         assert.throws(() => ev("2/[1,2]"), (e) => e instanceof TowerRefusal)
         assert.throws(() => ev("[1,2]/[3,4]"), (e) => e instanceof TowerRefusal)
@@ -122,6 +124,31 @@ describe("scalar-function pervasion — a builtin applies pointwise (D018)", () 
 })
 
 describe("the floor is generic — an alternate coefficient kind answers itself", () => {
+    test("an existing interpolation works with a new scalar and carries its derivative", () => {
+        const parser = new Parser(), evaluator = new Evaluator()
+        parser.defineFunction("between(a,b,t)", "a+(b-a)*t")
+        evaluator.userFunctions = parser.userspace
+        const tree = parser.parse("between((1,2),(4,8),t)")
+        assert.deepEqual(evaluator.run(tree, { t: 0.5 }), [2.5, 5])
+
+        class Dual {
+            constructor(value, slope) { this.value = value; this.slope = slope }
+            [Symbol.toPrimitive]() { throw new Error('coerced a differential') }
+        }
+        const tower = installScalarFloor(createTower())
+        tower.kind('dual', x => x instanceof Dual)
+        tower.define('*', ['number', 'dual'], (k, t) => new Dual(k*t.value, k*t.slope))
+        tower.define('+', ['number', 'dual'], (k, t) => new Dual(k+t.value, t.slope))
+        evaluator.tower = installVectorFloor(tower, ['number', 'dual']).seal()
+        const t = new Dual(0.5, 1)
+        const answer = evaluator.run(tree, { t })
+        assert.equal(kindOf(answer), 'point')
+        assert.deepEqual(answer, [new Dual(2.5, 3), new Dual(5, 6)])
+        assert.throws(() => tower.apply('*', t, [1, 2]), e => e instanceof TowerRefusal &&
+            e.types.join(':') === 'dual:number')
+        assert.throws(() => tower.apply('*', t, answer), e => e instanceof TowerRefusal &&
+            e.types.join(':') === 'dual:point')
+    })
     test("component addition re-enters the center, never JavaScript", () => {
         class Coeff {
             constructor(expr) { this.expr = expr }

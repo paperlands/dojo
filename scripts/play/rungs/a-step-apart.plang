@@ -1,0 +1,50 @@
+def atPeg peg do
+  hide
+  fn flip(p) peg+(peg-p)
+  fn action flip
+end
+
+def compose f g do
+  hide
+  fn step(p) g(f(p))
+  fn action step
+end
+
+hide
+let O = (-90,0)
+let M
+let M.z = 0
+jmpto -60 35
+let X
+let X.z = 0
+jmpto 0 0
+
+let gate = atPeg M.position
+let extra = atPeg O.position
+let pair = compose extra.action gate.action
+let one = gate.action
+let two = pair.action
+
+fn wing(v) [-v.y/10,v.x/10,0]
+fn head(p,q) q+(p-q)/5
+fn arrow(p,q) path(p,q,head(p,q)+wing(q-p),q,head(p,q)-wing(q-p))
+fn image(f,p,q) arrow(f(p),f(q))
+fn mark(p) path((p.x-4,p.y),(p.x+4,p.y))
+fn pin(p) path((p.x,p.y-4),(p.x,p.y+4))
+color silver
+let bridge = path(O.position,one(O.position))
+bold 3
+color steelblue
+let question = arrow(O.position,X.position)
+color gold
+let first = image(one,O.position,X.position)
+color teal
+let second = image(two,O.position,X.position)
+
+bold 5
+color coral
+let grip = mark(X.position)
+let hinge = pin(M.position)
+color steelblue
+let origin = pin(O.position)
+let meeting = pin(two(O.position))

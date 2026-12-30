@@ -1,0 +1,109 @@
+#+title: From a hand to a drawing, and back
+
+* Follow one interaction
+:PROPERTIES:
+:ID: observer-experience
+:MODULE: assets/js/turtling/profile/experience.js assets/js/turtling/profile/journey.js assets/js/turtling/profile/observatory_panel.js assets/js/turtling/profile/observatory_report.js
+:LENS: interaction
+:END:
+
+Open ~/shell?perf=observatory~. In
+*World → Journeys*, pick an ID or the latest Grip, Pointer, Camera,
+Eye, View, Scrub or Seek. Selection freezes the inspector, not Paperlang.
+Click a sequence number for its evidence, a being or readout for the
+current neighbourhood, or another interaction ID to change the question.
+Choose [[id:observer-rhythm][Rhythm]] to compare input, service and drawing across the retained cut.
+The same lens works on local exports. No score is executed on load.
+
+#+begin_src js
+__probe.inspect('journey')
+__probe.inspect('journey pointer')
+__probe.inspect('journey camera')
+__probe.inspect('journey scrub')
+#+end_src
+
+#+begin_src sh
+node scripts/verify/observer_browser.mjs --json | node test/js/profile/observe.mjs --load=- 'journey camera' 'journey pointer'
+node scripts/verify/observatory_panel_browser.mjs --software
+node --test test/js/profile/observatory_journey_test.mjs
+#+end_src
+
+** Three ways a hand enters the world
+:PROPERTIES:
+:ID: observer-experience-boundaries
+:MODULE: assets/js/turtling/turtle.js assets/js/turtling/plugs/pointer_plug.js assets/js/turtling/plugs/view_plug.js assets/js/turtling/ambient_beings.js assets/js/turtling/scheduler.js assets/js/turtling/compositor.js
+:LENS: evidence
+:END:
+
+#+begin_example
+  grip g ── motion request w ── accepted pose l ── delivery
+     └───── requested / landed point                 │
+                                                    │ in draw v
+  controls i ── camera change c ── effective view v ─┘
+                                          │
+                                 view ambient update ──┐
+                                                      ├─ wake batch b
+  pointer sample p ─────────── pointer ambient update ─┘       │
+                                                         next service
+                                                              │
+                                         reading ── obligation q
+                                                              │ scope
+                                                    mark m ── entry e
+#+end_example
+
+- Grab the blue bead in [[file:../../../scripts/play/rungs/two-eyes.plang][Two Eyes]]. The hand's proposed and landed
+  world triples are distinct from the pose event later taken by the
+  compositor. During a grip the effective eye can remain held even as
+  focus changes. A subsequent independent move of that same bead isn't
+  part of the grip. The browser check compares the readout with both
+  world position and coloured pixels.
+- Pan, zoom or orbit an authored eye. A camera control session and its
+  individual changes are distinct: rotation, distance and target shift
+  describe measured differences, not guesses about which button was down.
+  The eye can stay put while the view changes. =journey view= starts at
+  the latest frame; =journey eye= follows a selection or authored view.
+  A fixed window can be unavailable. =v= names the frame, not successful
+  screen presentation. Damping after release isn't assigned to the last
+  hand. Inspect the camera and frame IDs to follow later changes.
+- Try the score below. Move the pointer and choose *Pointer*. Two samples
+  can wake one batch. Both journeys can include the same evaluation;
+  adding their costs would count it twice. A sample with no changed
+  ambient produces no such edge. The Observatory does not install a pointer
+  watcher, force a sample, or record raw pointer coordinates.
+
+#+begin_example
+let P=(pointer.x,pointer.y,0)
+let V=[40,P.x,0]
+#+end_example
+
+A view is also an input. In the browser experiment a rotation changes
+=view.span= through a view publication after one draw and a readout in
+the next. =in draw= means the operation fell inside the recorded interval
+from frame entry through the scene pass. It does not mean that every
+operation in the interval influenced the pixels. See [[id:observer-force-centres]].
+
+** Two scrubs, two kinds of time
+:PROPERTIES:
+:ID: observer-experience-scrubs
+:MODULE: assets/js/hooks/shell/clearing.js assets/js/hooks/shell/walk-preview.js assets/js/turtling/profile/hand_trace.js assets/js/nerve/sill.js
+:LENS: temporality
+:END:
+
+Drag a number, reverse it and release. One actual edit session =n= can
+contain many preview hands =h= and several offers per hand. Follow the
+whole session with *Scrub* or one hand by its ID. A draw can receive two
+hands without making them one. Follow a measured submit to its view;
+the offer alone is not a receipt. See [[id:hand-information-flow]].
+
+Now play =speed 10= then =fw 180= and pull the running clock to the right.
+*Seek* separates the requested instant, actual sample, decision and
+transport state. The observation window can move backwards while the
+execution horizon H remains fixed. An accepted request is not a claim of
+settlement. The elapsed column is wall time relative to the first retained
+row, not play time. See [[id:observer-recording-cost]].
+
+A journey follows shared interaction IDs and dynamic scopes, not equal
+values, adjacent timestamps or every later use of the same frame. Read
+its gaps. The overview lists the latest 30 inputs and details show up to
+96 events. Missing origins may predate capture. Exports can include world
+coordinates, ambient names, source locations and timings; keep them local.

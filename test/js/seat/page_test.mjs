@@ -17,6 +17,25 @@ import assert from "node:assert/strict"
 import { pageLaw, nodeOf } from "../../../assets/js/weave/page.js"
 import { parseProgram, phaseCells, cellIdentities } from "../../../assets/js/turtling/parse.js"
 
+test("attendance changes without reseating; a peer line or delayed draft cannot seize it", () => {
+    const law = pageLaw()
+    const core = "coreshell", outer = "outershell"
+    law.observe("core", { place: core, witness: "self", doc: "fd 20\nwait 3\nfd 30" })
+    law.observe("friend", { place: outer, witness: "peer", doc: "fd 40\nwait 3\nfd 50" })
+    assert.deepEqual(law.attend("friend", 1, outer).attendance, { from: core, to: outer })
+    const back = law.attend("core", 1, core)
+    assert.deepEqual(back.attendance, { from: outer, to: core })
+    assert.deepEqual([back.runs, back.gone], [[], []])
+    const reflected = law.attend("friend", 3, outer, { witness: "peer" })
+    assert.deepEqual([reflected.runs, reflected.gone], [[], []])
+    assert.equal(reflected.attendance, undefined)
+    assert.equal(law.attentionAt(), core)
+    const draft = law.observe("friend", { place: outer, witness: "self", doc: "fd 60", follow: false })
+    assert.equal(draft.attendance, undefined)
+    assert.equal(law.attentionAt(), core)
+    assert.equal(law.attend("core", 1, core, { witness: "peer" }).runs.length, 0)
+    assert.equal(law.tree("core", core, "peer"), null, "a reflected line cannot author a peer record from a local body")
+})
 const PAGE_SRC = `###
 a meadow of prose
 

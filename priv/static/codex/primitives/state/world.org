@@ -1,0 +1,52 @@
+* world — THE NAMES THE ROOM KEEPS
+:PROPERTIES:
+:ID: prim-world
+:TYPE: primitive
+:PRIMITIVE: member
+:OF: codex-prim-communication
+:TOWARD: [[id:codex-vision-shared-room]]
+:PART_OF: [[id:codex-prim-communication]]
+:LINEAGE: [[id:codex-prim-frame-target]]
+:GROUND: =scheduler.js= /(=resolveReserved= — =world= is the walk's own top-level frame, the ground every walker in it shares; the answer-tables —/ =x · y · z · heading · time · distance · bearing · sync= /— give world-space truths the instant you look; and a dotted look auto-yields, so the watched one can move)/ · =scheduler_test.mjs:1305= /(=world.time= reads the program clock)/ · played live: the ticking clock · [[id:gettingstarted]] (=gs-world= — the one dark everybody draws into).
+:END:
+#+title: world — The Names the Room Keeps
+#+FILETAGS: :codex:primitive:state:communication:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*The world is an arrow too, the world-arrow: the great one, the first one, the one every walker lives
+inside. Ask it where it stands, =world.x= and =world.y=. Ask it the time, =world.time=. You never set
+these names. You /look/, and the world answers.*
+
+You met the carried names in the doorway: where you stand, which way you face ([[id:prim-state]]).
+Those are yours. The world keeps a few names of its own, and it was here before your walk began. You
+never set them. You only read them, and a name read is true /now/, the instant you look, never a
+moment before.
+
+And the name you always carry is =here=: your own place, answered in the world. =here.x= is
+where /you/ stand on the shared ground, and =here= is exactly =here.position.world=.
+
+#+BEGIN_SRC paperlang
+loop 10 do
+  label world.time
+  wait 1
+end
+#+END_SRC
+
+A clock, ticking before you. Each =label= looks afresh, and the world answers with a later now.
+
+And the world's names are for /everyone/. Summon a friend with =as bird do=, and the bird lives in the
+world too ([[id:prim-as]]). It has a place there, =bird.x= and =bird.y=, and a way it faces,
+=bird.heading=, and you read them just as the world reads you. If your friend reads =world.time=, you
+are both keeping the same time, and nobody told either of you to. To read a friend's names, be a friend
+yourself: only the summoned may look at a sibling. And a look is a kindness. While you watch a friend,
+your walk makes way, so the one you watch is free to move.
+
+To look at a friend, though, you must first have one. Summoning ([[id:prim-as]]), calling out
+([[id:prim-shout]]), answering ([[id:prim-when]]): those walks are ready when you are, and every one of
+them stands on this gesture. /Look first./ Who would you watch? And what would you do when you saw them
+move?
+
+/reads./ [[id:prim-time]] (the room's beat, beside your own tally) · a friend's [[id:prim-position]] and [[id:prim-heading]], answered in the world's own space.
+/will serve./ The concord family, now carded: the summons ([[id:prim-as]]), facing a friend ([[id:prim-faceto]]), the call and the answer ([[id:prim-shout]], [[id:prim-when]]) · the figures that already ride the shared floor: [[id:frag-follow-the-leader]] · [[id:frag-the-chase]] · [[id:frag-the-lancers-heart][The Lancer's Heart]].
+/See also./ [[id:prim-state]] · [[id:gettingstarted]].

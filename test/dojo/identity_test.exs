@@ -88,13 +88,21 @@ defmodule Dojo.IdentityTest do
     end
   end
 
-  describe "Class.join/3 — identity required" do
-    test "a join without author_id crashes at the door" do
+  describe "Class.join/3 — device root required (keep-cut II)" do
+    test "a join without root crashes at the door" do
       assert_raise FunctionClauseError, fn ->
         apply(Dojo.Class, :join, [
           self(),
           "test-identity",
-          %Disciple{name: "kai", author_id: nil}
+          %Disciple{name: "kai", root: nil}
+        ])
+      end
+
+      assert_raise FunctionClauseError, fn ->
+        apply(Dojo.Class, :join, [
+          self(),
+          "test-identity",
+          %Disciple{name: "kai", root: ""}
         ])
       end
     end

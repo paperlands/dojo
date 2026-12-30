@@ -1,0 +1,40 @@
+* def — NAME YOUR OWN COMMAND
+:PROPERTIES:
+:ID: prim-def
+:TYPE: primitive
+:PRIMITIVE: gesture
+:OF: codex-primitives
+:PART_OF: [[id:codex-primitives]] [[id:codex-corpus-sicp]]
+:LINEAGE: [[id:turtle-prim-commands]]
+:GROUND: =deck.ex:31= · [[id:turtle-prim-commands]].
+:END:
+#+title: def — Name Your Own Command
+#+FILETAGS: :codex:primitive:control:process:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*You walked a figure you love. Wrap it in =def= and a word of your own, and from now on that word /is/ a
+new command — called just like =fw=, as many times as you like.*
+
+You taught the arrowhead to loop a square. Give that whole walk a name, and you never spell it out again —
+you just /say the name/:
+
+#+BEGIN_SRC paperlang
+def square do
+  loop 4 do
+    fw 50
+    rt 90
+  end
+end
+
+square
+#+END_SRC
+
+Now =square= is /yours/, a brand-new move. Call it once, jump, call it again; a whole house is only a
+=square= and a =roof= and an =attic=, each a little walk you named and stacked. That is how anything big
+gets built — not by piling up steps, but by naming walks and then walking the names. A named walk can even
+/listen/ to a number you hand it (=square 30=, a square of any size you ask), or say its own name inside
+itself — a walk that runs on and on. Does it ever stop?
+
+/names./ a /walk/ — where [[id:prim-fn]] names a /value/ (=def= its twin); the named walk becomes a gesture called like [[id:prim-fw]], built most often out of a [[id:prim-loop]].
+/will serve./ Naming a walk is the whole wonder of [[id:frag-magic-word]]; a walk that calls itself is recursion ([[id:frag-spiral]]); and figures built from named figures are how a tome grows from a handful of gestures ([[id:frag-the-endless-chain]]).

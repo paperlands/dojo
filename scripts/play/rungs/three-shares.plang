@@ -1,0 +1,52 @@
+hide
+let O = (0,40)
+jmpto 90 40
+let hand
+let hand.z = 0
+let distance(hand,O) = 90
+
+fn rim(t) (90*cos(t),40+90*sin(t))
+let a = (45+hand.x)/135
+let b = (90-hand.x+sqrt(3)*(hand.y-40))/270
+let c = (90-hand.x-sqrt(3)*(hand.y-40))/270
+let spin = a+b+c
+let norm2 = a^2+b^2+c^2
+let energy = norm2/2
+fn first energy
+let opening = first
+let change = energy-opening
+
+fn tolerance 1e-12
+let ways = (change<=tolerance)+(change < -tolerance)
+let gap = sqrt(-2*change*(ways==2))
+fn canShare(s) (ways>0)*(s+tolerance>=gap)
+let both = canShare(a)
+
+color silver
+let circle = path(rim,0..360)
+let zero = path((-45,-60),(-45,-150))
+let one = path((90,-60),(90,-150))
+
+bold 2
+color steelblue
+let sideA = path(rim(120),rim(240))
+let normalA = path(hand.position,(hand.x-135*a,hand.y))
+color coral
+let sideB = path(rim(240),rim(0))
+let normalB = path(hand.position,(hand.x+67.5*b,hand.y-67.5*sqrt(3)*b))
+color teal
+let sideC = path(rim(0),rim(120))
+let normalC = path(hand.position,(hand.x+67.5*c,hand.y+67.5*sqrt(3)*c))
+
+bold 5
+color steelblue
+let shareA = path((-45,-65),(-45+135*a,-65))
+color coral
+let shareB = path((-45,-82),(-45+135*b,-82))
+color teal
+let shareC = path((-45,-99),(-45+135*c,-99))
+color slategray
+let total = path((-45,-124),(-45+135*spin,-124))
+color gold
+let squares = path((-45,-141),(-45+270*energy,-141))
+let grip = path((hand.x-4,hand.y),(hand.x+4,hand.y))

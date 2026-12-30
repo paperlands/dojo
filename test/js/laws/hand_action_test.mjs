@@ -145,13 +145,12 @@ test("circle phase and cone phase/height survive source shape changes", () => {
     const cone = buildWorld()
     let seated = seat(cone, "goto 5 1 0\nlet a\nlet a.tilt = 30")
     const home = frameWorldTransform(seated.a).position
-    const height = home[0]
-    const target = [height + 2, 0, (height + 2) * Math.tan(Math.PI / 6)]
-    move(cone, seated.a, [target[0] - 5, target[1] - 1, target[2]])
+    const height = home[0] - 5 + 2
+    move(cone, seated.a, [height, height * Math.tan(Math.PI / 6), 0])
     seated = seat(cone, "goto 8 1 0\nlet a\nlet a.tilt = 45")
     const control = seat(buildWorld(), "goto 8 1 0\nlet a\nlet a.tilt = 45")
-    const h = frameWorldTransform(control.a).position[0] + 2
-    near(frameWorldTransform(seated.a).position, [h, 0, h])
+    const h = frameWorldTransform(control.a).position[0] - 8 + 2
+    near(frameWorldTransform(seated.a).position, [8 + h, 1 + h, 0])
 })
 
 test("quoted names containing a slash cannot alias a nested slot", () => {
@@ -230,11 +229,11 @@ test("a retained slot whose node is still in the tree but left the registry is p
         const a = host.children.get("a"), r = host.children.get("r")
         near(a.transform.deref().position, [5, 0, 0])
         move(s, a, [5, 3, 0])
-        if (unregister) s.registry.delete(a.id)
+        if (unregister) s.root._registry.delete(a.id)
         // A pending seat makes the next slice productive, so settlement prunes globally.
         s.hotSwapChild("probe", fork("probe", "wait 1"))
         s.tick(1000)                    // participation is not liveness
-        if (unregister) s.registry.set(a.id, a)
+        if (unregister) s.root._registry.set(a.id, a)
         move(s, r, [5, 0, 0])           // a's driven baseline moves; prepare replays the input
         drive(s)
         return a.transform.deref().position

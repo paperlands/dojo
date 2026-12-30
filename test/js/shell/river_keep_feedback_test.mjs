@@ -10,7 +10,7 @@ import { createContext, runInContext } from "node:vm"
 const source = readFileSync(new URL("../../../assets/js/hooks/shell/river.js", import.meta.url), "utf8")
 const start = source.indexOf("    function commitKeep() {")
 assert.ok(start >= 0, "the keep gesture must still have one owner")
-const end = source.indexOf("\n    /** A tap on the seat already under the sun keeps", start)
+const end = source.indexOf("\n    function onTap(", start)
 assert.ok(end > start)
 const commitSource = source.slice(start, end)
 

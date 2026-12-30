@@ -191,7 +191,7 @@ function makeMockCm6() {
         static scrollMargins   = { of: (_fn) => [] };
         static domEventHandlers = (_handlers) => [];
         static theme           = (_spec, _opts) => [];
-        static decorations     = { from: (_f) => [] };
+        static decorations     = { from: (_f) => [], compute: () => [] };
 
         constructor({ state, parent: _parent } = {}) {
             this._state = state || EditorState.create({});
@@ -214,7 +214,8 @@ function makeMockCm6() {
             if (selection) this._state = { ...this._state, selection };
             // Real CM6 ViewUpdates carry the view; the write path must not
             // depend on it, but the deferral did.
-            const update = { docChanged: !!changes, selectionSet: !!selection, state: this._state, view: this };
+            const update = { docChanged: !!changes, selectionSet: !!selection, changes, state: this._state, view: this };
+            update.transactions = [{ selection, newDoc: this._state.doc, isUserEvent: (name) => tr.userEvent === name || tr.userEvent?.startsWith(`${name}.`) === true }];
             for (const fn of updateListeners) fn(update);
             // keep effects visible for merge-view assertions
             void effects;
@@ -253,7 +254,8 @@ function makeMockCm6() {
         defaultHighlightStyle: [],
         HighlightStyle:      { define: (_rules) => [] },
         tags:                new Proxy({}, { get: (_t, k) => typeof k === 'string' ? (() => k) : k }),
-        Decoration:          { mark: (_spec) => ({ spec: _spec }), line: (_spec) => ({ spec: _spec, range: (_pos) => ({}) }), none: [] },
+        WidgetType:          class {},
+        Decoration:          { mark: (_spec) => ({ spec: _spec }), line: (_spec) => ({ spec: _spec, range: (_pos) => ({}) }), widget: () => ({}), none: [] },
         ViewPlugin:          { fromClass: (_cls, _opts) => [] },
         RangeSetBuilder:     class { add() {} finish() { return []; } },
         StateField:          { define: (_config) => [] },
@@ -477,6 +479,23 @@ describe("Terminal (CM6)", () => {
         // Switch back — first buffer content preserved via saved EditorState
         term.opBufferHandler({ op: 'select', target: firstId });
         assert.equal(term.getValue(), "fw 100");
+    });
+
+    test("buffer switch callbacks bracket capture before and after swap", () => {
+        const cm6 = makeMockCm6();
+        const term = new Terminal(makeEditorStub(), cm6);
+        const order = [];
+        term.inner({
+            onBeforeSwitch: (from, to) => order.push(['before', term.currentBufferId(), from, to]),
+            onAfterSwitch: (id) => order.push(['after', term.currentBufferId(), id]),
+        });
+        order.length = 0;
+        const firstId = term.currentBufferId();
+        const secondId = term.createBuffer("second", "rt 90");
+        assert.deepEqual(order, [
+            ['before', firstId, firstId, secondId],
+            ['after', secondId, secondId],
+        ]);
     });
 
     test("bridge fires on setValue", () => {
@@ -824,6 +843,45 @@ describe("Terminal (CM6)", () => {
             "cursor landed back where attention left it");
     });
 
+    test("return restores directed ranges, but an explicit fork destination still wins", () => {
+        const term = new Terminal(makeEditorStub(), makeMockCm6());
+        term.inner();
+        const first = term.currentBufferId();
+        const fork = { addr: 'friend', buffer_id: 'drawing', source: 'fw 100' };
+        const id = term.forkBuffer(fork);
+        const main = { anchor: 6, head: 3, from: 3, to: 6 };
+        const selection = { main, ranges: [{ anchor: 0, head: 2, from: 0, to: 2 }, main] };
+        term.shell.dispatch({ selection });
+        term.opBufferHandler({ op: 'select', target: first });
+        term.opBufferHandler({ op: 'select', target: id });
+        assert.deepEqual(term.shell.state.selection, selection);
+        term.opBufferHandler({ op: 'select', target: first });
+        term.forkBuffer({ ...fork, offset: 1 });
+        assert.equal(term.shell.state.selection.main.head, 1);
+    });
+    test("a new base with identical text replaces the edit and publishes one fresh claim", () => {
+        const cm6 = makeMockCm6();
+        const term = new Terminal(makeEditorStub(), cm6);
+        const returns = [], claims = [];
+        term.inner({ onReturn: id => returns.push(id) });
+        term.sourceBridge.sub(claim => claims.push(claim));
+        const work = { work_id: 'a'.repeat(64), source: 'fw 100', land: true };
+        const id = term.forkKeep({ ...work, base_id: work.work_id });
+        const doc = term.shell.state.doc;
+        term.shell.dispatch({ selection: cm6.EditorSelection.cursor(4) });
+        term.forkKeep({ ...work, base_id: 'b'.repeat(64) });
+        assert.equal(term.currentBufferId(), id);
+        assert.notEqual(term.shell.state.doc, doc);
+        assert.equal(term.shell.state.selection.main.head, 0);
+        assert.equal(claims.length, 2);
+        assert.notEqual(claims[0], claims[1]);
+        assert.deepEqual(returns, []);
+        term.shell.dispatch({ selection: cm6.EditorSelection.cursor(3) });
+        term.createBuffer('other', 'rt 90');
+        term.forkKeep({ ...work, base_id: 'c'.repeat(64) });
+        assert.equal(term.shell.state.selection.main.head, 0);
+        assert.deepEqual(returns, []);
+    });
     test("attend stays correctly separated across repeated switching", () => {
         const cm6  = makeMockCm6();
         const term = new Terminal(makeEditorStub(), cm6);
@@ -1170,5 +1228,43 @@ describe("Terminal (CM6)", () => {
             { name: () => 'gen2', id: () => 'b2', work: () => 'w2' },
         );
         assert.equal(loaded.items.get('b1').attend, 7, "attend survives the round-trip");
+    });
+
+    test("setPauseDiff lights unifiedMergeView with priority over peer merge and restores it on clear", () => {
+        const cm6  = makeMockCm6();
+        const term = new Terminal(makeEditorStub(), cm6);
+        term.inner();
+        const addr = "e".repeat(64);
+        term.forkBuffer({ source: "fw 10", name: "friend", addr, time: 1 });
+        term.resumeMerge();
+
+        term.shell._dispatches = [];
+        term.setPauseDiff("fw 20");
+        assert.equal(mergeViewLit(term), true, "pause diff activates unifiedMergeView");
+
+        term.shell._dispatches = [];
+        term.clearPauseDiff();
+        assert.equal(mergeViewLit(term), true, "clearing pause diff restores active peer merge");
+
+        term.clearMerge();
+        term.shell._dispatches = [];
+        term.setPauseDiff("fw 30");
+        assert.equal(mergeViewLit(term), true);
+        term.shell._dispatches = [];
+        term.clearPauseDiff();
+        assert.equal(mergeViewLit(term), false, "clearing pause diff with no peer merge clears the view");
+    });
+
+    test("inner onDoc delivers ChangeSet on every document change", () => {
+        const cm6  = makeMockCm6();
+        const seen = [];
+        const term = new Terminal(makeEditorStub(), cm6);
+        term.inner({ onDoc: (content, meta) => seen.push({ content, meta }) });
+        term.setValue("wait 1\nfw 50");
+        assert.equal(seen.length >= 1, true);
+        const last = seen[seen.length - 1];
+        assert.equal(last.content, "wait 1\nfw 50");
+        assert.ok(last.meta.changes, "onDoc carries update.changes");
+        assert.equal(last.meta.changes.insert, "wait 1\nfw 50");
     });
 })

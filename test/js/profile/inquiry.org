@@ -1,0 +1,813 @@
+#+title: The inquiry desk — what can this record tell us?
+
+* Find the two worlds that disagree
+:PROPERTIES:
+:ID: observer-inquiry
+:MODULE: test/js/profile/inquire.mjs test/js/profile/inquiry.mjs
+:LENS: experiment
+:END:
+
+Pick what to remember, then ask a question. Look for two histories
+that agree on everything remembered but answer differently. That pair
+rules out /any/ reader of those records for this question. One such
+pair is enough. Failure to find one proves no general law.
+
+#+begin_src sh
+q=test/js/profile/inquire.mjs
+node "$q" --list
+node "$q" river --only each --given fish --ask first
+node "$q" bells --only bell2 --ask landing
+node "$q" river --given fish,chord --ask first
+node "$q" river --given visits --ask area
+node "$q" pins --given committed,candidate --ask decision
+node "$q" returns --given requests,ink,points,work --ask supplier
+#+end_src
+
+=--only= selects rows by exact slash-separated label parts. Combine
+parts with commas, e.g. =--only place,each=. Each suggested additional
+reading separates /every/ disagreeing pair in this sample. It might
+simply give each history a unique key. Try it again as part of
+=--given=. No matching pair is not corroboration. Counts are unordered
+pairs of observations, not independent trials or error probabilities.
+
+** What can a distinction make possible?
+:PROPERTIES:
+:ID: observer-inquiry-choices
+:MODULE: test/js/profile/discern.mjs test/js/profile/inquire.mjs test/js/profile/inquiry_test.mjs
+:LENS: refinement
+:END:
+
+A disagreement is a pair of observations with equal evidence and
+different answers. Add a reading. It can separate the two, leave
+them indistinguishable, or be missing on one side. The last case
+costs us a test. It isn't an explanation.
+
+#+begin_src sh
+q=test/js/profile/inquire.mjs
+node "$q" sun --choices
+node "$q" sun --json | node "$q" sun --replay --given letters,poses,steps,dawn,dusk --ask winding --choices
+#+end_src
+
+Does Rose finish where following every solar step would take her?
+With only the letters, poses at delivery and step count, 64 of 120
+pairs disagree. Each of four glimpses leaves 32 disagreements among
+56 pairs. They seem equally useful. But ask what each makes possible:
+
+- After =dawn=, =dusk= separates the rest. 24 comparable pairs remain.
+- After =early=, no other single glimpse does that.
+- Keep =dawn= and =dusk= but ask for winding. Now 13 of the same 24
+  pairs disagree. Adding both direction readings leaves zero pairs.
+  This last comparison no longer tests the question.
+
+The browser and Node use the same import-free function. Each choice
+is an ordinary result with its own =given=, witness, unavailable rows
+and suggested readings. Continue from the same rows, without a hidden
+cursor, a precomputed tree or new executions.
+
+#+begin_src js
+import { differentiate } from './discern.mjs'
+const base = ['letters', 'poses', 'steps']
+const parent = differentiate(rows, base, 'faithful')
+const dawn = parent.choices.find(c => c.key === 'dawn')
+const child = differentiate(rows, dawn.given, parent.ask)
+const dusk = child.choices.find(c => c.key === 'dusk')
+const another = differentiate(rows, dusk.given, 'winding')
+#+end_src
+
+For every choice:
+~parent.conflicts = child.conflicts + choice.separated + choice.lost~.
+=lost= counts formerly disagreeing /pairs/ made untestable, not rows.
+Declare missing readings or answers by name in =row.unavailable= with
+a reason. A bare =null= remains a measurement. Use finite JSON values;
+record key order does not matter, array order does. A unique label
+can separate every disagreement while leaving no pairs to compare.
+Always inspect =pairs= as well as =conflicts=.
+** What can the same three shares become?
+:PROPERTIES:
+:ID: observatory-three-shares
+:MODULE: test/js/profile/quantities.mjs test/js/profile/shares_study.mjs test/js/profile/shares_study_test.mjs test/js/profile/observe.mjs
+:LENS: possibility
+:END:
+
+Keep a record of what happened. Ask it a question about what did
+/not/ happen. Never add the conjectured events to the record.
+
+#+begin_src sh
+q=test/js/profile/inquire.mjs
+node "$q" shares
+node "$q" shares --json | node "$q" memory --only centre --replay
+node "$q" shares --json | node "$q" splits --only centre --replay
+node "$q" shares --given left,right --ask together
+node --test test/js/profile/shares_study_test.mjs
+#+end_src
+
+The three readings accept the same JSON lines. Each contains two real
+runs of [[id:relations-as-material][Three Shares]], beginning on opposite sides of the circle.
+Both receive the same request. Only =constrained= keeps the distance
+law and asks for the centre without reaching it. Each run has a
+separate control without recording or taking the initial reading.
+Check the landed hand and named quantities, not the number of queues.
+This sweep uses horizontal displacements; it is not a proof for every
+motion.
+
+*** One value has three histories
+
+At the centre =spin=, =remembered= and =fixed= all read 1. The first
+has three live inputs. The other two have none. Change only the
+opening position. =remembered= now answers −1/3; =fixed= still says 1.
+It took another beginning, not more scrutiny of the final dependencies,
+to expose the difference. The intervention is measured, not inferred.
+Withhold the topology and the comparison by input count is unavailable;
+a comparison by value is still possible. A dash means no recorded work
+for that node during the cut; a question mark means unknown.
+
+Measure a quantity in /your/ score without drawing a proxy for it:
+
+#+begin_src sh
+o=test/js/profile/observe.mjs
+printf 'let A\nlet third=A.x/3\nfn first A.x\nlet kept=first\n' |
+  node "$o" --stdin --move=A:1,0 --move=A:3,0 --measure=third,kept --json |
+  node "$o" --load=-
+#+end_src
+
+=--measure= explicitly reads the named host scalars after initial
+settlement and each move. Treat the reads as interventions. Each
+=measurements= entry stores its action, logical time, exact scalar
+strings and the event interval =(from, through]=. A binary float is
+reported as the exact rational it represents, not a guessed decimal.
+A missing or non-scalar value cannot masquerade as zero. Replay reads
+only those records. It cannot ask a past world a new scalar question.
+
+*** One reading has several futures
+
+The drawing supplies three signed shares. The experiment interprets
+them as axial momenta of unit-inertia rotors; =spin= is their sum and
+=norm2= is twice the kinetic energy. The reference is (1,0,0).
+Replace the first rotor by two of half inertia. Let the difference of
+their momenta be d. Momentum fixes their sum, so the parts must be
+(a+d)/2 and (a−d)/2. Energy requires
+
+#+begin_example
+d² = 1 − (a² + b² + c²)
+#+end_example
+
+The score now says how many (=ways=) and whether the two parts
+can both be nonnegative (=both=). Its =gap= is the distance between
+the two possible first momenta, zero if there is no pair of distinct
+answers. Read =ways= first: zero answers is not an equal split.
+Within 1e−12 of the opening energy the rim counts as one branch,
+not a spurious pair or refusal from rounding. =canShare(s)= asks
+whether s is at least the gap (also within 1e−12) /and/ a split exists.
+
+#+begin_src sh
+sed '/^let distance(hand,O) = 90$/d' scripts/play/rungs/three-shares.plang |
+  node test/js/profile/observe.mjs --stdin --measure=ways,both \
+    --move=hand:0,40 --move=hand:60,40 --move=hand:135,40
+#+end_src
+Positive, zero and negative right sides give two ordered branches, one
+or none. These are /proposals/, not additional PaperLang landings.
+For each branch the independent [[id:physis-transition-law][transition judge]] measures the rotors
+and checks both balances (tolerance 1e−12). It also checks reunion
+into the unsplit measured triple. That would lose d²/2 in energy.
+Reunion without exchange therefore works here only at d=0.
+
+Each branch is tested with two identity policies. Keep ID 1 and add
+4, or retire 1 and introduce 5 and 4. IDs 2 and 3 persist. These
+policies are supplied, not deduced; the balances cannot choose them
+or establish ancestry. =with IDs= counts only these two policies.
+
+At the centre either part can turn forward. They cannot do so
+together. Near the rim they can. To mould a different test, take
+=possibilities(history.east.after).alternatives= after checking a run.
+Ask whether /one candidate/ satisfies every predicate. Asking each
+predicate for its own witness silently changes the question.
+
+** Whose field is it?
+:PROPERTIES:
+:ID: observatory-whose-field
+:MODULE: scripts/play/rungs/whose-field.plang assets/js/turtling/quantity.js test/js/profile/whose_field.mjs test/js/host/whose_field_test.mjs
+:LENS: observation
+:END:
+
+A ferry translates. A wheel turns on it, carrying one triangle.
+Another passenger turns with the wheel; a third turns against it.
+The three portraits ask the same question of the same vertices.
+Only the second argument to =seen(p,w)= changes the observer.
+The three horizontal offsets just separate the drawings.
+
+#+begin_src sh
+node test/js/profile/whose_field.mjs --at=3 --probe=20,10
+node test/js/profile/whose_field.mjs --at=3 --probe=20,10 --shift=24,-19 --yaw=37
+node test/js/profile/whose_field.mjs --at=1
+node --test test/js/host/whose_field_test.mjs
+#+end_src
+
+Each grid asks at the same set of /local coordinates/. The beacon
+row asks at /one world point/ across all three observers. Move the
+whole experiment and the beacon together: its world coordinates
+change, the three answers don't. At three seconds A travels at
+10.5π, 0 and 21π units per second. Its distance from the axle
+is 42 in every view [ev_d5d82a2d9f8f].
+
+*** From motion to a field
+
+In [[https://github.com/andressev/DynamicalSystems_engine/blob/master/sims/vector_field/VectorFieldSim.cpp][DynamicalSystems_engine]] one field evaluator supplies the right-hand
+side for trajectories and samples for arrows [ev_efe1f283bdf7].
+Here we can run the question backwards for a rigid motion. Where
+would the moving paper take a speck of dust if it stuck /here/?
+No dust, spatial mesh or integrator is required to ask.
+
+Use [[id:journey-observation-clock][world motion readings]] at one instant and side. With origin o, axes
+R, world velocity V and spin ω, write r = p − o:
+
+#+begin_example
+velocityAt(point, frame)     V + ω × r
+inFrame(point, frame)        R⁻¹ r
+                  its rate   R⁻¹ ((p' − V) − ω × r)
+#+end_example
+
+The first answer is a velocity, not the derivative of the probe.
+A newly supplied ambient position can locate that question without
+knowing the beacon's velocity. The second answer keeps its coordinates
+even when its rate is unknown. Subtract the common translation before
+the spin: adding a unit turn to a drift of 10¹⁶ can lose the turn.
+The portrait is planar, but =w.local(p)= resolves all three axes of
+the sampled frame. Two equal headings and elevations do not imply equal
+roll. See [[id:physis-local-reading][a rolling frame]].
+
+*** What survives?
+
+A common moving rigid placement preserves relative coordinates and
+their rates if the velocities also include the placement's translation
+and spin. This does not license moving a probe alone in a fixed field.
+Nor does preserving area prove rigidity: the shear (x+y·t,y) preserves
+area while stretching a side. Concurrency gives a common time, not a
+unique field between arbitrary moving dots. Here rigidity supplies
+the missing information.
+
+At seconds 1 and 9 the triangle and rider start or stop together.
+The live cut lacks their separate velocities. From retained histories
+=overTime(inFrame, overTime(position, A), rider)= recovers zero:
+the relative position and rate agree from both sides. The other
+observers see a corner. Differentiate the relation that was asked.
+
+** When may another act on a change?
+:PROPERTIES:
+:ID: observatory-occasion
+:MODULE: test/js/profile/occasion.mjs test/js/profile/occasion_test.mjs assets/js/turtling/scheduler.js assets/js/turtling/turn_order.js assets/js/turtling/play_time.js
+:LENS: educator engineer
+:END:
+
+#+begin_src sh
+node test/js/profile/occasion.mjs
+node --test test/js/profile/occasion_test.mjs
+#+end_src
+
+A and B are five units apart. A may not pass 12. From 3 it asks for
+23, then walks three more units. At which point would B, a late pencil,
+a child following A's path and a listener each be entitled to answer?
+
+| Audience | At refusal | After the delayed coupled reply, before resuming A | Once settled |
+|----------+------------+---------------------------------------------------+--------------|
+| Accepted pair | 3,8 | 6,11 | 6,11 |
+| Late pencil on the external component | empty | visits 3 and 6 | the same visits |
+| Accepted walk of A | 0,2,3 | 0,2,3 | 0,2,3,6 |
+| Delivered ink edges | 2 | 2 | 3 |
+| Listener | silent | silent | home 6 |
+
+The native producer supplies the intervening passage. The external
+producer supplies a component's endpoints. Compare the two pencils:
+one stroke and two separate visits are different answers, even though
+the walker's own ink agrees. Delaying that same external reply must
+not change which visits were justified. The Observatory counts work
+separately. The oracle uses participant positions, letters, paths,
+accepted configurations and the actual edges delivered to the sheet.
+
+*** Which instant did the reader join?
+:PROPERTIES:
+:ID: observatory-occasion-join
+:LENS: engineer
+:END:
+
+At 2350 ms a pen travelling ten units per second is at 23.5. Seat
+a reader to take its position, start a trace and wait one second.
+An inline start, a deferred start and a spent slice must agree about
+23.5, the suffix to 40 and the next wake at 3350. A fresh play starts
+at zero instead. An explicit eligibility limit still bounds the work.
+
+=nextTurn= chooses among wakes and landings. =serveTurn= closes the
+landings before exposing a turn to the actors. If they leave revisions
+to commit, the actors have not yet had their turn. =advanceChild=
+retains the calling stack while it can, whereas =visitTurn= can revisit
+a suspended branch. Both take the same instant and placement basis
+from =turnRoute=. A held reply retains its run and sequence. A paced
+reply records the authorized horizon when it arrives, not the last
+neighbour's wake or the next opportunity to consume the reply.
+
+Falsify the tempting stronger law that equal trajectories justify equal
+histories. Start a pencil at one second. At 2350 ms either observe the
+pen or explicitly cut and continue it. At three seconds the pen is at
+30 in both cases. Only the cut has published the prefix from 10 to
+23.5. A friend who follows the record from 10 at that moment is at
+20 rather than 10 a second later. A cut is an intervention.
+
+** At the point of departure
+:PROPERTIES:
+:ID: observatory-departure
+:MODULE: scripts/play/rungs/departure.plang test/js/profile/departure.mjs test/js/profile/departure_desk.mjs test/js/host/departure_test.mjs
+:LENS: educator mathematician
+:END:
+
+[[id:observatory-whose-field][Whose field?]] asks where the wheel would carry something. Now put a
+second mark there. Can it agree with the wheel in position, velocity
+and spin, yet leave it? Run [[file:../../../scripts/play/rungs/departure.plang][the score]] in the shell or open the desk:
+
+#+begin_src sh
+node --test test/js/host/departure_test.mjs
+python3 -m http.server 8147 --bind 127.0.0.1
+# http://127.0.0.1:8147/test/js/profile/departure.html
+#+end_src
+
+At the split, change /Take the tangent/ to /Keep turning/. Look from
+the wheel. Advance a little, then switch back without moving the clock.
+What can the ferry's two balances tell you? Try the same change before
+the split. Can you tell which continuation is armed just by watching
+the two markers?
+
+The ring rides a spoke. The diamond's carrier traces the same circle
+with an arc. After =release= degrees it can continue the arc or go
+straight. If it goes straight the diamond starts turning on the carrier
+at precisely the spin the carrier gave up. The two sides agree about
+the diamond's spin, not the carrier's. These are commanded motions, not
+a force simulation. The desk reads the scheduler's retained journeys.
+Changing the eye does not replay the program. Changing the course does.
+
+*** Why halve the time?
+:PROPERTIES:
+:ID: observatory-departure-limits
+:LENS: mathematician
+:END:
+
+Choose ferry axes with the contact at (R,0) and let θ = ω Δt, in
+radians. After the split the ring is at R(cos θ, sin θ), the departing
+diamond at R(1,θ). Their speeds are both Rω. Their angular momenta
+about the axle per unit mass are both R²ω. The two balances cannot
+tell you whether the carrier keeps turning.
+
+The gap is R hypot(1−cos θ, θ−sin θ). Halve a short interval and
+nearly a quarter of the gap remains. The speed of the diamond relative
+to the wheel tells a different story. At the diamond's /current/ point
+the wheel would supply Rω(−θ,1); the diamond has Rω(0,1). Their
+difference has length Rω² Δt. Halve the interval and exactly half
+this slip remains. As Δt shrinks, 2 gap / Δt² approaches the same
+number as slip / Δt. Neither ratio has a value at Δt = 0.
+
+The desk obtains these quantities from =inFrame=, not those formulas.
+It uses the outgoing limit at the split and ends one millisecond before
+the final stop. The test also asks the incoming limit independently.
+A missing rate is not evidence of rest.
+
+** How many drawings hide in one fold?
+:PROPERTIES:
+:ID: observatory-two-tangents
+:MODULE: scripts/play/rungs/two-tangents.plang assets/js/turtling/mafs/evaluate.js assets/js/turtling/declarations.js test/js/laws/two_tangents_test.mjs
+:LENS: mathematician
+:END:
+
+Drag =hand= across the square to its mirror =twin=. The contacts
+trade places. Why does the knot return? Stop on the diagonal. The
+two tangents coincide, yet the knot still knows where to sit.
+
+#+begin_src paperlang
+fn mix(a,b,t) a+t*(b-a)
+fn fold(a,b,c,u,v) mix(mix(a,b,u),mix(b,c,u),v)
+#+end_src
+
+Call the result for three fixed controls F(u,v). The weights of A,
+B and C are (1−u)(1−v), u(1−v)+v(1−u), uv. Each is symmetric in
+the two slots, and each slot alone moves along a straight line.
+Supplying the [[id:journey-rule-values][identity rule]] lets a slot vary.
+
+- F(t,t) draws a quadratic Bézier curve. F(u,t) draws its tangent
+  at u: on the diagonal, moving both slots gives twice the velocity
+  of moving just one. A zero velocity gives no tangent direction.
+- F(u,v) lies on both tangent segments. When u=v it gives the
+  contact directly, without pretending coincident lines have a
+  unique intersection.
+- Fold again with F(u,u), F(u,v), F(v,v) as controls. Mixing first
+  in one slot and then the other gives F(s,s) with s=u+t(v−u).
+  The coral stroke is the selected arc, drawn afresh.
+
+Why does the little control triangle have /one eighth/ the signed
+area at half span? Its two successive edges are v−u times the
+original edge interpolation at u and v. Their cross product gains
+two factors from those lengths and a third from the difference of
+the parameters. Measure the signed projection in the drawing plane.
+Compare by subtraction, not division: even a flat triangle can play.
+
+#+begin_src sh
+node test/js/profile/observe.mjs --stdin --measure=u,v,span,whole,part,error \
+  --move=hand:190,-30 --move=hand:160,0 --move=hand:100,60 --move=B:-85,-85 \
+  memory < scripts/play/rungs/two-tangents.plang
+node --test test/js/laws/two_tangents_test.mjs
+#+end_src
+
+At spans 1/2, −1/2, 0 and 1 the measured areas were −15525/4,
+15525/4, 0 and −31050. The installed points are scene coordinates:
+a nonbinary cut can leave a small rounding residual [ev_a380709a44e4].
+
+The twin exposed a difference between =v.x= and giving =v.x= its
+own name first. =boundFacet= had recorded a source without recording
+a question. =recordExternal= now asks for the selected component,
+but retains the whole vector for replay of that selection in a path.
+A y-only change cannot draw new noise for =v.x+random=. A held
+vector can enter a [[id:reading-memory][forecast]] without sampling again.
+
+** Which ten does the gate follow?
+:PROPERTIES:
+:ID: observer-inquiry-authority
+:MODULE: test/js/profile/authority_study.mjs test/js/profile/authority_study_test.mjs assets/js/turtling/profile/observatory_report.js
+:LENS: experiment
+:END:
+
+#+begin_src sh
+q=test/js/profile/inquire.mjs
+node "$q" authority --choices
+node "$q" authority --json | node "$q" authority --replay --given values,suppliers,work,switched --ask step
+#+end_src
+
+B stands at seven, the gate at zero. The host supplies =bias=10=.
+One gate reads =p.x-my.x+bias=; another reads =p.x-my.x+k= with the
+host's bias passed as k. Repeat both without subtracting =my.x=.
+Move unrelated A three times. At 1 s the gate introduces its own
+bias, also ten. At 2 s it replaces that ten with 91. At 3 s it steps
+three units. The score makes both declarations; the observer makes
+neither. Compare the stored answer at every cut with the recorder off.
+
+| bias read | subtract gate x | evaluations on A | at 1 s | at 2 s | at 3 s |
+|-----------+-----------------+------------------+--------+--------+--------|
+| inside    | yes             |                3 |     17 |     98 |     95 |
+| passed    | yes             |                3 |     17 |     17 |     14 |
+| inside    | no              |                3 |     17 |     98 |     98 |
+| passed    | no              |                0 |     17 |     17 |     17 |
+
+The first two histories agree on all five early answers, initial
+suppliers and evaluation counts. Their difference is already visible
+at 1 s: one readout changed suppliers without changing its result.
+=why answer= now shows the latest such input shift between retained
+evaluations of one definition, using IDs and frame masks from the
+events, not today's topology. A gap, truncated list or new definition
+does not establish a shift. Absence of the line is not evidence of
+unchanged authority.
+
+That switch separates both disagreements about the next bias in these
+four histories. It cannot distinguish the two inside readings when
+the gate moves. The gate can supply a definition without supplying a
+coordinate. And an equal evaluation can renew a dependency: counting
+it does not prove it was waste. See [[id:being-facets-reference-locality][the locality checks]].
+
+** Same opening point, same freedom — which encounter is it?
+:PROPERTIES:
+:ID: observer-inquiry-encounter
+:MODULE: test/js/profile/encounter_study.mjs test/js/profile/encounter_study_test.mjs assets/js/turtling/mafs/tower.js
+:LENS: homoiconicity
+:END:
+
+#+begin_src sh
+q=test/js/profile/inquire.mjs
+node "$q" encounter --choices
+node "$q" encounter --json | node "$q" encounter --replay --ask afterN --choices
+node "$q" encounter --json | node "$q" encounter --replay --given opening,suppliers --ask actionM --choices
+node --test test/js/profile/encounter_study_test.mjs
+#+end_src
+
+Start two point-mirrors M and N at the origin, either on the x rail or
+free in z=0. Form =R= in four ways: =M * M=, =M * N=, =flip(M, M)= and
+=flip(M, N)=. Let =R= act on a test point =P= at (1,0), then move M to
+(3,0), return M to the origin, and move N to (3,0).
+
+| Expression | Kind | Suppliers | M → 3 (=afterM=) | Action on P (=actionM=) | N → 3 (=afterN=) | Work on M | Work on N |
+|------------+------+-----------+------------------+-------------------------+------------------+-----------+-----------|
+| =M * M= | translation | M | 0 | 1 | 0 | evaluate:same | sleep |
+| =M * N= | translation | M,N | 6 | 7 | −6 | evaluate:changed | evaluate:changed |
+| =flip(M, M)= | point | M | 3 | 5 | 0 | evaluate:changed | sleep |
+| =flip(M, N)= | point | M,N | 6 | 11 | −3 | evaluate:changed | evaluate:changed |
+
+All eight worlds open at =0= (20 disagreements among 28 pairs on
+=afterM=). Neither =suppliers= alone nor =kind= alone settles =afterM=
+or =afterN=. Remembering =suppliers= leaves four disagreements on the
+self-encounters for =afterM= (=M * M= → 0 versus =flip(M, M)= → 3) and
+four on the twin encounters for =afterN= (=M * N= → −6 versus
+=flip(M, N)= → −3). Adding =kind= separates every disagreement while
+leaving four comparable pairs. Even where =M * N= and =flip(M, N)=
+share both suppliers and =afterM = 6=, letting =R= act on P separates
+a translation (7) from a reflected mirror (11). Self-composition =M * M=
+never changes its value on either move, yet evaluates when M moves and
+sleeps when N moves.
+
+** When A and B move together without changing B*A, can shape tell who woke?
+:PROPERTIES:
+:ID: observer-inquiry-gauge
+:MODULE: test/js/profile/gauge_study.mjs test/js/profile/gauge_study_test.mjs assets/js/turtling/declarations.js assets/js/turtling/laws/readers.js
+:LENS: invariance
+:END:
+
+#+begin_src sh
+q=test/js/profile/inquire.mjs
+node "$q" gauge --choices
+node "$q" gauge --json | node "$q" gauge --replay --ask moved --choices
+node --test test/js/profile/gauge_study_test.mjs
+#+end_src
+
+Place A at (0,0), B at (5,0), unrelated bystander U at (0,10), and test
+point P at (1,0). Either tie =B.x - A.x = 5= or leave them independent.
+Build the composed translation =T = B * A= (offset 10), the conjugated
+mirror =C = flip(A, B)= (at −5), and an image =Q = act(T, P)= (point)
+or =Q = act(T, sq)= (path). Move U to (4,10), then move A to (7,0).
+
+Under =B.x - A.x = 5=, moving A to 7 carries B to 12: =T= stays 10
+(=shiftT = 0=) and =Q= never moves (=shiftQ = 0=). Yet =C = flip(A, B)=
+shifts by 7 — conjugation breaks the gauge symmetry that composition
+hides. Meanwhile the point consumer and path consumer diverge sharply
+in recorded work:
+
+- On unrelated U: =Q = act(T, P)= sleeps (0 evals); =Q = act(T, sq)=
+  wakes and evaluates once (=changed: false=) while pulling =T= and =C=
+  as =reuse=, because constructed paths enter the =uncertain= set.
+- On the gauge shift of A: =T= evaluates (=changed: false=), =Q = act(T, P)=
+  short-circuits via =same-question= (0 evals), and =Q = act(T, sq)=
+  evaluates three times (=changed: false=).
+
+Given =shiftT + shiftQ=, eleven of sixteen matching pairs disagree on
+=qWork=. No single extra reading separates them: you need both =shiftC=
+(whether a gauge shift occurred) and =consumer= (point versus path),
+leaving two comparable pairs. Flip the question to =--ask moved=:
+=shiftC= alone separates all eight disagreements with eight pairs left.
+
+** When three quoted drawings sit at zero, can shape or tally tell their step or work?
+:PROPERTIES:
+:ID: observer-inquiry-reader
+:MODULE: test/js/profile/reader_study.mjs test/js/profile/reader_study_test.mjs scripts/play/rungs/the-reader.plang
+:LENS: homoiconicity
+:END:
+
+#+begin_src sh
+q=test/js/profile/inquire.mjs
+node "$q" reader --choices
+node "$q" reader --json | node "$q" reader --replay --given openShift,homeShift,tally,depth,mirror,changedToHome --ask evalsToHome --choices
+node --test test/js/profile/reader_study_test.mjs
+#+end_src
+
+Observe [[file:../../../scripts/play/rungs/the-reader.plang][the-reader.plang]] across two mirrors (=flip([1,0],p)= vs
+=flip([0,1],p)=) and three starting positions of =hand.x= (0, 18 and
+36), moving =hand= to home (0), east (12) and west (−24). The reader
+adds a horizontal step =h = hand.x= after every application. Inside
+=twice=, =T_h F T_h F= contributes =(I + F)h=: zero for the x-mirror
+(=[0, 12, 24]= at +12), but =2h= for the y-mirror (=[24, 36, 48]= at
++12). What matters is how the remaining operations transport each step,
+not quotation depth alone.
+
+- At home (=homeShift = 0=), all eighteen observations coincide and
+  =tally= still reads =3, 2, 2= for both mirrors, leaving 63
+  disagreements among 81 pairs on =drag12=. Neither =depth= alone
+  (27 disagreements, witnessed by =x/from0/plain ≠ y/from0/plain=: 0 vs
+  24) nor =mirror= alone (18 disagreements, =x/from0/echo ≠ x/from0/chorus=:
+  12 vs 24) separates them; together they clear every disagreement with
+  18 comparable pairs left. Meanwhile =x/from0/chorus= (depth 2, tally 2)
+  and =y/from0/plain= (depth 0, tally 3) collide at the same gain =2h = 24=.
+- Ask =--ask evalsToHome= given =openShift,homeShift,tally,depth,mirror,changedToHome=:
+  =x/from0/plain= and =x/from18/plain= agree on every shape, tally,
+  depth, mirror and =changed: false= reading, yet ran 0 versus 2
+  evaluations. Only =handMoved= separates the two disagreements while
+  leaving one comparable pair (=x/from18/plain= and =x/from36/plain=).
+
+** Which question can reveal a hidden mirror?
+:PROPERTIES:
+:ID: observer-inquiry-aperture
+:MODULE: test/js/profile/aperture_study.mjs test/js/profile/aperture_study_test.mjs
+:LENS: experimentalist
+:END:
+
+#+begin_src sh
+q=test/js/profile/inquire.mjs
+node "$q" aperture --choices
+node "$q" aperture --json | node "$q" aperture --replay --given east3D,north3D --choices
+node "$q" aperture --given both,first
+node "$q" aperture --given earlyTip
+node "$q" aperture --given earlyTilt
+node --test test/js/profile/aperture_study_test.mjs test/js/laws/teach_a_mirror_test.mjs
+#+end_src
+
+[[file:../../../scripts/play/rungs/two-questions.plang][Two questions]] varies the reader's step and the light separately.
+The mirror normal is (0,1,±1), with two equivalent normal scales
+(1 and −2). Its plane passes through (0,lift,0) with lift 0 or 6.
+Each of four histories records both colours under three separate
+programs. =paper= sees the last drawing cast on the sheet; =space=
+omits that cast; =early= replaces =library= with =once=. Each run
+must reproduce the unwatched control. Replay requires complete events,
+an accepted reply for each cut and agreement of every vertex with the
+independent formula in [[id:two-questions][the play notes]]. Compare at six decimals
+only /after/ checking raw coordinates within 1e−8. Normal scale is a
+repeat of the geometry, not an independent new mirror.
+
+The table abbreviates paths by their tips except =earlyEdge= and
+=corner= (second vertices). Evidence uses all ordered vertices unless
+explicitly named =earlyTip=. No labels or source parameters are given.
+Predict the corner of the /first/ image at hand (−7,10), dial −20.
+
+| Evidence | Matching pairs | Disagreements |
+|----------+----------------+---------------|
+| east, tilt alone, north alone | 28 | 24 |
+| east3D and north3D | 12 | 8 |
+| both interventions together and an earlier front view | 4 | 0 |
+| earlyTip (first reflection, oblique light) | 8 | 4 |
+| earlyTilt (same reading, whole path) | 4 | 0 |
+
+At east, step (12,0); at north, (0,12). Dial 40 tilts the light.
+The first two points of =earlyTilt= also feed the actual =learn=
+recipe from [[file:../../../scripts/play/rungs/teach-a-mirror.plang][Teach a mirror]] in the test. Assuming an x-parallel plane,
+it predicts both withheld vertices without knowing colour or lift.
+A different prior needs a different observation. See [[id:teach-a-mirror][the rival]].
+** Which request supplied the line?
+:PROPERTIES:
+:ID: observer-inquiry-returns
+:MODULE: test/js/profile/return_study.mjs test/js/profile/force_journey.mjs
+:LENS: provenance
+:END:
+
+Reuse [[id:observer-force-centres][the returning obligation]]. Vary every interior service choice for
+three input sequences, drawing once at the end. For each of 32 schedules
+compare the point, sheet and line with recording switched off. Export the
+observed histories, then change the question without rerunning the score:
+
+#+begin_src sh
+q=test/js/profile/inquire.mjs
+node "$q" returns --json | node "$q" returns --replay --given requests,ink,points,work --ask last
+#+end_src
+
+One pair agrees on inputs 2,3,2,3; successive sheet changes 3,4;
+B.x after each service 3,4; and work (4 queues, 2 publications, 2
+marks, 1 scene update). Tick after the /first/ input and again at the
+end: request 2 supplies the line. Tick after the /third/ input instead:
+request 4 supplies it. The lists agree but their alignment differs.
+=after= names interior cuts by the number of requests already made.
+Giving it as well as the inputs uniquely identifies the schedules here:
+no pairs remain, so that is not a test of sufficiency.
+
+=supplier= is the 1-based request reached from the last vector update by
+[[id:observer-relations][upstream traversal]]. It is not chosen by equal values or timestamps.
+=last= asks whether that was the final request. Missing or ambiguous
+origins make these two answers unavailable; they do not become a false
+answer or prevent asking about =reused=. Queue count, mark count and
+line reuse are observations, not prerequisites. A queue that /does/
+claim this request still needs an intact scope. Event numbers are local.
+
+** Withhold a witness, not the work
+:PROPERTIES:
+:ID: observer-inquiry-origins
+:MODULE: test/js/profile/return_study.mjs test/js/profile/inquire.mjs test/js/profile/inquiry_test.mjs
+:LENS: intervention
+:END:
+
+#+begin_src sh
+q=test/js/profile/inquire.mjs
+node "$q" returns --json | node "$q" origins --replay --only 2323,1
+node "$q" origins --given requests,after,lens --ask reached
+#+end_src
+
+Cross 32 schedules with three [[id:observer-path-readings][readings]] and four evidence choices.
+That makes 384 readings, not 384 independent executions. Check a whole
+history /before/ hiding any rows. =reached= lists request ordinals
+reachable from the last vector update. An empty list means no route by
+this reading, not that no request happened.
+
+For 2,3,2,3 with a turn after the first request and one at the end:
+
+| Hidden stage | direct | scoped | writes |
+|--------------+--------+--------+--------|
+| none         |     [] |    [2] |  [1,2] |
+| readout      |     [] |    [2] |    [2] |
+| publish      |     [] |    [2] |  [1,2] |
+| queue        |     [] |     [] |     [] |
+
+The extra connection to request 1 needs the readout evidence. The
+connection to 2 survives its removal. Withholding publication *events*
+does not remove either route. That is a property of this record, not
+permission to remove publication from Dojo.
+** What counts as a meeting?
+:PROPERTIES:
+:ID: observer-inquiry-river
+:MODULE: test/js/profile/river_study.mjs scripts/play/rungs/river-stories.plang
+:LENS: occasion
+:END:
+
+Cross [[id:whose-yesterday][the river]] with [[id:observer-rhythm][the triangle]]. Start at bird height 57 and
+river level 0. Raise the bird to 63 and lower the river to −3, or
+reverse the order. All requests are accepted at logical time zero.
+
+- =each= settles at zero after each request; =both= settles only at
+  the end. =once= moves a single hand controlling both coordinates.
+- =place= is a position request. =drag= sets drag intent on the
+  scheduler request. Neither simulates hardware or browser input.
+- =fish= keeps heights. =visits= keeps ordered pairs (bird, river).
+  =chord= also keeps stroke boundaries. =area= closes each stroke on
+  itself, never bridging a lift. =accepted= keeps source order.
+- =first= asks which source request came first, or =joint= for one
+  coupled request. =corner= asks for the intermediate recorded pair,
+  if any. =connected= asks whether the chord is a single stroke.
+
+The very same three visits can leave area −9 or zero. The independent
+requests with drag intent leave isolated visits here. That observation
+does not generalize to the pointer plug or to a point which receives
+a continuous drag passage. Conversely a single diagonal can come from
+a joint request /or/ from two separately admitted requests. The first
+offer for =together= then ends in =skip: no-revision=. The displayed
+sequence numbers join queue and disposition by obligation within each
+capture. They are not shared clocks or evidence of a meeting.
+
+** Where did the bell cut the flight?
+:PROPERTIES:
+:ID: observer-inquiry-bells
+:MODULE: test/js/profile/bell_study.mjs test/js/profile/inquiry_test.mjs
+:LENS: occasion
+:END:
+
+At each of two bells the bird is at 57. It may have flown to 63
+and back zero, one or two times per interval. Compare the two rows:
+
+| Excursions before / after bell one | Bell heights | Flight by bell two | New steps | New landing |
+| 0-1 | 57, 57 | 57, 63, 57 | 2 | 57 |
+| 1-0 | 57, 57 | 57, 63, 57 | 0 | absent |
+
+Neither the finished journey nor all the height samples locate the
+first bell on the journey. One reader keeps the size of its previous
+prefix (=prior=). Its ordinary PaperLang score counts non-start points
+of its own trace at each bell. It shouts the difference and, only
+when positive, the bird's current height. The first interval starts
+at installation with zero edges, not a fictitious landing at zero.
+
+#+begin_src sh
+q=test/js/profile/inquire.mjs
+node "$q" bells --only bell2
+node "$q" bells --given bell,heights,flight --ask landing
+node "$q" bells --json | node "$q" bells --replay --given count,prior --ask since
+#+end_src
+
+=1-0= also asks the /same unchanged trace/ twice. Its two answers
+are 2 then 0. The quiet interval still has a complete bell reading.
+=null= denotes no new landing, not a lost shout: the checker expects
+the exact ordered replies and checks the accepted interventions in
+each cut. The independent host's flight is the record under test.
+Every leg here is a distinct, settled, connected position change.
+Counting edges is not a general landing counter: compare the separate
+strokes in [[id:observer-inquiry-river][the drag experiment]]. The score rereads the path;
+the count is its only extra retained scalar, not a performance claim.
+** What counts as a valid position?
+:PROPERTIES:
+:ID: observer-inquiry-pins
+:MODULE: test/js/profile/conservation/experiment.mjs test/js/profile/conservation/Acceptance.lean
+:LENS: validity
+:END:
+
+The same comparison over [[id:observer-conservation][the one-hole inquiry]] asks whether two
+identical committed configurations, considering the same target, can
+receive different decisions. Try =--given visible,candidate= instead:
+the position visible to a gate can differ from the committed one.
+Here each row is one proposal, not one whole history. Its label gives
+the declaration order, fault and injection cut, candidate, and gate
+sequence. A replayed observation is not a proof of authority.
+
+** Change the question without moving the world
+:PROPERTIES:
+:ID: observer-inquiry-replay
+:MODULE: test/js/profile/inquiry.mjs test/js/profile/inquiry_test.mjs
+:LENS: evidence
+:END:
+
+#+begin_src sh
+q=test/js/profile/inquire.mjs
+node "$q" river --json | node "$q" river --replay --given visits --ask connected
+node "$q" pins --json | node test/js/profile/conservation/experiment.mjs --replay --lean
+node --test test/js/profile/{inquiry,conservation}_test.mjs
+#+end_src
+
+One JSON line is one complete native history. Keep or select whole
+lines. Replay rechecks the evidence; it runs neither the score nor
+the control. Capture gaps and changed outcomes fail the workload
+check. The records are evidence, not authenticated transcripts.
+For the full proof runner see [[id:observer-conservation-proof][Lean and TLC]].
+
+To compose another inquiry, supply =experiments()=, =compare(spec)=
+and =check(history)=. The first varies conditions. The second returns
+={ history, trials }= after comparison with an independent control;
+=record(scheduler, act)= from =world_record.mjs= gives the action an
+Observatory cursor. =cross({ service, intent })= yields one spec per
+combination of choices; no runtime is imported by =inquiry.mjs=. The third
+reads only retained evidence and returns the same trials. Keep domain
+assumptions in that checker: river compares with recording switched
+off; pins forces a wider measurement. Use =complete(capture)= before
+interpreting missing events. Then project one or many rows of
+={ label, seen, answers }= per run. Give =discern(rows, given, ask)=
+plain JSON facts, never cross-run object identities or event numbers.
+It compares exact values within a small finite cross, not approximate
+floating-point geometry. See [[id:dojo-observer][Observatory]] for individual recordings.

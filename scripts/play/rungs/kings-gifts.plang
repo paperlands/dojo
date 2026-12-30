@@ -1,0 +1,31 @@
+hide
+jmpto -60 -69
+let hand
+let hand.y = -69
+let hand.z = 0
+let hand.x >= -60
+let hand.x <= 60
+
+fn give(purse,gift) 2*purse+gift
+let first = 1+round((hand.x+60)/40)
+let last = 5-first
+
+def coins side amount do
+  hide
+  loop amount do
+    jmpto (side-15) (-41+10*count)
+    fw 30
+  end
+end
+
+color silver
+let rail = path((-60,-69),(60,-69))
+let marks = path((-20,-72),(-20,-66))
+let notch = path((20,-72),(20,-66))
+bold 6
+color teal
+let yours = coins -48 give(give(0,first),last)
+color goldenrod
+let mine = coins 48 give(give(0,last),first)
+color coral
+let grip = path((hand.x-3,-69),(hand.x+3,-69))

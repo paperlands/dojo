@@ -48,7 +48,7 @@ for (const fixture of [
     { kind: "circle", source: "let a\nlet a.distance = 5\nlet a.z = 0", destination: () => [0, 5, 0] },
     {
         kind: "cone", source: "goto 5 1 0\nlet a\nlet a.tilt = 30",
-        destination: (baseline) => [baseline[0] + 2, 0, (baseline[0] + 2) * Math.tan(Math.PI / 6)],
+        destination: baseline => [baseline[0] + 2, 1, (baseline[0] + 2 - 5) * Math.tan(Math.PI / 6)],
     },
 ]) {
     test(`${fixture.kind}: an actual accepted hand choice survives clone/JSON and a fresh foreign root`, () => {

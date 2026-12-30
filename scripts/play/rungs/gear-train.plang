@@ -1,0 +1,49 @@
+hide
+def gear n do
+  loop n do
+    jmp (3*n-3)
+    fw 6
+    lt 90
+    arc (3*n+3) (180/n)
+    lt 90
+    fw 6
+    rt 90
+    arc (3*n-3) (180/n)
+    rt 90
+    jmp (3-3*n)
+  end
+  bold 2
+  fw (3*n-5)
+end
+
+def drive body angle rate do
+  as body do
+    turnSpeed rate
+    lt angle
+  end
+end
+
+def mesh a b do
+  let b.turn = -a.turn * a.teeth/b.teeth
+end
+
+def wheel name n shade do
+  jmp (3*n)
+  as name do
+    fn teeth n
+    as rim do
+      color shade
+      gear n
+    end
+  end
+  jmp (3*n)
+end
+
+jmpto -162 0
+wheel "small" 12 "steelblue"
+wheel "large" 24 "gold"
+wheel "last" 18 "coral"
+
+mesh small large
+mesh large last
+drive small 720 72

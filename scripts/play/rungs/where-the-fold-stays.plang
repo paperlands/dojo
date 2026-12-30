@@ -1,0 +1,25 @@
+hide
+let a = 45
+fn side(p) p.y*cos(a)-p.x*sin(a)
+let normal = [-sin(a),cos(a),0]
+
+jmpto -40 -40
+let P
+let P.z = 0
+let side(P) = 0
+
+jmpto 90 -30
+let Q
+let Q.z = 0
+let R = flip(normal,(Q.x,Q.y,Q.z))
+let M = ((Q.x+R.x)/2,(Q.y+R.y)/2,0)
+
+color silver
+let glass = path((-120*cos(a),-120*sin(a)),(120*cos(a),120*sin(a)))
+color steelblue
+let pair = path(Q.position,R.position)
+bold 4
+color goldenrod
+let gap = path(P.position,M.position)
+color coral
+let bead = path(P.position-5*normal,P.position+5*normal)

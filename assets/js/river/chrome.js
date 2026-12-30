@@ -1,13 +1,10 @@
-// Caption chrome — word, mode paint, keep→land beats (id:kr-vis).
-
 import { read } from "../keep/entry.js"
 import { applyMode, isOpen, modeOf, seatOf } from "./mode.js"
 import { bytesOf } from "./keeps.js"
 
-/** keep → land durations, one place. */
 export const BEAT = Object.freeze({
     IGNITE_MS: 700,
-    // Snap waits a frame + GPU readback; 2.4s named a live keep a miss.
+
     KEEP_GUARD_MS: 8000,
     HOLD_MIN_MS: 320,
     LAND_MS: 800,
@@ -15,10 +12,6 @@ export const BEAT = Object.freeze({
     BLUSH_MS: 1100,
 })
 
-/**
- * @param {string} bytes
- * @returns {string|null}
- */
 export function titleOf(bytes) {
     try {
         const title = read(bytes).title
@@ -28,23 +21,11 @@ export function titleOf(bytes) {
     }
 }
 
-
-/**
- * Caption facts for the standing seat — pure; the painter writes them.
- *
- * @param {{
- *   at: {key: string, id: string|null},
- *   sealing: string|null,
- *   draft: {from?: string, title?: string}|null,
- *   keeps: Map<string, {bytes: string}>,
- *   empty: boolean,
- * }} args
- */
 export function captionOf({ at, sealing, draft, keeps, empty }) {
     if (sealing != null) {
         return { word: sealing, placeholder: null, message: null, clearMessage: false }
     }
-    // One open caption: draft only adds parent word + title carry.
+
     const seat = seatOf(at)
     if (isOpen(seat)) {
         if (seat === "draft") {
@@ -73,21 +54,6 @@ export function captionOf({ at, sealing, draft, keeps, empty }) {
     }
 }
 
-/**
- * Paint caption + mode onto the sky. One call.
- *
- * @param {{
- *   root: Element,
- *   word: HTMLElement,
- *   message: HTMLInputElement,
- *   at: {key: string, id: string|null},
- *   sharedIds: Set<string>,
- *   sealing: string|null,
- *   draft: {from?: string, title?: string}|null,
- *   keeps: Map<string, {bytes: string}>,
- *   empty: boolean,
- * }} args
- */
 export function paintChrome({
     root,
     word,

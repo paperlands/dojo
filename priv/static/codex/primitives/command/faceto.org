@@ -1,0 +1,50 @@
+* faceto — TURN TOWARD
+:PROPERTIES:
+:ID: prim-faceto
+:TYPE: primitive
+:PRIMITIVE: gesture
+:OF: codex-prim-se3
+:TOWARD: [[id:codex-vision-shared-room]]
+:PART_OF: [[id:codex-prim-se3]]
+:LINEAGE: [[id:codex-play]]
+:GROUND: =deck.ex:20= /(Face a Point)/ · =commands.js:88= /(=faceto x y= — the swing worked out in world space; =executor.js:279=, the global-coordinate commands)/ · played live, both forms /(a bare name — =faceto guide= — dies silently: D19)/.
+:END:
+#+title: faceto — Face a Point
+#+FILETAGS: :codex:primitive:command:movement:communication:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*=faceto= swings you round to face any point in the world — =faceto 100 50= — and you never measure
+the angle: you name the /place/, and the turn is found from where you stand.*
+
+That is the gesture's deep gift. =rt= turns by an /amount/ ([[id:prim-rt]]); =faceto= turns by a
+/place/ — the swing between here and there worked out for you, from wherever you happen to be
+standing (the very angle a friend's =bird.bearing= names, [[id:prim-world]]). Geometry by aiming:
+face home, face the corner, face the next point of your star.
+
+And here is the weave that opens shared play: /a friend is a point that moves/ — and you read it
+as two numbers, where they stand this very moment: =faceto guide.x guide.y= — /find and face your named
+friend/, the look ([[id:prim-world]]) folded into a turn. It is tag's first move: before you can chase anyone, you
+must turn toward them. One thing the world asks first: to look at a friend, /be someone/ — only a
+summoned walker sees a sibling, so step into the game yourself ([[id:prim-as]]) before you glance.
+
+#+BEGIN_SRC paperlang
+as guide do
+  jmp 120
+end
+
+as seeker do
+  wait 0.5
+  faceto guide.x guide.y
+  fw 60
+end
+#+END_SRC
+
+The guide leaps to its corner; the seeker turns to look at them and steps toward. A name and a dot
+is all the seeing you need ([[id:frag-follow-the-leader]]).
+
+One glance is finding. Now re-face /again and again/ while your friend runs — what curve does the
+chase leave behind? ([[id:frag-the-chase]].)
+
+/sets./ [[id:prim-heading]] (by place, not by amount) · /reads./ a point that moves — a friend's spot, live ([[id:prim-world]], [[id:prim-position]]).
+/will serve./ Pursuit and its curve ([[id:frag-the-chase]]) · a whole line of followers, each facing the one before — geese ([[id:frag-the-endless-chain]]) · constructions by aiming, point to point to point.

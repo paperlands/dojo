@@ -1,7 +1,3 @@
-// Buffer persistence — localStorage read/write.
-// Knows nothing about buffer shapes or defaults.
-// That concern belongs to buffers.js.
-
 export const createStorage = (namespace = "@paperlands.buffers@inner") => {
     const load = () => {
         try {

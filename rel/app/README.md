@@ -26,6 +26,25 @@ exits the socket closes, `on_exit` runs `System.stop/0`, and
 `Dojo.Application.prep_stop/1` sends the mDNS TTL=0 goodbye — quitting is never
 a `taskkill`.
 
+## Browser and LAN addresses
+
+On first launch the shell saves a free port (4000–4031) in `http-port` under
+the user's app-local data directory. Development uses `dev-port`. Later launches
+reuse it even if 4000 becomes free. If it is occupied, close the conflicting
+app and retry. A different port or hostname means a different browser journal;
+older random fallback origins cannot be migrated automatically.
+
+The boot page and app use explicit HTTP loopback URLs. The app opens directly
+once ready if the boot page is unavailable. For HTTPS-only browsers, allow HTTP
+for the local site rather than disabling HTTPS protection globally. LAN HTTP
+is unencrypted: use a trusted classroom network. WebSocket origins must match
+the request scheme, host and port.
+
+The tray follows the first eligible IPv4 address on each network poll. A
+`network` event updates Copy LAN Address without reopening the browser or
+checking for updates. Offline, the item is disabled. Share the new link
+after a network change; old links cannot follow a different IP automatically.
+
 ## Build
 
 ```sh
@@ -70,13 +89,10 @@ file key-wise or replaces `resources` wholesale.
   runs a single `netsh -f`, because eighteen `netsh` spawns cost seconds on a
   slow laptop. `netsh -f` reports one exit code for the batch, so the smoke gate
   asserting all nine rules is the real check.
-- **Firewall**: the installer opens every socket Dojo owns, at install time,
-  as the administrator it already is — the VM (`erl.exe`: Phoenix, Partisan,
-  mDNS), EPMD, and the fixed ports by number (4369, 4000, 53528-53627, UDP
-  5454). Program-scoped rules survive the ports changing; the port rules
-  survive a Group Policy that ignores program rules. That is the reason the
-  installer is per-machine: a per-user install cannot run `netsh`, and a
-  teacher would then meet a Windows Firewall prompt mid-lesson.
+- **Windows network scope**: installer rules apply only to Domain and Private
+  profiles. Inbound access is restricted to LocalSubnet. The release smoke
+  test checks all nine rules. Use a trusted school network; Public profiles
+  do not receive a Dojo exception. A managed firewall can still block traffic.
 - **Signing**: everything is ad-hoc today. `APPLE_SIGNING_IDENTITY` unset or
   `-` takes the local signing path in `mix.exs` (`codesign --sign -`, no
   `--timestamp` — that flag needs a Developer ID); set it to a real identity and

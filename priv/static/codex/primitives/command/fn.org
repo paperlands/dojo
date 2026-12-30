@@ -1,0 +1,51 @@
+* fn — GIVE SOMETHING A NAME
+:PROPERTIES:
+:ID: prim-fn
+:TYPE: primitive
+:PRIMITIVE: gesture
+:OF: codex-primitives
+:PART_OF: [[id:codex-primitives]] [[id:codex-corpus-sicp]]
+:LINEAGE: [[id:codex-prim-communication]] [[id:turtle-prim-commands]]
+:GROUND: =deck.ex:23= · [[id:turtle-prim-commands]].
+:END:
+#+title: fn — Make Your Own Name
+#+FILETAGS: :codex:primitive:command:process:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*You already lean on names you were given — =pi=, =sin=. With =fn= you make your own: give a number or
+a little recipe a name, and from then on you can call it by name, just like the built-in ones.*
+
+Let's name a number and lean on it. Watch how the walk follows the name — change =step= in one place,
+and the whole figure changes with it:
+
+#+BEGIN_SRC paperlang
+fn step 50
+fw step
+rt 90
+fw step      # 'step' is yours now — set it once, and every line that leans on it follows
+#+END_SRC
+
+A name can hold a little recipe too, not just a number. Give the recipe something, and it hands back
+an answer:
+
+#+BEGIN_SRC paperlang
+fn double[n] n*2
+fw double[40]    # hand it 40, it gives back 80 — the walk steps that far
+#+END_SRC
+
+The thing in the brackets — =double[n]= — names what the recipe wants; a plain name like =step= just
+asks for nothing. Name what you find yourself writing again and again, and your own words start to
+look like the language's. One care when a recipe holds spaces: words stand apart in this tongue, so
+hold the whole recipe inside brackets — =fn follow mod(count + 1, 4)= — or what trails outside leaks
+into the next slot.
+
+And a name need not hold still. Set it down, walk on, and set it down again — even from its own old
+value, =fn dist dist+1= — and every line that leans on it picks up the new one. A name like this is a
+value you /set down/, not a window onto something else: it is a piece of /state/ of your very own
+([[id:prim-state]]), kept beside the ones the arrowhead keeps for you. To read what changes /outside/
+you — the world's clock, where a sibling /is/ — you do not name it, you /look/.
+
+/reads & writes./ a name in your own vocabulary — and any gesture can lean on it ([[id:prim-fw]]).
+/keeps./ a piece of state of your own — a value set down, picked up changed ([[id:prim-state]]).
+/will serve./ Naming a whole /walk/ — so a figure you built becomes a single gesture you call, the way =fw= is called.

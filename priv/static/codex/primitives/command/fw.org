@@ -1,0 +1,31 @@
+* fw — STEP
+:PROPERTIES:
+:ID: prim-fw
+:TYPE: primitive
+:PRIMITIVE: gesture
+:OF: codex-prim-se3
+:PART_OF: [[id:codex-prim-se3]]
+:LINEAGE: [[id:turtle-prim-commands]]
+:GROUND: =deck.ex:10= · [[id:turtle-prim-commands]] [[id:gettingstarted]]
+:END:
+#+title: fw — Move Forward
+#+FILETAGS: :codex:primitive:command:movement:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*Take a step. Say =fw 50=, and the arrowhead walks fifty steps forward. Watch what follows it: a line,
+trailing the path it took.*
+
+Keep walking, and the line keeps growing. You never told it to draw. You only had to tell it how to
+move, and the line followed.
+
+#+BEGIN_SRC paperlang
+fw 20
+fw 100
+#+END_SRC
+
+Your steps add up. Walk 20, then 100, and you stand exactly where a single walk of 120 would leave you.
+
+/changes./ [[id:prim-position]] (it carries you somewhere new) · [[id:prim-path]] (the line grows).
+/will serve./ The same step, lifted off the flat page into all three dimensions of space.
+/See also./ [[id:gettingstarted]].

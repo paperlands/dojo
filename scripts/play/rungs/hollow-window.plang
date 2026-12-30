@@ -1,0 +1,9 @@
+hide
+let A
+let A.z = 0
+let A.distance >= 20
+let A.distance <= 50
+let A.x >= 10
+
+color teal
+let ink = trace A world

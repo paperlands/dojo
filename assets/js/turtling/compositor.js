@@ -1,20 +1,27 @@
-// Drain ambient channels into per-layer groups each frame.
-
 import {
     Group,
+    Scene,
     Vector3,
 } from '../utils/three-entry.js'
-import { materialize, accumulateTrail, flushTrail, createLabels } from "./materializer.js"
+import { Line2 } from '../utils/three-addons/lines/Line2.js'
+import { materialize, accumulateTrail, flushTrail, createLabels, syncLiveTip, hideLiveTip } from "./materializer.js"
 import { exposed } from "./laws/batch.js"
-import { worldTransform, frameWorldTransform, visitPostOrder, findReferenceFrame, takeSync } from "./scheduler.js"
+import { facingOf } from './facing.js'
+import { aimedCarrier, hasFlyingAncestor, inkBasisOf, inkWorldTransform, frameWorldTransform, observedBasis, visitPostOrder } from "./frame_tree.js"
+import { Sheet, projectionAt } from "./sheet.js"
+import { worldFlow } from "./profile/world_flow.js"
+import { servicedAt } from './play_time.js'
+import { claimStage } from "./publication.js"
+import { flowPositionAt, flowPoseAt, flowPolyline } from "./flow.js"
 import { SE3 } from "./se3.js"
 import { eyeCameraPose } from "./view.js"
 import { rebaseEpoch, idleFloorMs } from "./timeline.js"
 import { createPacer } from "./pacer.js"
+import { createGuideLayer } from "./render/line/cue-guide-material.js"
+import { createLabelLight } from "./render/label-light.js"
 
 const materialDefaults = new WeakMap()
 
-// Cache bindings own shared lines; other materials already belong to their mesh. (id:child-ink)
 function setGroupOpacity(group, opacity, materials) {
     group.traverse(child => {
         if (!child.material) return
@@ -38,94 +45,123 @@ function setGroupOpacity(group, opacity, materials) {
     })
 }
 
-// Verbs the compositor needs on stage. controls/frameMs ride in opts, not here.
 export const STAGE_CONTRACT = Object.freeze([
-    'scene',          // add/remove layers
-    'camera',         // head scale; materializeHead may write desire
-    'requestRender',  // wake on-demand loop when async geometry lands
-    'viewOffset',     // hand reframe M, folded with eye E
-    'materials',      // LineMaterial cache (spec A3); stage owns lifetime
+    'scene',
+    'camera',
+    'requestRender',
+    'viewOffset',
+    'materials',
 ])
 
-// opts = { focus, createHead, createShapist, frameMs, controls }
-// focus = turtle-owned light register (kindled + warm). Compositor reads and
-// projects opacity — never owns or destroys it (light-ladders Phase B).
-// controls = OrbitControls target for materializeHead only.
 export function createCompositor(scheduler, stage, opts = {}) {
     for (const name of STAGE_CONTRACT) {
         if (!stage || !(name in stage)) {
             throw new TypeError(`compositor: stage is missing \`${name}\` (STAGE_CONTRACT)`)
         }
     }
-    let epoch = null      // first real timestamp — rebases advance() to flush()'s 0-based timeline
-    let lastWallT = null  // previous advance() wall timestamp, to detect idle-out gaps
-    let lastNow = null     // previous normalized wall time, for the elapsed allowance
-    let H = 0              // the reveal horizon (logical work authorized), not a scheduler clock
-    // Identity of the one allowance sample in flight. A reset edge (hold or new play)
-    // replaces it, revoking a measurement taken before the edge. Identity, not a
-    // generation counter. (id:runtime-state-tla)
-    let sample = {}
-    let pumping = false   // a forward scrub is a between-pass command
+    let epoch = null
+    let lastWallT = null
+    let lastNow = null
+    const horizon = () => scheduler.lastTickTime ?? 0
+    const current = () => servicedAt(scheduler) ?? 0
+    const frontier = () => Object.freeze({ mode: 'frontier' })
+    let transport = frontier()
+    let presented = null
+    let windowPlan = null
+
+    let pumping = false
     const held = () => scheduler.held === true
-    // The scoped hold's owner, if a caller lent one. A flag-only hold (an explicit
-    // stage/host user) has no owner and no lease to re-ask. (id:host-run-pause)
+
     let holder = null
-    // One writer for permission: the H sample and the cadence edge reset WITH it.
-    const putHeld = (next) => {
+    const standing = () => holder == null || holder.witness() === true
+
+    function visibleObservation() {
+        if (transport.mode === 'frontier') return null
+        const view = transport
+        if (standing() && view.interval.covers(view.at)) return view
+        transport = frontier()
+        worldFlow(scheduler.root)?.experience?.transport('window-ended', transportState())
+        windowPlan = null
+        return null
+    }
+
+    const displayTime = () => visibleObservation()?.at ?? current()
+
+    function sampleAt(at, interval) {
+        const { basis: { moving }, marks } = projectionAt(scheduler, at)
+        if (windowPlan?.interval !== interval) {
+            const frames = new Map()
+            if (moving) for (const [id, frame] of scheduler.registry) {
+                if (frame.inFlight || frame.papers?.size || facingOf(frame) || aimedCarrier(inkBasisOf(frame)) ||
+                    hasFlyingAncestor(frame) || hasFlyingAncestor(inkBasisOf(frame))) frames.set(id, frame)
+            }
+            windowPlan = { interval, frames }
+        }
+        if (marks) for (const frame of marks.keys()) windowPlan.frames.set(frame.id, frame)
+        return Object.freeze({ mode: 'window', at, interval, moving })
+    }
+
+    function sceneTime() {
+        const view = visibleObservation()
+        if (!disposed) present(view)
+        return view?.at ?? current()
+    }
+
+    let paper = null
+    const setStageHorizon = t => paper ? paper.setHorizon(t) : (scheduler.lastTickTime = t, scheduler.lastTickTime === t)
+    const setStageHeld = next => paper ? paper.setHeld(next) : (scheduler.held = next, scheduler.held === next)
+
+    const putHeld = (next, adopt = null) => {
         if (disposed || next === held()) return false
+        if (!setStageHeld(next)) return false
+        const view = visibleObservation()
+        if (!view || next && view !== adopt) transport = frontier()
         if (!next) holder = null
-        scheduler.held = next
-        // Discard the first frame's allowance and cadence sample after each edge,
-        // and revoke a sample measured before it. (id:host-run-pause, id:runtime-state-tla)
+        worldFlow(scheduler.root)?.experience?.transport(next ? 'hold' : 'release', transportState())
+
         lastNow = frameStart = null
-        sample = {}
         stage.requestRender()
         return true
     }
-    // Re-ask the lease — at each drive and at each tree change. Invalidation is
-    // the notification's only job; the witness is the truth.
+
     const verifyHold = () => {
-        if (holder != null && !holder.witness()) putHeld(false)
+        if (!standing()) {
+            if (!putHeld(false) && !held()) {
+                holder = null
+                transport = frontier()
+            }
+        }
         return held()
     }
-    // The reveal horizon: how much logical work live execution authorizes. It advances by the
-    // normalized wall allowance only when the scheduler is settled through it; a discarded
-    // allowance never becomes debt. (id:render-construction-cadence)
-    // Light register lives on the turtle so it outlives empty-canvas dispose.
+
     const focus = opts.focus
     if (!focus) {
         throw new TypeError('compositor: opts.focus is required (turtle-owned register)')
     }
     const createHead = opts.createHead || null
     const createShapist = opts.createShapist || null
-    // The stage owns the Text constructor; the compositor never imports troika,
-    // so `node --test` can hold the real object. (id:label-reuse)
-    // Orbit target for materializeHead, handed in by the turtle as `opts.controls`; a
-    // headless caller omits it. A missing target now costs the camera follow, not the
-    // pass. (id:label-reuse, corrected 2026-10-02)
+
     const controls = opts.controls ?? null
-    // The beat channel: one callback, emitted where the playhead consumes it.
+
     const onBeat = opts.onBeat ?? null
-    // Internal runtime catch sinks: owned beats are captured synchronously (ambient +
-    // event) BEFORE the next tick, never through the public onBeat observer. Off is
-    // an empty set and one branch. (id:nav-core-sill)
+    const onPass = opts.onPass ?? null
+
     const catchHandles = new Set()
     const activeCatch = () => catchHandles.values().next().value ?? null
-    // Timeslice budget lives with the frame loop (AIMD quantum). (id:output-ledger-r2-pacer)
+
     const pacer = opts.pacer || createPacer()
     let frameStart = null
 
-    // Cadence is an opt (default 60 Hz) — not reached through stage.renderLoop.
     const FRAME_MS = opts.frameMs ?? (1000 / 60)
     const IDLE_GAP_MS = idleFloorMs(FRAME_MS)
 
-    // Per-ambient rendering state: { group, head, shapist }
-    // Keyed by ambient.id (unique monotonic counter).
     const ambientLayers = new Map()
+    const labelLight = createLabelLight()
     let disposed = false
     let deliveringBeats = null
     let opacityByFrame = new WeakMap()
     let defaultOpacity = 1
+    let inkRevision = 0
 
     function opacityOf(frame) {
         for (let f = frame; f; f = f.parent) {
@@ -137,27 +173,23 @@ export function createCompositor(scheduler, stage, opts = {}) {
     function getOrCreateLayer(id, makeHead = true) {
         const existing = ambientLayers.get(id)
         if (existing) {
-            // A place may have been painted before `as A` gave it a walking head.
-            // Add that head when its first visible pose arrives, without replacing ink.
+
             if (makeHead && !existing.head && createHead) existing.head = createHead(existing.group)
             return existing
         }
 
         const group = new Group()
-        const labels = createLabels(group, { createText: opts.createText })   // pooled Texts; erase hides, never disposes
+        const labels = createLabels(group, { createText: opts.createText, light: labelLight })
         stage.scene.add(group)
 
-        // The world/root layer is a render surface for deposited ink only — no pen,
-        // no turtle head. (spec id:ft-d4-world-root)
         const head = (createHead && makeHead) ? createHead(group) : null
         const shapist = createShapist ? createShapist(group) : null
-        // trails: per-source consolidated polyline runs (materializer-owned state)
-        const layer = { group, head, shapist, labels, trails: new Map(), vectors: new Map(), paths: new Map() }
+
+        const layer = { group, head, shapist, labels, trails: new Map(), vectors: new Map(), paths: new Map(), tip: null }
         ambientLayers.set(id, layer)
         return layer
     }
 
-    // Dispose geometry; skip cache-owned materials.
     function disposeMesh(c) {
         if (c.geometry) c.geometry.dispose()
         stage.materials.release?.(c)
@@ -166,7 +198,6 @@ export function createCompositor(scheduler, stage, opts = {}) {
         }
     }
 
-    // Clear a child layer's geometry/materials but preserve its head mesh.
     function clearChildLayer(layer, { keepLabels = false } = {}) {
         layer.shapist?.clear()
         const headGroup = layer.head?.turtleGroup
@@ -175,20 +206,18 @@ export function createCompositor(scheduler, stage, opts = {}) {
             child.traverse(disposeMesh)
             layer.group.remove(child)
         }
-        // A print that is about to be rewritten must not blink: hide() blanks
-        // the glyphs for a frame, rewrite() keeps them. (id:label-reuse)
+
         if (keepLabels) layer.labels.rewrite()
         else layer.labels.hide()
         layer.trails.clear()
         layer.vectors.clear()
-        // A declared mark's meshes went with the children above; its entries go too, so
-        // the next declaration builds fresh geometry. (D055, id:path-accepted-places)
+        layer.generation = null
+
         layer.paths?.clear()
+        layer.tip = null
+        inkRevision += 1
     }
 
-    // Retract one displayed object: its geometry AND its name leave together. The
-    // name is not a pooled label, so nothing else holds it; the layer's vector map
-    // is the only owner. (id:notation-coordinate-vector, id:laws-ordered-replacement)
     function removeVector(layer, name) {
         const entry = layer.vectors?.get(name)
         if (!entry) return
@@ -198,60 +227,118 @@ export function createCompositor(scheduler, stage, opts = {}) {
             obj.parent?.remove?.(obj)
         }
         layer.vectors.delete(name)
+        return entry
     }
 
-    // A declared path's mark leaves as ONE object: every run it owns goes with the
-    // binding, and no other layer's ink is touched. (D055, id:path-accepted-places)
     function removePathMark(layer, key) {
         const entry = layer.paths?.get(key)
         if (!entry) return
-        for (const line of entry.lines) {
+        const lines = entry.tip ? [...entry.lines, entry.tip.mesh] : entry.lines
+        for (const line of lines) {
             line.traverse?.(disposeMesh)
             line.parent?.remove?.(line)
         }
         layer.paths.delete(key)
+        return entry
     }
 
-    // Dispose a layer entirely: hide head, dispose shapist, remove from scene.
     function disposeLayer(id, layer) {
         if (layer.head) layer.head.hide()
         if (layer.shapist) layer.shapist.dispose()
-        layer.labels.dispose()          // pooled Text geometry + materials
+        layer.labels.dispose()
         layer.group.traverse(disposeMesh)
         stage.scene.remove(layer.group)
+        layer.tip = null
         ambientLayers.delete(id)
+        inkRevision += 1
     }
 
-
-    // Focused subtree for view routing; head uses stricter name match.
     const inFocusedSubtree = (ambient) => focus.inFocusedSubtree(ambient)
 
-    function drainAndMaterialize(beats) {
+    function presentMarks(layer, sheet, sample, id) {
+        if (layer.generation === sheet.generation && layer.markVersion === sheet.version &&
+            !sample && !layer.sampled) {
+            if (sheet.marks.size) worldFlow(scheduler.root)?.retained(id, sheet.marks.size)
+            return
+        }
+        const trace = worldFlow(scheduler.root)
+        const wanted = key => sample?.get(key) ?? sheet.marks.get(key)
+        for (const name of layer.vectors.keys()) {
+            const mark = wanted(`vector:${name}`)
+            if (!mark || mark.removed) {
+                const removed = removeVector(layer, name)
+                trace?.reconcile(id, removed.event, removed, 'remove')
+            }
+        }
+        for (const key of layer.paths.keys()) {
+            const mark = wanted(key)
+            if (!mark || mark.removed) {
+                const removed = removePathMark(layer, key)
+                trace?.reconcile(id, removed.event, removed, 'remove')
+            }
+        }
+        for (const [, mark] of sheet.at(sample)) {
+            const vector = mark.type === 'vector'
+            const store = vector ? layer.vectors : layer.paths
+            const key = vector ? mark.name : mark.key
+            const entry = store.get(key)
+            if (entry?.event === mark) {
+                trace?.reconcile(id, mark, entry, 'retain')
+                continue
+            }
+            materialize(mark, { pathGroup: layer.group }, {
+                materials: stage.materials, vectors: layer.vectors, paths: layer.paths,
+            })
+            if (trace) {
+                const current = store.get(key)
+                const status = current?.event !== mark ? 'absent' : current === entry ? 'update' : 'create'
+                trace.reconcile(id, mark, current, status)
+            }
+        }
+        layer.generation = sheet.generation
+        layer.markVersion = sheet.version
+        layer.sampled = !!sample
+        return true
+    }
+
+    function present(view, live = false) {
+        const at = view?.at ?? current()
+        const sample = projectionAt(scheduler, at, { present: true })
+        if (!view) windowPlan = null
+        const same = presented?.basis === sample.basis
+        if (!live && (presented === sample || same && view && !view.moving)) {
+            worldFlow(scheduler.root)?.experience?.presented(at, transport.mode, 'reuse')
+            return
+        }
+        const frames = same && view ? windowPlan.frames : scheduler.registry
+        if (live || !same) cleanupOrphanedLayers()
+        presentFrames(sample, !!view, live, frames)
+        updateGroupPositions(at, frames)
+        if (!live) scaleChildHeads(null, frames)
+        presented = sample
+        worldFlow(scheduler.root)?.experience?.presented(at, transport.mode, 'reconcile')
+    }
+    function drainAndMaterialize(beats, { quiet = false } = {}) {
         if (disposed) return false
         let produced = false
-        for (const [id, ambient] of scheduler.registry) {
-            const events = ambient.channel.drain()
-            // Two disciplines, one drain each: the channel keeps every event,
-            // the slot keeps only the newest pose. (id:output-ledger-r2-slot)
-            const poses = takeSync(ambient)
-            // A place is the positional view of this ambient, not a substitute for
-            // its head. The pin is projected by Turtle; a body that emits a visible
-            // head keeps its heading cue and its ink in this very same layer.
-            // An empty `let A` has only the pin until `as A` gives it a body.
-            // (id:laws-affordance)
+        for (const [id, ambient] of paper ? paper.pendingPaper() : scheduler.registry) {
+            if (disposed) return produced
+            const events = ambient.channel.length === 0 ? [] : ambient.channel.drain(paper?.token)
+            const pending = ambient.sheet.pending
+            const pendingPose = pending?.head ?? pending?.view
+
             const isRoot = ambient === scheduler.root
             const isPlace = !isRoot && exposed(ambient)
-            if (events.length === 0 && poses.length === 0) continue
+            if (events.length === 0 && !pending) continue
 
-            // Root world frame: ink only. Existing ordinary heads stay ordinary;
-            // a declared place earns its head when an actual visible pose arrives.
-            const visibleHead = poses.some(p => p.type === 'head' && p.headSize)
+            const visibleHead = pendingPose?.headSize
                 || events.some(e => e.type === 'head' && e.headSize)
             const layer = getOrCreateLayer(id, !isRoot && (!isPlace || visibleHead))
+            layer.sourceAdmission = (ambient.batch ?? ambient.actorState)?.sourceAdmission ?? null
 
-            // Lens tracks in focused subtree; pose is E⁻¹·world. (id:eye-coordinates)
             const camOn = ambient.isLens ? inFocusedSubtree(ambient) : focus.isFocused(ambient)
             const childCtx = {
+                layer,
                 materials: stage.materials,
                 shapist: layer.shapist,
                 labels: layer.labels,
@@ -261,51 +348,59 @@ export function createCompositor(scheduler, stage, opts = {}) {
                 camera: camOn ? stage.camera : null,
                 controls: camOn ? controls : null,
                 frame: ambient,
-                // Wake render-on-demand when async geometry lands.
+
                 requestRender: stage.requestRender
             }
             const childGroups = { pathGroup: layer.group, gridGroup: layer.group }
 
-            // Only `label` is deposited ink; a vector's name lives in the overlay.
             const willPrint = events.some((e) => e.type === 'label')
             for (const event of events) {
+                if (disposed) return produced
                 if (event.type === 'error') continue
+                if (event.type === 'vector' || event.type === 'pathmark') continue
                 if (event.type === 'breakpoint') {
-                    for (const handle of catchHandles) {
-                        try { handle.sink(ambient, event) } catch { /* a catch never breaks the pass */ }
+                    if (!quiet) for (const handle of catchHandles) {
+                        try { handle.sink(ambient, event) } catch {  }
+                        if (disposed) return produced
                     }
                     continue
                 }
                 if (event.type === 'beat') {
-                    if (event.type === 'beat') for (const handle of catchHandles) {
-                        try { handle.sink(ambient, event) } catch { /* a catch never breaks the pass */ }
+                    if (!quiet) for (const handle of catchHandles) {
+                        try { handle.sink(ambient, event) } catch {  }
+                        if (disposed) return produced
                     }
                     if (onBeat) beats.push({ ambient, event })
                     continue
                 }
                 if (event.type === 'clear') {
                     clearChildLayer(layer, { keepLabels: willPrint })
-                } else if (event.type === 'label') {
-                    // `label` is ink that persists: a frame's labels APPEND to the
-                    // layer's live set. They are replaced only by an explicit clear
-                    materialize(event, childGroups, childCtx)
                 } else if (event.type === 'path') {
-                    accumulateTrail(event, layer, stage.materials)
+                    const ownerFrame = typeof event.sourceId === 'number'
+                        ? scheduler.registry.get(event.sourceId)
+                        : ambient
+                    const tagSpace = event.tagSpace ?? (ownerFrame?.batch ?? ownerFrame?.actorState)?.sourceAdmission?.provenance
+                        ?? (ownerFrame === ambient ? layer.sourceAdmission?.provenance : null)
+                        ?? null
+                    accumulateTrail(event, layer, stage.materials, tagSpace)
+                    inkRevision += 1
                 } else {
                     materialize(event, childGroups, childCtx)
+                    if (event.type === 'face') inkRevision += 1
                 }
             }
+            if (disposed) return produced
             if (willPrint) layer.labels.trim()
-            // Poses land after the batch: the newest is where the turtle IS.
-            for (const pose of poses) {
-                // The owner's retraction removes the WHOLE object, geometry and name,
-                // at the same transition that retired the binding.
-                // (id:notation-coordinate-vector, id:laws-ordered-replacement)
-                if (pose.type === 'vector' && pose.removed) { removeVector(layer, pose.name); continue }
-                if (pose.type === 'pathmark' && pose.removed) { removePathMark(layer, pose.key); continue }
+
+            const updates = paper ? paper.takeSheet(ambient.sheet) : Sheet.take(ambient.sheet)
+            const pose = updates?.head ?? updates?.view
+            if (pose) {
+                if (pose.headSize && !layer.head && !isRoot) childCtx.head = getOrCreateLayer(id, true).head
                 materialize(pose, childGroups, childCtx)
+                layer.pose = pose
+                worldFlow(scheduler.root)?.pose(ambient, pose, 'deliver')
             }
-            // Rebuild the trail mesh once per frame, not per event.
+
             flushTrail(layer)
             setGroupOpacity(layer.group, opacityOf(ambient), stage.materials)
             produced = true
@@ -313,7 +408,6 @@ export function createCompositor(scheduler, stage, opts = {}) {
         return produced
     }
 
-    // Depth of a frame from the root (root = 0). Used to pick the innermost lens.
     function frameDepth(frame) {
         let d = 0
         let f = frame
@@ -321,16 +415,12 @@ export function createCompositor(scheduler, stage, opts = {}) {
         return d
     }
 
-    // Skip compose when reframe is identity.
     function isIdentitySE3(t) {
         const r = t.rotation, p = t.position
-        return Math.abs(r.w - 1) < 1e-9 &&
+        return Math.abs(r.x) < 1e-9 && Math.abs(r.y) < 1e-9 && Math.abs(r.z) < 1e-9 &&
             Math.abs(p[0]) < 1e-9 && Math.abs(p[1]) < 1e-9 && Math.abs(p[2]) < 1e-9
     }
 
-    // Opacity by address, not display name (D006). A closure, not a method:
-    // projectLight uses it, and `this` on a factory's returned object breaks
-    // the moment a caller destructures.
     function setOpacityByAddress(address, opacity) {
         if (address == null) return
         for (const ambient of scheduler.registry.values()) {
@@ -340,13 +430,13 @@ export function createCompositor(scheduler, stage, opts = {}) {
                     const layer = ambientLayers.get(frame.id)
                     if (layer) setGroupOpacity(layer.group, opacity, stage.materials)
                 })
+                inkRevision += 1
                 break
             }
         }
     }
 
-    // Deepest focused lens → E⁻¹ world reframe; null if identity. (id:eye-d5)
-    function focusedEyeReframe() {
+    function focusedEyeReframe(t) {
         if (!focus.kindled) return null
         let eye = null
         let deepest = -1
@@ -357,44 +447,137 @@ export function createCompositor(scheduler, stage, opts = {}) {
             }
         }
         if (!eye) return null
-        const eyeInv = SE3.invert(eyeCameraPose(frameWorldTransform(eye)))
+        const eyeInv = SE3.invert(eyeCameraPose(frameWorldTransform(eye, t)))
         return isIdentitySE3(eyeInv) ? null : eyeInv
     }
 
-    // View = (E·M)⁻¹; null when identity. Eye and hand share one seam.
-    function viewReframe() {
-        const eyeInv = focusedEyeReframe()
+    function viewReframe(t = displayTime()) {
+        const eyeInv = focusedEyeReframe(t)
         const offset = stage.viewOffset()
         if (isIdentitySE3(offset)) return eyeInv
         const offsetInv = SE3.invert(offset)
         return eyeInv ? SE3.compose(offsetInv, eyeInv) : offsetInv
     }
 
-    // Seat groups at worldTransform; skip the driving eye's layer.
-    // A layer's seat in the scene world: the frame's own world pose, or the target's
-    // when the frame is head-targeted. The eye reframe is applied separately, so the
-    // WebGL layer and the overlay's projection agree by construction. (id:laws-decl-interface)
-    function seatedWorld(ambient) {
-        let wt = worldTransform(ambient)
-        if (ambient.targetFrame) {
-            const target = findReferenceFrame(ambient, ambient.targetFrame)
-            if (target) wt = worldTransform(target)
+
+    function updateTraceTips(paper, layer, t) {
+        for (const trace of paper.papers) {
+            if (!trace.markKey) continue
+            const mark = layer?.paths.get(trace.markKey)
+            if (!mark) continue
+            const points = trace.previewOnPaper(t)
+            if (!points) {
+                hideLiveTip(mark)
+                continue
+            }
+            const { color, thickness, tag, tagSpace } = mark.event
+            syncLiveTip(mark, points[0], points.at(-1), color, thickness, stage.materials, tag, tagSpace, points)
+            if (mark.tip) setGroupOpacity(mark.tip.mesh, opacityOf(paper), stage.materials)
         }
-        return wt
+    }
+    function presentFrames({ at: t, marks }, projecting, live, frames) {
+        let anyFlying = false
+        for (const [id, ambient] of frames) {
+            const sheet = ambient.sheet
+            const overlay = marks?.get(ambient)
+            let existing = ambientLayers.get(id)
+            if (sheet && (existing || sheet.marks.size || overlay || sheet.pose && (live || createHead && sheet.pose.headSize))) {
+                const pose = sheet.pose
+                if (!existing || (pose?.headSize && !existing.head && ambient !== scheduler.root)) {
+                    existing = getOrCreateLayer(id, ambient !== scheduler.root && (!exposed(ambient) || !!pose?.headSize))
+                }
+                const changed = presentMarks(existing, sheet, overlay, id)
+                if (!ambient.inFlight && existing.pose !== pose) {
+                    if (pose) materialize(pose, {}, { head: existing.head })
+                    else existing.head?.hide()
+                    existing.pose = pose
+                    if (pose) worldFlow(scheduler.root)?.pose(ambient, pose, 'present')
+                }
+                if (changed && !ambient.inFlight) setGroupOpacity(existing.group, opacityOf(ambient), stage.materials)
+            }
+            if (ambient.papers?.size) updateTraceTips(ambient, ambientLayers.get(id), t)
+            const flow = ambient.inFlight
+            if (!flow) {
+                if (existing?.tip?.mesh?.visible) {
+                    hideLiveTip(existing)
+                    if (!projecting) inkRevision += 1
+                }
+                continue
+            }
+            anyFlying = true
+            const isRoot = ambient === scheduler.root
+            const isPlace = !isRoot && exposed(ambient)
+            const layer = getOrCreateLayer(id, !isRoot && (!isPlace || Boolean(flow.headSize)))
+            const owner = flow.owner ?? ambient
+            const tagSpace = (owner.batch ?? owner.actorState)?.sourceAdmission?.provenance ?? null
+            const clampedT = Math.min(t, flow.t1)
+            if (flow.draw) {
+                let projection = flow.frameTransform
+                if (flow.frameTarget && inkBasisOf(ambient) !== inkBasisOf(flow.frameTarget)) {
+                    projection = SE3.compose(SE3.compose(SE3.invert(inkWorldTransform(ambient, t)),
+                        inkWorldTransform(flow.frameTarget, t)), projection)
+                }
+                if (flow.kind === 'linear') {
+                    const pos = flowPositionAt(flow, clampedT)
+                    const p0 = projection ? SE3.apply(projection, flow.q0) : flow.q0
+                    const p1 = projection ? SE3.apply(projection, pos) : pos
+                    syncLiveTip(layer, p0, p1, flow.color, flow.thickness, stage.materials, flow.tag ?? 0, tagSpace)
+                } else {
+                    const rawPts = flowPolyline(flow, clampedT)
+                    const pts = projection ? rawPts.map(p => SE3.apply(projection, p)) : rawPts
+                    syncLiveTip(layer, pts[0], pts[pts.length - 1], flow.color, flow.thickness, stage.materials, flow.tag ?? 0, tagSpace, pts)
+                }
+                if (!projecting) inkRevision += 1
+            } else if (layer.tip?.mesh?.visible) {
+                hideLiveTip(layer)
+                if (!projecting) inkRevision += 1
+            } else {
+                hideLiveTip(layer)
+            }
+            const pose = flowPoseAt(flow, clampedT)
+            const headPos = flow.frameTarget ? SE3.apply(flow.frameTransform, pose.position) : pose.position
+            const headRot = flow.frameTarget ? flow.frameTransform.rotation.multiply(pose.rotation) : pose.rotation
+            const camOn = live && (ambient.isLens ? inFocusedSubtree(ambient) : focus.isFocused(ambient))
+            const headEvent = ambient.isLens
+                ? { type: 'view', position: frameWorldTransform(ambient, clampedT).position, rotation: frameWorldTransform(ambient, clampedT).rotation }
+                : { type: 'head', position: headPos, rotation: headRot, color: flow.color, headSize: flow.headSize }
+            layer.pose = headEvent
+            materialize(headEvent, { pathGroup: layer.group, gridGroup: layer.group }, {
+                materials: stage.materials,
+                shapist: layer.shapist,
+                labels: layer.labels,
+                head: layer.head,
+                vectors: layer.vectors,
+                paths: layer.paths,
+                camera: camOn ? stage.camera : null,
+                controls: camOn ? controls : null,
+                frame: ambient,
+                requestRender: stage.requestRender,
+            })
+            setGroupOpacity(layer.group, opacityOf(ambient), stage.materials)
+        }
+        if (anyFlying && live) stage.requestRender()
     }
 
-    function updateGroupPositions() {
-        const eyeInv = viewReframe()
-        for (const [id, ambient] of scheduler.registry) {
-            // The root/world layer (if any) positions at identity like any other
-            // non-lens group; it only exists once something deposits into it.
+    function updateGroupPositions(t, frames) {
+        for (const [id, ambient] of frames) {
             const layer = ambientLayers.get(id)
             if (!layer) continue
-
-            let wt = seatedWorld(ambient)
-            if (eyeInv && !ambient.isLens) wt = SE3.compose(eyeInv, wt)
+            const basis = observedBasis(inkBasisOf(ambient), t)
+            if (!basis || layer.unplaced) {
+                layer.unplaced = !basis
+                layer.group.visible = !!basis
+                if (!basis) continue
+            }
+            const { position: pos, rotation: r } = basis
+            const head = layer.head?.turtleGroup
+            const directed = facingOf(ambient) != null
+            if (head && (directed || layer.directed)) {
+                const rotation = frameWorldTransform(ambient, t).rotation
+                head.quaternion.copy(SE3.invert(basis).rotation.multiply(rotation))
+                layer.directed = directed
+            }
             const p = layer.group.position, q = layer.group.quaternion
-            const pos = wt.position, r = wt.rotation
             if (p.x === pos[0] && p.y === pos[1] && p.z === pos[2]
                 && q.x === r.x && q.y === r.y && q.z === r.z && q.w === r.w) continue
             p.set(pos[0], pos[1], pos[2])
@@ -402,26 +585,27 @@ export function createCompositor(scheduler, stage, opts = {}) {
         }
     }
 
-    // GC ink from dead sources that outlived their layer. (id:ft-d2)
     function reclaimDeposits(layer, deadIds) {
-        // Open (still-tracked) runs.
+        let removed = false
         for (const [src, run] of layer.trails) {
             if (deadIds.has(src)) {
                 if (run.line) { disposeMesh(run.line.mesh); layer.group.remove(run.line.mesh) }
                 layer.trails.delete(src)
+                removed = true
             }
         }
-        // Finalized runs / filled deposits — anonymous group children tagged by source.
+
         for (const child of [...layer.group.children]) {
             if (child._sourceId !== undefined && deadIds.has(child._sourceId)) {
                 if (layer.shapist?.removeMesh(child)) continue
                 child.traverse(disposeMesh)
                 layer.group.remove(child)
+                removed = true
             }
         }
+        if (removed) inkRevision += 1
     }
 
-    // Drop dead ambient layers; reclaim their deposited ink.
     function cleanupOrphanedLayers() {
         let deadIds = null
         for (const [id, layer] of ambientLayers) {
@@ -430,7 +614,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
                 disposeLayer(id, layer)
             }
         }
-        // A retired depositor may never have acquired its own layer. (id:ft-d2)
+
         for (const layer of ambientLayers.values()) {
             for (const child of layer.group.children) {
                 const source = child._sourceId
@@ -444,21 +628,34 @@ export function createCompositor(scheduler, stage, opts = {}) {
         }
     }
 
-    // A vector's arrowhead: how big it stands on screen, in the head's own units.
-    // (id:notation-coordinate-vector)
     const ARROW_ON_SCREEN = 8
     const _scratchHeadPos = new Vector3()
-    function scaleChildHeads() {
-        for (const [id, layer] of ambientLayers) {
-            const gp = layer.group.position
-            // A point handle keeps a constant on-screen size and faces the eye,
-            // exactly as a head does — the same distance scale, the same frame. A
-            // vector's arrowhead shares that scale, and gets it whether or not this
-            // layer has a head: a layer without one still draws its vectors.
-            // (id:notation-coordinate-vector)
-            const headPos = layer.head?.position?.() ?? gp
-            _scratchHeadPos.set(gp.x + headPos.x, gp.y + headPos.y, gp.z + headPos.z)
-            const dist = stage.camera.position.distanceTo(_scratchHeadPos)
+    const _scratchEyePos = new Vector3()
+    function effectiveObserverWorld() {
+        const cam = stage.camera?.position
+        if (!cam) return null
+        const reframe = viewReframe(displayTime())
+        if (!reframe) return _scratchEyePos.set(cam.x, cam.y, cam.z)
+        const [x, y, z] = SE3.apply(SE3.invert(reframe), [cam.x, cam.y, cam.z])
+        return _scratchEyePos.set(x, y, z)
+    }
+    function scaleChildHeads(observerWorld = null, frames = ambientLayers) {
+        const eye = observerWorld
+            ? _scratchEyePos.set(observerWorld[0], observerWorld[1], observerWorld[2])
+            : effectiveObserverWorld()
+        if (!eye) return
+        for (const id of frames.keys()) {
+            const layer = ambientLayers.get(id)
+            if (!layer) continue
+            const headPos = layer.head?.position?.()
+            if (headPos) {
+                _scratchHeadPos.set(headPos.x, headPos.y, headPos.z)
+                    .applyQuaternion(layer.group.quaternion)
+                    .add(layer.group.position)
+            } else {
+                _scratchHeadPos.copy(layer.group.position)
+            }
+            const dist = eye.distanceTo(_scratchHeadPos)
             for (const entry of layer.vectors?.values?.() ?? []) {
                 entry.head?.scale?.setScalar(dist / 250 * ARROW_ON_SCREEN)
             }
@@ -467,54 +664,52 @@ export function createCompositor(scheduler, stage, opts = {}) {
         }
     }
 
-    // Cross a spent slice toward instant closure, bounded by this backstop.
-    // No-progress/no-drain may stop without a cut; the ceiling is not a time bound.
-    // (id:render-construction-cadence-wait-regression)
     const MAX_OVERRUN_TICKS = 64
 
-    function driveToRest(beats, outOfTime, now = scheduler.lastTickTime || 0, eligible = now) {
+    function driveToRest(beats, outOfTime, now = horizon(), force = false, quiet = false) {
         let left = MAX_OVERRUN_TICKS
-        // A forward scrub is a between-pass command: inside the pump it would be
-        // overwritten by the captured `now`. (id:runtime-state-tla)
+
         const wasPumping = pumping
         pumping = true
         try {
-            while (!held() && !disposed) {
-                const progress = scheduler.tick(now, eligible)
-                if (scheduler.done) break
+            while ((force || !held()) && !disposed) {
+                const progress = scheduler.tick(now)
+                if (scheduler.done || scheduler.timeYield === 'ambient-turn') break
                 if (outOfTime() && !scheduler.atCut) {
-                    // Preempted mid-value: finish the instant and stop at its cut.
+
                     if (--left <= 0) break
-                    // No progress and nothing to drain: another tick cannot help. Stop; the
-                    // next opportunity resumes. Stopping need not cut, advance or publish.
-                    // (id:render-construction-cadence)
-                    if (!progress && !drainAndMaterialize(beats)) break
+
+                    if (!progress && !drainAndMaterialize(beats, { quiet })) {
+                        if (!scheduler.timeYield || outOfTime(FRAME_MS / 2)) break
+                    }
                     continue
                 }
                 if (outOfTime()) break
-                if (!progress && !drainAndMaterialize(beats)) break
+                if (!progress && (!scheduler.building || !drainAndMaterialize(beats, { quiet }))) break
             }
+            if (!disposed) paper?.acknowledge(now)
         } finally { pumping = wasPumping }
     }
-    // Armed catch: drive one scheduler instant at a time, drain between ticks so the
-    // owned beat is seen before the next tick, and never leave the matched instant
-    // until it settles. H (now) is untouched; only eligibility moves.
-    function driveCatch(beats, outOfTime, now = H) {
+
+    function driveCatch(beats, outOfTime, now = horizon(), force = false, quiet = false) {
         let left = MAX_OVERRUN_TICKS
         const wasPumping = pumping
         pumping = true
         try {
-            while (!held() && !disposed && activeCatch()) {
+            while ((force || !held()) && !disposed && activeCatch()) {
                 const handle = activeCatch()
                 const next = handle.eligible
-                // A future instant is not eligible: never fast-forward a wait past H.
-                if (!Number.isFinite(next) || next > now) break
+
+                if (next > now || !Number.isFinite(next)) {
+                    if (next > now && !handle.breakpointHit) paper?.acknowledge(now)
+                    break
+                }
                 const progress = scheduler.tick(now, next)
-                const produced = drainAndMaterialize(beats)
+                const produced = drainAndMaterialize(beats, { quiet })
                 const after = activeCatch()
                 if (after?.breakpointHit) break
                 if (after && after.instant != null && scheduler.isSettledThrough(after.instant) && scheduler.atCut) break
-                // The pacer budget cuts at a display cut; a mid-instant slice is finished.
+
                 if (outOfTime()) {
                     if (!scheduler.atCut) { if (--left <= 0) break; continue }
                     break
@@ -523,28 +718,37 @@ export function createCompositor(scheduler, stage, opts = {}) {
             }
         } finally { pumping = wasPumping }
     }
-    // The one lease edge: after the pump and materialization, before pass observers.
+
     function settleCatches() {
         for (const handle of catchHandles) {
-            try { handle.settle?.() } catch { /* a hold failure is a read state, not a throw */ }
+            try { handle.settle?.() } catch {  }
         }
     }
 
-    function finishPass(beats, scaleHeads = false) {
+    function announcePass(done) {
+        if (!disposed && onPass) {
+            try { onPass(done) } catch (error) { console.error('Pass observer error:', error) }
+        }
+    }
+    function finishPass(beats, scaleHeads = false, { publish = true, quiet = false } = {}) {
         if (!disposed) {
-            drainAndMaterialize(beats)
-            updateGroupPositions()
-            cleanupOrphanedLayers()
-            if (scaleHeads) scaleChildHeads()
+            const view = visibleObservation()
+            if (!view) drainAndMaterialize(beats, { quiet })
+            if (!disposed) present(view, !view)
+            if (!disposed && scaleHeads && !view) scaleChildHeads()
+        }
+        if (!disposed && scheduler.ghosts?.size) {
+            const floor = scheduler.root.children.size ? scheduler.observationFloor : displayTime()
+            scheduler.ghosts.prune?.(floor)
         }
         const done = scheduler.done
-        publishBeats(beats)
+        if (publish && !disposed) {
+            publishBeats(beats)
+            announcePass(done)
+        }
         return done
     }
 
-    // A beat reports a finished pass. A listener may run a new pass, but may
-    // not interrupt materialization or deliver new beats ahead of the old ones.
-    // (id:host-embedding-carrier-repair)
     function publishBeats(beats) {
         if (disposed || !beats.length) return
         if (deliveringBeats) {
@@ -554,6 +758,7 @@ export function createCompositor(scheduler, stage, opts = {}) {
         deliveringBeats = beats
         try {
             for (const { ambient, event } of beats) {
+                if (disposed) break
                 if (scheduler.registry.get(ambient.id) !== ambient) continue
                 try { onBeat(event) } catch (error) { console.error('Beat observer error:', error) }
             }
@@ -562,32 +767,197 @@ export function createCompositor(scheduler, stage, opts = {}) {
         }
     }
 
+    const cueScene = new Scene()
+    cueScene.matrixWorldAutoUpdate = false
+    const cueWrappers = new WeakMap()
+
+    function clearCueScene() {
+        cueScene.children.length = 0
+    }
+
+    function prepareCueScene(gpuState, palette, haloRgb = null) {
+        sceneTime()
+        const targetSpace = gpuState?.provenance ?? gpuState?.sourceAdmission?.provenance ?? null
+        if (!gpuState || !targetSpace) {
+            clearCueScene()
+            return null
+        }
+        const cueMat = stage.materials.getCue?.()
+        if (!cueMat) return null
+        clearCueScene()
+        let opacity = 0
+        for (const [id, layer] of ambientLayers) {
+            if (!layer.group.visible) continue
+            const ambient = scheduler.registry.get(id)
+            const layerOpacity = ambient ? opacityOf(ambient) : defaultOpacity
+            if (layerOpacity <= 1e-3) continue
+            let worldUpdated = false
+            for (const child of layer.group.children) {
+                if (!child.isLine2 || !child.visible) continue
+                if (child._tagSpace !== targetSpace) continue
+                const geom = child.geometry
+                if (!geom?.attributes?.instanceTag || !(geom.instanceCount > 0)) continue
+                if (!worldUpdated) {
+                    layer.group.updateMatrixWorld(false)
+                    worldUpdated = true
+                }
+                if (layerOpacity > opacity) opacity = layerOpacity
+                let wrapper = cueWrappers.get(child)
+                if (!wrapper) {
+                    wrapper = new Line2(geom, cueMat)
+                    wrapper.frustumCulled = false
+                    wrapper.matrixAutoUpdate = false
+                    cueWrappers.set(child, wrapper)
+                }
+                if (wrapper.geometry !== geom) wrapper.geometry = geom
+                if (wrapper.material !== cueMat) wrapper.material = cueMat
+                wrapper.matrixWorld.copy(child.matrixWorld)
+                wrapper.parent = cueScene
+                cueScene.children.push(wrapper)
+            }
+        }
+        if (cueScene.children.length === 0) return null
+        cueMat.syncMask(gpuState.activeMask, gpuState.exhaleMask, targetSpace.size ?? 0)
+        cueMat.syncStyle({
+            activeIntensity: gpuState.activeIntensity * opacity,
+            exhaleIntensity: gpuState.exhaleIntensity * opacity,
+            palette,
+            haloRgb,
+            sunRgb: gpuState.sunRgb ?? null,
+        })
+        return cueScene
+    }
+
+    let guideLayer = null
+
+    function beginGuideCue(fallback = null) {
+        if (disposed) return null
+        guideLayer ??= createGuideLayer()
+        guideLayer.reset()
+        return guideLayer.createSink(fallback)
+    }
+
+    function prepareGuideScene(viewInfo) {
+        if (disposed || !guideLayer) return null
+        return guideLayer.sync(viewInfo)
+    }
+
+    function clearGuideScene() {
+        guideLayer?.reset()
+    }
+
+    paper = claimStage(scheduler, { onSeatChange: verifyHold })
+
+    function seekTo(to, { budgetMs = 50, settle = true, publish = settle, lease = null, quiet = false } = {}) {
+        if (disposed || pumping || !Number.isFinite(to)) return false
+        if (quiet) {
+            settle = false
+            publish = false
+        }
+        verifyHold()
+        if (lease != null && (!holder || holder.id !== lease)) return false
+        if (to < horizon()) {
+            if (!quiet || lease == null) return false
+            const interval = scheduler.admitObservation?.(to, horizon())
+            if (!interval) return false
+            lastNow = null
+            const opened = sampleAt(to, interval)
+            if (disposed || !holder || holder.id !== lease || !standing() || !interval.covers(to)) return false
+            transport = opened
+            if (!visibleObservation()) {
+                present(null)
+                return false
+            }
+            stage.requestRender()
+            finishPass([], false, { publish: false, quiet: true })
+            if (!disposed) verifyHold()
+            return !disposed
+        }
+        const stop = activeCatch()
+        if (!settle && (stop?.armed || stop?.breakpointHit)) return false
+        if (!setStageHorizon(to)) return false
+        lastNow = null
+        transport = frontier()
+        stage.requestRender()
+
+        const beats = []
+        const force = lease != null
+        const drive = outOfTime => settle && activeCatch()
+            ? driveCatch(beats, outOfTime, to, force, quiet)
+            : driveToRest(beats, outOfTime, to, force, quiet)
+        const mayDrive = () => !disposed && (lease != null || !held())
+        const unsettled = () => mayDrive() && !scheduler.done &&
+            !scheduler.isSettledThrough(to)
+        const run = () => {
+            if (!unsettled()) {
+                if (mayDrive() && (!settle || !stop || stop.eligible > to)) paper?.acknowledge(to)
+                return
+            }
+            scheduler.withSlice(budgetMs, (outOfTime) => {
+                if (unsettled()) drive(outOfTime)
+                if (!disposed && settle && activeCatch()?.breakpointHit) settleCatches()
+                if (mayDrive()) scheduler.readouts.drain()
+                if (unsettled()) drive(outOfTime)
+            })
+        }
+
+        if (lease != null) scheduler.withDrivePermit(run)
+        else run()
+        if (disposed) return false
+        if (settle) settleCatches()
+        finishPass(beats, false, { publish, quiet })
+        if (!disposed && lease != null) verifyHold()
+        return !disposed
+    }
+
+    const transportState = () => ({
+        mode: transport.mode, horizon: horizon(), at: transport.at ?? current(), held: held(),
+    })
+
     return {
         scheduler,
+        lightLabels: labelLight.update,
 
+        prepareCueScene,
+        clearCueScene,
+        beginGuideCue,
+        prepareGuideScene,
+        clearGuideScene,
+        get guideInstances() { return guideLayer?.count ?? 0 },
+
+        *inkLayersOf(roots) {
+            sceneTime()
+            for (const [id, layer] of ambientLayers) {
+                let frame = scheduler.registry.get(id)
+                while (frame && !roots.has(frame)) frame = frame.parent
+                if (!frame || !layer.group.visible) continue
+                for (const child of layer.group.children) {
+                    if (child !== layer.head?.turtleGroup) yield child
+                }
+            }
+        },
         get budgetMs() { return pacer.budgetMs },
 
-        // The shared register itself (kindled + warm). Read-only seam.
         get light() { return focus },
 
-    // The ONE read the marks may make of the render: the actual rendered head's
-    // presence and ink — never a guess from execution state. An empty place keeps
-    // its bead; once A walks, the ring leaves its centre open. (id:laws-affordance)
     renderOf(id) {
+        sceneTime()
         const head = ambientLayers.get(id)?.head
-        return { visible: !!head?.turtleGroup?.visible, ink: head?.colors?.headkey ?? null }
+        return {
+            visible: !!head?.turtleGroup?.visible,
+            ink: head?.colors?.headkey ?? null,
+            headScale: head?.current?.scale > 0 ? head.current.scale * 0.9 : null,
+        }
     },
 
-        // Vector marks for the invariant overlay: a declared object's world segment, so
-        // the overlay can place its NAME beyond the tip on screen while the arrow stays
-        // world geometry. (id:notation-coordinate-vector, id:laws-decl-interface)
         vectorNames() {
             const out = []
+            const t = sceneTime()
             for (const [id, layer] of ambientLayers) {
                 if (!layer.vectors || layer.vectors.size === 0) continue
                 const ambient = scheduler.registry.get(id)
                 if (!ambient) continue
-                const wt = seatedWorld(ambient)
+                const wt = inkWorldTransform(ambient, t)
                 for (const entry of layer.vectors.values()) {
                     const e = entry.event
                     if (!e?.from || !e?.to) continue
@@ -597,17 +967,67 @@ export function createCompositor(scheduler, stage, opts = {}) {
             }
             return out
         },
-        // The one world→scene mapping: eye and hand compose here, and the camera
-        // draws the result. Markers and gestures both read it, so a drawn point
-        // and its hit target cannot live in different frames. (id:laws-decl-interface)
+
+        visibleInkSignature() {
+            if (disposed || ambientLayers.size === 0) return `0|${inkRevision}`
+            const t = sceneTime()
+            let sig = t < current()
+                ? `${inkRevision}|${scheduler.spatialRevision}|obs:${t}`
+                : `${inkRevision}|${scheduler.spatialRevision}`
+            for (const [id, layer] of ambientLayers) {
+                const ambient = scheduler.registry.get(id)
+                if (!ambient || layer.group.visible === false) continue
+                const wt = inkWorldTransform(ambient, t)
+                if (!isIdentitySE3(wt)) {
+                    const p = wt.position, r = wt.rotation
+                    sig += `|${id}:${p[0]},${p[1]},${p[2]},${r.w},${r.x},${r.y},${r.z}`
+                }
+            }
+            return sig
+        },
+
+        visibleInkSegments() {
+            if (disposed || ambientLayers.size === 0) return []
+            const out = []
+            const t = sceneTime()
+            for (const [id, layer] of ambientLayers) {
+                const ambient = scheduler.registry.get(id)
+                if (!ambient || layer.group.visible === false) continue
+                const wt = inkWorldTransform(ambient, t)
+                const idXform = isIdentitySE3(wt)
+                for (const child of layer.group.children) {
+                    if (!child || (child._inkStroke !== true && child._ephemeralTip !== true)) continue
+                    if (child.visible === false) continue
+                    const mat = child.material
+                    if (mat && (mat.visible === false || (typeof mat.opacity === 'number' && mat.opacity <= 1e-3))) continue
+                    const geom = child.geometry
+                    const start = geom?.attributes?.instanceStart
+                    const end = geom?.attributes?.instanceEnd
+                    if (!start || !end) continue
+                    const count = Number.isFinite(geom.instanceCount)
+                        ? Math.min(geom.instanceCount, start.count)
+                        : start.count
+                    for (let i = 0; i < count; i++) {
+                        const a = [start.getX(i), start.getY(i), start.getZ(i)]
+                        const b = [end.getX(i), end.getY(i), end.getZ(i)]
+                        out.push(idXform ? [a, b] : [SE3.apply(wt, a), SE3.apply(wt, b)])
+                    }
+                }
+            }
+            return out
+        },
+
+        syncScene: sceneTime,
         viewReframe,
-
-
-        // Play-gauge: layer poses + head local + first mesh opacity (probe only).
-        // Diagnostic: what the place's own layer holds, and whether each child is
-        // actually visible. (id:laws-decl-handle)
+        scaleChildHeads,
+        get playhead() { return horizon() },
+        get observedAt() { return displayTime() },
+        get observing() { return visibleObservation() != null },
+        get observation() { return visibleObservation() },
+        get handBasis() { return !disposed && !visibleObservation() && standing() ? transport : null },
 
         probeLayerFor(id) {
+            sceneTime()
             const layer = ambientLayers.get(id)
             if (!layer) return null
             const meshInfo = (c) => ({
@@ -641,11 +1061,13 @@ export function createCompositor(scheduler, stage, opts = {}) {
                     groupHas: layer.trails.get(k).line?.mesh
                         ? layer.group.children.includes(layer.trails.get(k).line.mesh) : null,
                 })),
+                tip: layer.tip?.mesh?.visible ? layer.tip.active : null,
                 head: layer.head ? 'present' : null,
             }
         },
 
         probeLayers() {
+            sceneTime()
             const out = []
             for (const [id, layer] of ambientLayers) {
                 const ambient = scheduler.registry.get(id)
@@ -680,8 +1102,6 @@ export function createCompositor(scheduler, stage, opts = {}) {
             return out
         },
 
-        // Project register → material opacity. DEGREE is the caller's (no
-        // policy here); turtle.light is the one writer of the register this reads.
         projectLight(degree = { kindled: 1.0, warm: 0.4 }) {
             const { kindled, warm } = focus.light
             for (const addr of warm) {
@@ -691,18 +1111,15 @@ export function createCompositor(scheduler, stage, opts = {}) {
         },
 
         get held() { return held() },
-        // Runtime catch registration (internal; no public observer ABI change).
+
         watchCatch(handle) { if (handle) catchHandles.add(handle); return () => catchHandles.delete(handle) },
         unwatchCatch(handle) { return catchHandles.delete(handle) },
-        // The flag-only door keeps its meaning for explicit stage/host users: an
-        // ownerless hold has no lease to re-ask. One writer is `putHeld`.
-        setHeld: putHeld,
-        // Scoped hold: the caller lends a lease whose witness re-reads the exact
-        // play and the authority it was taken under. One lease at a time, released
-        // by identity — a stale handle cannot cancel a successor's hold.
-        hold(token) {
+
+        setHeld: next => putHeld(next),
+
+        hold(token, adopt = null) {
             if (disposed || held() || !token || typeof token.witness !== 'function') return false
-            if (token.witness() !== true || !putHeld(true)) return false
+            if (token.witness() !== true || !putHeld(true, adopt)) return false
             holder = token
             return true
         },
@@ -710,120 +1127,155 @@ export function createCompositor(scheduler, stage, opts = {}) {
             if (token == null || token !== holder) return false
             return putHeld(false)
         },
-        // Runtime-private: the playback boundary compares its own leases, and no
-        // presentation or shell receives this token.
+
         get holdOwner() { return holder },
+        get caughtUp() { return scheduler.done || scheduler.isSettledThrough(horizon()) },
         verifyHold,
-        // A NEW PLAY (D011): reset the reveal origin. `now = t − epoch` returns to 0
-        // and the scheduler frontier clears, so a fresh seat at the axis origin plays
-        // from its start. An EDIT must not call this — it re-seats in place.
+
         beginPlay() {
-            scheduler.held = false
+            if (disposed) return false
+            if (paper ? !paper.reset() : (scheduler.held = false, scheduler.done = false, scheduler.lastTickTime = 0, scheduler.lastTickTime !== 0)) return false
+            windowPlan = null
             holder = null
             epoch = null
             lastWallT = null
-            H = 0            // a new play resets the horizon and its elapsed baseline together
+            transport = frontier()
             lastNow = null
-            sample = {}
-            // A new play takes no cadence sample from the inter-play gap: the loop
-            // did not run a frame for it. (id:render-construction-cadence)
+
             frameStart = null
-            scheduler.lastTickTime = 0
+            inkRevision += 1
+            return true
         },
-        // Forward scrub: raise the eligibility ceiling without wall credit. The
-        // in-flight allowance sample dies; the scene catches up in scheduler order.
-        // Backward is a new play, never a lowered frontier. (id:runtime-state-tla)
+
         scrubTo(to) {
-            if (disposed || pumping || !Number.isFinite(to) || !(to > H)) return false
-            sample = {}
+            if (disposed || pumping || !Number.isFinite(to) || !(to > horizon())) return false
+            if (!setStageHorizon(to)) return false
             lastNow = null
-            H = to
-            scheduler.lastTickTime = H
+            transport = frontier()
+            worldFlow(scheduler.root)?.experience?.transport('scrub', transportState())
             stage.requestRender()
             return true
         },
 
-        // Own timeslice: never inherit a spent deadline (would park on first breath).
+        seekTo(to, options) {
+            const input = worldFlow(scheduler.root)?.experience
+            return input ? input.seek(to, !!options?.quiet, () => seekTo(to, options), transportState) : seekTo(to, options)
+        },
         flush() {
             if (disposed) return scheduler.done
             verifyHold()
+            if (visibleObservation()) return finishPass([])
             const beats = []
-            const drive = outOfTime => activeCatch() ? driveCatch(beats, outOfTime, H) : driveToRest(beats, outOfTime)
+            const drive = outOfTime => activeCatch() ? driveCatch(beats, outOfTime) : driveToRest(beats, outOfTime)
             if (!held()) scheduler.withSlice(pacer.budgetMs, drive)
+            if (disposed) return scheduler.done
             if (activeCatch()?.breakpointHit) settleCatches()
-            // Capture is in the commit; build is here. Walk the seated answer
-            // in this same pump so the show is not a frame behind the pose.
-            // (id:laws-figure-eidos-cell, id:laws-figures-phase34-inplace)
-            if (!held()) scheduler.readouts.drain()
-            if (!held()) scheduler.withSlice(pacer.budgetMs, drive)
+
+            if (!disposed && !held()) scheduler.readouts.drain()
+            if (!disposed && !held()) scheduler.withSlice(pacer.budgetMs, drive)
+            if (disposed) return scheduler.done
             settleCatches()
             return finishPass(beats)
         },
 
-        // One display frame: tick generators under quantum, materialize, pose heads.
-        // Does not call renderer.render() — caller coordinates that.
+        advanceWait(t) {
+            if (disposed || pumping || !paper || held() || activeCatch() || transport.mode !== 'frontier' ||
+                lastNow === null || t - lastWallT > IDLE_GAP_MS || scheduler.ghosts?.size) return false
+            const basis = presented?.basis
+            if (!basis || basis.moving || basis.display !== scheduler.displayRevision ||
+                basis.spatial !== scheduler.spatialRevision) return false
+            const now = t - epoch
+            if (!paper.advanceWait(horizon() + (now - lastNow))) return false
+
+            lastWallT = t
+            lastNow = now
+            if (frameStart !== null) pacer.observe(t - frameStart)
+            frameStart = t
+            announcePass(false)
+            return true
+        },
         advance(t) {
-            if (disposed) return
+            if (disposed || pumping || scheduler.root?.notifyingCommit) return
             verifyHold()
             const beats = []
-            // Idle-out: rebase sim epoch so time does not jump. (timeline.js)
+
             const rebased = rebaseEpoch(epoch, lastWallT, t, FRAME_MS, IDLE_GAP_MS)
             const idledOut = rebased !== epoch
             epoch = rebased
             lastWallT = t
             if (epoch === null) epoch = t
             const now = t - epoch
-            const claim = sample
             const allowance = lastNow === null ? 0 : Math.max(0, now - lastNow)
             lastNow = now
-            // Drain at the current H FIRST: a readout rebuild re-seats work, so the gate
-            // must see it before the allowance is spent. Construction stays outside
-            // publication. (id:laws-figure-eidos-cell, id:render-construction-cadence)
-            if (!held()) scheduler.readouts.drain()
-            // Spend the normalized allowance only when no obligation remains through H;
-            // otherwise discard it. A hold edge or new play during the drain replaced
-            // `sample`, so its measurement is not spendable here. (id:runtime-state-tla)
-            if (!held() && claim === sample && scheduler.isSettledThrough(H)) H += allowance
-            scheduler.lastTickTime = H
-            // Idle gap is not a slow device — skip AIMD, do not cut the quantum.
+
+            const view = visibleObservation()
+            if (!held()) {
+                const next = (view?.at ?? horizon()) + allowance
+                if (view && next < horizon()) {
+                    if (allowance > 0) {
+                        const nextView = sampleAt(next, view.interval)
+                        if (transport === view) transport = nextView
+                    }
+                } else {
+                    if (view) transport = frontier()
+                    const claim = transport
+                    scheduler.readouts.drain()
+                    if (disposed) return
+                    if (!held() && claim === transport && scheduler.isSettledThrough(horizon())) {
+                        setStageHorizon(next)
+                    }
+                }
+            }
+            if (disposed) return
+
             if (frameStart !== null) {
                 if (held() || idledOut) pacer.skip()
                 else pacer.observe(t - frameStart)
             }
             frameStart = t
-            if (!held()) scheduler.withSlice(pacer.budgetMs, outOfTime =>
-                activeCatch() ? driveCatch(beats, outOfTime, H) : driveToRest(beats, outOfTime, H))
+            if (visibleObservation()) {
+                finishPass(beats, true)
+                return
+            }
+            const building = scheduler.timeYield === 'ambient-turn' && !activeCatch()
+            const budget = building ? pacer.buildMs ?? pacer.budgetMs : pacer.budgetMs
+            if (!held()) scheduler.withSlice(budget, outOfTime =>
+                activeCatch() ? driveCatch(beats, outOfTime) : driveToRest(beats, outOfTime))
+            if (disposed) return
             settleCatches()
             finishPass(beats, true)
         },
 
-        // Opacity by address, not display name. (D006)
         setOpacityByAddress,
 
-        // Propagate opacity to all child ambient layers.
         setOpacity(opacity) {
             defaultOpacity = opacity
             opacityByFrame = new WeakMap()
             for (const [id, layer] of ambientLayers) {
                 setGroupOpacity(layer.group, opacity, stage.materials)
             }
+            inkRevision += 1
         },
 
-        // Clean up all layers. Called on turtle.reset() / empty canvas.
-        // Does NOT touch the light register — that outlives this compositor.
         dispose() {
             if (disposed) return
             disposed = true
+            paper?.release()
+            presented = windowPlan = null
+            inkRevision += 1
             holder = null
-            // A disposed stage has no play left to pause; the flag dies with it.
-            scheduler.held = false
+            transport = frontier()
+
+            clearCueScene()
+            guideLayer?.dispose()
+            guideLayer = null
+            if (!paper) scheduler.held = false
             if (deliveringBeats) deliveringBeats.length = 0
             for (const [id, layer] of ambientLayers) {
                 disposeLayer(id, layer)
             }
             ambientLayers.clear()
-            // Blank slate for the next compositor; stage still owns the cache
-            // and will dispose it for real on remount (stage.dispose).
+
             stage.materials.clear()
         }
     }

@@ -1,0 +1,28 @@
+hide
+jmpto 91 64
+let tip
+let tip.z = 0
+let tip.x >= 30
+let tip.x <= 115
+let tip.y >= -5
+let tip.y <= 85
+
+fn other(wing) flip([1,0],wing)
+let spot = (tip.x*0.64,tip.y*0.58)
+
+color teal
+bold 2
+let wing = path((0,12),(tip.x*0.48,tip.y+4),tip.position,(tip.x*0.93,tip.y*0.38),(50,-12),(63,-39),(40,-67),(14,-48),(0,-15),(0,12))
+let twin = other(wing)
+color coral
+let veins = path(tip.position,(0,-6),(50,-12),(0,-6),(40,-67))
+let pair = other(veins)
+color goldenrod
+fn circle(t) (spot.x+10*cos(t),spot.y+10*sin(t))
+let eye = path(circle,steps(0..360,24))
+let eyes = other(eye)
+color steelblue
+bold 4
+let body = path((0,-40),(0,18))
+bold 2
+let feelers = path((-26,41),(-16,44),(0,18),(16,44),(26,41))

@@ -1,0 +1,39 @@
+jmpto -80 0
+let A
+let B
+let C
+jmpto 0 60
+let P
+let Q
+let R
+
+let distance(A,P) = 100
+let distance(B,Q) = 100
+let distance(C,R) = 100
+
+beColour teal
+let once = trace P
+beColour darkorange
+let twice = trace Q
+beColour indigo
+let often = trace R
+
+as A do
+  beColour silver
+  speed 40
+  fw 160
+end
+as B do
+  beColour silver
+  speed 40
+  fw 80
+  fw 80
+end
+as C do
+  beColour silver
+  speed 40
+  let steps = 8
+  loop steps do
+    fw (160 / steps)
+  end
+end

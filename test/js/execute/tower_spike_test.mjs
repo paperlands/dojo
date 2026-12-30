@@ -2,14 +2,18 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
     createTower,
+    boundaryBetween,
+    installVectorFloor,
     installScalarFloor,
     TowerRefusal,
     DomainRefusal,
     KindAmbiguity,
     RegistrySealed,
     SCALAR_BUILTINS,
+    TOWER_BUILTINS,
 } from '../../../assets/js/turtling/mafs/tower.js'
 import { Evaluator } from '../../../assets/js/turtling/mafs/evaluate.js'
+import { rational } from '../../../assets/js/turtling/mafs/rational.js'
 import { Parser } from '../../../assets/js/turtling/mafs/parse.js'
 import { drainEvents } from '../../../assets/js/turtling/executor.js'
 import { parseProgram } from '../../../assets/js/turtling/parse.js'
@@ -67,6 +71,24 @@ function installDot(tower) {
 }
 
 describe('the semantic center — one door, composition as depth', () => {
+    test('replacing an operation replaces its admission rule in both dispatch modes', () => {
+        for (const args of [[2],[2,3],[2,3,4]]) {
+            const types = args.map(() => 'number'), seen = []
+            const tower = createTower()
+            const sum = (...xs) => xs.reduce((a,b) => a+b)
+            tower.define('probe',types,sum,(cells,...xs) => cells.push(...xs))
+            assert.equal(tower.get('probe',types),sum)
+            assert.equal(tower.apply('probe',...args),sum(...args))
+            assert.deepEqual(seen,[])
+            assert.equal(tower.applyIn(seen,'probe',...args),sum(...args))
+            assert.deepEqual(seen,args)
+            tower.define('probe',types,() => 0)
+            assert.equal(tower.applyIn(seen,'probe',...args),0)
+            assert.equal(tower.apply('probe',...args),0)
+            assert.deepEqual(seen,args)
+        }
+    })
+
     test('one algorithm, two coefficient kinds — genericity is real, not decoration', () => {
         const numbers = installDot(installScalarFloor(createTower()))
         const symbols = installDot(withCoefficients())
@@ -206,8 +228,8 @@ describe('the semantic center — one door, composition as depth', () => {
 
     test('the parser and the center share one builtin signature list', () => {
         const parser = new Parser()
-        assert.equal(parser.builtins.size, SCALAR_BUILTINS.length)
-        for (const { name, arity } of SCALAR_BUILTINS) {
+        assert.equal(parser.builtins.size, TOWER_BUILTINS.length)
+        for (const { name, arity } of TOWER_BUILTINS) {
             assert.deepEqual(parser.builtins.get(name), arity)
         }
     })
@@ -274,6 +296,41 @@ describe('the semantic center — one door, composition as depth', () => {
 // ── The scalar contract — ordered dispatch, domains and edges ───────────────
 // Expectations are derived independently (plain JavaScript), with each law's
 // valid operand domain stated, so the table cannot certify itself.
+test('the selected operation discloses branch changes without a drawing or a second evaluation', () => {
+    const t = installVectorFloor(installScalarFloor(createTower()))
+    const region = (op, ...args) => {
+        const cells = []
+        assert.deepEqual(t.applyIn(cells, op, ...args), t.apply(op, ...args))
+        return cells
+    }
+    assert.equal(boundaryBetween(region('round', 0.49), region('round', 0.5)), 'visits')
+    assert.equal(boundaryBetween(region('round', [0,0]), region('round', [0,1])), 'visits')
+    assert.equal(boundaryBetween(region('mod', -1, 3), region('mod', 0, 3)), 'visits')
+    assert.equal(boundaryBetween(region('/', -2,-2), region('/', 3,3)), 'gap')
+    assert.equal(boundaryBetween(region('tan', 89), region('tan', 91)), 'gap')
+    assert.equal(boundaryBetween(region('abs', -2), region('abs', 2)), null)
+    let calls = 0
+    t.define('round', ['number'], v => { calls++; return v })
+    const cells = []
+    assert.equal(t.applyIn(cells, 'round', 0.5), 0.5)
+    assert.equal(calls, 1)
+    assert.deepEqual(cells, [], 'a replaced meaning does not inherit the old domain')
+    assert.deepEqual(t.applyIn(cells, 'round', [1, 2]), [1, 2])
+    assert.equal(calls, 3)
+    assert.deepEqual(cells, [], 'a lifted meaning does not inherit the old scalar domain either')
+})
+test('each component supplies its value and its domain from the same dispatch', () => {
+    const t = installVectorFloor(installScalarFloor(createTower()))
+    const inputs = [1, 2], cells = []
+    let reads = 0, calls = 0
+    Object.defineProperty(inputs, 0, { get() { return ++reads } })
+    t.define('round', ['number'], x => { calls++; return x+5 }, (sink, x) => sink.push('choice', x))
+    assert.deepEqual(t.applyIn(cells, 'round', inputs), [6, 7])
+    assert.equal(reads, 1)
+    assert.equal(calls, 2)
+    assert.deepEqual(cells, ['choice', 1, 'choice', 2])
+})
+
 describe('the scalar contract', () => {
     const ev = (source) => new Evaluator().run(new Parser().parse(source), {})
 
@@ -281,8 +338,8 @@ describe('the scalar contract', () => {
         const tower = installScalarFloor(createTower())
         assert.equal(tower.apply('-', 2, 5), -3)
         assert.equal(tower.apply('-', 5, 2), 3)
-        assert.equal(tower.apply('/', 2, 5), 0.4)
-        assert.equal(tower.apply('/', 5, 2), 2.5)
+        assert.deepEqual(tower.apply('/', 2, 5), rational(2n, 5n))
+        assert.deepEqual(tower.apply('/', 5, 2), rational(5n, 2n))
     })
 
     test('admitted kinds per family, and mixed pairs that refuse', () => {

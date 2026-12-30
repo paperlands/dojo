@@ -1,0 +1,35 @@
+hide
+let seed = (-10,0)
+jmpto 122 0
+let lift
+let lift.x = 122
+let lift.z = 0
+let lift.y >= -42
+let lift.y <= 42
+let tip = (78,80,lift.y)
+
+let k = -1
+fn home(p) (seed.x,p.y,seed.z)
+fn spoke(p) (p.x,p.y,p.z)-home(p)
+fn change(p) home(p)+k*spoke(p)
+
+fn above(p) [p.x,-142+p.z]
+color silver
+let thread = path((-10,-90),(-10,96))
+let paper = path((-103,-142),(84,-142))
+let rail = path((122,-42),(122,42))
+color steelblue
+bold 3
+let petal = path(seed.position,(3,32),(20,58),(46,74),tip.position,(61,45),(44,24),(20,11),seed.position,(33,35),tip.position)
+let source = path(above,petal)
+color teal
+bold 6
+let mirror = flip([1,0,0],petal,seed)
+let green = path(above,mirror)
+color coral
+bold 2
+let image = path(change,petal)
+let red = path(above,image)
+color gold
+bold 6
+let handle = path((116,lift.y),(128,lift.y))

@@ -1,0 +1,9 @@
+as square do
+  loop 4 do
+    fw 100
+    rt 90
+  end
+end
+
+beColour coral
+let twin = act([1,0], square, (-10,0))

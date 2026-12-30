@@ -1,0 +1,32 @@
+let target = (0,0,0)
+beColour coral
+let post = path((0,0,-24),(0,0,24))
+beColour teal
+let horizon = path((90,-100,0),(90,100,0))
+
+jmpto -200 -50 0
+let cart
+jmpto -120 50 0
+let crane
+jmpto 0 0 0
+let cue
+
+fn ease(t) t*t*(3-2*t)
+fn pass(a,b,t) a + (b-a)*ease(t)
+let camera = pass(cart,crane,cue.x)
+let camera.facing = target
+let eye = camera
+
+as cart do
+  speed 10
+  fw 50
+end
+as crane do
+  speed 20
+  goto -120 50 100
+end
+as cue do
+  wait 1
+  speed 0.5
+  fw 1
+end

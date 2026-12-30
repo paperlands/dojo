@@ -1,9 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { at, buildWorld, fork, worldOf } from './harness.mjs'
-import { SE3 } from '../../../assets/js/turtling/se3.js'
-import { worldTransform } from '../../../assets/js/turtling/scheduler.js'
+import { play } from './play_rig.mjs'
 
 const source = readFileSync(new URL('../../../scripts/play/rungs/midpoint-parallelogram.plang', import.meta.url), 'utf8')
 const sub = (a, b) => a.map((v, i) => v - b[i])
@@ -11,35 +9,8 @@ const half = (a) => a.map((v) => v / 2)
 const near = (a, b) => assert.ok(Math.hypot(...sub(a, b)) < 1e-7, `${a} ≠ ${b}`)
 const edges = ['AB', 'BC', 'CD', 'DA', 'MN', 'NO', 'QO', 'MQ']
 
-function play() {
-    const scheduler = buildWorld()
-    let now = 0, host
-    const ink = new Map()
-    function settle() {
-        for (let i = 0; i < 64; i++) {
-            scheduler.tick(now += 1000)
-            for (const frame of scheduler.registry.values()) {
-                for (const e of frame.channel.drain()) {
-                    if (e.type === 'path') ink.set(frame.name, e.points.map(p => SE3.apply(worldTransform(frame), p)))
-                }
-            }
-            if (scheduler.done && scheduler.isSettledThrough(now)) break
-        }
-        assert.equal(scheduler.done, true)
-        assert.equal(scheduler.isSettledThrough(now), true)
-        assert.deepEqual(scheduler.errors, [])
-    }
-    function seat(program) {
-        ink.clear()
-        host = scheduler.hotSwapChild('host', fork('host', program))
-        settle()
-    }
-    const point = name => host.children.get(name)
-    const position = name => worldOf(point(name))
-    function move(name, x, y) {
-        assert.equal(scheduler.requestMotion(point(name), at(x, y), scheduler.motionRevision, 'world').kind, 'accept')
-        settle()
-    }
+function parallelogram() {
+    const { seat, point, position, move, ink } = play()
     const vector = (a, b) => sub(position(b), position(a))
     const checkInk = () => {
         for (const edge of edges) {
@@ -52,7 +23,7 @@ function play() {
 }
 
 test('moving and crossing the corners preserves both opposite vectors and redraws the incident ink', () => {
-    const p = play()
+    const p = parallelogram()
     p.seat(source)
     const verify = () => {
         near(p.vector('M', 'N'), half(p.vector('A', 'C')))
@@ -73,7 +44,7 @@ test('moving and crossing the corners preserves both opposite vectors and redraw
 })
 
 test('the same initial picture can lack the midpoint premise: freeze M, then try the same drag', () => {
-    const p = play()
+    const p = parallelogram()
     p.seat(source)
     const points = 'ABCDMNOQ'.split('')
     const initial = Object.fromEntries(points.map(n => [n, p.position(n)]))

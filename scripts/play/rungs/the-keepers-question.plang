@@ -1,0 +1,78 @@
+hide
+let bias = 1
+let carry = 0
+let flow = 250
+let clock
+let t = clock.x/20
+let hub = (0,0)
+fn rim(r,a) (r*cos(a),r*sin(a))
+fn rate(a) flow*(1+bias*sin(a))
+fn water(s,a) rim(sqrt(s-rate(a)*t),a+90*t)
+let blue = water(4600,0)
+let inner = 3100-carry*flow*t
+let outer = inner+1000
+let radius = sqrt(inner+500)
+let gateSpeed = -carry*flow/(2*radius)
+let speed = -rate(0)/(2*radius)
+let crossing = 2*pi*radius*(speed-gateSpeed)
+let slowest = (rate(270)-carry*flow)*t/1000
+
+color silver
+fn innerEdge(a) rim(sqrt(inner),a)
+fn outerEdge(a) rim(sqrt(outer),a)
+let lip = path(innerEdge,steps(0..360,72))
+let bank = path(outerEdge,steps(0..360,72))
+color coral
+fn dye(a) water(4100,a)
+let fringe = path(dye,steps(0..360,72))
+fn lining(a) water(3100,a)
+let hem = path(lining,steps(0..360,72))
+color steelblue
+bold 4
+let grain = path((blue.x-2,blue.y),(blue.x+2,blue.y))
+
+jmpto 0 0
+let anchor
+let buoy = (hub.x+60+anchor.x,hub.y+anchor.y)
+color goldenrod
+bold 2
+let cross = path((buoy.x,buoy.y-4),(buoy.x,buoy.y+4))
+let rail = path((-70,-86),(70,-86))
+let turns = -crossing*t/(1000*pi)
+
+let keeper = when "tide" offer do
+  hide
+  fn permit 1
+  when offer==0 do
+    let C = (blue.x,-86)
+    let old = C
+    color purple
+    bold 5
+    let cursor = path((old.x-4,-86),(old.x+4,-86))
+  end
+  when offer*permit*(abs(blue.x-buoy.x)<0.000001) do
+    let C = (buoy.x,-86)
+    shout "accepted" t
+  end
+end
+as herald do
+  hide
+  shout "tide" 0
+  fn sent 0
+  wait 0.0625
+  loop 48 do
+    wait 0.125
+    when (1-sent)*(turns>=1) do
+      fn sent 1
+      shout "tide" 1
+    end
+  end
+end
+
+as clock do
+  hide
+  loop 48 do
+    wait 0.125
+    jmp 2.5
+  end
+end

@@ -1,0 +1,68 @@
+* THE CLOVER
+:PROPERTIES:
+:ID: frag-the-clover
+:TYPE: pattern
+:INVARIANCE: progress
+:THEME: Form Process
+:STATE: interwoven
+:TOWARD: [[id:codex-vision-movement]]
+:LINEAGE: [[id:codex-corpus-hilbert]] [[id:codex-vision-movement]]
+:END:
+#+title: The Clover
+#+FILETAGS: :codex:fragment:form:process:harmony:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+Strike two strings together and some pairs sing and some pairs scrape. The ones that sing are the
+ones whose beats fit in small whole numbers. The old geometers said the world was built of such
+chords. Here you can watch one bloom.
+
+Let one walk ride another. Watch what grows: three leaves. Why three? Nobody wrote a three anywhere
+,  and yet the page counted it.
+
+You know a circle is a walk that comes home ([[id:frag-roundness][Roundness]]). What happens when a
+second walker keeps re-walking their round while the first carries them along their own?
+
+#+BEGIN_SRC paperlang
+as kidney do
+  loop 360 do
+    fw 1
+    rt 1
+    as circle world do
+      beColour random
+      loop 360 do
+        fw -3
+        rt 3
+        wait 1/24
+      end
+    end
+    wait 1/24
+  end
+end
+#+END_SRC
+
+The little round turns at the middle. The friend's big rings bloom around it, and exactly three of
+them, a clover, each leaf a third of the way round.
+
+You call =circle= at every step, yet only three rings come. A summons to a friend still walking is
+not answered. The friend finishes their round first, then is reborn wherever you stand now. The
+clover's perfect thirds are that patience, made visible.
+
+The quick round closes three times while the slow round closes once. Their beats fit as one to three,
+and the figure counts that fit in leaves. *Two walks in a small whole-number ratio bloom a figure with
+that number's symmetry. The petals are the ratio, a chord you can see.* Nobody drew a three. The
+three is the music of the two walks ([[id:prim-time]], the shared beat beneath every
+together-figure).
+
+- Change the chord. Make the friend's round quicker or lazier (=rt 3=, =fw -3=) and count again.
+  Which numbers make leaves, and which make a tangle?
+- Walk it forward. The friend walks backwards (=fw -3=). What changes if they walk forwards?
+- Whose frame? The friend is called into the world (=as circle world=, born into the room's own
+  frame, [[id:prim-as]]). Call them into your frame instead and see what the riding does.
+- One leaf at a time. Where exactly does the friend come back to life, and why there? One name is
+  one walker ([[id:prim-as]]).
+
+The clover was never drawn. It was counted by two walks that agreed on a beat.
+
+The round it rides is [[id:frag-roundness]]; the summons and its patience are [[id:prim-as]]; the
+shared beat is [[id:prim-time]]. · [[id:frag-the-chase]].

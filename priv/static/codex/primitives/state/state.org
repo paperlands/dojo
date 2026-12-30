@@ -1,0 +1,55 @@
+* state — ALL YOU CARRY AS YOU WALK
+:PROPERTIES:
+:ID: prim-state
+:TYPE: primitive
+:PRIMITIVE: member
+:OF: codex-prim-arrowhead
+:TOWARD: [[id:codex-vision-worthy]]
+:PART_OF: [[id:codex-prim-arrowhead]]
+:LINEAGE: [[id:codex-prim-communication]] [[id:codex-lesson-anchor-nouns]]
+:GROUND: PaperLang /(State ∈ SE(3): every command is/ state → new state/; and the live model —/ "the atoms carry the live state; the render call reads them all" /— every name resolved the moment it is read)/ · the idiom that asked for these names, [[id:codex-lesson-anchor-nouns]].
+:END:
+#+title: state — All You Carry
+#+FILETAGS: :codex:primitive:state:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*Stop mid-walk and look at your now. Who am I? Where am I standing? What time is it? Each answer is a
+name. And a name always tells the truth about /now/, this very step, never the step where you first
+wrote it down.*
+
+Pause and feel it. After this little path you stand somewhere new. Your head points a new way. A moment
+has passed, and the line behind you is one step longer. Each command changes just one of these and
+walks on. You never gather them up by hand. The arrowhead keeps them for you, always:
+
+#+BEGIN_SRC paperlang
+fw 50
+rt 90
+wait 1      # stop here a moment — and feel everything you're holding
+fw 50
+#+END_SRC
+
+Those four are names the arrowhead keeps for you: where you /are/, which way you /face/, the /moment/,
+the /line so far/. But you can keep names of your own beside them. And here is the wonder. Let a name
+/change/ as you walk, and every step that leans on it changes too. Each step reads it /fresh/, the
+instant it arrives, not the moment you wrote the line:
+
+#+BEGIN_SRC paperlang
+fn step 10
+loop 5 do
+  fw step
+  rt 90
+  fn step step+10   # the name grows; each step reads it anew, so the spiral opens out
+end
+#+END_SRC
+
+So state is not a bag you carry. It is the living answer a name gives the moment the walk /arrives/ at
+it. Some names the arrowhead keeps for you. Some you keep yourself, like a now you refuse to let go:
+=fn remember time= bottles this moment, a memory to return to while the clock runs on ([[id:prim-fn]]).
+And some you keep not at all. You /look/, and read them live from the shared room: =world.time=, the
+world's own clock, or =bird.heading=, which way a sibling faces this instant. Carried, kept, or
+seen, every one is just a name, read /now/.
+
+/made of./ the names the arrowhead keeps for you — [[id:prim-head]] (the one who walks) · [[id:prim-position]] (where you are) · [[id:prim-heading]] (which way you face) · [[id:prim-path]] (the line you remember) · [[id:prim-time]] (one moment after the next) — and the names you keep yourself, [[id:prim-fn]].
+/will serve./ Reading state you do not carry — the world's clock (=world.time=), where a sibling /is/ (=bird.x=), how far off they are (=bird.distance=) — the third ring of names, now with a home of its own ([[id:prim-world]], [[id:prim-faceto]]); and one day, reasoning about a whole figure by the state that made it.
+/See also./ [[id:gettingstarted]].

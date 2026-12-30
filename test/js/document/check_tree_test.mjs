@@ -9,6 +9,8 @@ import { checkTree, treeKey } from "./check_tree.mjs"
 
 const CORPUS = [
     "fw 10",
+    "let ink = trace world",
+    "let B\nlet ink = trace B origin",
     "loop 4 do\nfw 10\nrt 90\nend",
     "def grow n do\nfw n\nend\ngrow 5",
     "as sky do\nfw 5\nend",

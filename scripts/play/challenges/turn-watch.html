@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ask a walk · Geometry Garden</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="garden.css">
+<style>
+main{max-width:850px}
+h1{font-size:clamp(32px,4vw,43px)}
+section{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:start;margin:18px 0}
+#sheet{stroke:none;width:100%;display:block}
+#sheet circle{stroke:var(--paper);fill:var(--blue);stroke-width:2}
+#sheet .ring{fill:#fff2c9;stroke:var(--gold);stroke-width:3}
+#sheet .answer{stroke:var(--paper)}
+#sheet .yes{fill:var(--blue)}
+#sheet .no{fill:var(--red)}
+#sheet text{font:15px system-ui;fill:var(--ink);text-anchor:middle}
+pre{font:16px/1.55 monospace;padding:12px;background:#f5efde;border-radius:9px;margin:0 0 12px;white-space:pre-wrap}
+label{display:grid;grid-template-columns:76px auto;align-items:center;font:22px Georgia,serif;margin-bottom:8px}
+input{min-width:0;padding:9px;color:var(--ink);background:#fffdf7;border:1px solid var(--rule);border-radius:6px;font:17px monospace}
+button{padding:7px 12px;font-size:15px}
+#run{background:var(--blue);color:white}
+#tools{gap:8px;margin:12px 0}
+table{border-collapse:collapse;font:16px/1.45 monospace;width:100%;text-align:right}
+th{font:14px system-ui;color:#547171}
+td,th{padding:4px 8px;border-bottom:1px solid var(--rule)}
+tr.yes{background:#e1eee3;color:#006164}
+tr.no{background:#fbe4d5;color:#972d20}
+tbody tr:hover,tbody tr:focus{outline:1px solid var(--plum)}
+small{display:block;font-size:14px;margin-top:.5em}
+#result{font:21px/1.3 Georgia,serif;margin:.6em 0;color:var(--plum)}
+#stamp{font-weight:500;color:var(--blue)}
+#hint{line-height:1.4}
+details{margin:1em 0}
+details p{margin:.75em 0}
+[hidden],#steps[hidden]{display:none}
+#steps{margin-top:16px;display:flex;gap:7px;flex-wrap:wrap}
+#steps button{padding:6px 12px}
+#steps button:disabled{opacity:.45;cursor:default}
+#event{font:21px Georgia,serif;color:var(--plum);margin:.5em 0}
+#source mark{background:#ffe7aa;color:inherit}
+select{min-width:0;font:17px system-ui;color:var(--blue);background:none;border:1px solid var(--rule);border-radius:6px;padding:7px}
+tr[aria-current=true]{outline:2px solid var(--plum);outline-offset:-1px}
+body.order #sheet{max-height:266px}
+body.order #source{font-size:15px}
+body.order tbody{cursor:pointer}
+#scroll{max-height:326px;overflow:auto}
+#scroll th{position:sticky;top:0;background:var(--paper);padding:4px}
+body.order td{font-size:15px;padding:5px}
+#hint{min-height:2.8em}
+@media(max-width:400px){body.order td,#scroll th{font-size:13px;padding:4px}}
+#tools button:disabled{cursor:default;opacity:.45}
+@media(max-width:680px){section{grid-template-columns:1fr;gap:10px}#sheet{max-height:235px}pre{font-size:14px}#source{margin:0}#tools button{font-size:14px}}
+</style>
+<main>
+<div class="top"><a href="index.html">← Garden</a><a id="mode" href="?order">Choose the occasion →</a><a href="home.html#ask">256 walks →</a><a href="thread.html">What remembers a journey? →</a></div>
+<h1>Can I ask after the walk?</h1>
+<p>Start at (0, 0), facing east. Read the turtle just after each turn.</p>
+<section>
+<div>
+<div id="timing" hidden>
+<label>Wait<select id="delay"><option value="0.25">¼ second</option><option value="0">Zero seconds</option><option value="">No wait instruction</option></select></label>
+</div>
+<pre id="source"></pre>
+<svg id="sheet" viewBox="0 0 340 320" aria-label="Recorded walk and matching visits"></svg>
+<small id="stamp" role="status"></small>
+<small id="hint"></small>
+</div>
+<div>
+<label id="occasion" hidden>Read<select id="phase" aria-label="Choose the occasion"></select></label>
+<label>When <input id="when" maxlength="96" spellcheck="false" value="heading == 90"></label>
+<label>Is <input id="claim" maxlength="96" spellcheck="false" value="x*x + y*y == 0"></label>
+<div id="tools"><button id="swap">Reverse</button><button id="run">New run · catch first no</button><button id="finish" hidden>Finish this run</button>
+<select id="group" hidden aria-label="Which events to compare"><option value="instant">At this instant</option><option value="stage">At this action on every step</option></select></div>
+<p id="result" role="status"></p>
+<div id="scroll"><table><thead><tr><th>n</th><th id="timeHead" hidden>ms</th><th>x</th><th>y</th><th>heading</th><th>answer</th></tr></thead><tbody id="visits"></tbody></table></div>
+<div id="steps" hidden><button id="prev">← Event</button><button id="next">Event →</button><button id="later">Next instant →</button></div>
+<p id="event" role="status"></p>
+<small id="help">Edits read these rows only. A dash means the “when” condition did not hold. East is 90°, north is 0°.</small>
+</div>
+</section>
+<details><summary>What would you ask next?</summary>
+<p>Try <code>mod(n,2) == 0</code> and <code>x &lt; 0</code>. Can you separate step 6 from step 8 without naming either step? Try reversing a question while the walk is paused.</p>
+<p>Both boxes take numeric conditions using <code>n, x, y, heading</code>, arithmetic, comparisons, <code>abs</code>, <code>mod</code> and <code>sqrt</code>. These names refer to the saved turn, not live variables.</p>
+</details>
+<details id="publication"><summary>Why not just write a label?</summary>
+<p>In this loop, an immediate <code>label my.heading</code> after the turn reads the last published heading. The mark itself goes at the new position. At step 1 it prints 90° although the turtle just turned south to 180°.</p>
+<p>Try inserting these lines below the turn in Dojo, then take out <code>wait 0</code> and compare. It publishes the pose without spending clock time.</p>
+<pre>  wait 0
+  when my.heading == 90 do
+    label ((my.x == 0)*(my.y == 0))
+  end</pre>
+<p>The table above reads each turn’s recorded exit instead. No labels, waits or question marks were added to the four-line walk.</p>
+</details>
+</main>
+<script type="module">
+import { source, walkUntil, question } from './turn-watch.mjs'
+import { strides } from './occasions.mjs'
+
+const $=id=>document.getElementById(id)
+const sheet=$('sheet')
+$('source').textContent=source
+let run, record, serial=0, tape, focus, chosenStep=6
+const phases={call:'as stride begins',fw:'after moving',wait:'when the wait ends',rt:'after turning',return:'as stride returns'}
+
+function draw(tag,attrs,text){
+    const node=document.createElementNS(sheet.namespaceURI,tag)
+    for(const [k,v] of Object.entries(attrs))node.setAttribute(k,v)
+    if(text)node.textContent=text
+    sheet.append(node)
+}
+const xy=({x,y})=>[248+x*26,243-y*26]
+function paint(answers,focus=-1){
+    sheet.replaceChildren()
+    const points=record.rows.map(xy)
+    const trail=tape ? tape.events.filter(e=>e.stage==='fw').map(xy) : points
+    draw('polyline',{points:[[248,243],...trail].join(' '),stroke:'var(--blue)','stroke-width':3})
+    draw('circle',{cx:248,cy:243,r:15,class:'ring'})
+    for(const [i,[cx,cy]] of points.entries()){
+        if(record.instant && i!==focus)continue
+        const answer=answers[i]
+        if(i===focus) draw('rect',{x:cx-16,y:cy-16,width:32,height:32,rx:4,stroke:'var(--plum)','stroke-width':2})
+        draw('circle',{cx,cy,r:answer==null?4:9,class:answer==null?'':answer?'answer yes':'answer no'})
+        if(answer!=null || i===focus)draw('text',{x:cx+(cx<200?-20:20),y:cy-8},String(record.rows[i].n))
+    }
+    if(tape && focus>=0){
+        const row=record.rows[focus], [x,y]=points[focus]
+        draw('path',{transform:'translate('+x+' '+y+') rotate('+(row.heading-90)+')',
+            d:'M-7 -7L13 0 -7 7 -3 0Z',fill:'var(--plum)',stroke:'var(--paper)','stroke-width':1.2})
+    }
+}
+
+function askAgain(){
+    const {rows,stopped}=record
+    if(!tape){
+        $('stamp').textContent='Run '+serial+' · '+(stopped?'paused before step '+(rows.length+1):'finished')+' · '+rows.length+' recorded turns'
+        $('hint').textContent=stopped?'The pause stays where it was. Change the question or finish this same walk.':'Hover over a row to find it on the path.'
+        $('finish').hidden=!stopped
+    }
+    $('visits').replaceChildren()
+    let answers=[]
+    try {
+        const q=question($('when').value,$('claim').value)
+        answers=rows.map(q)
+        const asked=answers.filter(a=>a!==null)
+        const misses=asked.filter(a=>!a)
+        const current=answers[rows.indexOf(focus?.event)]
+        const summary=tape && !focus?'No such occasion':tape ? 'Here: '+(current==null?'not asked':current?'yes':'no')+' · '+(asked.length-misses.length)+' yes, '+misses.length+' no'
+            : !asked.length?'No matching visit':misses.length?'First no at step '+rows[answers.indexOf(false)].n:'Yes at every match'
+        $('result').textContent=summary+(stopped?' so far.':'.')
+        $('run').disabled=false
+    } catch(e) {
+        $('result').textContent=e.message
+        $('run').disabled=true
+    }
+    paint(answers,focus ? rows.indexOf(focus.event) : -1)
+    rows.forEach(({n,x,y,heading,atMs,stage},i)=>{
+        const tr=$('visits').insertRow()
+        tr.tabIndex=0
+        const answer=answers[i]
+        const word=answer==null?'':answer?'yes':'no'
+        tr.className=word
+        const values=[n,x,y,heading+'°',word||(answers.length?'—':'')]
+        if(tape){
+            values.splice(1,0,record.instant?stage:atMs)
+            tr.setAttribute('aria-current',rows[i]===focus.event)
+            tr.onclick=()=>choose(n,stage)
+            tr.onkeydown=e=>{if(e.key==='Enter'){tr.click();$('visits').rows[i].focus()}}
+        }else{
+            tr.onpointerenter=tr.onfocus=()=>paint(answers,i)
+            tr.onpointerleave=tr.onblur=()=>paint(answers)
+        }
+        for (const v of values)tr.insertCell().textContent=v
+    })
+    const current=$('visits').querySelector('[aria-current=true]')
+    if(current){
+        const box=$('scroll'), delta=current.getBoundingClientRect().top-box.getBoundingClientRect().top
+        if(delta<25 || delta+current.offsetHeight>box.clientHeight) box.scrollTop+=delta-box.clientHeight/2
+    }
+}
+
+function start(catchFirst){
+    try{
+        const next=walkUntil(catchFirst?question($('when').value,$('claim').value):null)
+        run?.close()
+        run=next
+        serial++
+        record=run.first
+        askAgain()
+    }catch(e){ $('result').textContent=e.message }
+}
+$('when').oninput=$('claim').oninput=askAgain
+$('swap').onclick=()=>{
+    const a=$('when'),b=$('claim')
+    const t=a.value
+    a.value=b.value
+    b.value=t
+    askAgain()
+}
+$('run').onclick=()=>start(true)
+$('finish').onclick=()=>{record=run.finish();askAgain()}
+function choose(n,stage){
+    chosenStep=n
+    $('phase').value=stage
+    if(!tape.stages.includes(stage)){
+        focus=null
+        record={rows:[]}
+        $('source').textContent=tape.source
+        $('event').textContent='Step '+n+' has no wait.'
+        $('stamp').textContent='No wait instruction in this recording.'
+        $('hint').textContent='Choose a different action or restore the wait. A zero-second wait still has an exit.'
+        for(const id of ['prev','next','later']) $(id).disabled=true
+        askAgain()
+        return
+    }
+    focus=tape.focus(n,stage)
+    const {event,slice,before,after,later}=focus
+    const instant=$('group').value==='instant'
+    record={instant,rows:instant?focus.instant:focus.rows}
+    $('timeHead').textContent=instant?'event':'ms'
+    $('source').replaceChildren()
+    tape.source.split('\n').forEach((line,i)=>{
+        const el=document.createElement(i+1===event.line?'mark':'span')
+        el.textContent=(i?'\n':'')+line
+        $('source').append(el)
+    })
+    $('event').textContent='Step '+n+' · '+phases[stage]
+    $('stamp').textContent=event.atMs+' ms · event '+((slice?.pos??0)+1)+' of '+(slice?.size??1)+' at this instant'
+    $('hint').textContent='Position ('+event.x+', '+event.y+') · heading '+event.heading+'° · '+tape.events.length+' events in this recording.'
+    for(const [id,target] of [['prev',before],['next',after],['later',later]]){
+        $(id).disabled=!target
+        $(id).onclick=target?()=>choose(target.n,target.stage):null
+    }
+    askAgain()
+}
+
+function recordStrides(){
+    const stage=$('phase').value || 'rt'
+    tape=strides($('delay').value===''?null:Number($('delay').value))
+    $('phase').replaceChildren(...Object.keys(phases).map(k=>new Option(phases[k],k)))
+    choose(chosenStep,stage)
+}
+
+if(new URLSearchParams(location.search).has('order')){
+    document.body.className='order'
+    $('mode').href='turn-watch.html'
+    $('mode').textContent='Catch a live walk →'
+    document.querySelector('h1').textContent='How much can happen in one instant?'
+    document.querySelector('main > p').textContent='When the turtle faces east, is its step number even? Press Event → twice. What changed without moving the turtle or advancing time?'
+    $('claim').value='mod(n,2) == 0'
+    $('help').textContent='Pick a row or change the reading. A dash means “not asked”. Use atMs to ask about time in milliseconds. Changing Wait records a new walk.'
+    for(const id of ['timing','occasion','timeHead','steps','group']) $(id).hidden=false
+    $('run').hidden=$('publication').hidden=true
+    $('delay').onchange=recordStrides
+    $('group').onchange=$('phase').onchange=()=>choose(chosenStep,$('phase').value)
+    recordStrides()
+}else start(false)
+</script>
+</html>

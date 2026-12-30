@@ -1,0 +1,160 @@
+* THROUGH THE LOOKING-GLASS *
+:PROPERTIES:
+:ID: frag-the-looking-glass
+:TYPE: pattern
+:INVARIANCE: progress
+:THEME: Symmetry Movement
+:STATE: interwoven
+:TOWARD: [[id:codex-vision-maker]]
+:LINEAGE: [[id:codex-wonderer]] [[id:codex-corpus-carroll]] [[id:codex-corpus-macdonald]] [[id:codex-corpus-calvino]] [[id:codex-vision-maker]]
+:END:
+#+title: Through the Looking-Glass
+#+FILETAGS: :codex:fragment:symmetry:movement:mirror:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+Mr. Rightly was a walker of strong opinions, and his strongest opinion was that right is right.
+
+"Every honest boot turns right," he liked to say, marching out across the dark with crisp, square
+elbows. "A left turn is only a right turn that forgot its manners."
+
+Across a thin silver line on the floor lived Miss Otherly. She never argued with Mr. Rightly. When he
+stepped out, she stepped out beside him, matching him stride for stride across the silver glass — and
+every single corner she turned bent the opposite way.
+
+#+BEGIN_SRC paperlang
+def stride do
+  fw 60
+  rt 90
+  fw 35
+  rt 45
+  fw 40
+end
+
+as glass do
+  color 'silver'
+  jmp -90
+  fw 180
+end
+
+as rightly do
+  color 'gold'
+  stride
+end
+
+as otherly do
+  color 'cyan'
+  roll 180
+  stride
+end
+#+END_SRC
+
+"You turned left!" cried Mr. Rightly, peering across the silver line.
+
+"Not once," said Miss Otherly, quite calmly. "Read my feet. =rt 90=. =rt 45=. Word for word the same
+as yours."
+
+Mr. Rightly did not believe a syllable of it. If she had landed on the far side of the silver line, he
+reasoned, she must have spun herself round before she started. So he planted his heel, turned halfway
+round on the flat floor with =rt 180=, and walked his proud =stride= again.
+
+#+BEGIN_SRC paperlang
+def stride do
+  fw 60
+  rt 90
+  fw 35
+  rt 45
+  fw 40
+end
+
+as glass do
+  color 'silver'
+  jmp -90
+  fw 180
+end
+
+as rightly do
+  color 'gold'
+  stride
+end
+
+as spin do
+  color 'crimson'
+  rt 180
+  stride
+end
+
+as otherly do
+  color 'cyan'
+  roll 180
+  stride
+end
+#+END_SRC
+
+Watch the crimson trail. It is upside-down, and it runs off into the wrong half of the dark. Try =rt
+90=, =rt 120=, =rt 270= — spin Mr. Rightly any way you please on the flat floor, and he will never
+match Miss Otherly's trail. Turning on the floor can only /rotate/ a right hand. It can never make a
+left hand out of it.
+
+"You stayed on the floor," said Miss Otherly. "The glass does not turn on the floor. To cross it, you
+have to roll through the air you forgot was there."
+
+Look at the one line she spoke before she walked: =roll 180=.
+
+She did not turn right or left. She rolled halfway over about her own nose, lifting out of the flat
+floor for a half-turn through the third dimension, and landed belly-up back on the ink. From her own
+shoulders, =rt 90= still turns toward her right hand. From yours, looking down at the page, her right
+hand is now on the left.
+
+"Contrariwise!" she murmured.
+
+And what happens if Miss Otherly crosses the glass a second time?
+
+#+BEGIN_SRC paperlang
+def flag do
+  fw 60
+  rt 90
+  fw 25
+  rt 120
+  fw 30
+end
+
+as rightly do
+  color 'gold'
+  flag
+end
+
+as through do
+  color 'cyan'
+  roll 180
+  flag
+end
+
+as back do
+  color 'white'
+  roll 180
+  roll 180
+  fw 10
+  flag
+end
+#+END_SRC
+
+Two rolls of 180°, and you are back in your own boots. You did not have to retrace a single step
+backwards; the mirror undid itself.
+
+- Draw a creature whole. Change =stride= into one half of a moth's wing, a crown, or a tree, and let
+  =rightly= and =otherly= walk it together across the silver line. What shape is born only when both
+  sides walk?
+- A shape that ignores the glass. Is there a walk where =otherly='s cyan trail lands straight on top
+  of =rightly='s gold trail, without a hair out of place? What must be true of such a walk?
+- Stop halfway through the glass. Replace =roll 180= with =roll 90=. Where does =otherly= go when she
+  turns =rt 90= now? She has stepped clean off the page into [[id:frag-keplers-world][Kepler's World]].
+- Two mirrors. Put a second glass at 60° to the first, and bounce a walk across both. Two reflections
+  make a turn — you are back inside [[id:frag-the-wonderland-society][The Wonderland Society]].
+
+Mr. Rightly still insists he has never turned left in his life. Miss Otherly still agrees with him.
+Between them, the silver line stays quiet, waiting for anyone bold enough to roll over and look back.
+
+The roll itself is [[id:prim-roll]]; the twin rooms are [[id:prim-as]]; the inks that tell them apart
+are [[id:prim-color]]. · [[id:frag-the-wonderland-society]] · [[id:frag-keplers-world]] ·
+[[id:frag-footprints]].

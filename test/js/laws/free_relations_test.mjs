@@ -119,7 +119,7 @@ for (const source of [
 for (const source of [
     "let distance(A) = 5", "let distance(A, B, C) = 5", "let distance(A, B)",
     "let distance(A.position, B) = 5", "let distance(A+1, B) = 5",
-    "let distance(A, B) =", "let distance(A, B = 5", "let angle(A,B) = 5",
+    "let distance(A, B) =", "let distance(A, B = 5", "let angle(A,,B) = 5",
 ]) test(`F1: malformed relation remains a located refusal: ${source}`, () => {
     const nodes = parseProgram(`${source}\nlet healthy=7`)
     assert.equal(nodes[0].type, "Error")
@@ -257,7 +257,7 @@ test("F1: a closed constructor cannot use an outside endpoint", () => {
 })
 
 test("F1: attaching a body is not an implicit free-pair initializer", () => {
-    const result = run("let A\nlet B\nas A do\nend\nlet distance(A,B)=5")
+    const result = run("let A\nlet B\nas A do\n  lt 30\nend\nlet distance(A,B)=5")
     assert.ok(result.host.error || result.host.unresolved)
     assert.equal(result.scheduler.laws.count(), 0)
     assert.deepEqual(position(result.B), [0, 0, 0])

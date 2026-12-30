@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { Parser } from '../../../assets/js/turtling/mafs/parse.js'
 import { Evaluator } from '../../../assets/js/turtling/mafs/evaluate.js'
 import { asKind } from '../../../assets/js/turtling/mafs/tower.js'
-import { SE3 } from '../../../assets/js/turtling/se3.js'
+import { createActorState } from '../../../assets/js/turtling/executor.js'
 import { isLocal } from '../../../assets/js/turtling/bindings.js'
 import { parseProgram } from '../../../assets/js/turtling/parse.js'
 import { evaluateExpr, readExpr, retryBlocked } from '../../../assets/js/turtling/expressions.js'
@@ -11,7 +11,7 @@ import { readPointArgs } from '../../../assets/js/turtling/arguments.js'
 import { declareValue, declareLaw } from '../../../assets/js/turtling/declarations.js'
 
 const deps = () => ({ mathParser: new Parser(), mathEvaluator: new Evaluator() })
-const state = () => ({ deps: deps(), transform: SE3.identity(), style: {}, functions: {} })
+const state = () => ({ ...createActorState(), deps: deps() })
 
 test('an ordinary value cell neither enters nor overwrites its caller observation', () => {
     const d = deps(), evaluator = d.mathEvaluator

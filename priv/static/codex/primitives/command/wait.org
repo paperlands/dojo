@@ -1,0 +1,30 @@
+* wait — THE BEAT
+:PROPERTIES:
+:ID: prim-wait
+:TYPE: primitive
+:PRIMITIVE: gesture
+:OF: codex-prim-ambient
+:PART_OF: [[id:codex-prim-ambient]]
+:GROUND: =deck.ex:14= · PaperLang /(the scheduler resumes a walk at a future moment — that future moment is what =wait= sets.)/
+:END:
+#+title: wait — The Beat
+#+FILETAGS: :codex:primitive:command:process:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*Pause for just a heartbeat between steps. Now you do not see the finished shape. You watch it being
+drawn.*
+
+Without a beat, the whole figure appears at once. Slip a tiny =wait= into a loop, and time enters the
+walk. The drawing /unfolds/. The pen seems alive. A heartbeat of doing nothing is what lets you see.
+
+#+BEGIN_SRC paperlang
+loop 36 do
+  fw 20
+  rt 10
+  wait 0.05    # a heartbeat between steps — now we watch the circle appear
+end
+#+END_SRC
+
+/changes./ [[id:prim-time]] (it spends a moment, and the walk resumes later).
+/will serve./ Animation, and the shared rhythm that lets two coupled walks move /together/ — the beat beneath pursuit and coordination.

@@ -1,0 +1,214 @@
+#+title: Chrome lab — orbit and replay
+#+date: 2026-12-05
+
+* Tier-0: deterministic op-plan recorder
+:PROPERTIES:
+:ID: chrome-lab-op-plan
+:END:
+
+#+begin_src sh
+node test/js/profile/cue_op_plan.mjs
+node --test test/js/shell/play_cue_paint_op_plan_test.mjs
+#+end_src
+
+Before booting Chromium, =cue_op_plan.mjs= replays the real 360-turn spiral
+through a recording 2D context in Node (sub-second, zero GPU variance) and
+reports exact =drawOps=, =strokes= (=solid= vs =gradient=, plus
+=repeatedPathStrokes=), =uniqueSolidStrokeBuckets=, =fills=, =CanvasGradient=
+allocations, =dashed=, =roundCap=/=roundJoin=, =vertices=, =pathLengthPx=,
+=strokeCoveragePx2=, =fillCoveragePx2=, =viewportRatio=, =projections=,
+=visibleHits=, and a quantized =layoutHash=.
+
+| Scenario (=z= / theme)     | cands |  proj | drawOps | strokes (solid/grad) | repeat | buckets | fills | grads | vertices | coverage (ratio) |
+|----------------------------+-------+-------+---------+----------------------+--------+---------+-------+-------+----------+------------------|
+| =spiral-orbit-dark= (3000) |   360 | 2,400 |   1,525 | 1,126 (721 / 405)    |    644 |       9 |   399 |   725 |    9,974 | 173,194 px² (0.15×) |
+| =spiral-orbit-light=       |   360 | 2,400 |   1,122 | 723 (480 / 243)      |    241 |       6 |   399 |   563 |    7,254 | 108,372 px² (0.094×) |
+| =spiral-wide-dark= (7000)  |   360 | 1,660 |     988 | 728 (468 / 260)      |    416 |       9 |   260 |   468 |    6,500 | 112,640 px² (0.098×) |
+| =spiral-close-dark= (1200) |   360 | 1,583 |     924 | 682 (437 / 245)      |    390 |       9 |   242 |   439 |    6,032 | 104,705 px² (0.091×) |
+
+All 1,126 strokes in =spiral-orbit-dark= use =round= caps and joins (27,577 px
+path length, 105,397 px² stroke + 67,797 px² fill = 0.15× viewport); 644 of
+1,126 re-stroke a path already stroked that frame; 162 are dashed; 721 solid
+strokes collapse into 9 distinct style keys.
+
+* Run it
+:PROPERTIES:
+:ID: chrome-lab-orbit
+:END:
+
+#+begin_src sh
+node test/js/profile/orbit_profile.mjs trace http://localhost:4000 \
+  --control --ablate-caps --ablate-half-width --out=/tmp/dojo-orbit
+uv run --with perfetto python test/js/profile/orbit_trace_report.py /tmp/dojo-orbit/*.pftrace.gz
+uv run --with perfetto python test/js/profile/orbit_trace_report.py \
+  --compare /tmp/dojo-orbit/orbit-lamp-1.pftrace.gz /tmp/dojo-orbit/orbit-butt-miter-1.pftrace.gz \
+  --noise-pct=12.5
+
+node test/js/profile/orbit_profile.mjs soak http://localhost:4000 \
+  --snapshots --native-memory --out=/tmp/dojo-soak
+node test/js/profile/orbit_profile.mjs soak http://localhost:4000 \
+  --paced --native-memory --out=/tmp/dojo-soak-paced
+uv run --with perfetto python test/js/profile/orbit_trace_report.py --memory /tmp/dojo-soak/replay-memory.pftrace.gz
+#+end_src
+
+=test/js/profile/cdp_profiles.mjs= is the shared CDP core across
+=orbit_profile.mjs=, =gc_profile.mjs=, and =hotpaths.mjs=.
+The spent =turn_hotpaths.mjs= ledger/matrix A/B is composted under =probe/composted/=
+(it rewrote prod source in flight); its readings stay in [[file:turn_hotpaths.org][turn_hotpaths.org]].
+Every browser runner verifies hardware GL via CDP (=verifyHardwareBackend=,
+failing loudly rather than silently interpreting SwiftShader as hardware; pass
+=--software= for an explicit software control, which suppresses stdout raster
+tables), pastes through CodeMirror (=pasteEditor=; =--native-edit= keeps the
+positive-control UndoStep path), streams lossless gzipped traces
+(=ReturnAsStream= with =dataLossOccurred === false=), and keeps observers on
+separate passes (never stacking CPU/allocation sampling inside timing traces).
+
+=trace= performs the same pointer orbit on the settled recursive spiral with
+and without its 360-turn Lamp selection. Each arm runs untraced then traced;
+order reverses on round 2. Flags:
+- =--rounds=1= for a fast smoke run; =--dpr=N= to pin =deviceScaleFactor=.
+- =--control= adds an interleaved =lamp-control= arm to measure the live A/A
+  noise floor (=controlNoise.noiseFloorPct=).
+- =--compare=REPORT.json= compares arm medians against a prior report and
+  refuses to call wins inside the measured A/A noise floor.
+- Falsifier ablations: =--ablate-caps= (=butt=/=miter= at identical widths,
+  ops, gradients), =--ablate-half-width= (0.5× =lineWidth= at identical caps,
+  ops, gradients), =--ablate-stroke=, =--ablate-gradient=, =--ablate-paint=,
+  =--ablate-overlay=, and =--skia-detail= (=disabled-by-default-skia=).
+
+Gzipped Perfetto protobuf is the default; use =--json= for Chrome DevTools
+Performance export. The =?perf=trace= seat removes the onscreen overlay and
+arms =dojo.*= measures (=frame=, =scheduler=, =ink-submit=, =view=, =pins=,
+=cue-scene=, =cue-draw=) only around a traced orbit. =orbit_profile.mjs= guards
+against unexpected page reloads and asserts =!hatching && !recording= across
+every orbit window. =hotpaths.mjs= and =gc_profile.mjs= emit raw CDP
+=.cpuprofile= files (retaining call stacks for DevTools/Speedscope) and
+lossless =v8.gc= traces on separate passes.
+
+The reader (=orbit_trace_report.py=) scopes to the marked orbit window and app
+renderer. It reports =DoRasterCHROMIUM= (command deserialization/recording)
+separately from =DoEndRasterCHROMIUM= (Skia GPU flush), plus
+=ExecuteDeferredRequest=, =SwapBuffers=, and =WebGL=, normalized per app frame
+(=ms_per_app_frame= alongside =p50_ms=/=p95_ms=), renderer-scoped
+=v8_gc_slices=, and =frame_normalization= (gating GPU coverage warnings on
+active =dojo.cue-draw=). =--compare BASE CURR [--noise-pct=N]= diffs two traces
+requiring both => threshold_pct= and =>= 0.5 ms= absolute delta.
+=PipelineReporter= rows are reporter *slices*, not unique frames;
+=FINISH_BUFFER_SWAP= is not an observed screen presentation. Keep rAF gaps,
+GPU-thread slice durations, and app spans separate; never sum parent and child
+GPU slices.
+
+=soak= drives CodeMirror-managed paste and real alternate spiral/erase
+admissions (=--paced= runs =speed 120= to exercise =syncLiveTip=). Each
+checkpoint waits for =idle=, forces GC, then reads isolate/backing-store, DOM,
+scheduler and Three.js counts. =--snapshots= adds before/after retaining
+graphs; =--native-memory= adds deterministic MemoryInfra dumps at checkpoints
+(queried by =--memory= for GPU buckets plus Renderer =v8=, =v8/main/heap/*=,
+=v8/main/malloc=, =partition_alloc=, =cc=, =malloc=, and =blink_gc=).
+Allocation sampling runs in a separate trailing pass with collected objects
+requested. Keep captures local. GPU process =gpu= size is dump accounting, not
+physical VRAM; don't sum it with owner/child totals or renderer-shared images.
+
+* Dogfood: the turn bottleneck is downstream of the JavaScript
+:PROPERTIES:
+:ID: chrome-lab-turn-paint-reading
+:END:
+
+Chromium 156, Intel UHD CML GT2, Mesa 26.2.6, 1280×900, DPR 1, hardware
+Canvas2D, compositing and WebGL verified.
+
+First pass (stroke/fill/gradient/CSS-hidden ablations): untraced and traced
+quiet controls had 16.7 ms median rAF gaps; full Lamp had 50 ms.
+
+| Traced arm       | rAF gap p50 | dojo.cue-draw p50 | CrGpuMain raster-end slice p50 |
+|------------------+-------------+-------------------+--------------------------------|
+| Quiet            |     16.7 ms |            0.0 ms |                        0.16 ms |
+| Full Lamp        |     50.0 ms |            6.1 ms |                       30.74 ms |
+| Suppress strokes |     16.7 ms |            5.6 ms |                        3.82 ms |
+
+Suppressing only fills or hiding the Canvas element with CSS while still
+painting did not restore cadence (note: =--ablate-gradient= ran in a slower
+clock band and wrapped every =stroke= call while leaving 243 fill gradients
+intact, so gradient cost remains untested rather than refuted). Even in the
+fast band (=quiet= 16.7 ms), =no-stroke= still leaves 4.3–4.8 ms/frame of
+=DoEndRaster= plus 5.0–5.9 ms/frame of =DoRaster= (*9.3–10.7 ms/frame* on
+=CrGpuMain*) for the 399 fills and path recording alone.
+
+Second pass (falsifier ablations + interleaved A/A control, single-round
+hardware run =/tmp/dojo-orbit-v3=, A/A noise floor 12.5%, 38 Lamp frames per
+arm — note: this entire run sat in a ~2.4–2.9× slower CPU/GPU P-state band with
+=quiet= at 33.3 ms, so use within-run ratios rather than absolute milliseconds):
+
+| Traced arm     | rAF gap p50 | DoEndRaster / frame (p50) | DoRaster / frame (p50) | WebGL / frame | MinorGC (total) | vs =lamp= verdict |
+|----------------+-------------+---------------------------+------------------------+---------------+-----------------+-------------------|
+| =quiet=        |     33.3 ms | 0.13 ms (0.37 ms)         | 0.07 ms (0.14 ms)      | 0.68 ms       | 0 (0.0 ms)      | —                 |
+| =lamp=         |    150.0 ms | 89.62 ms (89.48 ms)       | 27.91 ms (26.34 ms)    | 0.71 ms       | 6 (32.3 ms)     | baseline          |
+| =lamp-control= |    133.3 ms | 83.93 ms (79.91 ms)       | 25.80 ms (23.55 ms)    | 0.67 ms       | 6 (20.6 ms)     | 16/16 within-noise |
+| =butt-miter=   |    116.6 ms | 64.77 ms (59.55 ms)       | 23.11 ms (21.01 ms)    | 0.75 ms       | —               | faster (-27.7% / -17.2%) |
+| =half-width=   |    100.0 ms | 60.62 ms (56.24 ms)       | 20.46 ms (17.67 ms)    | 0.62 ms       | —               | faster (-32.4% / -26.7%) |
+
+(Untraced rAF p50 on the same run: =quiet= 33.3 ms, =lamp= 116.7 ms,
+=lamp-control= 133.4 ms, =butt-miter= 100.0 ms, =half-width= 100.0 ms. An
+independent repeat =/tmp/dojo-t2= replicated =butt-miter= DoEndRaster
+85.67 → 57.34 ms/frame, -33.1%, and 12 =MinorGC= pauses / 33.3 ms on =lamp= vs
+0 on =quiet=.)
+
+Three structural conclusions follow directly:
+1. *The 2D overlay replay is the wall, and it is per-op (not overdraw):* 0.15×
+   viewport of coverage costs 30–90 ms/frame of Skia replay across strokes
+   /and/ fills (=no-stroke= alone still leaves 9.3–10.7 ms/frame in the fast
+   band), while WebGL on the same GPU takes ~0.7 ms/frame.
+2. *Round caps/joins and 4-pass glow re-strokes are amplifiers:* 644/1,126
+   strokes re-stroke an already-stroked path; =butt=/=miter= and =half-width=
+   move directionally (−28–33% and −32–37% within-band), though exact
+   magnitudes await clock-logged frame-interleaved runs (F1).
+3. *Secondary JS/GC churn and a dead =projCache= stand behind the first wall:*
+   Lamp orbit triggers 6–12 =MinorGC= pauses (~21–33 ms across 38 frames) vs 0
+   on =quiet=, =gc_profile.mjs= names =contour=, =pointInView=,
+   =projectTurnArc=, =cross3=, and =_drawCues= as top allocators, and
+   =turtle.js::onFrame= mints a fresh frozen =viewSnapshot= every frame so
+   =projCache.view === view= is false by construction.
+
+These ablations are diagnostic controls, not visual compromises. Grades and
+falsifiers: [[file:../../specs/turtle/play-cues-performance-roots.org][play-cue performance roots]].
+
+* Dogfood: an instrumentation artifact and real native growth
+:PROPERTIES:
+:ID: chrome-lab-replay-memory-reading
+:END:
+
+The initial 24-cycle replay with native =execCommand= reported 4,989 → 6,687 DOM
+nodes. A retaining chain from detached CodeMirror text led through its line
+node to =blink::RemoveNodeCommand= → =blink::UndoStep=. Driving paste through
+CodeMirror removed the apparent slope: 4,693 → 4,687 nodes. The tool keeps
+=--native-edit= as the positive control. Scheduler frames, listeners, geometries,
+textures and backing-store bytes stayed flat in the corrected replay; JS heap
+still rose by ~1.2 MB, with V8 compiled code the largest shallow-size increase.
+Neither proves a leak nor rules one out beyond this short specimen.
+
+MemoryInfra saw a different signal: the GPU process's reported =gpu= bucket rose
+from about 106 to 124 MB in the first 24-cycle capture while Three.js object
+counts held. A new 16 MiB transfer buffer explained most of the net rise. It
+looked stepwise rather than one increment per edit. An early backing-store
+checkpoint differed by exactly a 1280×900 RGBA buffer; checkpointing now waits
+for frame and hatch work to finish. In that rerun, the GPU dump's bucket rose
+107.0 → 113.3 MB by cycle 6 and stayed at 113.3 MB through cycle 24. The transfer
+pool took one 8 MiB step, and backing storage stayed within 43 bytes at the five
+checkpoints. Querying the same trace with the expanded =--memory= reader shows
+Renderer =v8/main/heap/old_space= (~7.0 MB), =large_object_space= (~7.9 MB),
+=code_space= (~3.4–3.5 MB), =cc= (~20.1 MB), and =partition_alloc= (~47.2 MB)
+separately from GPU buckets. This reads as a bounded allocation/cache on this
+specimen, not proof about physical VRAM or other workloads. Use =--paced= to
+compare =syncLiveTip= against settled replay with hatch held constant.
+
+* Priors we checked
+
+- [[https://perfetto.dev/docs/analysis/perfetto-sql-getting-started][PerfettoSQL]] and [[https://raw.githubusercontent.com/google/perfetto/main/src/trace_processor/perfetto_sql/stdlib/chrome/graphics_pipeline.sql][Chrome graphics-pipeline stdlib]]: use the typed pipeline, not joins on the raw trace ID.
+- [[https://chromium.googlesource.com/chromium/src/+/main/docs/speed/debug-janks.md][Chromium jank guide]]: a late GPU/raster path can coexist with a green renderer.
+- [[https://raw.githubusercontent.com/ChromeDevTools/devtools-protocol/master/pdl/js_protocol.pdl][V8 CDP protocol]]: collected objects must be requested for a churn profile.
+- [[https://github.com/chromium/chromium/blob/main/docs/memory-infra/probe-gpu.md][Chromium GPU-memory ownership]]: use GPU process =gpu= size for the dump's overall reported bucket.
+
+The independent adversarial review was by session =01a243ea=; the harness
+vitalization audit paired with session =01a24415=; and the graded root-cause
+node and falsifier plan were iterated with session =01a24463=.
+

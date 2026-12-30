@@ -1,0 +1,65 @@
+* trace — THE OWL'S FEATHER
+:PROPERTIES:
+:ID: prim-trace
+:TYPE: primitive
+:PRIMITIVE: member
+:OF: codex-prim-ambient
+:TOWARD: [[id:codex-vision-movement]]
+:PART_OF: [[id:codex-prim-ambient]]
+:LINEAGE: [[id:frag-the-lancers-heart]]
+:GROUND: =standing_trace.js= · =paper_passage.js= · =test/js/host/shot_continuity_test.mjs=
+:END:
+#+title: trace — The Owl's Feather
+#+FILETAGS: :codex:primitive:control:movement:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+"I followed him every step," says the Owl.
+
+"Then you must have left a trail," says the [[id:frag-the-lancers-heart][Lancer]].
+
+"Depends which end of me you dipped in ink."
+
+Put a dab of coral under the Owl's feet. Tip one long feather above its beak with gold.
+Here comes a star, travelling straight across the sky. Which ink will you find on the floor?
+
+#+BEGIN_SRC paperlang
+hide
+let owl
+jmpto -80 60
+let star
+home
+
+let owl.facing = star
+as owl do
+  show 12
+  as feather do
+    hide
+    jmp 40
+  end
+end
+
+color coral
+let feet = trace owl world
+color gold
+let quill = trace feather world
+
+as star do
+  wait 1
+  speed 40
+  fw 160
+end
+#+END_SRC
+
+Not a speck of coral. A fine gold eyebrow.
+
+Read =trace feather world= from left to right. /Follow the feather. Keep its trail on
+the world./ The feather finished its one jump before you dipped it in gold. All it did
+after that was ride on a turning head.
+
+Hold one finger against the tip of your nose. Point it straight ahead. Follow a friend
+across the room with your nose. Which way did your fingertip go?
+
+Try =jmp 80= instead. Does the eyebrow reach the star?
+
+/See also./ [[id:prim-as]] · [[id:prim-world]] · [[id:prim-path]].

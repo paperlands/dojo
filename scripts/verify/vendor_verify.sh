@@ -104,7 +104,6 @@ fi
 # honest restamp is a rebuild, which is also what would eat a hand-edit.
 CM6="priv/static/vendor/cm6.js"
 CM6_MANIFEST="priv/static/vendor/cm6.manifest.json"
-CM6_CONSUMER="assets/js/hooks/shell/core.js"
 
 if [ "$1" != "--record" ]; then
     if [ ! -f "$CM6" ] || [ ! -f "$CM6_MANIFEST" ]; then
@@ -140,11 +139,10 @@ if [ "$1" != "--record" ]; then
         # It is content-addressed (version + bundle sha), so it also busts the
         # browser cache when the bytes move under an unchanged version.
         want_v="$(grep -oE '"token"[^"]*"[^"]+"' "$CM6_MANIFEST" | sed 's/.*"token"[^"]*"\([^"]*\)"/\1/')"
-        have_v="$(grep -oE "vendor/cm6\.js\?v=[^'\"]+" "$CM6_CONSUMER" | head -1 | sed 's/.*?v=//')"
+        version="$(grep -oE '"version"[^"]*"[^"]+"' "$CM6_MANIFEST" | cut -d'"' -f4)"
+        have_v="$version-$(printf '%.8s' "$have")"
         if [ "$want_v" != "$have_v" ]; then
-            line="$(grep -nF "vendor/cm6.js?v=" "$CM6_CONSUMER" | head -1 | cut -d: -f1)"
-            echo "STALE    $CM6_CONSUMER:$line — cm6 import says v=$have_v, built bundle is $want_v" >&2
-            echo "         change that line to: /vendor/cm6.js?v=$want_v" >&2
+            echo "STALE    $CM6_MANIFEST token $want_v, expected $have_v — rebuild CM6" >&2
             drift=1
         fi
     fi

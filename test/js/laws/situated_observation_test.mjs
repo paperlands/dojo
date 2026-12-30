@@ -76,7 +76,7 @@ test('the command basis is birth, not the receiver\'s current cursor or orientat
 test('receiver reference does not change lexical scalar or participant binding', () => {
     const s = scene()
     const { owner, installation } = s.attach('wait 100\n    faceto a.x a.y\n    fw len', {}, 'let len = 5\n')
-    s.receiver.params = new Map([['len', 99]])
+    s.scheduler.bindings.bindStatic(s.receiver, 'len', 99)
     assert.equal(installation.parent, owner)
     s.scheduler.tick(101000)
     for (let i = 102; i < 126; i++) s.scheduler.tick(i * 1000)

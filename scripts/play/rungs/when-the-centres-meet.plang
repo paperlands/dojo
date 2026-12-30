@@ -1,0 +1,94 @@
+hide
+let step = 10
+let threshold = 1/4
+let beats = 48
+let twins = 0
+let nudge = 0
+fn seed(p,q) (1-twins)*p+twins*q
+
+fn unit(v) v/sqrt(dot(v,v))
+fn right(v) [v.y,-v.x,0]
+fn reach(p,q) (p+q)/2+step*right(unit(q-p))
+
+def land p do
+  wait 0.125
+  goto p
+end
+
+def tend other do
+  loop beats do
+    wait 0.125
+    land reach(my.position,other.position)
+  end
+end
+
+jmpto seed([106,4],[20+nudge,0])
+let A
+jmpto seed([42,65],[-10,10*sqrt(3)])
+let B
+jmpto seed([-60,49],[-10,-10*sqrt(3)])
+let C
+jmpto seed([-110,-20],[20-nudge,0])
+let D
+jmpto seed([-21,-87],[-10,10*sqrt(3)])
+let E
+jmpto seed([70,-72],[-10,-10*sqrt(3)])
+let F
+jmpto 0 0
+
+fn crossing(u,v) -(dot(u,u)*right(v)+dot(v,v)*right(u))/(2*dot(u,right(v)))
+fn guess(a,b,c) b+crossing(b-a,c-b)
+let coralEye = guess(A.position,B.position,C.position)
+let tealEye = guess(D.position,E.position,F.position)
+let gap = coralEye-tealEye
+let disagreement = sqrt(dot(gap,gap))
+
+def hinge across near do
+  fn joined 1
+  loop beats do
+    wait 0.125
+    fn joined joined*(disagreement>=threshold)
+    when joined do
+      land reach(my.position,across.position)
+    end
+    when 1-joined do
+      land reach(my.position,near.position)
+    end
+  end
+end
+
+color silver
+let thread = path(coralEye,tealEye)
+color coral
+bold 2
+let one = path(A.position,B.position,C.position)
+let mark = path((coralEye.x-5,coralEye.y),(coralEye.x+5,coralEye.y))
+color teal
+let two = path(D.position,E.position,F.position)
+let otherMark = path((tealEye.x,tealEye.y-5),(tealEye.x,tealEye.y+5))
+
+bold 5
+let headD = path((D.x-2,D.y),(D.x+2,D.y))
+color coral
+let headA = path((A.x-2,A.y),(A.x+2,A.y))
+
+color silver
+bold 1
+as A do
+  tend B
+end
+as B do
+  tend C
+end
+as C do
+  hinge D A
+end
+as D do
+  tend E
+end
+as E do
+  tend F
+end
+as F do
+  hinge A D
+end

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Little laws of the wild · Dojo</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="garden.css">
+<link rel="stylesheet" href="fables.css">
+<main>
+  <div class="top"><a href="index.html">← Geometry garden</a><span class="kicker">DOJO &nbsp; / &nbsp; LITTLE LAWS OF THE WILD</span></div>
+  <nav aria-label="Choose a place" id="places"></nav>
+  <article>
+    <section>
+      <p id="chapter" class="kicker"></p>
+      <h1 id="title">Opening the book…</h1>
+      <p id="story"></p>
+      <p id="invitation"></p>
+      <div id="rules"></div>
+      <pre id="line"></pre>
+    </section>
+    <figure>
+      <svg id="page" aria-labelledby="title" aria-describedby="invitation" xmlns="http://www.w3.org/2000/svg">
+        <g transform="scale(1,-1)"><g id="ink"></g><g id="hands"></g></g>
+      </svg>
+      <figcaption><span id="hint"></span><button id="clear">Start again</button></figcaption>
+    </figure>
+  </article>
+  <p role="alert" id="issue"></p>
+  <div class="top" id="turn"><a id="prev"></a><a id="seed" href="seeds.html">Grow it from a seed →</a><a id="next"></a></div>
+  <details>
+    <summary>Open the Paperlang drawing</summary>
+    <div class="top"><p>Copy this version into Dojo. Invent another rule.</p><button id="copy">Copy drawing</button></div>
+    <pre id="code" tabindex="0"></pre>
+  </details>
+</main>
+<script type="module" src="fables.js"></script>
+</html>

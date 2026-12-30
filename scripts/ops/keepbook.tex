@@ -1,0 +1,294 @@
+% ─────────────────────────────────────────────────────────────────────────
+% keepbook.tex — the design layer of the Keep Book's printed face.
+%
+% The composer (scripts/ops/keepbook-pdf.mjs) decides WHAT the book holds;
+% this file decides how it looks. Every colour below is the @media print block
+% of keepbook.mjs (id:ops-prodkeep-book-print), so the PDF and the printed HTML
+% book are one world: ink on paper, a single accent, and code that wears the
+% very faces a student writes under (id:gw-grammar) — the tokenizer is not
+% re-implemented here, only re-inked.
+%
+% Read it as three layers: palette → type → composition. Nothing else.
+% ─────────────────────────────────────────────────────────────────────────
+
+\usepackage{fontspec}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage[a4paper,top=24mm,bottom=27mm,inner=28mm,outer=42mm,headsep=9mm,footskip=14mm]{geometry}
+\usepackage{graphicx}
+\usepackage{tabularx}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{needspace}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins,breakable}
+
+% ── palette: ink on paper ────────────────────────────────────────────────
+\definecolor{kink}{HTML}{2A2028}     % the body of the text
+\definecolor{kmute}{HTML}{3A3340}
+\definecolor{kdim}{HTML}{6B6472}
+\definecolor{kaccent}{HTML}{8A5A16}  % phosphor, printed
+\definecolor{kember}{HTML}{9A4A1E}   % ember, printed
+\definecolor{kpanel}{HTML}{FBF8F2}
+\definecolor{krule}{HTML}{D8C7A4}    % --line: phosphor at 38% on white
+\definecolor{kruleS}{HTML}{EDE5D3}   % --line-soft: at 16%
+\definecolor{kwash}{HTML}{F7F1DF}    % a line the student added
+\definecolor{gwash}{HTML}{FBEDE6}    % a line the student took away
+
+% token faces (id:gw-grammar) — printed values from the same print block
+\definecolor{tk-keyword}{HTML}{9A1840}
+\definecolor{tk-number}{HTML}{9A2A10}
+\definecolor{tk-name}{HTML}{6A6818}
+\definecolor{tk-comment}{HTML}{8A5A16}
+\definecolor{tk-string}{HTML}{7A3A88}
+\definecolor{tk-bracket}{HTML}{5A4830}
+\definecolor{tk-meta}{HTML}{8A3860}
+\definecolor{tk-heading}{HTML}{6A4810}
+\definecolor{tk-quote}{HTML}{6A6048}
+\definecolor{tk-type}{HTML}{2A5A30}
+\definecolor{tk-error}{HTML}{8A2018}
+
+% ── type ─────────────────────────────────────────────────────────────────
+% Cormorant SC is the closest installed stand-in for the brand face the HTML
+% book carries as a woff2 — a format XeTeX cannot open. Garamond sets the
+% prose; Fira Code keeps the code literal (no ligatures: `->` is two glyphs,
+% because it is a program, not a word).
+% tex-text.tec ships with TeX Live's xetex package, which this machine lacks;
+% the mapping is off for every face, and typographic marks are written as the
+% characters they are (— " " ' ') rather than as ASCII sequences that become
+% them. What a student typed stays what a student typed.
+\defaultfontfeatures{Ligatures=TeXOff}
+\setmainfont{EB Garamond}[Ligatures=Common]
+\setmonofont{Fira Code}[Scale=0.94,Ligatures={NoCommon,NoContextual,NoRare}]
+\newfontfamily\kbrand{Cormorant SC}
+\newfontfamily\kkickface{Fira Code}[Scale=0.92,LetterSpace=22]
+\newfontfamily\kcodeface{Fira Code}[Ligatures={NoCommon,NoContextual,NoRare}]
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55\baselineskip}
+
+\newcommand{\kkick}[1]{{\kkickface\fontsize{6.6}{8}\selectfont\color{kaccent}#1}}
+\newcommand{\kkickdim}[1]{{\kkickface\fontsize{6.6}{8}\selectfont\color{kdim}#1}}
+\newcommand{\kprose}[1]{{\itshape\color{kmute}#1}}
+
+% ── chapters: a hand ─────────────────────────────────────────────────────
+% The hand's kicker cannot live in the heading itself — pandoc emits the
+% \chapter — so it is handed over just before it and consumed by the label slot
+% here. The tally that follows the name is ordinary content: \ktally, called
+% after the heading, where a rule can be a rule and not a rule that starts
+% halfway across the page.
+\newcommand{\kchaphand}[1]{\gdef\kstoredkick{#1}}
+\newcommand{\kseckick}[1]{\gdef\kstoredkick{#1}}
+
+% The kicker rides in the label slot (its own line in the display shape) and
+% the tally in the after-code: titlesec refuses \par inside a format, and both
+% of those are lines.
+\titleformat{\chapter}[display]
+  {\normalfont}
+  {\kkick{\kstoredkick}}
+  {3.2mm}
+  {\kbrand\fontsize{30}{31}\selectfont\color{kink}}
+  []
+\titlespacing*{\chapter}{0pt}{-6mm}{4mm}
+
+\newcommand{\ktally}[1]{%
+  \par\vspace{1.2mm}%
+  {\kkickdim{#1}\par}%
+  \vspace{2.6mm}{\color{krule}\hrule height 0.45pt}\vspace{4.6mm}%
+}
+
+\titleformat{\section}[display]
+  {\normalfont}
+  {\kkick{\kstoredkick}}
+  {2.2mm}
+  {\itshape\fontsize{16.5}{18}\selectfont\color{kaccent}}
+  []
+\titlespacing*{\section}{0pt}{8mm}{3.6mm}
+
+% running heads: the hand you are inside, and where you are
+\renewcommand{\chaptermark}[1]{\markboth{#1}{}}
+\newcommand{\kheadmark}{{\kbrand\fontsize{9}{10}\selectfont\color{kdim}\nouppercase{\leftmark}}}
+\setlength{\headheight}{14pt}
+\fancypagestyle{keep}{%
+  \fancyhf{}
+  \fancyhead[LE,RO]{\kkickdim{\thepage}}
+  \fancyhead[LO,RE]{\kheadmark}
+  \renewcommand{\headrulewidth}{0.3pt}
+  \renewcommand{\headrule}{\hbox to\headwidth{\color{kruleS}\leaders\hrule height \headrulewidth\hfill}}
+  \fancyfoot[C]{}%
+}
+\pagestyle{keep}
+\fancypagestyle{plain}{%
+  \fancyhf{}
+  \fancyhead[LE,RO]{\kkickdim{\thepage}}
+  \fancyhead[LO,RE]{\kheadmark}
+  \renewcommand{\headrulewidth}{0pt}
+  \fancyfoot[C]{}%
+}
+
+% ── code: one line, one band ─────────────────────────────────────────────
+% A line of code is a full-measure box, so a wash can sit behind it and still
+% wrap: student code runs to 94 columns and the printed measure holds ~72, so
+% wrapping is the normal case, not the exception.
+\newlength{\kch}
+\newcommand{\kindent}[1]{\hspace*{#1\kch}}
+\newcommand{\kgap}[1]{\hspace{#1\kch}}
+\newcommand{\kstrut}{\rule[-0.30em]{0pt}{1.30em}}
+
+\newcommand{\kkw}[1]{{\bfseries\color{tk-keyword}#1}}
+\newcommand{\knum}[1]{{\color{tk-number}#1}}
+\newcommand{\kvar}[1]{{\color{tk-name}#1}}
+\newcommand{\kcom}[1]{{\itshape\rmfamily\color{tk-comment}#1}}
+\newcommand{\kstr}[1]{{\color{tk-string}#1}}
+\newcommand{\kbrk}[1]{{\color{tk-bracket}#1}}
+\newcommand{\kop}[1]{{\bfseries#1}}
+\newcommand{\kmeta}[1]{{\color{tk-meta}#1}}
+\newcommand{\ktype}[1]{{\color{tk-type}#1}}
+\newcommand{\kerr}[1]{{\color{tk-error}#1}}
+\newcommand{\khead}[1]{{\kbrand\color{tk-heading}#1}}
+\newcommand{\kquote}[1]{{\itshape\rmfamily\color{tk-quote}#1}}
+\newcommand{\klabel}[1]{{\itshape\rmfamily\fontsize{8.2}{10}\selectfont\color{tk-comment}#1}}
+\newcommand{\kmono}[1]{{\color{kdim}#1}}
+% the two gutter marks, named so prose can point at them
+\newcommand{\kmarkplus}{{\bfseries\color{kaccent}+}}
+\newcommand{\kmarkminus}{{\bfseries\color{kember}-}}
+% a glyph the prose face does not carry (⌄) — the code face does
+\newcommand{\kglyph}[1]{{\kcodeface#1}}
+
+% A line the student removed is re-inked at 42% rather than struck through:
+% print at 9pt wants legibility, and the wash plus the glyph already say it.
+\newcommand{\kfade}{%
+  \colorlet{tk-keyword}{tk-keyword!42!white}%
+  \colorlet{tk-number}{tk-number!42!white}%
+  \colorlet{tk-name}{tk-name!42!white}%
+  \colorlet{tk-comment}{tk-comment!42!white}%
+  \colorlet{tk-string}{tk-string!42!white}%
+  \colorlet{tk-bracket}{tk-bracket!42!white}%
+  \colorlet{tk-meta}{tk-meta!42!white}%
+  \colorlet{tk-heading}{tk-heading!42!white}%
+  \colorlet{tk-quote}{tk-quote!42!white}%
+  \colorlet{tk-type}{tk-type!42!white}%
+  \colorlet{tk-error}{tk-error!42!white}%
+  \colorlet{kink}{kmute!45!white}%
+}
+
+\newcommand{\kgutter}[2]{%
+  \hbox to 2.4em{\hfill{\kkickface\fontsize{6.8}{8}\selectfont\color{kdim}#2}}%
+  \hbox to 1.2em{\hfill\ifx n#1{\bfseries\color{kaccent}+\/}\fi\ifx g#1{\color{kember}-\/}\fi}%
+  \hspace{1.5mm}%
+}
+\newcommand{\klinebody}[3]{%
+  \parbox[t]{\linewidth}{\raggedright\hspace*{1.6mm}\kstrut\kgutter{#1}{#2}#3\par}%
+}
+\newcommand{\kline}[3]{%
+  \par\noindent
+  \ifx n#1\colorbox{kwash}{\klinebody{#1}{#2}{#3}}%
+  \else\ifx g#1\colorbox{gwash}{\kfade\klinebody{#1}{#2}{#3}}%
+  \else\klinebody{#1}{#2}{#3}\fi\fi
+}
+
+\newenvironment{ksrc}{%
+  \par\kcodeface\fontsize{9}{11.7}\selectfont\color{kink}%
+  \setlength{\parindent}{0pt}\setlength{\parskip}{0pt}%
+  \setlength{\lineskip}{0pt}\setlength{\lineskiplimit}{0pt}%
+  \setlength{\fboxsep}{0pt}%
+  \settowidth{\kch}{X}%
+  \baselineskip=1.30em\frenchspacing\emergencystretch=1.6em%
+}{\par\vspace{1mm}}
+
+\newcommand{\kbaresrc}[1]{%
+  \par\vspace{0.5mm}{\kkickdim{#1}}\par\vspace{0.5mm}%
+}
+
+% ── a press: the river, the picture, the code, the door ──────────────────
+% The HTML book draws the journey as a river down the left of the page, a dot
+% per press (`.beat`). A breakable box with a west rule and a dot is the same
+% figure, and it survives a page break.
+\newtcolorbox{kpress}{%
+  enhanced, breakable,
+  frame hidden, colback=white, colframe=white,
+  borderline west={0.5pt}{0pt}{krule},
+  sharp corners, arc=0pt,
+  left=5.6mm, right=0pt, top=1.6mm, bottom=4mm,
+  before skip=3.6mm, after skip=0mm,
+  before upper={\setlength{\parskip}{1.4mm}\setlength{\parindent}{0pt}},
+  overlay={\fill[kaccent] ([xshift=0.25pt,yshift=-0.6mm]frame.north west) circle (1.35pt);}%
+}
+
+\newcommand{\kdelta}[1]{{\kkickface\fontsize{6.6}{8}\selectfont\color{kember}#1}}
+\newcommand{\kpresshead}[4]{%
+  {\kkick{#1}\hfill{\ifx\relax#4\relax\else\kdelta{#4}\fi}\par}%
+  \vspace{1.5mm}%
+  {\itshape\fontsize{13}{15}\selectfont\color{kink}#2\par}%
+  \vspace{0.5mm}%
+  {\kkickdim{#3}\par}%
+  \vspace{2.4mm}%
+}
+
+% The plate: a corner-bracketed frame, as on the screen. Flush with the text
+% block rather than centred in it — a figure in a book sits on the same left
+% edge as the words, and a `center` environment would also push the picture a
+% line down from the code beside it.
+\newcommand{\kplate}[3]{%
+  \par\noindent
+  \begin{tcolorbox}[enhanced, colback=white, colframe=kruleS, boxrule=0.45pt,
+      sharp corners, arc=0pt, width=#2, left=1.6mm, right=1.6mm, top=1.6mm, bottom=1.6mm,
+      before skip=0mm, after skip=0mm,
+      overlay={\draw[kaccent,line width=0.5pt] (frame.north west) ++(0,-2.6mm) -- ++(0,2.6mm) -- ++(2.6mm,0);
+               \draw[kaccent,line width=0.5pt] (frame.south east) ++(0,2.6mm) -- ++(0,-2.6mm) -- ++(-2.6mm,0);}]%
+    % bounded in both directions: a panorama wants the measure, a portrait must
+    % not eat the page
+    \includegraphics[width=\linewidth,height=0.40\textheight,keepaspectratio]{#1}%
+  \end{tcolorbox}%
+  \par\vspace{0.9mm}{\kkickdim{#3}}\par\vspace{0.6mm}%
+}
+\newcommand{\kplateempty}[2]{%
+  \par\noindent
+  \begin{tcolorbox}[enhanced, colback=kpanel, colframe=kruleS, boxrule=0.45pt,
+      sharp corners, arc=0pt, width=#1, height=26mm, halign=center, valign=center,
+      before skip=0mm, after skip=0mm]%
+    {\kkickdim{#2}}%
+  \end{tcolorbox}%
+  \par\vspace{0.6mm}%
+}
+
+\newcommand{\khash}[2]{%
+  \par\vspace{0.6mm}%
+  {\kkickface\fontsize{6.2}{7.6}\selectfont\color{krule}\ifx\relax#1\else\href{#1}{\color{kdim}#2}\fi}%
+}
+
+% ── rules and dividends ──────────────────────────────────────────────────
+\newcommand{\kdivider}{%
+  \par\vspace{6mm}%
+  \begin{center}{\fontsize{9}{10}\selectfont\color{kaccent!55}☙\hspace{3mm}\rule[0.18em]{26mm}{0.3pt}\hspace{3mm}❧}\end{center}%
+  \vspace{6mm}\par
+}
+\newcommand{\khairline}{\par\vspace{1mm}{\color{kruleS}\hrule height 0.4pt}\vspace{1mm}\par}
+\newcommand{\kchapterrule}{\par\vspace{1mm}{\color{krule}\hrule height 0.45pt}\vspace{2mm}\par}
+
+% ── the census, the epigraph, the who-line ───────────────────────────────
+\newcommand{\kcensus}[1]{%
+  {\setlength{\tabcolsep}{4.5mm}\renewcommand{\arraystretch}{0}%
+   \begin{tabular}{@{}#1@{}}}%
+}
+\newcommand{\kcensuscell}[3]{%
+  \parbox[t]{31mm}{%
+    {\kkickdim{#1}}\hspace{2.5mm}{\kbrand\fontsize{17}{18}\selectfont\color{kaccent}#2}\par
+    \vspace{0.8mm}{\itshape\fontsize{8.4}{10.5}\selectfont\color{kdim}#3}%
+  }%
+}
+% the question the worksheet asked, set off as a voice rather than a label
+\newcommand{\kquestion}[1]{%
+  \par\vspace{0.5mm}%
+  \noindent\begin{minipage}{\linewidth}%
+    \hspace*{4mm}{\color{krule}\vrule width 0.5pt}\hspace{3.2mm}%
+    \begin{minipage}[t]{\dimexpr\linewidth-8mm\relax}%
+      {\itshape\fontsize{11.5}{15}\selectfont\color{kink}#1\par}%
+    \end{minipage}%
+  \end{minipage}%
+  \par\vspace{1.6mm}%
+}
+\newcommand{\kquestionnone}{%
+  \par\vspace{0.5mm}{\kprose{\fontsize{10}{13}\selectfont no question written down}}\par\vspace{1.4mm}%
+}
+\newcommand{\kwho}[2]{\par{\kkickface\fontsize{6.6}{8}\selectfont\color{kdim}#1}\hspace{2.2mm}{\itshape\fontsize{10}{13}\selectfont\color{kmute}#2}\par\vspace{0.9mm}}

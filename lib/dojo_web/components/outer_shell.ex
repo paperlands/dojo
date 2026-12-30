@@ -34,7 +34,6 @@ defmodule DojoWeb.OuterShellLive do
     {:noreply, socket}
   end
 
-  # Deck pattern: flag → cleanup → inform. Offline: first two steps need no socket.
   def close_js do
     JS.remove_class("is-open", to: "#outer-open")
     |> JS.dispatch("phx:outerClose", to: "body", detail: %{local: true})
@@ -44,20 +43,28 @@ defmodule DojoWeb.OuterShellLive do
     ~H"""
     <div class="relative outershell pt-30 right-0 lg:pt-20 lg:right-2 w-full lg:-left-1/2 lg:w-[150%]">
       <div class="flex items-start justify-between gap-4 mb-1 pr-2 w-full">
-        <!-- overflow-hidden clips the scroll; whitespace-nowrap prevents wrapping -->
+        <% title = head_title(@locale, @outershell) %>
         <div class="overflow-hidden w-full whitespace-nowrap">
-          <!-- ONE wrapper moves as a unit — not two separate spans -->
-          <div class="flex w-max animate-marquee">
-            <span class="inline-block pr-32 mt-1 text-sm lg:text-lg font-bold text-secondary-content leading-tight">
-              {head_title(@locale, @outershell)}
-            </span>
-            <span
-              aria-hidden="true"
-              class="inline-block pr-32 mt-1 text-sm lg:text-lg font-bold text-secondary-content leading-tight"
+          <%= if String.length(title) > 28 do %>
+            <div class="flex w-max animate-marquee">
+              <span class="inline-block pr-32 mt-1 text-sm lg:text-lg font-bold text-secondary-content leading-tight">
+                {title}
+              </span>
+              <span
+                aria-hidden="true"
+                class="inline-block pr-32 mt-1 text-sm lg:text-lg font-bold text-secondary-content leading-tight"
+              >
+                {title}
+              </span>
+            </div>
+          <% else %>
+            <div
+              class="mt-1 text-sm lg:text-lg font-bold text-secondary-content leading-tight truncate"
+              title={title}
             >
-              {head_title(@locale, @outershell)}
-            </span>
-          </div>
+              {title}
+            </div>
+          <% end %>
         </div>
 
         <div class="flex items-center gap-1 flex-shrink-0">
@@ -201,15 +208,10 @@ defmodule DojoWeb.OuterShellLive do
     """
   end
 
-  # --- Private helpers ---
-
-  # A keep that signed no letters has no name to put in the possessive
-  # (id:kc-sign). Name the absence; never "…'s code" around nothing.
   defp head_title(locale, %OuterShell{name: name})
        when not is_binary(name) or name == "",
        do: Session.t(locale, "a kept work")
 
-  # The title names exactly which state of whose code you're looking at.
   defp head_title(locale, %OuterShell{view: :draft, name: name}),
     do: Session.t(locale, "mod for @%{addr}", addr: name)
 
@@ -222,7 +224,6 @@ defmodule DojoWeb.OuterShellLive do
       else: Session.t(locale, "@%{addr}'s code", addr: name)
   end
 
-  # The chip is the single liveness control; what it does depends on the state.
   defp chip_action(%OuterShell{view: :draft}), do: "toggleDraftLive"
   defp chip_action(%OuterShell{view: :recall}), do: "watchLive"
 
@@ -245,7 +246,6 @@ defmodule DojoWeb.OuterShellLive do
     end
   end
 
-  # Yellow = the secondary-content theme token (matches the panel title).
   defp mode_indicator_class(%OuterShell{view: :draft, draft_live: true}),
     do: "bg-secondary-content animate-ping"
 
@@ -256,7 +256,6 @@ defmodule DojoWeb.OuterShellLive do
 
   defp mode_indicator_class(%OuterShell{} = shell) do
     cond do
-      # Live error — keep pinging; it's the friend's code as it breaks now.
       OuterShell.errored?(shell) -> "bg-error animate-ping"
       shell.follow_peer -> "bg-accent-content animate-ping"
       true -> "bg-primary"

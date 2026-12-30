@@ -59,6 +59,19 @@ test("a plane that misses the sphere is a contradiction, installing nothing", ()
     assert.ok(Math.abs(Math.hypot(...pos(A)) - 5) < 1e-6, "the accepted world still satisfies the distance")
 })
 
+test("an uncertain tangency cannot mask a separate sphere that misses the accepted plane", () => {
+    const base = "let N = (0,0,5)\nlet F = (100,0,100)\nlet A\nlet A.z = 0"
+    const tangent = "let distance(N,A) = 4.999999999999"
+    const miss = "let distance(F,A) = 1"
+    for (const prefix of [base, base + "\n" + tangent]) {
+        const { scheduler, A } = seat(prefix + "\n" + miss)
+        assert.deepEqual(scheduler.errors.map(e => e.kind), ["contradiction"])
+        const distances = scheduler.laws.active().filter(l => l.feature === "distance")
+        assert.deepEqual(distances.map(l => l.predicate), prefix === base ? [] : [4.999999999999])
+        assert.deepEqual(pos(A), [0, 0, 0])
+    }
+})
+
 test("an authored law records what it attempted and why", () => {
     const { scheduler } = seat("let A\nlet B\nas B do\n  let A.distance = 5\n  let A.y = 100\nend")
     const a = scheduler.root._lastAttempt

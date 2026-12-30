@@ -1,0 +1,69 @@
+* FOLLOW THE LEADER *
+:PROPERTIES:
+:ID: frag-follow-the-leader
+:TYPE: pattern
+:INVARIANCE: progress
+:THEME: Process
+:STATE: interwoven
+:TOWARD: [[id:codex-vision-shared-room]]
+:LINEAGE: [[id:codex-prim-communication]] [[id:codex-corpus-armstrong]] [[id:codex-corpus-beast-fable]] [[id:codex-vision-shared-room]]
+:END:
+#+title: Follow the Leader
+#+FILETAGS: :codex:fragment:process:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+Every autumn the geese write a V across the sky, and every autumn the sky is none the wiser who
+drew it.
+
+"Who is the leader?" asks a child on the ground.
+
+"I am watching the one ahead," says the first goose, without looking down.
+
+"And I the one ahead of me," says the second.
+
+"And I the one ahead of me," says the third, and so on down the line, until the last goose, who is
+watching someone too, and nobody in the whole flock can point to a goose who is watching the sky
+for instructions. The V is not drawn. It is what following leaves when each keeps an eye on a
+neighbour.
+
+How does a head find a friend?
+
+#+BEGIN_SRC paperlang
+as guide do
+  jmp 120
+end
+
+as seeker do
+  wait 0.5
+  faceto guide.x guide.y
+  fw 60
+end
+#+END_SRC
+
+The guide leaps to a spot. The seeker waits half a breath, turns toward =guide.x guide.y=, and walks.
+No new gadget. A name, and the place that name keeps. That is all the seeing they need.
+
+Only a friend can see a friend ([[id:prim-as]]). From the root of the page, bare names often see
+nothing. Inside the room of friends, the glance works ([[id:prim-faceto]]). One simply points at
+another's name.
+
+A fox once took this glance and never stopped taking it. A hare ran, and he faced her every step,
+and the trail he left bent without anyone writing a curve
+([[id:frag-the-chase][The Chase]]). Four mice took the same glance and made a ring of it, each
+watching the next, and the square melted while the theatre-master searched for a choreographer who
+was not in the building ([[id:frag-the-whirlpool][The Dancers' Whirlpool]]). Tonight is only the first
+look. One step toward a name. The V fills later.
+
+- Keep following. What if the guide never stops, and the seeker re-faces every step? The trail will
+  bend. That argument is [[id:frag-the-chase][The Chase]].
+- A line of followers. Three friends, each facing the one ahead. What shape do they keep?
+- Rest until the leader moves. The question of when opens toward [[id:prim-when]] and
+  [[id:frag-spiral][Spiralling to the End]].
+
+The guide has not looked back. The seeker has taken one true step toward a name. The child on the
+ground has not found the leader. Neither has the flock. That is why the V returns every year,
+perfect, and unpaid.
+
+Each walker lives in [[id:frag-a-corner]] and moves with [[id:frag-footprints]]. ·
+[[id:frag-the-chase]] · [[id:prim-faceto]].

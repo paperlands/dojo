@@ -49,6 +49,21 @@ defmodule DojoWeb.ShellLive.DiscipleWindowTest do
   end
 
   describe "the two faces never cross (id:keep-ms-api-live)" do
+    test "a local drawing uses the page origin, not the node's advertised LAN address" do
+      for path <- ["frames/kai.png?t=9", "/frames/kai.png?t=9"] do
+        hand = %{
+          node: :partisan.node(),
+          addr: "lan.local:4000",
+          meta: %{path: path, state: :success}
+        }
+
+        assert %Window{now: %{src: "/frames/kai.png?t=9"}} = win(hand)
+
+        assert %Window{now: %{src: "//lan.local:4000/frames/kai.png?t=9"}} =
+                 win(%{hand | node: :peer})
+      end
+    end
+
     test "the now face is the hand's own node, never the keep store" do
       assert %Window{now: %{src: "//kai.local/turtle.png"}} = win(drawn(:success))
     end

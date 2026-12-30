@@ -1,0 +1,31 @@
+* roll — LEAN (tilt the world)
+:PROPERTIES:
+:ID: prim-roll
+:TYPE: primitive
+:PRIMITIVE: gesture
+:OF: codex-prim-se3
+:PART_OF: [[id:codex-prim-se3]]
+:LINEAGE: [[id:turtle-prim-se3]] [[id:codex-prim-eye]]
+:GROUND: =deck.ex:22= · [[id:turtle-prim-se3]]
+:END:
+#+title: roll — Lean
+#+FILETAGS: :codex:primitive:command:movement:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*Lean your head to one side, like a curious bird — and now every turn you make turns through a tilted
+world.*
+
+By itself, a lean draws nothing. You must /walk and turn/ to feel it. But lean a little on every lap,
+and the flat circle lifts off the page. It climbs into a staircase.
+
+#+BEGIN_SRC paperlang
+loop 36 do
+  fw 20
+  rt 30
+  roll 10    # each lap leans a little — the circle climbs into a coil
+end
+#+END_SRC
+
+/changes./ [[id:prim-heading]] (it leans the facing about the way you go).
+/will serve./ Step-and-turn in full three dimensions; rolling halfway over (=roll 180=) steps straight through the mirror in [[id:frag-the-looking-glass][Through the Looking-Glass]]; and for the eye, =roll= is the dutch-angle of the camera.

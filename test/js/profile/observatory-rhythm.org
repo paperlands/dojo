@@ -1,0 +1,163 @@
+#+title: What may change its rhythm without changing the drawing?
+
+* The triangle that never moved
+:PROPERTIES:
+:ID: observer-rhythm
+:MODULE: test/js/profile/observatory_rhythm.mjs test/js/profile/observatory_rhythm_test.mjs
+:LENS: conservation
+:END:
+
+A point and its trace answer different questions. The point tells us where
+it landed. The trace tells us which roads Paperlang had grounds to draw.
+
+#+begin_example
+let P=(pointer.x,pointer.y,0)
+let ink=trace P
+let V=[80,P.x,0]
+wait 2
+#+end_example
+
+Start at O=(0,0). Send three moves: E=(2,0), N=(2,2), O. Hold logical
+time at 500 ms. Resolve each pointer sample, then give the scheduler one
+turn and the compositor one scene sync. Here are five independent cuts:
+
+#+begin_example
+                        E       N       O       tick    sync
+  committed P           O       O       O       O       O
+  pending steps         1       2       —       —       —
+  sheet ink             —       —       △       △       △
+  scene ink             —       —       —       —       △
+
+  pointer resolution   p1      p2      p3
+                        ├───────┼───────┴───────► one wake batch
+                        └───────┴───────► closed passage ─► sheet ─► scene
+#+end_example
+
+No derived motion was queued. The sheet received the triangle /before/
+the scheduler serviced the wakes. The path closed at the actual committed
+start, so =StandingTrace.observe= could record it immediately. This is why
+counting pose changes is not a measure of movement through a drawing.
+
+** Where the information goes
+:PROPERTIES:
+:ID: observer-rhythm-sweep
+:MODULE: assets/js/turtling/plugs/pointer_plug.js assets/js/turtling/standing_trace.js assets/js/turtling/scheduler.js assets/js/turtling/compositor.js
+:LENS: temporality
+:END:
+
+Vary three clocks independently. After E and N either resolve or defer the
+pointer, tick or wait, sync the scene or leave it alone. Always do all
+three after O. This gives 4 × 4 × 4 pointer schedules. Repeat the tick and
+sync choices with an accepted drag of A and a plain position request on A,
+using =let P=(A.x,A.y,0)=. These two controls bypass pointer resolution.
+
+| Source                    | Determines which corners survive | Possible final ink             |
+|---------------------------+----------------------------------+--------------------------------|
+| Window moves → pointer    | Which moves become samples        | empty, OEO, ONO, OENO          |
+| Accepted drag requests    | The supplied drag passage         | OENO in all 16 schedules       |
+| Plain position requests   | Which intermediate P poses land   | empty, OEO, ONO, OENO          |
+| Sheet → scene             | Which intermediate forms appear   | Same final ink for fixed above |
+
+All 96 schedules finish at O. Each is repeated without the Observatory and
+compared at every cut, including the actual Line2 instances. The rig uses
+the real pointer plug, a controlled animation callback, orthographic test
+rays and no engagement. It does not emulate hardware event delivery. The
+browser check adds trusted motion: changing from free space to an engaged
+being broke continuity. A new position landed without a connecting edge.
+
+The pointer plug keeps the latest coordinates until resolution. A move not
+resolved in time is not an observed point on the road. More scheduler
+turns cannot recover it. In contrast, =observeSample= feeds a standing
+trace synchronously before tick service. For a drag, =requestMotion= asks
+for a passage; a plain position request in this example does not. The
+latter is a control, not a simulation of the user's hand.
+
+/Reflexive control./ Defer all three moves. Reading Observatory inventory and
+Rhythm after each move leaves the sheet empty. Reading the plug's =state=
+after each instead resolves dirty input and draws the whole triangle, even
+with the Observatory disabled. A query that forces resolution is an intervention.
+
+** The boundary of absence
+:PROPERTIES:
+:ID: observer-rhythm-absence
+:MODULE: assets/js/turtling/standing_trace.js assets/js/turtling/ambient_beings.js
+:LENS: lifetime
+:END:
+
+Resolve 1, 2, then blur. With no intervening tick the world settles at 0
+with two pending steps, no ink. If serviced before blur, it settles at 2
+with the first stroke sealed. Settlement is not a promise that all acquired
+history is on the sheet. Re-enter at 4 and move to 5: both schedules yield
+=0—1—2= and =4—5= with no edge across the absence. Retirement instead
+detaches the pending path without publishing it. A replacement scheduler
+cannot justify clearing pending passages just because its queue is empty.
+
+** Two measurements agree; their histories disagree
+:PROPERTIES:
+:ID: observer-rhythm-camera
+:MODULE: assets/js/turtling/plugs/view_plug.js assets/js/turtling/laws/reading_plan.js assets/js/turtling/laws/use.js assets/js/turtling/ambient_facets.js
+:LENS: compositional integrity
+:END:
+
+#+begin_example
+let A=(0,0,0)
+let B=(100,0,0)
+let P=(view.span(A.position,B.position),0,0)
+let Q=(30000/view.z,0,0)
+let measured=trace P
+let computed=trace Q
+wait 2
+#+end_example
+
+Use an 800 × 600 CSS-pixel viewport, vertical field of view 90°, camera
+looking down −Z from (0,0,z), no reframe. Here the apparent length is
+100 × 300 / z. Feed the view plug z = 300, 150, 100, 300. Only vary
+when to service the two interior readings. Coordinates rounded to pixels:
+
+| Interior service | P: measured span   | Q: computed from depth |
+|------------------+--------------------+------------------------|
+| Neither          | no stroke          | 100 → 200 → 300 → 100 |
+| First            | 100 → 200 → 100    | 100 → 200 → 300 → 100 |
+| Second           | 100 → 300 → 100    | 100 → 200 → 300 → 100 |
+| Both             | 100 → 200 → 300 → 100 | 100 → 200 → 300 → 100 |
+
+Both readouts mention the view. Their passage plans do not agree. Q has
+=view= as an input it can sample along a road. P's plan lists A and B and
+is unsupported for this passage. The span facet needs projection data,
+not just positions. The 30000 shortcut is specific to this camera and
+cannot replace the general facet. Nor does the experiment give permission
+to invent intermediate optics. It distinguishes a dependency that wakes
+a reader from an input that can supply a path. The paired rig supplies
+view snapshots directly, not a claim about the normal browser frame order.
+
+** An instrument for the next cut
+:PROPERTIES:
+:ID: observer-rhythm-instrument
+:MODULE: assets/js/turtling/profile/world_flow.js assets/js/turtling/profile/experience.js assets/js/turtling/profile/journey.js
+:LENS: introspection
+:END:
+
+[[id:observer-experience][World → Journeys]] → Rhythm. Follow a =p= (moves sharing a resolution),
+=b= (wakes sharing service), or =t= (a concrete trace passage). A deposit
+reports the cumulative size of its sealed cut, not new steps. Follow its
+mark to the compositor. Last evidence is not a census of pending paths:
+events may be evicted, a projection may use another path, and a dropped
+pending object need not emit a terminal event. Counts are retained events,
+not times or independent costs. Do not sum overlapping journeys.
+
+#+begin_src sh
+node test/js/profile/observatory_rhythm.mjs
+node --test test/js/profile/observatory_rhythm_test.mjs
+node scripts/verify/observer_browser.mjs --json | node test/js/profile/observe.mjs --load=- 'journey rhythm'
+#+end_src
+
+In the printed masks bit 0 permits a turn after E, bit 1 after N. Use
+=--json= for all 96 rows. Draws are =syncScene()=, not =flush()=, which
+can also drive the scheduler. The scene witness reads only active line
+instances, not spare geometry capacity, and says nothing about pixels.
+
+Before moving a boundary, ask which thing its neighbour consumes: the
+latest value, a sequence of accepted answers, a continuous passage, or a
+sealed drawing. Test the corresponding cuts, not just the last point.
+See [[id:observer-force-centres]] for how two identical drawings can also
+have different obligations behind them.

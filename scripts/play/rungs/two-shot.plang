@@ -1,0 +1,15 @@
+jmpto 0 -40 0
+let A
+jmpto 0 40 0
+let B
+let A.z = 0
+let B.z = 0
+
+beColour coral
+let first = path((A.x,A.y,-12),(A.x,A.y,12))
+beColour teal
+let second = path((B.x,B.y,-18),(B.x,B.y,18))
+
+let camera = (A + B) + cross([0,0,1], B - A)
+let camera.facing = A + B
+let eye = camera

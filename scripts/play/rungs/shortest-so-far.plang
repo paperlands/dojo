@@ -1,0 +1,37 @@
+hide
+jmpto 60 48 64
+let A
+jmpto 0 0 0
+let B
+let C
+let B.y = 0
+let B.z = 0
+let B.x <= 0
+let C.y = 0
+let C.z = 0
+let C.x >= 120
+let distance(A,B) = 100
+let distance(C,A) = 100
+
+color silver
+let left = path((-100,0,0),(0,0,0))
+let right = path((120,0,0),(180,0,0))
+color teal
+let arms = path((B.x,0,0),(A.x,A.y,A.z),(C.x,0,0))
+color gold
+let shortest = A.distance
+let record = path((0,0,0),(A.x,A.y,A.z))
+let gauge = path((0,-25,0),(shortest,-25,0))
+
+wait 1
+let distance(B,A) = 50
+wait 1
+let distance(A,B) = 90
+wait 1
+let distance(B,A) = 30
+wait 1
+let distance(A,B) = 80
+wait 1
+let distance(B,A) = 20
+wait 1
+let distance(A,B) = 100

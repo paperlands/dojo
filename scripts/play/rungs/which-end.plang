@@ -1,0 +1,7 @@
+let A
+jmp 5
+let J
+jmp 3
+let B
+let distance(A,J) = 5
+let distance(J,B) = 3

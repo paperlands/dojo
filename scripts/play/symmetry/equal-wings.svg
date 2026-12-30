@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="916" height="326" viewBox="0 0 916 326" fill="#1c3944" font-family="DejaVu Sans,sans-serif" font-size="15" text-anchor="middle" stroke-linecap="round" stroke-linejoin="round">
+<title>Equal wings: reverse the flower or turn the bee</title>
+<desc>Each teal thread has length fifty. Reversing the flower takes the bee to the other side. Changing only the bee’s gaze moves its nose but leaves the triangle still.</desc>
+<defs>
+<g id="base">
+<g fill="#32648e"><circle cx="-108" r="6"/><circle cx="108" r="6"/></g>
+<g fill="#cc5338"><ellipse ry="16" rx="5"/><ellipse ry="16" rx="5" transform="rotate(60)"/><ellipse ry="16" rx="5" transform="rotate(120)"/></g>
+<circle r="6" fill="#ffda69"/>
+<path d="M18,0H33M27,-5L33,0L27,5" stroke="#cc5338" stroke-width="2.5" fill="none"/>
+</g>
+<g id="bee">
+<path d="M0,0C-20,-19 8,-21 0,0C-20,19 8,21 0,0" fill="#ddf2ef" stroke="#32648e" stroke-width="1.5"/>
+<ellipse rx="10" ry="6" fill="#fac04b" stroke="#1c3944" stroke-width="1.4"/>
+<path d="M-4,-5V5M1,-5V5" stroke="#1c3944" stroke-width="2.8"/><circle cx="9" r="4"/>
+</g>
+</defs>
+<rect width="916" height="326" fill="#fff9eb" rx="16"/>
+<path d="M308,27V300M608,27V300" stroke="#d8d4c6"/>
+<g transform="translate(158 167)">
+<text y="-118" font-size="17" font-weight="700">Look at B</text>
+<path d="M-108,0H108" stroke="#98a09d" stroke-width="2"/>
+<path d="M0,0L0,-81" stroke="#98a09d" stroke-width="1.5" stroke-dasharray="3 4"/>
+<path d="M-108,0L0,-81L108,0" stroke="#087d77" stroke-width="3.5" fill="none"/>
+<g fill="#087d77" font-weight="700"><text x="-70" y="-53">50</text><text x="70" y="-53">50</text></g>
+<text x="-108" y="23">A</text><text x="108" y="23">B</text>
+<use xlink:href="#base" transform="scale(1 1)"/>
+<path d="M0,-81L0,-54" stroke="#e9a125" stroke-width="5"/>
+<use xlink:href="#bee" transform="translate(0,-81) rotate(90)"/>
+<text y="129" fill="#be4731" font-weight="600" font-size="16">flower.facing = B</text>
+</g>
+<g transform="translate(458 167)">
+<text y="-118" font-size="17" font-weight="700">Look away from B</text>
+<path d="M-108,0H108" stroke="#98a09d" stroke-width="2"/>
+<path d="M0,0L0,81" stroke="#98a09d" stroke-width="1.5" stroke-dasharray="3 4"/>
+<path d="M-108,0L0,81L108,0" stroke="#087d77" stroke-width="3.5" fill="none"/>
+<g fill="#087d77" font-weight="700"><text x="-70" y="53">50</text><text x="70" y="53">50</text></g>
+<text x="-108" y="-23">A</text><text x="108" y="-23">B</text>
+<use xlink:href="#base" transform="scale(-1 1)"/>
+<path d="M0,81L0,54" stroke="#e9a125" stroke-width="5"/>
+<use xlink:href="#bee" transform="translate(0,81) rotate(-90)"/>
+<text y="129" fill="#be4731" font-weight="600" font-size="16">flower.facing = −B</text>
+</g>
+<g transform="translate(758 167)">
+<text y="-118" font-size="17" font-weight="700">Only the bee turns</text>
+<path d="M-108,0H108" stroke="#98a09d" stroke-width="2"/>
+<path d="M0,0L0,-81" stroke="#98a09d" stroke-width="1.5" stroke-dasharray="3 4"/>
+<path d="M-108,0L0,-81L108,0" stroke="#087d77" stroke-width="3.5" fill="none"/>
+<g fill="#087d77" font-weight="700"><text x="-70" y="-53">50</text><text x="70" y="-53">50</text></g>
+<text x="-108" y="23">A</text><text x="108" y="23">B</text>
+<use xlink:href="#base" transform="scale(1 1)"/>
+<path d="M0,-81L-22,-65" stroke="#e9a125" stroke-width="5"/>
+<use xlink:href="#bee" transform="translate(0,-81) rotate(144)"/>
+<text y="129" fill="#986314" font-weight="600" font-size="16">bee.facing = A</text>
+</g>
+</svg>

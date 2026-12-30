@@ -1,0 +1,71 @@
+hide
+let span = 12
+let together = 0
+let last = 7
+
+let A
+let B
+let C
+
+fn face(p) [sin(p.heading),cos(p.heading),0]
+fn gap(a,b) [dot(a,b),a.x*b.y-a.y*b.x,0]
+
+let first = gap(face(A),face(B))
+let second = gap(face(B),face(C))
+let hour = gap(first,second)
+
+fn dial(t) [sin(t),cos(t)]
+fn rim(o,r) path(o+r*dial,steps(0..360,72))
+fn needle(o,r,v) path(o,o+r*[v.y,v.x])
+
+color silver
+let leftFace = rim((-90,98),25)
+let middleFace = rim((0,98),25)
+let rightFace = rim((90,98),25)
+let nearFace = rim((-45,23),30)
+let farFace = rim((45,23),30)
+let clock = rim((0,-80),54)
+
+as hours do
+  hide
+  color silver
+  bold 2
+  loop t in steps(0..330,11) do
+    jmpto [0,-80]+47*dial(t)
+    goto [0,-80]+54*dial(t)
+  end
+end
+
+bold 3
+color steelblue
+let one = needle((-90,98),23,face(A))
+let two = needle((0,98),23,face(B))
+let three = needle((90,98),23,face(C))
+color teal
+let before = needle((-45,23),28,first)
+let after = needle((45,23),28,second)
+color coral
+bold 4
+let answer = needle((0,-80),50,hour)
+
+def dance laps do
+  hide
+  turnSpeed 360*laps/span
+  lt 180*laps
+  when together > 0 do
+    turnSpeed 90
+    lt 90*together
+    turnSpeed 360*laps/span
+  end
+  lt 180*laps
+end
+
+as A do
+  dance 2
+end
+as B do
+  dance 4
+end
+as C do
+  dance last
+end

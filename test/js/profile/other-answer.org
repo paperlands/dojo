@@ -1,0 +1,211 @@
+#+title: Where would you look? — let a question become an instrument
+
+* A question you can take apart
+:PROPERTIES:
+:ID: observer-other-answer
+:MODULE: test/js/profile/other_answer.html test/js/profile/other_answer_desk.mjs test/js/profile/other_answer_study.mjs test/js/profile/discern.mjs
+:LENS: learner instrument architect
+:END:
+
+Serve the repository root locally and open [[http://127.0.0.1:8147/test/js/profile/other_answer.html][the sun desk]]. This is a
+standalone Observatory experiment, not a change to the live panel.
+
+#+begin_src sh
+python3 -m http.server 8147 --bind 127.0.0.1
+#+end_src
+
+The page records a small family of variations of [[id:other-answer][The other answer]] once.
+The sun takes twelve quarter-turns. It announces four positions. Rose
+and Pine each continue from the last position they heard. Would Rose
+end in the same place if she had followed every solar step? Compare
+stories agreeing in the readings you keep. The table underneath opens
+the record for audit: a difference visible there does not automatically
+count as evidence used by your instrument.
+
+1. Keep step 2. Look at what each possible next step would do. Remove
+   it. Keep 3 instead. The immediate return was the same. Why are the
+   remaining possibilities different?
+2. Keep 3 and 9. The families now agree about Rose's endpoint. Keep
+   those readings but ask for net turns. Select a family and ask again.
+   The family itself is now a smaller inquiry. =All stories= leaves it.
+3. Reset view. Pick step numbers 3 and 9 on the table. Name the
+   comparison =Echo=, choose /equals/ and /Add reading/. /Ask/ makes
+   Echo the question. Switch back to Rose, then /Keep/ Echo as evidence.
+   Only that yes/no relation is kept, not the two positions.
+4. Cover step 9 where it was north. A comparison requiring that input
+   is unavailable, not false. The shutter hides that reading, not the
+   independent answer key. Missing stories must not take credit for
+   resolving a disagreement. Uncover it again.
+5. Under /Stories/ choose /With Q/. Inspect two stories that still
+   disagree. Try all four offered glimpses. Can another comparison of
+   your own help? Check whether the new story still has a peer. A
+   singleton tests no claim of sufficiency.
+6. Now choose /All 64/. In this larger family, try composing a reading
+   from other readings. /Try another reader's construction/ loads an
+   editable example. Reset the view and keep just its final reading.
+   Change its last comparison from /equals/ to /differs from/. Which
+   count changes? Undo. Try hiding one step at a time.
+
+** A reading can strengthen a whole in two different ways
+:PROPERTIES:
+:ID: observer-other-answer-refinement
+:LENS: educator adversarial
+:END:
+
+A family consists of stories indistinguishable by the selected evidence.
+The instrument counts unordered pairs /inside/ each family. A conflict
+is such a pair whose independently computed answers differ. The
+[[id:observer-inquiry-choices][shared differentiation operation]] can be asked again on any selection.
+No edits to the score, recorder or earlier rows are needed.
+
+| Kept in addition to the letters, poses and step count | Matching pairs | Disagree about Rose | Disagree about net turns |
+| Nothing | 120 | 64 | 93 |
+| Step 3 | 56 | 32 | 45 |
+| Steps 3 and 9 | 24 | 0 | 13 |
+| Only the equality of steps 3 and 9 | 56 | 0 | 29 |
+| All four offered positions | 0 | 0 | 0 |
+
+Every first cut separates 32 conflicts. After step 2 every possible
+second cut leaves 16 conflicts. After step 3, step 9 leaves none and
+24 pairs remain comparable. A change's immediate yield can hide its
+power to make another change fruitful. This is our narrow translation
+of the Alexandrian question: /which next distinctions become possible
+without destroying the relations we still want to examine?/ It is not
+a scalar measure of wholeness. The better cut depends on the question.
+
+Why a bit can do better than two positions: the quiet stretches start
+at opposite places. At the midpoint of each stretch the sun is opposite
+its start if turning, back at its start if rocking. Equal midpoints
+therefore mean exactly one silent full turn. That changes the parity
+of the announced winding. The relation discards which stretch did it,
+so it preserves more comparisons. The bit still needs both observations.
+With the shutter, of 64 initial conflicts 16 really separate, 48 become
+untestable and none remain among 12 matching pairs. Losing a distinction
+can be useful; losing access to the evidence is a different matter.
+
+The extra story Q takes two steps out and two back during its first
+quiet interval. Its midpoint looks like a full turn. With the single
+bit there are now 8 conflicts in 64 pairs. With all four offered
+positions the only matching pair is A and Q, and they disagree. Keeping
+positions 3 and 9 plus /same place at 2 and 4?/ restores zero conflicts
+in 24 pairs but Q now stands alone. A stronger next experiment would
+supply Q with a genuinely different peer rather than declare success.
+
+** What a reading can become
+:PROPERTIES:
+:ID: observer-sun-notebook
+:MODULE: test/js/profile/sun_inquiry.mjs test/js/profile/named_readings.mjs test/js/profile/turns.json
+:LENS: composition
+:END:
+
+We widened the family instead of adding an exception for Q. In four
+quarter-turns a closed walk must take either four steps the same way or
+two each way. There are 2 + 6 = 8 such walks, hence 64 independent
+pairs. On these histories Echo leaves 448 conflicts in 992 matching
+pairs. Even steps 2, 3, 8 and 9 together leave 48 in 96.
+
+Here is a construction made entirely with the same controls as Echo.
+Numbers denote positions after that many movements, not durations.
+
+#+begin_example
+Across at dawn       =  1 differs from 3
+Through at dawn      =  2 differs from 4
+First turn           =  Across at dawn and Through at dawn
+Across at dusk       =  7 differs from 9
+Through at dusk      =  8 differs from 10
+Second turn          =  Across at dusk and Through at dusk
+Same kind of journey =  First turn equals Second turn
+#+end_example
+
+Two consecutive moves change the position iff their directions agree.
+Both comparisons hold iff the first three moves agree. Closure then
+forces the fourth. Each full silent turn swaps the endpoint; direction
+does not matter. Rose finishes on the same branch as the full lift iff
+the two quiet intervals both turn or neither does.
+
+Keep only the last reading. Its two families have 40 and 24 members:
+0 disagreements among 1,056 matching pairs, but 221 disagreements about
+winding. Now invert just the last comparison. It *still* leaves 0
+endpoint disagreements among the same pairs, although it gives the
+opposite answer on all 64 stories. A partition adequate to predict an
+answer need not be the answer. The desk reports both judgments.
+
+Ask /First turn/ instead. A reading containing that answer cannot be
+given as evidence. The desk pauses such readings, including reversed
+or complementary copies of the same test, then restores them when
+you change questions. This structural check is not a general proof of
+logical independence. Names are display text. Inputs bind earlier
+reading IDs, so renaming a part preserves who uses it. Editing a part
+recomputes its dependents. No arbitrary code or new runtime syntax is
+involved.
+
+** Is a missing step necessary, or just necessary to this recipe?
+:PROPERTIES:
+:ID: observer-sun-twins
+:MODULE: test/js/profile/sun_inquiry_test.mjs test/js/profile/named_readings_test.mjs
+:LENS: counterexample
+:END:
+
+Choose /All 64/, ask about Rose, keep the final reading, then hide
+step 2. The recipe requires all of its inputs, even for =and=. Its
+answer is missing everywhere. A separate audit now asks about every
+other position, using the intact answer key and ignoring the recipe.
+Of 32 pairs identical everywhere but step 2, 16 disagree.
+
+Repeat for steps 3, 4, 8, 9 and 10. Each time the same all-positive
+journey A has a different twin with the opposite answer. Even a reader
+choosing its next observation adaptively must look at all six places
+on A to be certain: until it asks for one, that twin answers every
+other query exactly as A does. This is a worst-case statement for
+position queries given the shared announcements, poses and step count,
+not for other sensing such as a direction measurement. Positions 1
+and 7 in the recipe are already announced. Hide 1: the strict recipe
+still breaks but no opposing twin appears. Absence of a twin is not
+a proof about skies outside this collection.
+
+** What was actually recorded?
+:PROPERTIES:
+:ID: observer-other-answer-replay
+:MODULE: test/js/profile/other_answer_study_test.mjs test/js/profile/inquire.mjs test/js/profile/world_record.mjs
+:LENS: evidence
+:END:
+
+The browser records the complete 64 once. The original sixteen vary
+two quiet intervals (steps 2–5 and 8–11) independently between a turn
+and two rocks, starting either way. The remaining histories are held
+back from comparison until chosen. The score is the existing pair of standing
+listeners, with a coarser announcing walk and unannounced steps added.
+All answers come from readings. The scenario labels are not evidence.
+The observer captures moved writes and their logical times. These do
+not contain coordinates; retain the accepted stroke, timed letters and
+settled positions alongside them. Each run is checked against its own
+unrecorded control. A comparison never executes a score.
+
+The checker verifies the protocol, including cardinal positions, write
+coverage, step size, letter times and both listeners' positions at each
+bell. For a closed path signed steps divided by four give net winding.
+A full lift from the right ends left iff this integer is odd. Only the
+endpoint is judged, not every response along the way. Corrupt or
+incomplete captures are refused, not given negative answers. These
+checks are consistency checks, not authentication.
+
+#+begin_src sh
+node --test test/js/profile/{other_answer_study,named_readings,sun_inquiry}_test.mjs
+node scripts/verify/sun_inquiry_browser.mjs
+node test/js/profile/inquire.mjs sun --choices
+node test/js/profile/inquire.mjs sun --json > /tmp/sun.jsonl
+node test/js/profile/inquire.mjs sun --replay --given dawn,dusk --ask winding < /tmp/sun.jsonl
+#+end_src
+
+Open that JSONL file at [[http://127.0.0.1:8147/test/js/profile/other_answer.html#replay][the empty desk]] to inspect it without running
+the world. The CLI generates the original sixteen and can also read
+all 64. Three saves have intentionally different meanings:
+
+- /Export records/ keeps just the chosen collection in JSONL. No
+  reading definitions, family focus or shutter.
+- /Save readings only/ keeps named comparisons. Load them on another
+  sun archive. Loading replaces the shelf, not the histories.
+- /Save inquiry/ keeps all histories once, up to 128 revisions of the
+  questions, readings, scope, family and shutter, and the undo cursor.
+  It recomputes results when opened. Editing after undo replaces the
+  redo tail. Unsubmitted drafts are not saved.

@@ -1,0 +1,78 @@
+hide
+let release = 90
+let leave = 1
+let spin = 45
+let radius = 42
+let beyond = 120
+let launch = 1
+let sweep = release+beyond
+let cut = launch+release/spin
+let finish = launch+sweep/spin
+let pace = radius*pi*spin/180
+
+as ferry do
+  hide
+  as wheel do
+    hide
+    as bead do
+      hide
+      jmp radius
+    end
+    wait launch
+    turnSpeed spin
+    lt sweep
+  end
+
+  as rail do
+    hide
+    jmp radius
+    lt 90
+    as twin do
+      hide
+      rt 90
+      wait cut
+      when leave do
+        turnSpeed spin
+        lt beyond
+      end
+    end
+    wait launch
+    turnSpeed spin
+    arc radius release
+    when leave do
+      speed pace
+      fw (pace*beyond/spin)
+    end
+    when leave == 0 do
+      arc radius beyond
+    end
+  end
+
+  as against do
+    hide
+    wait launch
+    turnSpeed spin
+    rt sweep
+  end
+  wait launch
+  speed 6
+  fw (6*sweep/spin)
+end
+
+fn rim(t) ferry.position+[radius*cos(t),radius*sin(t),0]
+fn where(p) p.position
+fn ring(t) where(bead)+[4*cos(t),4*sin(t),0]
+fn diamond(p) path(p+[0,3,0],p+[3,0,0],p-[0,3,0],p-[3,0,0],p+[0,3,0])
+let delta = where(twin)-where(bead)
+let gap = sqrt(dot(delta,delta))
+
+color silver
+let orbit = path(rim,steps(0..360,96))
+let spoke = path(ferry.position,where(bead))
+color goldenrod
+bold 2
+let thread = path(where(bead),where(twin))
+color teal
+let held = path(ring,steps(0..360,24))
+color coral
+let loose = diamond(where(twin))

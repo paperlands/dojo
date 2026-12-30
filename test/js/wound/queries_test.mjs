@@ -712,3 +712,28 @@ describe("a name collision no longer inks red on a healthy document", () => {
         assert.deepEqual(announcements(found), [], "nothing worth a sentence")
     })
 })
+
+describe("an open block scaffold reports one wound, never a phantom stray end", () => {
+    test("loop/when/as/def scaffolds carry one diagnostic on the header line", () => {
+        for (const src of [
+            "loop  do\n  \nend",
+            "when  do\n  \nend",
+            "as  do\n  \nend",
+            "def  do\n  \nend",
+        ]) {
+            const ast = parseProgram(src)
+            const found = diagnostics(ast, [
+                { kind: "parse", message: "head", span: { line: 1, endLine: 1 }, address: "b1" },
+                { kind: "parse", message: "end", span: { line: 3, endLine: 3 }, address: "b1" },
+            ], "b1")
+            assert.equal(found.length, 1, src)
+            assert.equal(found[0].span.line, 1, src)
+            assert.equal(announcements(found).length, 1, src)
+        }
+    })
+
+    test("an extra unmatched end beyond the scaffold still surfaces", () => {
+        const found = diagnostics(parseProgram("loop  do\n  \nend\nend"), [], "b1")
+        assert.deepEqual(found.map((w) => w.span.line), [1, 4])
+    })
+})

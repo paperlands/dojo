@@ -21,8 +21,6 @@ defmodule Dojo.Cluster.MDNS.Peer do
           missed_queries: non_neg_integer()
         }
 
-  # ── Lifecycle transitions ────────────────────────────────
-
   @doc "Born: first observation from a DNS response."
   @spec new(atom(), :inet.ip4_address(), non_neg_integer()) :: t()
   def new(name, ip, port) do
@@ -43,8 +41,6 @@ defmodule Dojo.Cluster.MDNS.Peer do
   @spec miss(t()) :: t()
   def miss(%__MODULE__{} = peer), do: %{peer | missed_queries: peer.missed_queries + 1}
 
-  # ── Predicates ───────────────────────────────────────────
-
   @doc "Stale? POOF threshold reached — candidate for eviction."
   @spec stale?(t(), non_neg_integer()) :: boolean()
   def stale?(%__MODULE__{missed_queries: m}, threshold), do: m >= threshold
@@ -54,8 +50,6 @@ defmodule Dojo.Cluster.MDNS.Peer do
   def expired?(%__MODULE__{seen_at: seen_at}, ttl) do
     System.monotonic_time(:second) - seen_at >= ttl
   end
-
-  # ── Projection ───────────────────────────────────────────
 
   @doc "Project to identity tuple (the Discovery boundary type)."
   @spec to_tuple(t()) :: {atom(), :inet.ip4_address(), non_neg_integer()}

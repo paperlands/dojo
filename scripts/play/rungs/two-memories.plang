@@ -1,0 +1,46 @@
+hide
+jmpto 60 -96
+let hand
+let hand.y = -96
+let hand.z = 0
+let hand.x >= -60
+let hand.x <= 60
+
+jmpto -96 0
+let launch
+let launch.x = -96
+let launch.z = 0
+let launch.y >= -36
+let launch.y <= 12
+jmpto 0 0
+
+fn start(t) t
+fn press(s,x) 2*s+x
+fn apply(f,t) f(t)
+
+def memory ink seed do
+  hide
+  fn effect start
+  jmpto -96 (18*seed)
+  loop p in ink do
+    fn effect press(effect,p.x)
+    goto (96*count) (18*apply(effect,seed))
+  end
+end
+
+let seed = launch.y/18
+let first = 1+hand.x/60
+color silver
+let rail = path((-60,-96),(60,-96))
+let lift = path((-96,-36),(-96,12))
+color gold
+bold 3
+let fixed = memory path((1,0),(4,0)) seed
+color teal
+let free = memory path((first,0),(6-2*first,0)) seed
+let answer = free.effect
+color coral
+bold 6
+let grip = path((-101,launch.y),(-91,launch.y))
+let handle = path((hand.x,-101),(hand.x,-91))
+let finish = path((91,18*answer(seed)),(101,18*answer(seed)))

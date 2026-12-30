@@ -1,0 +1,63 @@
+* THE WONDERLAND SOCIETY *
+:PROPERTIES:
+:ID: frag-the-wonderland-society
+:TYPE: pattern
+:INVARIANCE: progress
+:THEME: Symmetry Movement
+:STATE: interwoven
+:TOWARD: [[id:codex-vision-worthy]]
+:LINEAGE: [[id:codex-wonderer]] [[id:codex-corpus-carroll]] [[id:codex-vision-worthy]]
+:END:
+#+title: The Wonderland Society
+#+FILETAGS: :codex:fragment:symmetry:movement:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+In the Caucus-race everybody runs in a ring, starts when they like and stops when they like, and
+somehow everyone ends up exactly where they began. "We're all mad here," said the Cat. It is the one
+club nobody can be thrown out of.
+
+Every turn can be undone. =lt= undoes =rt=. And if you keep turning the same way long enough, you
+come right back home. Is there a secret club of moves where you can never get truly lost?
+
+You have felt it already. Do a thing, then its opposite, and it is as if nothing happened. Turn
+right, turn left, you face exactly where you started. Four right-turns bring you all the way round.
+It feels as if the moves are looking after you. Are they?
+
+#+BEGIN_SRC paperlang
+rt 90
+lt 90
+#+END_SRC
+
+Nothing moved. Every right has a left that cancels it. Now come home the other way, by going all
+the way round:
+
+#+BEGIN_SRC paperlang
+loop 4 do
+  rt 90
+  fw 50
+end
+#+END_SRC
+
+Four corners, and the arrowhead is back at the start, facing as it began. You never told it to come
+home. The moves did.
+
+These moves belong to a club mathematicians call a group, a Wonderland Society with three house
+rules. Every move can be undone (=rt= and =lt= are a pair). Doing nothing is itself a move (turn by
+zero, or all the way round). Any two moves join into another move of the club (a turn and a turn
+make a turn). *Wherever you wander, the club keeps a way home.* The same secret hides under mirrors,
+under shuffles, under the symmetries of every shape. Once you meet it here, you will spot it
+everywhere.
+
+- Different corners. =rt 120=, =rt 72=, =rt 60=. How many turns to get home? You are counting the
+  order of a turn. ([[id:frag-the-endless-chain][The Endless Chain]] spins these into rosettes.)
+- A turn that never comes home? Is there an angle you could turn by, again and again, that never
+  brings you back exactly? Try =rt 100=. ([[id:frag-roundness][Roundness]] closes when the full spin
+  is true.)
+- A move that leaves one spot perfectly still. When you spin, is there a point that does not move?
+  Walk a circle around it and watch the stillness at the centre.
+- Undo by mirror, not by reverse. Could you undo a walk by flipping it instead of retracing it?
+  Step through the silver frame: [[id:frag-the-looking-glass][Through the Looking-Glass]].
+
+Built from the moves of [[id:frag-footprints]]; comes home like [[id:frag-the-endless-chain]] and
+[[id:frag-roundness]].

@@ -1,0 +1,89 @@
+hide
+let O = (0,0)
+jmpto 32 24
+let A
+jmpto -32 -24
+let B
+
+let O.position-A.position = B.position-O.position
+let A.z = 0
+let B.z = 0
+let distance(A,O) = 40
+let distance(B,O) = 40
+jmpto 0 0
+
+def visit next rule ink do
+  hide
+  loop p in ink do
+    next rule(p) p.start
+  end
+end
+
+def sew p first do
+  when first do
+    jmpto p
+  end
+  when first == 0 do
+    goto p
+  end
+end
+
+def measure p first do
+  jmpto p.x p.y (z+(1-first)*sqrt((x-p.x)^2+(y-p.y)^2))
+end
+
+def area p first do
+  jmpto p.x p.y (z+(1-first)*(x*p.y-y*p.x)/2)
+end
+
+def row ink rule stride size do
+  loop size do
+    visit sew (rule+(count-(size//2))*stride) ink
+  end
+end
+
+def weave ink up across plain reflected size pairs do
+  loop pairs do
+    row ink (plain+(count-(pairs//2))*up) across size
+    row ink (reflected+(count-(pairs//2))*up) across size
+  end
+end
+
+fn stay(p) p
+fn flip(p) (-p.x,p.y,p.z)
+let glide = flip+[A.x,A.y,0]
+let columns = 4
+let pairs = 3
+
+color gold
+bold 3
+let rim = path((0,A.y),(B.x,0),(0,B.y),(A.x,0),(0,A.y))
+bold 1
+color teal
+let cloth = weave rim [0,2*A.y,0] [2*A.x,0,0] stay glide columns pairs
+let lengths = visit measure stay cloth.path
+let balance = visit area stay cloth.path
+
+let face = visit area stay rim
+bold 3
+color steelblue
+let twin = visit sew glide rim
+let other = visit area glide rim
+
+color coral
+fn grip(p) path((p.x-5,p.y),(p.x+5,p.y))
+let gripA = grip(A)
+let gripB = grip(B)
+bold 1
+color silver
+let axle = path(A.position,B.position)
+
+let reach = lengths.z/(2*columns*pairs)
+let scale = path((-reach,-174),(reach,-174))
+bold 4
+color gold
+let here = path((0,-169),(face.z/10,-169))
+color steelblue
+let there = path((0,-179),(other.z/10,-179))
+color coral
+let zero = path((balance.z,-183),(balance.z,-165))

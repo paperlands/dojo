@@ -1,0 +1,22 @@
+hide
+fn cell(n) n//1
+fn dust(n) n-cell[n]
+fn place(n,t) n-t*dust[n]
+
+def grains t do
+  loop 1000 do
+    beColour random
+    jmpto (18*place[20*random,t]-171) (18*place[12*random,t]-99)
+    fw 1
+  end
+end
+
+jmpto 0 -150
+let hand
+let hand.y = -150
+let hand.z = 0
+let hand.x >= 0
+let hand.x <= 180
+
+jmpto 0 0
+let sand = grains hand.x/180

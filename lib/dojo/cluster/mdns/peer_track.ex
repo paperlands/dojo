@@ -36,8 +36,6 @@ defmodule Dojo.Cluster.MDNS.PeerTrack do
           cooldown_s: non_neg_integer()
         }
 
-  # ── Lifecycle transitions ────────────────────────────────
-
   @spec new(atom()) :: t()
   def new(name) do
     %__MODULE__{name: name, status: :active, since: now(), failures: 0}
@@ -53,12 +51,6 @@ defmodule Dojo.Cluster.MDNS.PeerTrack do
   def evict(%__MODULE__{} = t) do
     %{t | status: :evicted, since: now(), failures: 0}
   end
-
-  # ── Composed lifecycle transition ────────────────────────
-  #
-  # Each poll cycle the adapter observes a peer's TCP state and feeds
-  # the boolean into observe/4. Returns the next track state (or nil
-  # for "remove from tracking"). Pure — no ETS, no transport, no logging.
 
   @spec observe(t() | nil, boolean(), atom(), config()) :: t() | nil
 
@@ -81,8 +73,6 @@ defmodule Dojo.Cluster.MDNS.PeerTrack do
     end
   end
 
-  # ── Predicates ───────────────────────────────────────────
-
   @spec in_grace?(t(), non_neg_integer()) :: boolean()
   def in_grace?(%__MODULE__{status: :active, since: s}, grace_s), do: now() - s < grace_s
   def in_grace?(_, _), do: false
@@ -96,8 +86,6 @@ defmodule Dojo.Cluster.MDNS.PeerTrack do
   end
 
   def cooldown_elapsed?(_, _), do: false
-
-  # ── ETS serialization ───────────────────────────────────
 
   @spec to_ets(t()) :: tuple()
   def to_ets(%__MODULE__{name: n, status: :active, since: s, failures: f}), do: {n, s, f}

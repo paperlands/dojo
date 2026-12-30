@@ -1,0 +1,20 @@
+hide
+jmpto -180 0
+let M
+jmpto 0 0
+
+let wave
+let wave.x = M.x
+let wave.y = 72*sin(M.x)
+let wave.z = 0
+
+let step
+let step.x = wave.x
+let step.y = round(wave.y,24)
+let step.z = 0
+
+beColour steelblue
+let blue = trace wave
+beColour gold
+let goldSteps = trace step
+

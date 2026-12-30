@@ -1,0 +1,51 @@
+hide
+let sunSize = 60
+let planetSize = 30
+let ringSize = sunSize+2*planetSize
+
+def circle r do
+  jmp r
+  lt 90
+  arc r 360
+  rt 90
+  jmp -r
+end
+
+def drive body angle rate do
+  as body do
+    turnSpeed rate
+    lt angle
+  end
+end
+
+as ring do
+  color slategray
+  circle ringSize
+end
+as sun do
+  as face do
+    color gold
+    circle sunSize
+    bold 2
+    fw sunSize
+  end
+end
+as carrier do
+  as arm do
+    color steelblue
+    fw (sunSize+planetSize)
+  end
+  as planet do
+    jmp (sunSize+planetSize)
+    as face do
+      color coral
+      circle planetSize
+      bold 2
+      fw planetSize
+    end
+  end
+  let planet.turn = -my.turn * ringSize/planetSize
+end
+
+let carrier.turn = sun.turn * sunSize/(sunSize+ringSize)
+drive sun 1080 90

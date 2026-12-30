@@ -1,0 +1,60 @@
+hide
+fn orbit(t) (90*cos(t),90*sin(t))
+fn bead(t) (48*cos(t),48*sin(t))
+color silver
+let sky = path(orbit,steps(0..360,72))
+let rim = path(bead,steps(0..360,72))
+
+def follow p do
+  fn a p.x/90
+  fn b p.y/90
+  fn u (1+a)*x+b*y
+  fn v b*x+(1-a)*y
+  fn d sqrt(u*u+v*v)
+  when d > 0.000001 do
+    goto (48*u/d) (48*v/d)
+  end
+  when d <= 0.000001 do
+    fn open 0
+    shout "which way" 1
+  end
+end
+
+fn open 1
+bold 2
+jmpto 48 0
+color coral
+let rose = when "sunlight" p do
+  when open do
+    follow p
+  end
+end
+jmpto -48 0
+color teal
+let pine = when "sunlight" p do
+  when open do
+    follow p
+  end
+end
+jmpto 0 0
+
+color silver
+let thread = path(rose.position,pine.position)
+color coral
+bold 4
+let bud = path((rose.x-5,rose.y),(rose.x+5,rose.y))
+color teal
+let leaf = path((pine.x,pine.y-5),(pine.x,pine.y+5))
+color goldenrod
+bold 2
+as sun do
+  hide
+  jmpto 90 0
+  loop 48 do
+    wait 0.125
+    goto orbit(15*(count+1))
+    wait 0
+    shout "sunlight" my.position
+  end
+end
+let star = path((sun.x-4,sun.y),(sun.x,sun.y+4),(sun.x+4,sun.y),(sun.x,sun.y-4),(sun.x-4,sun.y))

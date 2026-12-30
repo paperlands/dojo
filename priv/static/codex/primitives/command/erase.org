@@ -1,0 +1,28 @@
+* erase — WIPE THE PAGE CLEAN
+:PROPERTIES:
+:ID: prim-erase
+:TYPE: primitive
+:PRIMITIVE: state
+:OF: codex-prim-arrowhead
+:PART_OF: [[id:codex-prim-arrowhead]]
+:LINEAGE: [[id:turtle-prim-commands]]
+:GROUND: =deck.ex:27= · [[id:turtle-prim-commands]]
+:END:
+#+title: erase — Wipe Clean
+#+FILETAGS: :codex:primitive:command:form:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*Wipe it all away. An empty page is not the end of a drawing. It is the room for the next one.*
+
+Sometimes you begin again. Sometimes you wipe one frame so the next can take its place. Draw, erase,
+draw again. Wipe fast enough, and the still picture starts to move.
+
+#+BEGIN_SRC paperlang
+fw 100
+wait 0.5
+erase       # the page is clean again — ready for whatever comes next
+#+END_SRC
+
+/changes./ [[id:prim-path]] (wipes the remembered line clean).
+/will serve./ Part of /the pen and the head/, and the wipe-between-frames that, with [[id:prim-wait]], makes animation.

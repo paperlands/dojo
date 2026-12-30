@@ -51,12 +51,41 @@ describe("delimiters keep their kind — a pair must match", () => {
         assert.throws(() => ev("[2"), /Missing closing/)
     })
 
+    test("two components without a comma name the missing separator", () => {
+        assert.throws(() => ev("(0 0)"), /A comma separates coordinates/)
+        assert.throws(() => ev("[1 2 3]"), /A comma separates components/)
+        assert.throws(() => ev("mod(7 3)"), /A comma separates arguments/)
+    })
+
+    test("whitespace is juxtaposition, not separation — the comma is not smuggled in", () => {
+        assert.deepEqual(ev("[2 pi]"), [2 * Math.PI])
+        assert.throws(() => ev("2 3"), /Unexpected token: 3/)
+    })
+
+    test("a closer with no opener says which one is missing", () => {
+        assert.throws(() => ev("10)"), /Nothing to close: '\)' has no opening '\('/)
+        assert.throws(() => ev("10]"), /Nothing to close: '\]' has no opening '\['/)
+        assert.throws(() => ev("]"), /Nothing to close/)
+    })
+
     test("a matched pair reads — `( )` groups, `[ ]` constructs", () => {
         assert.equal(ev("(2)"), 2)
         assert.deepEqual(ev("[2]"), [2])
         assert.equal(ev("(2+3)"), 5)
         assert.deepEqual(ev("[2+3]"), [5])
         assert.equal(ev("mod((1+1), 2)"), 0)
+    })
+
+    test("an empty pair is refused by kind — nothing to group, nothing to construct", () => {
+        assert.throws(() => ev("()"), /An empty grouping has nothing to group/)
+        assert.throws(() => ev("( )"), /An empty grouping has nothing to group/)
+        assert.throws(() => ev("[]"), /An empty vector literal has no components/)
+        assert.throws(() => ev("[ ]"), /An empty vector literal has no components/)
+    })
+
+    test("empty parens after a name are still an argument list, not a group", () => {
+        assert.throws(() => ev("nope()"), /Unknown function: nope with 0 arguments/)
+        assert.throws(() => ev("pi()"), /Unknown function: pi with 0 arguments/)
     })
 })
 

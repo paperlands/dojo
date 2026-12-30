@@ -1,4 +1,3 @@
-// A registration owns the seat; an observer can only ask again. (id:cell-publication)
 import { createObservable } from "./observable.js"
 
 export function createCell() {
@@ -34,7 +33,7 @@ export function createCell() {
         if (typeof fn !== "function") throw new TypeError("cell: watcher must be a function")
         return breath.watch(() => {
             try { fn() } catch (error) {
-                try { console.error("cell: watcher failed", error) } catch { /* reporting is not a veto */ }
+                try { console.error("cell: watcher failed", error) } catch {  }
             }
         })
     }

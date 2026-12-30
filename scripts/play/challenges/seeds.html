@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>From a blank page · Dojo</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="garden.css">
+<link rel="stylesheet" href="fables.css">
+<link rel="stylesheet" href="seeds.css">
+<main>
+  <div class="top"><a id="flower" href="fables.html">← Storybook</a><span class="kicker">DOJO / FROM A BLANK PAGE</span></div>
+  <nav id="places" aria-label="Choose a world"></nav>
+  <div class="top"><h1 id="title"></h1><div id="steps" aria-label="Examples"></div></div>
+  <p id="question"></p>
+  <article>
+    <section>
+      <textarea id="source" aria-label="Write your Paperlang here" maxlength="2400" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="fw 50"></textarea>
+      <div class="top">
+        <button id="run">Run</button><button id="example">Restore example</button>
+        <span>Ctrl / ⌘ + Enter</span>
+      </div>
+      <p id="change"></p>
+    </section>
+    <figure>
+      <svg xmlns="http://www.w3.org/2000/svg" id="page" aria-labelledby="title" aria-describedby="question">
+        <g id="lines"></g><g id="dots"></g>
+      </svg>
+      <figcaption><span id="gesture"></span><button id="reset">Forget moves</button></figcaption>
+    </figure>
+  </article>
+  <p role="status" id="notice"></p>
+  <div class="top" id="turn">
+    <button id="previous">← Back</button>
+    <a id="full">Meet the finished story</a>
+    <button id="next">Next move →</button>
+  </div>
+  <details>
+    <summary>Where did the easy words stop?</summary>
+    <p id="cut"></p>
+  </details>
+  <p class="note">A flat sketch of named points, directions and trails at rest. Running again tries the same moves on the new rule. This page keeps your drafts until you reload. Use Dojo for timed or 3D drawings.</p>
+</main>
+<script type="module" src="seeds.js"></script>
+</html>

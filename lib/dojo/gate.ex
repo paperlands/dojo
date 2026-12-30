@@ -1,8 +1,6 @@
 defmodule Dojo.Gate do
   use Phoenix.Tracker
 
-  # disciple tracker ::: quis custodiet ipsos custodes
-
   def start_link(opts) do
     opts = Keyword.merge([name: __MODULE__], opts)
     Phoenix.Tracker.start_link(__MODULE__, opts, opts)
@@ -14,9 +12,6 @@ defmodule Dojo.Gate do
   end
 
   def handle_diff(diff, state) do
-    # Inline delivery: direct_broadcast! sends to local Handler via send/2, non-blocking.
-    # Previous Task.Supervisor wrapper removed backpressure — under load, unbounded
-    # tasks accumulated. Inline gives natural backpressure to the Tracker shard.
     for {topic, {joins, leaves}} <- diff do
       for {_key, meta} <- joins do
         Phoenix.PubSub.direct_broadcast!(
@@ -44,18 +39,16 @@ defmodule Dojo.Gate do
         name: name,
         action: state,
         node: node,
-        author_id: author_id,
+        root: root,
         reg_key: reg_key
       })
       when is_binary(reg_key) do
     addr = routable_addr()
 
-    # Tracker key is reg_key, never the display name (id:ki-presence).
-    # Two children named Alice must not collide; letters ride in meta.
     meta = %{
       action: state,
       name: name,
-      author_id: author_id,
+      root: root,
       node: node,
       reg_key: reg_key,
       addr: addr,

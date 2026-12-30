@@ -1,0 +1,54 @@
+* A CORNER OF ONE'S OWN **
+:PROPERTIES:
+:ID: frag-a-corner
+:TYPE: pattern
+:INVARIANCE: invariant
+:THEME: Movement Process
+:STATE: interwoven
+:TOWARD: [[id:codex-vision-shared-room]]
+:LINEAGE: [[id:codex-prim-ambient]] [[id:codex-vision-shared-room]]
+:END:
+#+title: A Corner of One's Own
+#+FILETAGS: :codex:fragment:movement:process:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+Everyone wants a place to work without spoiling the walk already begun.
+
+You want to draw something off to the side, and then forget about it, without tangling the line
+you have already made. Can you send a little helper to do it somewhere else?
+
+If everything shares one page, every step lands where the last one finished, and two drawings knot
+together. You cannot say "do this bit over here, fresh, and then tidy it away." You need a helper
+with a corner of its own.
+
+#+BEGIN_SRC paperlang
+fw 100
+as helper do
+  rt 90
+  fw 60
+end
+fw 100
+#+END_SRC
+
+The turn-and-step inside =as helper do … end= happens in the helper's own corner. The moment you
+reach =end=, the helper packs up, and your main line carries straight on as if the helper had never
+touched it.
+
+A summoned helper carries its own little world: its own starting spot, its own sense of which way is
+forward, a frame of its own. *Whatever happens inside a corner stays inside it.* That is how you
+build big tangled things out of small tidy ones that never spill into each other.
+
+- Two helpers at once. Summon two, each drawing something. Do they bump? (They cannot, each has its
+  own corner.) What if you want them to meet?
+- A helper with its own helper. Can a corner hold a corner inside it? Helpers all the way down?
+  ([[id:frag-the-chase][The Chase]] needs exactly this.)
+- Drawing toward someone else's corner. What if one helper should face another and walk toward a
+  name? That glance is [[id:frag-follow-the-leader][Follow the Leader]].
+
+The main line never looked aside. The helper came, worked, and left the page clean for what came
+next.
+
+A helper still walks with [[id:frag-footprints]]. · [[id:frag-magic-word]] · [[id:prim-as]] ·
+[[id:gettingstarted]] · [[id:frag-follow-the-leader]] · [[id:frag-the-chase]] ·
+[[id:frag-keplers-world]] (a corner of another kind — the crowded point that cannot stay flat).

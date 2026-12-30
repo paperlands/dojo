@@ -1,0 +1,28 @@
+* dive — TIP (into the page)
+:PROPERTIES:
+:ID: prim-dive
+:TYPE: primitive
+:PRIMITIVE: gesture
+:OF: codex-prim-se3
+:PART_OF: [[id:codex-prim-se3]]
+:LINEAGE: [[id:turtle-prim-se3]] [[id:codex-prim-eye]]
+:GROUND: =deck.ex:21= · [[id:turtle-prim-se3]]
+:END:
+#+title: dive — Tip
+#+FILETAGS: :codex:primitive:command:movement:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*Tip your head down, the way you tip to dive into a pool. Your next step leaves the page.*
+
+=rt= and =lt= turned you on the page. =dive= turns you off it. A pool looks flat from the top. Tip your
+head, break the surface, and the depth opens. The page was only the surface.
+
+#+BEGIN_SRC paperlang
+fw 50
+dive 30
+fw 50    # the second step climbs up out of the flat page
+#+END_SRC
+
+/changes./ [[id:prim-heading]] (it tips the facing off the flat page).
+/will serve./ Step-and-turn, lifted into three dimensions; and the eye, for which =dive= is the camera's tilt.

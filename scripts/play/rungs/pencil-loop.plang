@@ -1,0 +1,32 @@
+def middle a m b do
+  let m.position - a.position = b.position - m.position
+end
+
+let O = (0,0)
+jmpto 0 -192
+let D
+jmpto 0 -96
+let B
+middle O B D
+
+jmpto 28 0
+let M
+let M.y = 0
+let M.z = 0
+let distance(B,M) = 100
+
+jmpto 56 0
+let Q
+middle O M Q
+
+jmpto 128 54
+let R
+let distance(Q,R) = 90
+
+beColour teal
+let looped = trace R
+
+as D do
+  speed 48
+  goto 0 0
+end

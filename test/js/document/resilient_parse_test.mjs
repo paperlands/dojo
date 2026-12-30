@@ -14,7 +14,7 @@
 import { test, describe } from "node:test"
 import assert from "node:assert/strict"
 
-import { parseProgram, printAST, collectErrors, blockDelta, isMeadowFence, isCellOpen, isCellClose } from "../../../assets/js/turtling/parse.js"
+import { parseProgram, reparseProgram, printAST, collectErrors, blockDelta, isMeadowFence, isCellOpen, isCellClose } from "../../../assets/js/turtling/parse.js"
 
 describe("the parse is total — error nodes, never throws", () => {
     test("a broken head is one line; siblings live", () => {
@@ -166,5 +166,48 @@ describe("the one grammar — fence predicates and blockDelta", () => {
         // The bug do-end-matching used to have: /\bdo\b/ matches inside a string.
         assert.equal(blockDelta("label 'do it' 10"), 0)
         assert.equal(blockDelta("# for 4 do"), 0)   // whole line is margin — no code
+    })
+})
+
+describe("broken block headers pair cleanly with their closing end", () => {
+    test("an unfinished scaffold reports one error on the header, not a phantom stray end", () => {
+        for (const src of [
+            "loop  do\n  \nend",
+            "when  do\n  \nend",
+            "as  do\n  \nend",
+            "def  do\n  \nend",
+        ]) {
+            const ast = parseProgram(src)
+            const errs = collectErrors(ast)
+            assert.equal(errs.length, 1, src)
+            assert.equal(errs[0].span.line, 1, src)
+            const printed = printAST(ast)
+            assert.equal(printed, src.replace("\n  \n", "\n\n"), src)
+            assert.equal(collectErrors(parseProgram(printed)).length, 1, src)
+        }
+    })
+
+    test("a nested broken scaffold does not close its enclosing block prematurely", () => {
+        const src = "def star do\n  loop  do\n    fw 60\n  end\n  rt 36\nend"
+        const ast = parseProgram(src)
+        assert.equal(ast.length, 1)
+        assert.equal(ast[0].type, "Define")
+        assert.deepEqual(ast[0].span, { line: 1, endLine: 6 })
+        const errs = collectErrors(ast)
+        assert.equal(errs.length, 1)
+        assert.equal(errs[0].span.line, 2)
+        assert.ok(ast[0].children.some((n) => n.type === "Call" && n.value === "rt"),
+            "statements after the inner end stay inside the outer def")
+        const prev = "def star do\n  loop 5 do\n    fw 60\n  end\n  rt 36\nend"
+        const inc = reparseProgram(src, prev, parseProgram(prev))
+        assert.deepEqual(collectErrors(inc), errs)
+        assert.equal(inc.length, 1)
+        assert.equal(inc[0].type, "Define")
+    })
+
+    test("broken opens never silence a stray end across a meadow cell fence", () => {
+        const src = "###\n```\nloop  do\n  fw 10\n```\n```\nend\n```\n###"
+        const errs = collectErrors(parseProgram(src))
+        assert.deepEqual(errs.map((e) => e.span.line), [3, 7])
     })
 })

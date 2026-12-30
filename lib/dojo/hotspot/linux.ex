@@ -10,8 +10,6 @@ defmodule Dojo.Hotspot.Linux do
 
   require Logger
 
-  # ── Public API ───────────────────────────────────────────────────────
-
   @spec start(String.t(), String.t()) :: :ok | {:error, term()}
   def start(ssid, password) do
     with {:ok, iface} <- detect_wifi_interface(),
@@ -44,7 +42,6 @@ defmodule Dojo.Hotspot.Linux do
         {:error, :nmcli_not_found}
 
       exe ->
-        # Grab the interface BEFORE we tear down — status returns nil after
         iface =
           case status() do
             {:ok, %{active: true, interface: iface}} -> iface
@@ -91,7 +88,6 @@ defmodule Dojo.Hotspot.Linux do
               end
           end
 
-        # Re-enable autoconnect regardless of stop result — best effort, non-fatal
         if iface, do: reenable_autoconnect(exe, iface)
 
         result
@@ -184,8 +180,6 @@ defmodule Dojo.Hotspot.Linux do
     end
   end
 
-  # ── Pre-flight ───────────────────────────────────────────────────────
-
   defp prepare(iface) do
     with :ok <- check_dnsmasq(),
          :ok <- cleanup_stale_profiles(),
@@ -272,7 +266,6 @@ defmodule Dojo.Hotspot.Linux do
 
               with {_, 0} <-
                      System.cmd(exe, ["device", "disconnect", iface], stderr_to_stdout: true),
-                   # --- KEY FIX: suppress autoconnect before NM races us ---
                    {_, 0} <-
                      System.cmd(exe, ["device", "set", iface, "autoconnect", "no"],
                        stderr_to_stdout: true
@@ -285,7 +278,6 @@ defmodule Dojo.Hotspot.Linux do
                   {:error, :interface_busy}
               end
             else
-              # Still suppress autoconnect even if not currently connected
               System.cmd(exe, ["device", "set", iface, "autoconnect", "no"],
                 stderr_to_stdout: true
               )
@@ -306,15 +298,10 @@ defmodule Dojo.Hotspot.Linux do
 
       {out, _} ->
         Logger.warning("[Hotspot] failed to re-enable autoconnect on #{iface}: #{out}")
-        # non-fatal
         :ok
     end
   end
 
-  # ── Helpers ──────────────────────────────────────────────────────────
-
-  # Try with 2.4GHz band + channel 6 for maximum client compatibility,
-  # then fall back to band-only, then no band constraint.
   defp attempt_hotspot(exe, iface, ssid, password) do
     base_args = [
       "device",
@@ -330,14 +317,12 @@ defmodule Dojo.Hotspot.Linux do
       password
     ]
 
-    # Preferred: 2.4GHz channel 6 (widest compatibility)
     case run_hotspot(exe, base_args ++ ["band", "bg", "channel", "6"]) do
       {:ok, _} ->
         Logger.info("[Hotspot] started on #{iface} ssid=#{ssid} band=2.4GHz ch=6")
         :ok
 
       {:error, :band_not_supported} ->
-        # Fallback: 2.4GHz without pinning channel
         Logger.info("[Hotspot] ch6 failed, retrying band=bg only")
 
         case run_hotspot(exe, base_args ++ ["band", "bg"]) do
@@ -346,7 +331,6 @@ defmodule Dojo.Hotspot.Linux do
             :ok
 
           {:error, :band_not_supported} ->
-            # Last resort: let hardware pick
             Logger.info("[Hotspot] band=bg failed, retrying without band constraint")
 
             case run_hotspot(exe, base_args) do
@@ -409,7 +393,6 @@ defmodule Dojo.Hotspot.Linux do
   end
 
   defp get_ssid(exe) do
-    # Find the active hotspot profile name
     hotspot_name =
       case System.cmd(exe, ["-t", "-f", "NAME,TYPE", "connection", "show", "--active"],
              stderr_to_stdout: true

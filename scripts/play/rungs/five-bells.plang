@@ -1,0 +1,16 @@
+let n = 4
+let turn = 0..360
+let bells = steps(turn,n)
+fn note(t) (85*cos(t),85*sin(2*t))
+
+color silver
+let score = path(note,turn)
+color coral
+bold 3
+let heard = path(note,bells)
+
+color steelblue
+loop t in bells do
+  jmpto note(t)
+  wait 1/2
+end

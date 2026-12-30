@@ -1,0 +1,226 @@
+* The Dark Flat World, and the Thing That Walks It
+:PROPERTIES:
+:ID: gettingstarted
+:TYPE: reference
+:PART_OF: [[id:codex]] [[id:codex-movement-walk]]
+:LINEAGE: [[id:codex-prim-arrowhead]] [[id:codex-prim-se3]] [[id:codex-prim-ambient]] [[id:codex-prim-frame-target]] [[id:codex-corpus-flatland]] [[id:codex-corpus-papert]]
+:END:
+#+title: The Dark Flat World, and the Thing That Walks It
+#+FILETAGS: :codex:primitive:gettingstarted:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+There is a world with the lights off.
+
+Not empty. Dark. One wide level of ink going out in every direction it has, and it has two. You could
+walk that world your whole life and never once go up. Not because up is forbidden there. Because up is
+nowhere to point.
+
+Something lives in it. Small, sharp at one end, and it knows two things.
+
+It knows how to step. It knows how to turn.
+
+That is the whole of what it knows, and it has never needed more, and it is going to walk every figure
+in this book beside you.
+
+** The one who steps, and the light it cannot see
+:PROPERTIES:
+:ID: gs-arrowhead
+:TYPE: reference
+:END:
+
+#+BEGIN_SRC paperlang
+fw 50
+#+END_SRC
+
+It went. Fifty of its own steps, which is the only ruler that world has ever needed.
+
+And it left a bright line behind it on the dark.
+
+That is the second thing about the *arrowhead*, and the arrowhead does not know it. Wherever it goes a
+line follows. It cannot see the line. It has no way to look back along itself, no way to look anywhere
+except straight out over its own point, and the light lies behind it the whole time like a coat it
+never takes off.
+
+The line is not for the arrowhead.
+
+The line is for you.
+
+Step again and the trail grows. Two steps, one longer line, your moves added up:
+
+#+BEGIN_SRC paperlang
+fw 50
+fw 50
+#+END_SRC
+
+Nothing was drawn just now. Something *walked*, and the line is the memory of the walking. (When you
+want it to move and leave the dark unmarked behind it, you lift the pen: that is [[id:prim-jmp][=jmp=]].)
+
+The one who walks — [[id:prim-head]] · the line it keeps — [[id:prim-path]] · the step itself — [[id:prim-fw]].
+
+** Where it stands, and which way it looks
+:PROPERTIES:
+:ID: gs-place
+:TYPE: reference
+:END:
+
+Where did the walk begin? Back there, at the spot it started from. That spot has a name, the
+*origin*, and the arrowhead never forgets it: it is home. And where is the arrowhead /now/? Wherever
+the last step left it. That spot is its *position*, and every step you walk hands it a new one.
+
+Now you want to go off to the side. But a step only goes forward. That is the one thing =fw= does,
+and it does it well. So first you turn; then you walk.
+
+#+BEGIN_SRC paperlang
+fw 50
+rt 90
+fw 50
+#+END_SRC
+
+Watch what [[id:prim-rt][=rt=]] did. Nothing moved on the page. No line, no mark, all of it just as
+it was. Yet something has changed. What is it? The arrowhead has turned its head — and the next =fw=
+follows where it looks. A corner comes out of nowhere. The *direction* it is facing is its *heading*,
+the word for where your head points: turn to look down a new street, and your feet follow. Turning
+/sets/ the heading; stepping /spends/ it.
+
+Two words, then. =fw= to step, =rt= to turn, each doing its one thing well. Down there they are not
+two words among many. They are the entire language, and everything that has ever happened in that
+world was said with them.
+
+Where you are — [[id:prim-position]] · which way you face — [[id:prim-heading]].
+
+** Say it once, walk it many
+:PROPERTIES:
+:ID: gs-loop
+:TYPE: reference
+:END:
+
+Look again at that corner. A step, a turn. You have walked this before, out in the world: round a
+city block, four corners the same, until you are standing at the very corner you set out from. Walk it
+on the page by hand, corner by corner:
+
+#+BEGIN_SRC paperlang
+fw 50
+rt 90
+fw 50
+rt 90
+fw 50
+rt 90
+fw 50
+rt 90
+#+END_SRC
+
+A square, burning on the dark. The arrowhead is back where it began, facing just the way it started,
+and it did not aim for that and does not know it happened. But look at what your own hands just did.
+The same two lines, over and over: /fw 50, rt 90/ · /fw 50, rt 90/ · four times the same. You are only
+acting out one move, again and again.
+
+When the action repeats, you should be able to /say/ it once. And you can:
+
+#+BEGIN_SRC paperlang
+loop 4 do
+  fw 50
+  rt 90
+end
+#+END_SRC
+
+The very same square. The long way and this one are /the same walk/. That is all =loop= is, one move
+said once and repeated. And here is where a dark world with two words in it stops being small: a few
+steps and turns, /repeated/, will walk out almost any figure there is. Change the =4= to =36= and the
+=90= to =10=. Something comes round to meet you.
+
+Doing it again — [[id:prim-loop]] · the step and the turn it repeats — [[id:prim-fw]],
+[[id:prim-rt]] · the path that closes and brings you home — [[id:frag-roundness]] ·
+[[id:frag-the-wonderland-society]].
+
+** One step after another
+:PROPERTIES:
+:ID: gs-time
+:TYPE: reference
+:END:
+
+The arrowhead does all this in an order. This step, then that step, never both at once. That order is
+*time*, and the arrowhead lives one moment after the next, just as you do. Mostly it walks too fast to
+follow, so you can ask it to linger and let the moments land:
+
+#+BEGIN_SRC paperlang
+fw 50
+wait 1
+rt 90
+wait 1
+fw 50
+#+END_SRC
+
+Slow it down and you can watch the figure being /made/, which is a different thing from seeing it
+finished. Where the arrowhead /is/, which way it /faces/, how far it has come in /time/. Take all
+three together and that is its *state*. That is the whole of what it carries down there. Every command
+you give changes one part of it and walks on.
+
+Letting a moment pass — [[id:prim-wait]] · one moment after the next — [[id:prim-time]] ·
+all you carry, taken together — [[id:prim-state]].
+
+** The one dark everybody shares
+:PROPERTIES:
+:ID: gs-world
+:TYPE: reference
+:END:
+
+Every mark so far has landed in the same place. The *world*, that one wide dark. It is not yours. It
+is the ink everyone draws into and everyone can see, which is what makes it worth drawing into at all.
+
+And when you want a corner of it to yourself, you open a little room and step inside:
+
+#+BEGIN_SRC paperlang
+as room do
+  fw 50
+  rt 90
+  fw 50
+end
+#+END_SRC
+
+Inside =as room do … end= the arrowhead walks exactly as before. But it starts from the room's /own/
+home now, and carries the room's /own/ sense of which-way: its own *frame*. The world is the frame we
+all share. A room is one of your own, born where you open it and tidied away when you close it. And a
+walker that can carry its own frame into a world full of others is the beginning of a great deal.
+
+A room you can step into — [[id:prim-as]] · the names the room keeps — [[id:prim-world]].
+
+** The stargazer who was looking the wrong way
+:PROPERTIES:
+:ID: gs-stargazer
+:TYPE: reference
+:END:
+
+Far off, and above, though neither of those words means anything down in the ink, there is a
+stargazer, and he has been watching that dark a long time.
+
+You can see how the mistake was made. Look into it from where he sits and it is black and enormous and
+scattered with bright figures, and that is a sky. So he did what you do with a sky. He wrote it down.
+He has books of it: a ring, a six-sided thing, squares in a hundred sizes, each one drawn and dated
+and named. For years he believed they were simply /there/, that they had always been there, the way
+constellations have always been there, and that his whole work was to look harder and miss fewer.
+
+Tonight he caught one early.
+
+There was nothing. Then a line, going out. Then it stopped. Then it turned. And he understood, with
+the particular cold of a man who has been wrong for years in an interesting way, that he had never
+been looking at squares.
+
+He had been looking at something walking one.
+
+He has not slept since. If the squares were walked then the ring was walked, and the six-sided thing
+was walked, and every figure in every book he owns is the wake of something small that only knows how
+to step and how to turn. His constellations have hands. And if that is true of the dark down there, he
+keeps thinking, then what about the dark up here, the real one, the one over my own roof, that I have
+spent my whole life writing down and never once saw being made?
+
+There is one thing he wants now and cannot get. He wants to know what happens at a *corner*. Not a
+corner like the arrowhead's. A place where shapes crowd in together around a single point until there
+is only a little room left over, and something has to give. He has a suspicion about what gives. He
+cannot go down and settle it. That world has no door in it that opens his way, and he has had a long
+time to make peace with that.
+
+You are not stuck where he is.
+
+You have the two words, and the arrowhead does whatever you say. Send it where he has never been able
+to follow, and find out what the corner does: [[id:frag-keplers-world]].

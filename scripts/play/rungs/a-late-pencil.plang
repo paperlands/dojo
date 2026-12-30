@@ -1,0 +1,49 @@
+hide
+let arrive = 3
+jmpto -80 -60
+let wheel
+let twin = (wheel.x+160,wheel.y)
+jmpto 0 0
+
+color silver
+let left = trace wheel world
+let right = trace twin world
+bold 5
+color coral
+let tip = path((wheel.x-2,wheel.y),(wheel.x+2,wheel.y))
+color teal
+let echo = path((twin.x-2,twin.y),(twin.x+2,twin.y))
+
+as wheel do
+  hide
+  color silver
+  bold 1
+  turnSpeed 45
+  arc 60 180
+end
+
+wait arrive
+jmpto wheel.position
+let one
+jmpto twin.position
+let two
+jmpto 0 0
+color coral
+bold 2
+let seen = trace wheel world
+color teal
+let inherited = trace twin world
+wait (5-arrive)
+
+color goldenrod
+bold 4
+as one do
+  show 8
+  speed 45
+  path seen
+end
+as two do
+  show 8
+  speed 45
+  path inherited
+end

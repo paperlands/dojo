@@ -1,0 +1,14 @@
+def bloom px py do
+  jmpto px py
+  loop 24 do
+    let r = 12+36*random
+    fw r
+    jmp -r
+    rt 15
+  end
+end
+
+beColour silver
+let trail = trace pointer
+beColour gold
+let flower = bloom pointer.x pointer.y

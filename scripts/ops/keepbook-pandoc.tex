@@ -1,0 +1,51 @@
+% keepbook-pandoc.tex — the document skeleton pandoc fills in.
+%
+% Pandoc's default LaTeX template loads lmodern and unicode-math whatever the
+% document is. Neither is wanted here: the design (keepbook.tex) sets its own
+% faces through fontspec, and lmodern is absent on a minimal TeX install, where
+% `\usepackage{lmodern}` stops the build outright. This skeleton keeps what the
+% writer actually emits for this book — headings, paragraphs, emphasis, inline
+% code — and nothing else, so the PDF depends on the fonts it names and no
+% more.
+%
+% The design is included as a header: skeleton here, design there.
+
+\documentclass[
+$if(fontsize)$$fontsize$,$endif$
+$if(papersize)$$papersize$paper,$endif$
+$for(classoption)$$classoption$,$endfor$
+]{book}
+
+\usepackage{xcolor}
+
+$for(header-includes)$
+$header-includes$
+$endfor$
+
+\usepackage{hyperref}
+% what the writer assumes, and where it lives in pandoc's own template
+\providecommand{\tightlist}{%
+  \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\providecommand{\pandocbounded}[1]{#1}
+\setlength{\emergencystretch}{3em}
+
+% hyperref's XeTeX driver measures a 2pt margin around every link with a
+% dingbat loaded at 1sp from pzdr.tfm — a font that ships with TeX Live's
+% fontsrecommended package, which this install lacks. The margin only pads the
+% link rectangle and is never visible (the book's links are coloured, not
+% boxed), so the box is left as it is rather than letting a missing dingbat
+% stop the typesetting.
+\ifxetex\renewcommand{\XeTeXLinkBox}[1]{#1}\fi
+
+\hypersetup{%
+  pdftitle={$title$},
+  pdfauthor={$author$},
+  pdfsubject={$date$},
+  colorlinks=true,
+  linkcolor=kink,
+  urlcolor=kaccent,
+  pdfcreator={pandoc · xetex}}
+
+\begin{document}
+$body$
+\end{document}

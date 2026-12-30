@@ -1,0 +1,31 @@
+hide
+jmpto 0 -170
+let M
+jmpto 0 0
+
+let t = M.x
+let rise = t - 120
+let bend = t*(240-t)/240
+let high = rise + bend
+let low = rise - bend
+
+let L = (t-270,rise,0)
+let R = (t+30,rise,0)
+let L.y <= high
+let R.y <= low
+
+let upper = (t-270,high,0)
+let lower = (t+30,low,0)
+beColour silver
+let leftLimit = trace upper
+let rightLimit = trace lower
+beColour steelblue
+let blue = trace L
+beColour gold
+let goldPath = trace R
+
+as M do
+  beColour silver
+  speed 60
+  fw 240
+end

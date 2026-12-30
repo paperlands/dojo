@@ -46,7 +46,7 @@ test('a follower that has left the world is not followed, and the offer is untou
     const offered = offeredFor(A, [3, 0, 0])
     const pose = offered.pose
     const before = worldOfAll(host, ['A', 'B', 'C'])
-    scheduler.registry.delete(C.id)   // the follower is retired; its law still points at it
+    scheduler.root._registry.delete(C.id)   // the follower is retired; its law still points at it
     assert.equal(programFollowing(offered, A, scheduler.registry, scheduler.laws, lawWorld), null,
         'a retired member is a decline, never a guessed placement')
     assert.strictEqual(offered.pose, pose, 'the offered pose is the same object')

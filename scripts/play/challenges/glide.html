@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The mirror that walks · Dojo</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="garden.css">
+<link rel="stylesheet" href="crystal.css">
+<style>
+#tools button{font-size:17px}
+#ops{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:12px 0}
+#ops button{border-radius:10px;font:18px Georgia,serif}
+#distance{width:100%;accent-color:var(--blue);cursor:pointer;margin:10px 0}
+#bead label{display:flex;justify-content:space-between}
+#where{font-size:15px}
+#record{margin-bottom:0}
+#verdict{line-height:1.3}
+#ink{margin:15px auto;width:min(100%,600px)}
+#ink svg{background:none;max-height:none;cursor:grab;touch-action:pan-y}
+#world text{font:600 15px system-ui,sans-serif}
+#ink p{text-align:center}
+#ink label{margin:10px 0}
+#world .bead{cursor:ew-resize;touch-action:none}
+</style>
+<main>
+  <div class="top"><a href="screws.html">← The third staircase</a><span class="kicker">DOJO &nbsp; / &nbsp; CRYSTAL GARDEN</span></div>
+  <header><h1>The mirror that walks</h1>
+    <p>Put a bead on the blue plane. Can you make it stay still?</p>
+  </header>
+  <div id="tools" role="group" aria-label="Choose the position of the diagonal mirror">
+    <button data-slide="0">Mirror through the centre</button><button data-slide="1">Mirror moved aside</button>
+  </div>
+  <p id="error" role="alert">Growing the garden…</p>
+  <article>
+    <figure>
+      <div class="top"><strong id="group"></strong><button id="above" aria-pressed="false">From above</button></div>
+      <svg viewBox="0 0 500 436" id="world" role="img" aria-label="The gold bead starts the walk. Coral marks its final position."></svg>
+      <label>Turn the view <input id="angle" type="range" min="-180" max="180" value="-53"></label>
+      <figcaption id="caption"></figcaption>
+    </figure>
+    <section>
+      <h2>Find a still point</h2>
+      <p>Turn a quarter around the upright axis (R), then reflect in the diagonal mirror (D). Call this move G.</p>
+      <div id="ops" role="group" aria-label="Move the bead">
+        <button data-word="G">G once</button><button data-word="GG">G twice</button>
+        <button data-word="RD">R then D</button><button data-word="D">D alone</button>
+      </div>
+      <div id="bead">
+        <label for="distance">Across the plane <output id="offset" for="distance"></output></label>
+        <input type="range" id="distance" min="-30" max="30" value="-18">
+        <div class="row"><button id="on">Put bead on plane</button><button id="off">Move off</button></div>
+      </div>
+      <div id="record" role="status"><p id="word"></p><p id="where"></p><p id="verdict"></p><p id="gap" class="small"></p></div>
+    </section>
+  </article>
+  <aside>
+    <h2>Which mirror moved?</h2>
+    <p>Try <b>G once</b>. Slide the bead until the distance is as small as possible. Can you get below 50? Move the mirror through the centre and try again.</p>
+    <p>With the mirror moved aside, put the bead on the plane. Try <b>D alone</b>, then <b>G once</b>. The bead starts on both planes. Which operation leaves it there?</p>
+    <p>Look <b>from above</b>. Compare <b>R then D</b> with <b>G once</b>. Same landing, different evidence. Try <b>G twice</b>, then switch the mirror back through the centre.</p>
+  </aside>
+  <details id="garden"><summary>Grow the crystal · 8 sprigs to 216</summary>
+    <p>The experiment above moves a sprig to follow the bead. Here is the original Paperlang drawing. Teal shows four turns of one sprig. Coral shows four turns of its image under G. The colours are guides.</p>
+    <figure id="ink">
+      <div class="row"><button id="wide" aria-pressed="false">27 cells</button><button id="shadow" aria-pressed="true">From above</button></div>
+      <svg id="patch" viewBox="0 0 500 436" role="img" aria-label="Eight sprigs per cell in a primitive tetragonal crystal"></svg>
+      <label>Turn the garden <input type="range" id="spin" min="-180" max="180" value="0"></label>
+      <figcaption id="count"></figcaption>
+    </figure>
+  </details>
+  <details><summary>Read the Paperlang drawing</summary>
+    <p>Change <code>slide</code> between 0 and 1. D is a mirror in both drawings. R uses two mirrors. The same G takes a bead or an entire sprig.</p>
+    <pre id="code"></pre>
+  </details>
+  <details><summary>Why the glide has no still point</summary>
+    <p>The cell measures 100 × 100 × 80. Put the diagonal mirror at x + y = d, with d either 0 or 50. R takes (x, y) to (−y, x). D takes that to (d − x, d + y). Height never changes.</p>
+    <p>So G reflects across the vertical plane x = d/2 and travels d units along y. When d = 50, even a point in that plane moves 50 units. The plane returns to itself as a set. No individual point stays put. Twice gives a whole-cell translation.</p>
+    <p>In P4mm the diagonal mirrors meet the fourfold axes. In P4bm they miss them. The diagonal planes are still true mirrors; the planes normal to x and y now carry glides. No whole-cell shift can cancel a half-cell slide. The top views have wallpaper types p4m and p4g.</p>
+  </details>
+  <footer><a href="index.html">Geometry garden</a><a href="crystal.html">The fourfold garden</a></footer>
+</main>
+<script type="module" src="glide.js"></script>
+</html>

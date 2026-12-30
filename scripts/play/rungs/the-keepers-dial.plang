@@ -1,0 +1,133 @@
+hide
+let clock
+let beat = mod(clock.x,16)
+let tide = 1+(clock.x-beat)/16
+fn wind(j) (j<3)+(j==5)-(j==3)-(j==4)
+fn ripple(j) (j>=6)*(j<=8)
+fn current(a,j) wind(j)*sin(a)+ripple(j)*sin(6*a)
+fn rim(r,a) (r*cos(a),r*sin(a))
+fn edge(a) rim(sqrt(4100-1000*(1+current(a,tide))),a)
+fn lip(a) rim(sqrt(3100),a)
+fn bank(a) rim(sqrt(4100),a)
+
+color silver
+let inside = path(lip,steps(0..360,96))
+let outside = path(bank,steps(0..360,96))
+color coral
+bold 2
+let dye = path(edge,steps(0..360,96))
+
+let blue = (60-8*(beat-10)*(beat>10),-80)
+let buoy = (60,-80)
+color steelblue
+bold 4
+let grain = path((blue.x,-76),(blue.x,-82))
+color goldenrod
+let cross = path((buoy.x,-76),(buoy.x,-72))
+
+def record row answer do
+  hide
+  fn column 14*(tide-5)
+  bold 3
+  when answer do
+    color teal
+    jmpto column-3 row-2
+    goto column+3 row+2
+  end
+  when 1-answer do
+    color coral
+    jmpto column-3 row+2
+    goto column+3 row-2
+  end
+end
+let prediction = when "forecast" result do
+  record 96 result
+end
+let decision = when "permit" result do
+  record 86 result
+end
+
+let needle = when "add" angle do
+  hide
+  color goldenrod
+  bold 3
+  jmpto rim(43,angle)
+  goto rim(71,angle)
+end
+
+as keeper do
+  hide
+  fn spokes 12
+  fn shift 15
+  fn phase 0
+  fn stride 360/spokes
+  fn tolerance 0.00001
+  fn squared(p) p.x^2+p.y^2
+  fn gap(a) squared(edge(a))-squared(lip(a))
+
+  let offset = phase
+  fn tip(i) rim(36+6*(mod(i,2)==0),stride*i/2+offset)
+  color slategray
+  bold 1
+  let dial = path(tip,steps(0..2*spokes,2*spokes))
+
+  let C = (blue.x,-86)
+  let old = C
+  color purple
+  bold 5
+  let mark = path((old.x-4,-86),(old.x+4,-86))
+
+  wait 0.0625
+  loop 9 do
+    let C = (blue.x,-86)
+    fn clear 1
+    fn pending 0
+    loop p in needle.path do
+      when p.start do
+        fn dx p.x
+        fn dy p.y
+        fn pending 1
+      end
+      when pending*(1-p.start) do
+        fn pending 0
+        fn sight atan2(dy,dx)
+        shout "consult" sight
+        fn clear clear*(gap(sight)<=tolerance)
+      end
+    end
+    shout "forecast" clear
+
+    wait 0.75
+    when clear do
+      fn best 0
+      shout "survey" phase
+      fn bearing phase
+      loop spokes do
+        fn depth gap(bearing)
+        when (depth>tolerance)*(depth>best+tolerance) do
+          fn best depth
+          fn pick bearing
+        end
+        fn bearing bearing+stride
+      end
+      when best>tolerance do
+        fn clear 0
+        shout "add" pick
+      end
+      when clear do
+        let C = (buoy.x,-86)
+        fn phase mod(phase+shift,stride)
+      end
+    end
+    shout "permit" clear
+    wait 1.25
+  end
+end
+
+as clock do
+  hide
+  loop 143 do
+    wait 0.125
+    jmp 1
+  end
+end

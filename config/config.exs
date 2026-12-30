@@ -63,6 +63,11 @@ config :esbuild,
       ~w(js/app.js js/keep/journal.worker.js --bundle --target=es2022 --outdir=../priv/static/assets/js --alias:@=.),
     cd: Path.expand("../assets", __DIR__),
     env: %{"NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]}
+  ],
+  dojo_video: [
+    args:
+      ~w(js/turtling/export/video.js --bundle --format=esm --target=es2022 --outdir=../priv/static/assets/js),
+    cd: Path.expand("../assets", __DIR__)
   ]
 
 # Configure tailwind (the version is required).

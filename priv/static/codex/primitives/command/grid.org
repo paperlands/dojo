@@ -1,0 +1,28 @@
+* grid — THE MEASURED FLOOR
+:PROPERTIES:
+:ID: prim-grid
+:TYPE: primitive
+:PRIMITIVE: state
+:OF: codex-prim-frame-target
+:PART_OF: [[id:codex-prim-frame-target]]
+:LINEAGE: [[id:turtle-prim-commands]]
+:GROUND: =deck.ex:19= · [[id:turtle-prim-commands]]
+:END:
+#+title: grid — The Measured Floor
+#+FILETAGS: :codex:primitive:command:form:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*Roll out a floor of squares beneath us. Now we can see exactly how far each step carries, and name
+the very spot we stand on.*
+
+Without a grid, the walk knows only /forward/ and /turn/. It has no ruler, no map. Lay one down, and
+every place in the world gets a name: a pair of numbers. The walk you could only feel, you can now
+measure.
+
+#+BEGIN_SRC paperlang
+grid 100 10    # big squares 100 wide, with 10 little squares inside each
+fw 100         # exactly one big square forward — now we can measure our walk
+#+END_SRC
+
+/will serve./ Giving the walk a measure and a map — the ground beneath /the coordinate ground/, and the reason we can later say /go to this exact spot/.

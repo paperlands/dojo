@@ -173,7 +173,7 @@ describe("pullHistory: lazy read-only work page", () => {
     })
 })
 
-describe("pullImage: available PNG content gate (not decoded)", () => {
+describe("pullImage: available raster content gate (not decoded)", () => {
     const response = (type, bytes, ok = true) => ({
         ok,
         headers: { get: () => type },
@@ -187,7 +187,22 @@ describe("pullImage: available PNG content gate (not decoded)", () => {
         assert.deepEqual(got.bytes, PNG.bytes)
     })
 
-    test("rejects non-PNG content type, empty body, and bad signature", async () => {
+    test("allows JPEG and WebP signatures only under their own media types", async () => {
+        for (const [type, binary] of [
+            ["image/jpeg", "\xff\xd8\xff\xe0"],
+            ["image/webp", "RIFF\x10\0\0\0WEBPVP8 "],
+            ["image/webp", "RIFF\x10\0\0\0WEBPVP8L"],
+            ["image/webp", "RIFF\x10\0\0\0WEBPVP8X"],
+        ]) {
+            const bytes = Uint8Array.from(binary, c => c.charCodeAt(0))
+            const pull = header => pullImage(ID, { fetchImpl: async () => response(header, bytes) })
+            assert.deepEqual(await pull(type + "; charset=utf-8"), { type, bytes })
+            assert.equal(await pull("image/png"), null)
+            assert.equal(await pull("image/svg+xml"), null)
+        }
+    })
+
+    test("rejects mismatched content type, empty body, and bad signature", async () => {
         for (const res of [
             response("application/octet-stream", PNG.bytes),
             response("image/png", new Uint8Array()),

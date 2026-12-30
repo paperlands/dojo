@@ -1,0 +1,52 @@
+hide
+def drive body angle rate do
+  as body do
+    turnSpeed rate
+    lt angle
+  end
+end
+
+as dial do
+  color steelblue
+  loop 12 do
+    jmp 108
+    bold 2
+    fw 12
+    jmp -120
+    rt 6
+    bold 1
+    loop 4 do
+      jmp 115
+      fw 5
+      jmp -120
+      rt 6
+    end
+  end
+end
+
+lt 90
+as hour do
+  as hand do
+    color steelblue
+    bold 4
+    fw 62
+  end
+end
+as minute do
+  as hand do
+    color gold
+    bold 2
+    fw 94
+  end
+end
+as second do
+  as hand do
+    color coral
+    jmp -15
+    fw 119
+  end
+end
+
+let hour.turn = minute.turn/12
+let minute.turn = second.turn/60
+drive second -21600 1800

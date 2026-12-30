@@ -1,0 +1,13 @@
+as A do
+  loop 32 do
+    wait 0.1
+    fw (10*(count+1))
+    rt 90
+  end
+end
+
+color skyblue
+loop 8 do
+  wait 0.4
+  goto A
+end

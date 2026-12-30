@@ -1,0 +1,31 @@
+hide
+jmpto 30 -115
+let hand
+let hand.y=-115
+let hand.z=0
+let hand.x>=-110
+let hand.x<=110
+
+fn first hand.x
+let remembered=first
+let now=hand.x
+fn f(x) x*x/120-30
+fn tangent(x) f(remembered)+2*remembered*(x-remembered)/120
+
+let offset=now-remembered
+let gap=f(now)-tangent(now)
+let error=120*gap-offset*offset
+
+color steelblue
+bold 1
+let rail=path((-110,-115),(110,-115))
+let rise=path((now,-115),(now,tangent(now)))
+color teal
+bold 2
+fn graph(x) (x,f(x))
+let curve=path(graph,steps(-110..110,88))
+color goldenrod
+let line=path((-110,tangent(-110)),(110,tangent(110)))
+color coral
+bold 4
+let difference=path((now,tangent(now)),(now,f(now)))

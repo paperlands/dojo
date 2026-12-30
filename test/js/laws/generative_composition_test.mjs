@@ -236,7 +236,7 @@ test("G1: inherited display style is part of an attached construction", () => {
     clean(result)
     const F = result.host.children.get("F")
     assert.equal(F.runIncarnation, 2)
-    assert.equal(F.actorState.style.showTurtle, false)
+    assert.equal(F.actorState.headSize, false)
     assert.deepEqual(ends(result.trace, "F").at(-1), [2, 0, 0])
 })
 

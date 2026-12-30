@@ -1,0 +1,23 @@
+let O = (0,0)
+color silver
+jmpto 0 -100
+arc 100 360
+jmpto -160 -140
+goto 160 -140
+
+color coral
+jmpto 0 -140
+let W
+let W.y = -140
+let W.z = 0
+let L = (W.x-20,-115)
+let R = (W.x+20,-115)
+
+color teal
+jmpto 0 100
+let P
+let P.z = 0
+let distance(P,O) = 100
+let P.x >= W.x-20
+let P.x <= W.x+20
+let ink = trace P world

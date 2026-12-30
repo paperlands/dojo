@@ -364,7 +364,7 @@ try {
     if (held0 === "NO EDITOR") { console.error("dragnode: editor never mounted"); process.exit(2); }
     await sleep(Number(waitMs));
     const snap = () => s.evalJs(`(() => { const w = window.__probe.read(); const a = {};
-      for (const x of w.ambients) if (['A','B','D'].includes(x.name)) a[x.name] = (x.state && x.state.at) || x.transform.pos;
+      for (const x of w.ambients) if (['A','B','D'].includes(x.name)) a[x.name] = x.world.pos;
       return { rev: w.revision, a,
         laws: w.laws.map(l => ({ f: l.feature, r: l.radius ?? null, at: l.observedInputs ?? null })),
         held: w.held, controlsEnabled: w.controlsEnabled, handMoves: w.handMoves,

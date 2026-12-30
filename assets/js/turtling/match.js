@@ -1,9 +1,3 @@
-// Pattern matching for event names — pure string scanning.
-// Shared between executor (when handler) and nerve (signal filter).
-// Literal characters match literally, [var] captures up to next literal (or end).
-// [_] matches but discards. Numeric captures coerce to number.
-// No brackets → exact match. No special treatment of dots.
-// Returns null (no match) or object of captured bindings.
 export function matchPattern(pattern, eventName) {
     if (!pattern.includes('[')) {
         return pattern === eventName ? {} : null
@@ -21,7 +15,6 @@ export function matchPattern(pattern, eventName) {
             const name = pattern.slice(pi + 1, close)
             pi = close + 1
 
-            // Find next literal to bound capture
             let nextLit = null
             if (pi < plen && pattern[pi] !== '[') {
                 const nb = pattern.indexOf('[', pi)

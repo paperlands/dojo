@@ -1,0 +1,73 @@
+* WAVES *
+:PROPERTIES:
+:ID: frag-waves
+:TYPE: pattern
+:INVARIANCE: progress
+:THEME: Shapes Change
+:STATE: interwoven
+:TOWARD: [[id:codex-vision-movement]]
+:LINEAGE: [[id:codex-corpus-beast-fable]] [[id:codex-corpus-feynman]] [[id:codex-vision-movement]]
+:END:
+#+title: Waves
+#+FILETAGS: :codex:fragment:shapes:change:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+The Snake who had learned to lengthen its step ran for the edge of the page and would have gone
+forever if the room had let it ([[id:frag-spiral][Spiralling to the End]]).
+
+The sea watched from the margin, breathing in and out, and would not follow.
+
+"You climb," said the sea, "and you never come back. That is not a life. That is an escape."
+
+"I am growing," said the Snake. "Home fell behind. The tip will not wait under my chin."
+
+"I climb too," said the sea. "One, two, three, the same hunger as yours. But I come back. That is my
+whole pride. Watch."
+
+How does a climb refuse to run away?
+
+#+BEGIN_SRC paperlang
+def tide x do
+  fw 100*sin[x]
+  rt 90
+  wait 0.01
+  tide x+1
+end
+
+tide 0
+#+END_SRC
+
+The count still climbs. The step will not escape. Out. Back. Out. Back. Nowhere in the rule is a
+picture of the sea. The sea is what the walk leaves when the climb is real and the step keeps folding
+home, push and pull between less than nothing and a little more than nothing, blown large enough to
+see. Your heart does the same, if you put a hand on it. A swing under a tree does the same. Something
+in the world has always known how to return without finishing.
+
+The Snake watched a long while.
+
+"You did not stop," it said.
+
+"I never stop," said the sea. "I refuse to escape."
+
+An Owl sat on a post at the edge of the well and listened.
+
+"Last call is one gift," said the Owl. "Return is another."
+
+The Snake has not chosen yet. Some nights it lengthens. Some nights it listens to the tide. Climb
+makes growth. Return makes rhythm. The room will still quiet a self-calling song near three hundred
+and sixty turns. That is the room's mercy. The sea's law is older.
+
+- Louder sea, quieter sea. =200*sin[x]=, then =20*sin[x]=. How far does the breath reach?
+- Quicker tide. =100*sin[2*x]=, then =sin[3*x]=. What did doubling do to the beat?
+- Sea that also grows. =fw x + 50*sin[x]=. A pulse that climbs:
+  [[id:frag-shapeshifting][Shapeshifting]].
+- Soften the turn. Change =rt 90=. Does the breath lean?
+- When the sea must finish, the well still waits:
+  [[id:frag-spiral][Spiralling to the End]].
+
+The coil is still lengthening, listening for a pride it does not own. The sea is still breathing when
+you look away.
+
+Built from [[id:frag-footprints]]. · [[id:frag-spiral]] · [[id:frag-roundness]] ·
+[[id:frag-shapeshifting]].

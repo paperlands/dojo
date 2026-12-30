@@ -1,0 +1,14 @@
+let O = (0,0,0)
+let turn = [1,1,0] * [1,0,0]
+fn image(g,k,p) (O.x,O.y,O.z) + k*act(g,p-O.position)
+let Q = image(turn,1,world.position)
+let D = image(1,2,world.position)
+
+beColour coral
+let orbit = trace Q
+beColour goldenrod
+let enlarged = trace D
+beColour steelblue
+fw 60
+lt 90
+fw 30

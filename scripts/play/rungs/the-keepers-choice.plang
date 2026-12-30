@@ -1,0 +1,115 @@
+hide
+fn anchor 75
+fn model 0
+fn rival 3
+fn spokes 12
+fn extra 1
+fn tolerance 0.00001
+fn gap(a,k) 1000*cos(6*(a-anchor))*cos(k*(a-anchor))
+fn rim(r,a) (r*cos(a),r*sin(a))
+fn place(d,a) rim(65+d/40,a)
+fn level(a) place(0,a)
+fn blue(a) place(gap(a,model),a)
+fn red(a) place(gap(a,rival),a)
+
+color silver
+let lip = path(level,steps(0..360,96))
+color steelblue
+bold 2
+let first = path(blue,steps(0..360,192))
+color coral
+let second = path(red,steps(0..360,192))
+
+fn available 1
+let water = when "ask" a do
+  hide
+  when available do
+    fn available 0
+    wait 1
+    fn world 3
+    fn wet gap(a,world)
+    color goldenrod
+    bold 7
+    jmpto place(wet-80,a)
+    goto place(wet+80,a)
+    shout "answer" wet
+  end
+end
+
+let ruler = when "draw" n do
+  hide
+  color slategray
+  bold 1
+  loop n do
+    wait 0.125
+    fn ray mod(anchor+360*count/n,360)
+    jmpto blue(ray)
+    goto red(ray)
+  end
+end
+
+fn best 0
+def compare n do
+  shout "draw" n
+  wait 0.125*(n+1)
+  fn pending 0
+  loop p in ruler.path do
+    when p.start do
+      fn u p.x
+      fn v p.y
+      fn pending 1
+    end
+    when pending*(1-p.start) do
+      fn pending 0
+      fn span sqrt((p.x-u)^2+(p.y-v)^2)
+      when span>best+tolerance do
+        fn best span
+        fn pick mod(atan2(v,u)+360,360)
+      end
+    end
+  end
+end
+
+loop 1+(extra>0) do
+  when best<=tolerance do
+    compare (spokes+count*extra)
+  end
+end
+
+let contrast = best*40
+when best>tolerance do
+  let bearing = pick
+  let predictedA = gap(pick,model)
+  let predictedB = gap(pick,rival)
+  color goldenrod
+  bold 3
+  jmpto rim(12,pick)
+  goto rim(98,pick)
+  shout "commit" pick
+  let judge = when "answer" d do
+    hide
+    fn fitsA abs(d-predictedA)<=tolerance
+    fn fitsB abs(d-predictedB)<=tolerance
+    shout "first" fitsA
+    shout "second" fitsB
+    color purple
+    when fitsA do
+      color steelblue
+    end
+    when fitsB do
+      color coral
+    end
+    bold 6
+    jmpto rim(98,pick)
+    goto rim(107,pick)
+  end
+  wait 1
+  shout "ask" pick
+end
+when best<=tolerance do
+  color purple
+  bold 4
+  jmpto -6 0
+  goto 6 0
+  shout "save" 1
+end

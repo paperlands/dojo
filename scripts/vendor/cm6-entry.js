@@ -21,6 +21,7 @@ export {
   scrollPastEnd,
   gutter,
   GutterMarker,
+  gutterLineClass,
 } from "@codemirror/view"
 
 export {
@@ -74,6 +75,17 @@ export {
   closeCompletion,
   acceptCompletion,
   completionStatus,
+  selectedCompletion,
+  selectedCompletionIndex,
+  moveCompletionSelection,
+  snippetCompletion,
+  snippetKeymap,
+  hasNextSnippetField,
+  hasPrevSnippetField,
+  nextSnippetField,
+  prevSnippetField,
+  clearSnippet,
+  pickedCompletion,
 } from "@codemirror/autocomplete"
 
 export { MergeView, unifiedMergeView, updateOriginalDoc, getOriginalDoc } from "@codemirror/merge"

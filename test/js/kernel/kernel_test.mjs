@@ -259,6 +259,7 @@ describe("createArena — one lifetime, no individual free", () => {
         assert.throws(() => a.add(() => {}), /use after destroy/)
         assert.throws(() => a.child(), /use after destroy/)
         assert.throws(() => a.clear(), /use after destroy/)
+        assert.throws(() => a.pass(), /use after destroy/)
     })
 
     test("clear resets without destroying — arena stays alive for reuse", () => {
@@ -301,6 +302,149 @@ describe("createArena — one lifetime, no individual free", () => {
         root.destroy()
         // mid.destroy runs before root's cleanups; leaf before mid's.
         assert.deepEqual(order, ["leaf", "mid", "root"])
+    })
+
+    test("pass() — take supersedes prior commits; current observes without bumping; destroy kills all", () => {
+        const a = createArena()
+        const lane = a.pass()
+        const initial = lane.current()
+        assert.equal(initial(), true)
+
+        const first = lane.take()
+        assert.equal(initial(), false, "taking supersedes initial generation")
+        assert.equal(first(), true)
+
+        const observer = lane.current()
+        assert.equal(first(), true, "current() does not advance the lane")
+        assert.equal(observer(), true)
+
+        const second = lane.take()
+        assert.equal(first(), false, "stale pass cannot commit")
+        assert.equal(observer(), false, "observer of prior generation is voided")
+        assert.equal(second(), true)
+
+        a.destroy()
+        assert.equal(second(), false, "destroyed arena voids active pass")
+        assert.equal(lane.take()(), false, "late take on dead arena yields dead predicate")
+        assert.equal(lane.current()(), false, "late current on dead arena yields dead predicate")
+    })
+
+    test("pass() — independent lanes do not cancel each other; child arena inherits parent death", () => {
+        const parent = createArena()
+        const child = parent.child()
+        const fold = child.pass()
+        const copy = child.pass()
+
+        const onFold = fold.take()
+        const foldSeenByCopy = fold.current()
+        const onCopy = copy.take()
+        assert.equal(onFold(), true, "copy lane does not cancel fold lane")
+        assert.equal(foldSeenByCopy() && onCopy(), true)
+
+        const nextCopy = copy.take()
+        assert.equal(onCopy(), false, "second copy cancels first copy")
+        assert.equal(onFold(), true, "fold remains unaffected")
+        assert.equal(foldSeenByCopy() && nextCopy(), true)
+
+        const nextFold = fold.take()
+        assert.equal(foldSeenByCopy(), false, "refold voids copy bound to prior fold")
+        assert.equal(nextFold(), true)
+
+        parent.destroy()
+        assert.equal(nextFold(), false, "parent destroy voids child arena passes")
+    })
+
+    test("add() runs duplicate function references in LIFO order", () => {
+        const a = createArena()
+        let count = 0
+        const bump = () => { count += 1 }
+        a.add(bump)
+        a.add(bump)
+        a.destroy()
+        assert.equal(count, 2)
+    })
+
+    test("raf() self-retires on fire and cancels without firing on destroy", () => {
+        const origRaf = globalThis.requestAnimationFrame
+        const origCancel = globalThis.cancelAnimationFrame
+        let nextId = 1
+        const queue = new Map()
+        const cancelled = []
+        globalThis.requestAnimationFrame = (fn) => {
+            const id = nextId++
+            queue.set(id, fn)
+            return id
+        }
+        globalThis.cancelAnimationFrame = (id) => {
+            cancelled.push(id)
+            queue.delete(id)
+        }
+        try {
+            const a = createArena()
+            const seen = []
+            const first = a.raf((t) => seen.push(["first", t]))
+            queue.get(first)(16)
+            queue.delete(first)
+            assert.deepEqual(seen, [["first", 16]])
+
+            const second = a.raf((t) => seen.push(["second", t]))
+            const staleCb = queue.get(second)
+            a.destroy()
+            assert.deepEqual(cancelled, [second], "fired raf self-retired; only live raf was cancelled")
+            staleCb(32)
+            assert.deepEqual(seen, [["first", 16]], "destroyed arena never invokes a late raf callback")
+        } finally {
+            globalThis.requestAnimationFrame = origRaf
+            globalThis.cancelAnimationFrame = origCancel
+        }
+    })
+
+    test("timer() self-retires on fire and cancels without firing on destroy", () => {
+        const origSet = globalThis.setTimeout
+        const origClear = globalThis.clearTimeout
+        let nextId = 1
+        const timers = new Map()
+        const cleared = []
+        globalThis.setTimeout = (fn) => {
+            const id = nextId++
+            timers.set(id, fn)
+            return id
+        }
+        globalThis.clearTimeout = (id) => {
+            cleared.push(id)
+            timers.delete(id)
+        }
+        try {
+            const a = createArena()
+            const seen = []
+            const first = a.timer(() => seen.push("first"), 10)
+            timers.get(first)()
+            timers.delete(first)
+
+            const second = a.timer(() => seen.push("second"), 10)
+            const staleCb = timers.get(second)
+            a.destroy()
+            assert.deepEqual(cleared, [second], "fired timer self-retired; only live timer was cleared")
+            staleCb()
+            assert.deepEqual(seen, ["first"], "destroyed arena never invokes a late timer callback")
+        } finally {
+            globalThis.setTimeout = origSet
+            globalThis.clearTimeout = origClear
+        }
+    })
+
+    test("early child.destroy() detaches from parent without affecting live siblings", () => {
+        const parent = createArena()
+        const order = []
+        const first = parent.child()
+        first.add(() => order.push("first"))
+        const second = parent.child()
+        second.add(() => order.push("second"))
+
+        first.destroy()
+        assert.deepEqual(order, ["first"])
+        parent.destroy()
+        assert.deepEqual(order, ["first", "second"])
     })
 })
 

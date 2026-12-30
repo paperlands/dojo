@@ -1,0 +1,275 @@
+#+title: What did the window take away?
+
+* A circle, two pencils and a third eye
+:PROPERTIES:
+:ID: play-project-world
+:MODULE: scripts/play/rungs/project-world.plang scripts/play/projection/measure.mjs
+:LENS: learner author observer
+:END:
+
+Play [[file:../rungs/project-world.plang][project-world]]. Blue walks a tilted circle. Coral traces its central
+projection on z=100. Orbit the desk until the separation is obvious. Which
+line changed its shape in the world? Neither. The desk is a third observer,
+not the E in the construction. Try =dive 0=, then =dive 90=. Move N to
+(1,0,101) to tilt the receiving plane. W stays on it.
+
+Run =node scripts/play/projection/measure.mjs= from the repo root. This is
+an experiment with the shipped evaluator, not a proposal to reserve =project=.
+
+** What is being projected?
+
+=frame_tree.js::findFrame= resolves =world= to the top-level frame of this
+score. The function reads its current position. It does not enumerate ink,
+children, labels or the other scores. A different walker can be its argument.
+=trace Q= follows the constructed point. =trace world E= would instead change
+where the top-level walk deposits its marks. It would not look through E.
+
+Three questions that a single =project(world)= spelling could hide:
+
+| Question | Result | What determines the answer? |
+|----------+--------+-----------------------------|
+| Where does this point land? | a point on an infinite plane | centre and plane |
+| Where on the paper? | two coordinates | also an origin, two axes and their units |
+| What picture do I see? | a finite image | also bounds, time, clipping, visibility and drawing policy |
+
+An empty sheet has no pixel count. An infinite plane has no distinguished
+up. A point on it outside a rectangle still exists. One point may hide
+another; neither point can answer that question alone.
+
+** A shadow you can move
+:PROPERTIES:
+:ID: play-cast-shadow
+:MODULE: assets/js/turtling/geometry.js
+:END:
+
+Play [[file:../rungs/cast-shadow.plang][cast-shadow]]. Drag the lamp ten steps right. The walk is halfway
+between lamp and desk, so the shadow travels ten steps left. Raise the
+lamp from 200 to 300 and predict the change before running it again.
+
+Unlike the point recipe above, =cast(lamp,world)= takes the accepted
+strokes, preserving pen lifts. =cast(lamp,P)= takes a point instead.
+Try replacing the last line with one of these:
+
+#+begin_src text
+let shadow = cast([1,0,-1], world)
+let shadow = cast(lamp, world, (0,0,50))
+let shadow = cast(lamp, world, (0,0,0), [1,0,4])
+#+end_src
+
+The first uses parallel lines, the second raises the receiving plane,
+the third tilts it. A finite eye must lie off the sheet, and the ray
+through each visit must meet it in front of the eye. This is a more
+specific question than intersecting an unrestricted line below.
+
+** Two changes of pace, one steady shadow
+:PROPERTIES:
+:ID: play-steady-shadow
+:MODULE: assets/js/turtling/quantity.js
+:END:
+
+Play [[file:../rungs/steady-shadow.plang][steady-shadow]]. Watch at half a second. Both points speed up.
+Does the shadow?
+
+The mark is halfway from lamp to desk. Its projected x coordinate is
+twice the mark's x minus the lamp's x. Before the change the rate is
+=2 × 40 − 200 = −120=. After it, =2 × 140 − 400 = −120=. The shadow
+passes through x = 40 without a change of pace. Replace =speed 140=
+with =speed 160= and the second rate becomes −80.
+
+=trace shadow= records visits; it does not certify the motion between
+them. To measure that motion, retain the two flights and the paper.
+=overTime(cast, lampPosition, markPosition, paper)= applies the same
+projection as Paperlang on each side, then tests whether the /image/
+has a rate. Try =node --test test/js/host/light_test.mjs=.
+
+The same lamp position and paper also determine the direct irradiance
+from a unit isotropic point source: the positive incidence cosine divided
+by squared range. This asks about light reaching the front face without
+blockers. A geometric projection alone says nothing about occlusion.
+* Start with incidence, not a matrix
+:PROPERTIES:
+:ID: play-project-incidence
+:LENS: geometry
+:END:
+
+Let n=N−W be nonzero. The scalar h(X)=n·(X−W) vanishes on the sheet.
+It need not be a distance: doubling n doubles every reading and changes
+no intersection. Put Q=E+t(P−E). Since h is affine,
+
+  0 = (1−t)h(E) + t h(P),    t = h(E)/(h(E)−h(P)).
+
+This is the entire Paperlang function. No trigonometry, unit normal, matrix
+or camera mode. Test it without an image: Q must be on the sheet and on EP;
+points on the sheet are fixed; a second projection changes nothing. Moving P
+along its sightline changes nothing until the point is E. This last loss is
+why pointing at a pixel gives a line of possible positions, not a position.
+The camera centre itself has no image [ev_d9a850096de2].
+
+Do not silently turn a line into a ray. For E off the sheet, t<0 is a
+finite intersection behind the eye; t>1 puts the object between eye and
+sheet, still in front. At P=E there is no sightline. If P≠E and the divisor
+is zero the line is parallel to the sheet, with an ideal image but no finite
+pin. E on the sheet is a degenerate camera. N=W is not a plane. Keep these
+apart from a perfectly ordinary finite point clipped by a viewport. The
+Cinderella precedent separates incidence from conditional display [ev_8efdc4985b19].
+
+** The same construction without a finite eye
+
+For projection along direction d, Q=P−d h(P)/(n·d). Choose d=n for the
+orthogonal foot. Any transverse d gives an oblique parallel drawing. A
+parallel projection keeps equal displacements equal; a central one need not.
+A directional light and a point light give the same two constructions for
+flat shadows, before checking which surfaces the light actually reaches.
+
+** One homogeneous calculation
+
+Write a plane as a row π=(nᵀ,−n·W), a point as a column X=(P,1), and the
+centre C=(E,1) or (d,0). For πC≠0 put
+
+  S = (πC) I − Cπ,       SX = (πC)X − (πX)C.
+
+The answer is a combination of X and C so it lies on their join. Applying π
+gives zero, so it lies on the sheet. SC=0, and S²=(πC)S. The normalized
+operator is idempotent and rank three, not a pose. For finite E the last
+coordinate is precisely h(E)−h(P). Divide only at the finite boundary.
+A nonzero result with last coordinate zero is not the all-zero result.
+Compare the planar-shadow formula in row-vector convention (transpose and
+overall sign) [ev_92968236db79]. This is a derivation, not a request to
+change the meaning of a four-element Paperlang vector.
+
+* Which algebra belongs where?
+:PROPERTIES:
+:ID: play-project-algebra
+:MODULE: assets/js/turtling/mafs/tower.js assets/js/turtling/mafs/versors.js assets/js/turtling/se3.js assets/js/turtling/optics.js assets/js/turtling/view_snapshot.js
+:LENS: implementer
+:END:
+
+1. =mafs/value.js= and =mafs/tower.js= distinguish a location =(x,y,z)= from
+   a displacement =[x,y,z]=. Point minus point gives a vector; point plus
+   vector gives a point. In this run =let a = E.position= yielded a vector
+   value. That is why the function starts at =(E.x,E.y,E.z)=. Starting at
+   =E.position= gave the same numbers but no introduced Q for =trace Q=.
+   The component lift refuses nested vectors. A nested literal is not a
+   matrix algebra. =laws/vec3.js= has dot and cross internally; =h= now
+   contracts the two displacements with =dot(u,v)=. The earlier component
+   expansion gave the same measurements.
+2. =space.js::toSpace= embeds/truncates at three lanes (D048); it does not
+   divide by a fourth. =mafs/projection.js= carries evidence about which
+   components and domains were read. Neither computes a perspective image.
+3. A =Versor= represents rotation. A unit q acts by q v q⁻¹ on pure vectors;
+   =rotateVec= evaluates the equivalent coefficients. q and −q give the
+   same orientation. Sign can still matter along a turn. =SE3= adds an
+   origin: X↦RX+b, but a displacement only gets R. The inverse returns a
+   point to a carrier's coordinates. Apply the same rigid motion to E, W,
+   N and P and the image travels with them. It does not acquire a new shape
+   in sheet coordinates. A rotation cannot collapse a sightline, introduce
+   a perspective divide or reflect handedness.
+4. The turtle's forward, left, up are +X,+Y,+Z. A centred camera sees a
+   turtle-local point (a,b,c) as (−b,c,−a) in right/up/back axes. Its paper
+   coordinates are (−fb/a,fc/a) for a>0. =view.js::eyeCameraPose= and
+   =optics.js::beingView= express this basis change. A general window uses
+   its own axes, not the eye's heading. Do not replace a sideways eye shift
+   with a look-at rotation: its frustum becomes asymmetric [ev_c1449a368d3f].
+5. Three different matrices: S above lands back on a plane in the world;
+   a 3×4 camera maps a world point to homogeneous paper coordinates;
+   =view_snapshot.js= uses 4×4 projection × worldToView and retains depth
+   for clipping. Its inverse can lift a pixel at two depths to form a ray.
+   That is not an inverse of S. =segmentProjector= clips before division;
+   =projectPoint= tests the viewport, while =projectedSpan= allows offscreen
+   endpoints. Neither proves that the point survived occlusion.
+
+A free vector v has no unique screen arrow. At A draw π(A+v)−π(A).
+For velocity use the differential: with x=fX/Z, dx/dt=f(X'Z−XZ')/Z²
+for constant f in camera coordinates. A direction may also name a vanishing
+point. These three answers have different types. Projecting the midpoint of
+a segment at depths 1 and 3 gives 3/4 of the way across its image, not 1/2.
+See the distinction between world and screen parameters [ev_3fae27717729].
+
+* Measurements and attempts to break the construction
+:PROPERTIES:
+:ID: play-project-measurements
+:LENS: empiricist
+:END:
+
+The harness ran the actual score. The closed image of the tilted circle
+had 97 visits on z=100. For 48 rotated windows with an off-axis pinhole,
+we alternated the sign of the normal, read Q in the sheet's frame and
+compared against =windowView= → =projectPoint= at 800×600. Worst error:
+3.22×10⁻¹³ CSS pixels. The inverse ray missed the original point by at
+most 1.22×10⁻¹¹ world units. These are finite, in-frame samples, not a
+precision guarantee or a measurement of rasterized ink.
+
+** What actually zooms?
+
+For a centred image of half-height H, tan(vertical FOV/2)=H/f. With
+=beingView=, changing =focal= from 100 to 200 at automatic window size left
+the test mark 51.96 pixels from centre both times. The window grew too.
+With half-width 100 and half-height 75 the very same change gave 40 → 80
+pixels. It is the ratio that matters. A dolly zoom holds f/Z for a fixed
+window and a frontoparallel mark; Z is axial depth, not slant distance.
+An aperture and focus plane instead require a family of rays per sample,
+not another single matrix [ev_0aed99f727e9].
+
+** Try a halfway paper
+:PROPERTIES:
+:ID: play-constructed-eye
+:MODULE: scripts/play/rungs/constructed-eye.plang test/js/host/constructed_eye_test.mjs
+:END:
+
+Play [[file:../rungs/constructed-eye.plang][constructed-eye]]. Remove =let eye = camera= and drag the handle to
+see the paper and the walk separately. Look through the camera again:
+a corner and its cast land on one pixel. The paper is not a lens setting.
+
+Now *measure on the paper* with a fixed ruler. Take an eye at x=−200,
+a subject at x=0 and =let paper = camera + subject=. Compare two points
+30 units off the axis: one at the subject, one at x=200. Pull the eye
+back to x=−400. The first image stays 15 units off center. The second
+grows from 7.5 to 10. In an 800-pixel window 200 units wide that is
+60 pixels against 30, then 60 against 40. The test checks both the
+Paperlang cast and the rendered coordinates. A fixed field of view
+would not use this ruler.
+** Where the arithmetic ceases to be a sight
+
+From (0,0,300) to a sheet at z=100, drive the walker from the origin to
+(30,0,z). At z=200 the image is (60,0,100). At z=300 the divisor is zero,
+yet the stored Q still reads (0,0,100), its initial location. At z=400 the
+line intersects at (−60,0,100) behind the eye. The crossing had two trace
+runs, not a bridge. Never use a stored pose alone as evidence of visibility.
+
+** A moving eye exposes a different boundary
+
+Move E ninety steps sideways above a stationary origin. The projected point
+moves thirty. All three sources agree on the endpoint. A pinned origin gave
+one two-visit run; =world= and an unpinned place each gave two singletons.
+That is not a continuous drawn track. Even replacing the formula by
+=(E.x/3+world.x,0,100)= reproduced the split. No lens mathematics is needed
+to reproduce it. Inspect =laws/reading_plan.js::resolve= and
+=passage_reading.js::readConfiguration=: having an endpoint does not prove
+that all inputs are known along an interval. Do not mend it by blindly
+joining endpoints across possible holes.
+
+For a moving camera, projecting yesterday's ink through today's window,
+Q(s)=π_today(P(s)), differs from recording what was seen at each instant,
+Q(s)=π_s(P(s)). See [[file:../../../probe/hold-the-vertical/README.org][Hold the vertical]] for the paired experiment. For a moving
+sheet, also choose whether to retain world positions or local paper marks.
+A full scene needs an explicit selection and a visibility policy. Feeding
+the resulting ink back into the same selection is a different experiment.
+
+Next falsifier: move only the eye, only the subject, then both together on
+one carrier. In the last case a fixed local relationship should give a
+stationary local image. Require the same result after a seek. Test a genuine
+horizon crossing beside it. This is a narrower question than adding a
+matrix type or a camera language.
+
+* Priors
+:PROPERTIES:
+:ID: play-project-priors
+:LENS: sources
+:END:
+
+- [[https://www.ece.mcmaster.ca/~shirani/vision/hartley_ch6.pdf][Multiple View Geometry, Camera Models, lecture slides]] [ev_d9a850096de2].
+- [[https://kooima.net/site/pdfs/gen-perspective.pdf][Robert Kooima, Generalized Perspective Projection]] [ev_c1449a368d3f].
+- [[http://www.cccg.ca/proceedings/2002/ulrich.pdf][Ulrich Kortenkamp, Cinderella: Computation, Complexity, Geometry]] [ev_8efdc4985b19].
+- [[https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dxmatrixshadow][Microsoft, D3DXMatrixShadow]] [ev_92968236db79].
+- [[https://www.cs.cornell.edu/courses/cs4620/2015fa/lectures/PerspectiveCorrectZU.pdf][Kavita Bala, Depth interpolation, perspective correct texturing]] [ev_3fae27717729].
+- [[https://www.pbr-book.org/4ed/Cameras_and_Film/Projective_Camera_Models][Physically Based Rendering, 4e, §5.2.3]] [ev_0aed99f727e9].

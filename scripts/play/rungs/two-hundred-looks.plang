@@ -1,0 +1,14 @@
+as seeker do
+  loop 200  do
+    jmp 30
+    wait 1/2
+    label beacon.x
+  end
+end
+as beacon do
+  hd
+  loop 200 do
+    jmp 10
+    wait 1/2
+  end
+end

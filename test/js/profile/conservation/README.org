@@ -1,0 +1,115 @@
+#+title: What survives a publication?
+
+* One change, two questions
+:PROPERTIES:
+:ID: observer-conservation
+:MODULE: test/js/profile/conservation/experiment.mjs test/js/profile/conservation_test.mjs
+:LENS: experiment
+:END:
+
+The previous position proposal passed the whole gate. Can the next one
+check just two rows? Start with [[id:pressure-placement-certification][the position experiment]].
+
+#+begin_src sh
+p=test/js/profile/conservation
+node "$p/experiment.mjs"
+node --test test/js/profile/conservation_test.mjs
+node "$p/experiment.mjs" --json | node "$p/experiment.mjs" --replay
+#+end_src
+
+At 500 ms move A.x from 0 to 2. B, C and E want A.x plus 1, 2 and 3;
+D stays at 9. Each wants y=3 and z=0. Vary the three declarations in
+all six orders. After publication one or two, give one of the four
+frames an active cycle reading of (12,0,0). This is deliberate internal
+fault injection, not a claim that a user gesture can cause that cycle.
+Keep a clean run in every order: 6 × (1 + 2 × 4) = 54 histories.
+
+Try order BCE. Disturb C after B publishes. C's own proposed pose takes
+precedence over its cycle reading, so C passes. Now its installed pin
+and committed pose are both (4,3,0). But E's proposal sees C at (12,0,0)
+and is obstructed. An experiment looking only at committed poses would
+call that a mistake. If instead D changed, C would already be blocked.
+
+** Compose and replay
+:PROPERTIES:
+:ID: observer-conservation-cross
+:MODULE: test/js/profile/conservation/experiment.mjs
+:LENS: evidence
+:END:
+
+- =record(scheduler, act, capacity)= brackets one synchronous intervention.
+  The action gets a cursor into the Observatory, not a new clock. Return the
+  independent measurements the checker needs alongside the capture.
+- =journey(spec)= supplies the workload and fault schedule. The initial
+  cut follows hand admission. Later cuts are taken inside accepted-change
+  delivery, after the write and before the corresponding publish event.
+  Each keeps wanted, committed and candidate-visible positions separate.
+- =check(history)= works on JSON alone. It joins obligations, not adjacent
+  timestamps. It checks the requested arithmetic, decision, write,
+  publication and every retained cut. Missing evidence fails the check.
+  This checker is for this workload: one distinct offer per moving point,
+  no defer, no retry, no mutation between a refusal and the next proposal.
+- =compare(spec)= repeats with an identity wrapper around the native
+  measure to force the wide path, restoring the method in finally. Compare
+  outcomes and positions, not session IDs or timing. Run serially in an
+  isolated Node process. The wide path shares implementation with the
+  narrow one; agreement alone is not the oracle.
+- =experiments()= supplies the cross. =--json= emits one native history
+  per line. Pass a selection of complete lines to =--replay=, optionally
+  with =--lean=. Replay checks evidence; it does not run the world again.
+
+The model reopens the last successful target, or all rows on a cold
+start, after a refusal, or on a disturbance outside that target. This
+is a proposed policy, not telemetry of the engine's actual cache hits.
+For costs use the separate V8 counter in =placement_fanout.mjs=.
+
+Across 162 decisions, forgetting the last target gives 18 wrong answers;
+keeping its certificate through outside drift gives 24. These are
+one-step comparisons at observed cuts. They are not continuations of
+histories in which a wrong decision actually ran.
+
+** Proof and finite search
+:PROPERTIES:
+:ID: observer-conservation-proof
+:MODULE: test/js/profile/conservation/Acceptance.lean test/js/profile/conservation/OneHole.tla test/js/profile/conservation/check.sh
+:LENS: verification
+:END:
+
+Use a prepared mathlib4 checkout (Lean 4.19.0 and mathlib v4.19.0,
+commit =c44e0c8ee63ca166450922a373c7409c5d26b00b=) and the same
+tla2tools 1.7.4 as [[id:runtime-state-tla-evidence][the runtime models]]. No runtime or JS suite
+dependency. The runner builds in a temporary directory.
+
+#+begin_src sh
+export MATHLIB_DIR=/path/to/mathlib4
+export TLA2TOOLS_JAR=/path/to/tla2tools.jar
+(cd "$MATHLIB_DIR" && lake exe cache get Mathlib.Data.Finset.Card)
+bash test/js/profile/conservation/check.sh
+# Or run only one side: check.sh lean / check.sh tlc
+node test/js/profile/conservation/experiment.mjs --json |
+  bash test/js/profile/conservation/check.sh lean --replay
+#+end_src
+
+Lean: =Stable.compose= unions the sets where a predicate might change.
+=Outside.transport= carries validity elsewhere. =Outside.recheck= turns
+a check over the remaining rows into a whole gate. =oneHole= composes
+publication and proposal: if each can disturb only its own address, at
+most two checks suffice, even if the addresses coincide. No bound on
+the size of the store. =unchangedInputs= gives a sufficient condition
+for exact pins. The general theorem accepts any fixed validity predicate.
+
+Each generated =Sound= example calls =audit=, applying =Outside.recheck=
+to one observed decision. Lean decides both remaining premises: every
+omitted row held, and the decision matches the reopened rows including
+the new candidate. This fixture uses exact nonnegative integer triples
+and a candidate known to satisfy its own new pin. It does not verify JS
+roundoff, parsing, scheduler instrumentation, permission to publish, or
+the completeness of a runtime invalidation signal.
+
+TLC: =bad= contains the failing addresses; =open= is what must be
+rechecked. The proposed row is replaced by a satisfying pin. After a
+successful gate the published address alone may cease to hold. Drift
+can break an unrelated row. Check both acceptance and refusal at every
+reachable state. Forgetting the published row fails in one transition;
+ignoring drift fails in two. The corrected four-address model explores
+24 distinct states. No fairness, progress or JS refinement claim.

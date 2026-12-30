@@ -1,37 +1,39 @@
-// HUD — status seat + chat slots + log. Composition only (seat owns status law).
-// Click chat opens run history; click outside collapses.
-
 import { CHANNELS } from './store.js'
 import { revealAmbient } from './reveal.js'
 import { createStatusSeat } from './seat.js'
 import { buildSlot } from './slot.js'
 import { whenDone } from '../kernel/motion.js'
 import { get } from '../hooks/shell/term-cell.js'
+import { dispatchPhx } from '../hooks/shell/outer-shell-payload.js'
 
 const MAX_CHAT_SLOTS = 5
 const SHOUT_THROTTLE_MS = 500
 
-// targets pick which editor/canvas this instance navigates (core vs outer panel).
 function resolveTargets(targets) {
     return {
         editorView: targets?.editorView || (() => get("coreshell")?.shell),
-        revealAmbient: targets?.revealAmbient || revealAmbient,  // same path as [[portal]]
+        revealAmbient: targets?.revealAmbient || revealAmbient,
     }
 }
 
-function navigate(signal, pushEvent, t) {
+function navigate(signal, _pushEvent, t) {
     const { ref, kind } = signal
 
     if (ref) {
-        if ('key' in ref)  return pushEvent("seeTurtle", { addr: ref.key })
+        if ('key' in ref)  return dispatchPhx("outerSelect", {
+            addr: ref.key,
+            view: "watch",
+            draft_live: true,
+            follow_peer: true,
+            name: signal.source ?? null,
+        })
         if ('line' in ref) return scrollToLine(ref.line, t.editorView())
-        if ('code' in ref) return pushEvent("forkBuffer", {
+        if ('code' in ref) return dispatchPhx("forkBuffer", {
             source: ref.code, name: signal.source,
             addr: ref.key || null, time: Date.now()
         })
     }
 
-    // Shout source is the ambient address — reveal it on the canvas.
     if (kind === 'shout' && signal.source && signal.source !== 'system') {
         t.revealAmbient(signal.source)
     }
@@ -44,13 +46,10 @@ function scrollToLine(n, view) {
     view.focus()
 }
 
-// Chat slots: priority eviction + per-source shout throttle.
 function chatMutator(zone) {
     const slots = []
     const shoutTimestamps = new Map()
 
-    // Out of the list FIRST: stopping the fade lands it, and a landing that
-    // still found this slot would splice a second time, taking a neighbour.
     function removeSlot(idx) {
         const s = slots[idx]
         if (!s) return
@@ -88,8 +87,6 @@ function chatMutator(zone) {
             onExpand()
         })
 
-        // The fade animation may never run (hidden tab, reduced motion), so
-        // the lifetime rides kernel/motion's fallback, not the animation alone.
         const drop = () => {
             const idx = slots.findIndex(s => s.el === el)
             if (idx !== -1) removeSlot(idx)
@@ -107,7 +104,6 @@ function chatMutator(zone) {
     return { add, clear }
 }
 
-// Run history panel — open on chat click, dismiss on outside click.
 function logMutator(container, store, nav, select) {
     let panel = null
     let unsub = null
@@ -168,8 +164,6 @@ function logMutator(container, store, nav, select) {
     return { toggle, close }
 }
 
-// One projection over the store. select routes (residual vs claimed peer).
-// health is the seat base thunk; omit → weather only.
 export function createHUD(container, store, pushEvent, opts = {}) {
     const { targets, select = () => true, health } = opts
 
@@ -185,7 +179,7 @@ export function createHUD(container, store, pushEvent, opts = {}) {
     const nav = (signal) => navigate(signal, pushEvent, t)
 
     let hidden = false
-    // Covered seat answers null; re-asks when shown again.
+
     const seat = createStatusSeat(statusZone, {
         nav,
         health: () => (hidden || !health ? null : health()),
@@ -201,9 +195,6 @@ export function createHUD(container, store, pushEvent, opts = {}) {
         const ch = CHANNELS[signal.kind]
         if (!ch || !ch.fadeMs) return
 
-        // Zone is the routing key: status and chat are HUD; trail belongs to
-        // the weave card (and any later keep projection) — never re-rendered
-        // here, or the walk channel would double as chat.
         if (ch.zone === 'status') seat.push(signal, ch)
         else if (ch.zone === 'chat') chat.add(signal, ch, nav, log.toggle)
     })
@@ -220,7 +211,5 @@ export function createHUD(container, store, pushEvent, opts = {}) {
         chatZone.remove()
     }
 
-    // `refresh` is the surface's one wire for health news — hook it to the
-    // wounds' breath (weave/wounds.js readWounds().watch).
     return { show, hide, destroy, refresh: seat.refresh }
 }

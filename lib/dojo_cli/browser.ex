@@ -48,8 +48,6 @@ defmodule DojoCLI.Browser do
     |> try_open_commands()
   end
 
-  # Platform detection
-
   defp os_type, do: :os.type()
 
   defp platform do
@@ -62,30 +60,22 @@ defmodule DojoCLI.Browser do
     end
   end
 
-  # Command strategy: ordered by preference/commonality
-
   defp commands(:windows) do
     [
-      # cmd.exe start is most reliable on Windows
       {~c"cmd", [~c"/c", ~c"start", ~c"", :url]},
-      # PowerShell as fallback
       {~c"powershell", [~c"-NoProfile", ~c"-Command", ~c"Start-Process", :url]}
     ]
   end
 
   defp commands(:darwin) do
-    # macOS - open is always available
     [{~c"open", [:url]}]
   end
 
   defp commands(:linux) do
     [
-      # XDG standard - should be present on all modern Linux
       {~c"xdg-open", [:url]},
-      # Fallbacks for older/minimal systems
       {~c"gnome-open", [:url]},
       {~c"kde-open", [:url]},
-      # WSL support
       {~c"wslview", [:url]}
     ]
   end
@@ -93,7 +83,6 @@ defmodule DojoCLI.Browser do
   defp commands(:freebsd), do: commands(:linux)
 
   defp commands(:unix) do
-    # Generic Unix fallback
     commands(:linux) ++
       [
         {~c"firefox", [:url]},
@@ -102,12 +91,9 @@ defmodule DojoCLI.Browser do
       ]
   end
 
-  # URL normalization
-
   defp normalize_url(url) do
     case URI.parse(url) do
       %URI{scheme: nil, host: nil} ->
-        # Raw path like "localhost:4000" or "example.com"
         "http://#{url}"
 
       %URI{scheme: scheme} when scheme in ~w(http https file) ->
@@ -117,8 +103,6 @@ defmodule DojoCLI.Browser do
         url
     end
   end
-
-  # Command execution primitives
 
   defp try_open_commands(url) do
     platform()
@@ -132,7 +116,6 @@ defmodule DojoCLI.Browser do
   end
 
   defp exec_command({cmd, arg_template}, url) do
-    # Convert charlist command to string for System.find_executable
     cmd_string = List.to_string(cmd)
 
     case System.find_executable(cmd_string) do
@@ -147,10 +130,7 @@ defmodule DojoCLI.Browser do
             arg -> arg
           end)
 
-        # System.cmd is more reliable across platforms than Port.open
-        # Use :stderr_to_stdout to suppress error noise
         try do
-          # Spawn detached so CLI doesn't wait for browser
           Task.start(fn ->
             case System.cmd(exe_path, args, stderr_to_stdout: true) do
               {_, 0} -> :ok
@@ -166,8 +146,6 @@ defmodule DojoCLI.Browser do
         end
     end
   end
-
-  # Async path (fire-and-forget)
 
   defp open_async(url) do
     case try_open_commands(url) do

@@ -1,0 +1,55 @@
+hide
+let r = 32
+let R = 64
+let gap = 192
+let tilt = asin((R-r)/gap)
+let straight = gap*cos(tilt)
+
+def circle r do
+  jmp r
+  lt 90
+  arc r 360
+  rt 90
+  jmp -r
+end
+
+def pulley size do
+  circle size
+  bold 2
+  fw size
+end
+
+def drive body angle rate do
+  as body do
+    turnSpeed rate
+    lt angle
+  end
+end
+
+jmpto -96 0
+as belt do
+  color gold
+  lt (90+tilt)
+  jmp r
+  rt 90
+  fw straight
+  arc R (-180-2*tilt)
+  fw straight
+  arc r (-180+2*tilt)
+end
+as small do
+  as rim do
+    color steelblue
+    pulley r
+  end
+end
+jmp gap
+as large do
+  as rim do
+    color coral
+    pulley R
+  end
+end
+
+let large.turn = small.turn*r/R
+drive small 720 72

@@ -1,0 +1,230 @@
+#+title: PaperLang
+
+Ambient Calculus — the formal semantics
+as sky do P end              ≡  sky[P]
+as a do P end | as b do Q end  ≡  a[P] | b[Q]     — concurrent siblings
+as sky do as drift do P end end  ≡  sky[drift[P]]   — nesting = ambient nesting
+loop forever do P end          ≡  !P               — replication operator
+What ambient calculus gives us for free: if P and Q are valid, P | Q is valid. Sibling as blocks compose safely by construction — no additional proof needed. n[P | Q] = n[P] | n[Q]. Substitution and bisimulation are standard results. The nesting composes correctly because ambient nesting is associative. This is the formal guarantee that children cannot escape their parent scope.
+SE(3) — the geometry of movement
+fw, rt, jmp, dive are not arbitrary commands. They are the generators of the Special Euclidean group in 3D:
+fw(d)    → T_h(d)    translation along heading
+rt(θ)   → R_y(θ)    rotation around up axis
+jmp(d)   → T_⊥(d)   translation perpendicular to heading
+dive(θ)  → R_x(θ)   rotation around lateral axis
+
+Any rigid body motion = composition of these four generators.
+State ∈ SE(3) represented as 4×4 homogeneous matrix.
+fw(d) · state  =  new state after forward translation.
+SE(3) is closed under composition → any command sequence composes correctly.
+The DSL is geometrically complete by construction, not by enumeration.
+Structured Concurrency — the lifetime guarantee
+Kotlin's structured concurrency, Swift's async let, Trio's nurseries. The invariant: children cannot outlive their parent scope. Here this is not a library rule — it is enforced by the ambient boundary. When as sky do...end terminates (normally or by crash), all children terminate before sky exits. The scene graph then enforces it physically: removing the sky node removes all descendant groups.
+
+II. The Three-Way Identity
+The single most important architectural fact:
+as sky do
+  as drifting do
+    as cloud do ... end
+    as cloud2 do ... end
+  end
+  as star do ... end
+end
+ConcernStructureSchedulingProcess tree — each node is a coroutine with a resumeAt timestampRenderingScenfulle graph — each node owns a THREE.Group and a Atom<Mat4>LifetimesScope tree — children terminate before parents, unconditionallySupervisionSupervisor tree — each node is its own supervisor for its children
+These are not four separate data structures. They are four readings of one tree. Any operation that touches one reading touches all four simultaneously and consistently. There is no synchronisation problem between them because there is nothing to synchronise — they are the same thing.
+
+III. The Coroutine Scheduler + Transform Stack
+The scheduler is a synchronous cooperative tree walker, one pass per animation frame. No threads, no futures, no async/await at the scheduler level — that complexity belongs in the compositor.
+typescripttype AmbientCtx = {
+  id:         string
+  parentId:   string | null
+  generator:  Generator<TurtleEvent>    // SYNC — no awaits inside
+  transform:  Atom<Mat4>               // SE(3) local transform, observable
+  resumeAt:   number                   // ms clock; 0 = ready now
+  children:   Map<string, AmbientCtx>
+  channel:    RingBuffer<TurtleEvent>  // fixed-capacity sync ring buffer
+  policy:     SupervisionPolicy
+}
+
+function tick(root: AmbientCtx, now: number): void {
+  visitPostOrder(root, ctx => {        // post-order: leaves before parents
+    if (ctx.resumeAt > now) return
+
+    const { value, done } = ctx.generator.next()
+
+    if (done) {
+      terminateAmbient(ctx)            // closes channel, removes from parent.children
+      return                           // structured concurrency: parent continues
+    }
+
+    switch (value.type) {
+      case 'wait':
+        ctx.resumeAt = now + value.ms
+        break
+      case 'spawn':
+        const child = createAmbientCtx(value.name, value.ast,
+          ctx.transform.deref().clone(),  // SNAPSHOT of parent transform at spawn time
+          ctx.policy.defaults)
+        ctx.children.set(value.name, child)
+        break
+      case 'error':
+        handleCrash(ctx, value)        // supervisor logic: restart | remove | escalate
+        break
+      default:
+        ctx.channel.put({...value, ambientId: ctx.id})  // tag with source
+    }
+  })
+}
+Transform protocol — the critical detail:
+When as drifting do spawns, child gets parent.transform.deref().clone() — a snapshot of drifting's SE(3) matrix at that moment. After spawn, child maintains its own independent local transform. Rendering resolves world coordinates by composing atoms up the tree at render time:
+typescriptfunction worldTransform(ctx: AmbientCtx, registry: AmbientRegistry): Mat4 {
+  const chain: Mat4[] = []
+  let current: AmbientCtx | null = ctx
+  while (current) {
+    chain.unshift(current.transform.deref())   // read live atom
+    current = current.parentId
+      ? registry.get(current.parentId) ?? null
+      : null
+  }
+  return chain.reduce(SE3.compose, SE3.identity)
+}
+This is the live composition model: drifting's accumulated movement is included in cloud's rendered world position because atoms are read at render time. Cloud rides with drifting. The atoms carry the live state; the render call reads them all.
+Cooperative fairness: every coroutine that is ready gets exactly one generator.next() call per tick. A coroutine that never calls wait (an infinite tight loop) will block the scheduler — this is intentional. maxCommands is the governor, enforced inside the generator.
+Post-order walk: children are visited before parents. This ensures that when a parent resumes after a wait, any messages its children put on shared channels this tick are already there.
+
+IV. Channel Architecture Integration
+The sync scheduler writes to ring buffers; the async compositor drains them. This is the boundary between the synchronous execution world and the asynchronous rendering world.
+typescript// Sync side (scheduler writes at 60fps tick)
+type RingBuffer<T> = {
+  put(value: T): void    // non-blocking; overwrites oldest on overflow
+  drain(): T[]           // consume all pending in one call
+  readonly length: number
+}
+
+// Async side (compositor drains each animation frame)
+async function compositorFrame(
+  root: AmbientCtx,
+  registry: Map<string, AmbientCtx>,
+  scene: THREE.Scene,
+  now: number
+): Promise<void> {
+  tick(root, now)   // run scheduler synchronously first
+
+  for (const [id, ctx] of registry) {
+    const events = ctx.channel.drain()   // all events produced this tick
+    for (const event of events) {
+      if (event.type === 'move') {
+        const wt = worldTransform(ctx, registry)   // live SE(3) chain
+        materialize(
+          { ...event,
+            from: SE3.apply(wt, event.from),       // resolve world coords
+            to:   SE3.apply(wt, event.to) },
+          registry.get(id)!.layer
+        )
+      } else if (event.type !== 'wait') {
+        materialize(event, registry.get(id)!.layer)
+      }
+    }
+  }
+  requestRender()
+}
+TurtleEvent — full shape with ambientId:
+typescripttype TurtleEvent =
+  | { type: 'move';  from: Vec3; to: Vec3; color: number; thickness: number; ambientId: string }
+  | { type: 'turn';  rotation: Quat;                                          ambientId: string }
+  | { type: 'label'; text: string; at: Vec3; size: number;                    ambientId: string }
+  | { type: 'fill';  path: Vec3[]; color: number;                             ambientId: string }
+  | { type: 'wait';  ms: number;                                              ambientId: string }
+  | { type: 'error'; message: string; recoverable: boolean;                   ambientId: string }
+  | { type: 'spawn'; name: string; ast: AST;                                  ambientId: string }
+  // no 'done' sentinel — channel closure IS termination
+
+type Vec3 = readonly [number, number, number]
+type Quat = readonly [number, number, number, number]  // [w,x,y,z], plain tuple
+Cross-ambient operations — channels as values in the DSL:
+typescript// Tell: inject event directly onto target ambient's ring buffer
+world.inject('cloud2', { type: 'move', from: [0,0,0], to: [50,0,0], ... })
+
+// Ask: synchronous atom read (safe — atoms are always consistent)
+const state = world.query('drifting')   // returns Atom.deref() snapshot
+
+// Barrier: unbuffered channel — CSP synchronous rendezvous
+const gate = createBarrier()
+// ambient A: sync gate   — blocks until B also reaches sync
+// ambient B: sync gate   — both unblock simultaneously
+// Implemented as capacity-0 channel — both sides wait for rendezvous
+
+V. Erlang Supervision Trees, messaging passing between nodes — Mapped onto Ambient Hierarchy
+The crucial mapping: the ambient boundary IS the fault boundary. No try/catch inside any coroutine. Let it crash.
+typescripttype SupervisionPolicy = {
+  restart:       'permanent' | 'transient' | 'temporary'
+  maxRestarts:   number
+  restartWindow: number          // ms
+  onChildCrash:  'one_for_one' | 'one_for_all' | 'rest_for_one'
+}
+
+const DEFAULT_POLICY: SupervisionPolicy = {
+  restart:       'temporary',   // no restart on natural completion
+  maxRestarts:   0,
+  restartWindow: 5000,
+  onChildCrash:  'one_for_one'  // crash of one child does not affect siblings
+}
+Full crash sequence — cloud crashes mid-execution:
+1. cloud's generator throws
+   → caught inside the scheduler's generator.next() call
+   → ctx.channel.put({ type: 'error', message, ambientId: 'cloud' })
+
+2. Scheduler calls handleCrash(cloud_ctx, errorEvent)
+   → :temporary → terminateAmbient(cloud_ctx)
+       → cloud_ctx.channel drains remaining events then marks closed
+       → removes cloud_ctx from drifting_ctx.children
+
+3. Compositor next frame:
+   → drains cloud's channel including the error event
+   → materializer sees error event → layer.setState('inactive')
+   → partial geometry remains (what was drawn before crash)
+
+4. drifting_ctx: unaffected — its generator continues next tick
+5. cloud2_ctx: unaffected — sibling in drifting.children, independent coroutine
+6. star_ctx: unaffected — lives in sky.children, entirely separate branch
+7. sky_ctx: unaffected — parent of drifting, does not observe cloud directly
+
+Blast radius = exactly the cloud ambient boundary.
+No try/catch needed anywhere outside the scheduler.
+
+VI. The Full Contract
+Module seams — only these types cross boundaries:
+typescript// parser.ts → executor.ts
+parse(source: string): AST                    // throws ParseError only
+
+// executor.ts → scheduler.ts
+execute(ast: AST, initialTransform: Mat4, commands: CommandTable,
+        limits: ExecutionLimits): Generator<TurtleEvent>
+// Sync. Never throws — yields { type: 'error' } for runtime faults.
+
+// commands.ts — pure functions
+type CommandFn = (transform: Mat4, ...args: number[]) =>
+  { transform: Mat4; event: TurtleEvent | null }
+type CommandTable = ReadonlyMap<string, CommandFn>
+
+// scheduler.ts → compositor frame
+tick(root: AmbientCtx, now: number): void     // sync, completes in < 1ms budget
+
+// compositor → materializer
+materialize(event: TurtleEvent, layer: Layer): void  // pure side-effect, no return
+
+// scheduler ↔ atoms
+ctx.transform.swap(T => SE3.compose(T, delta))  // only write path for transforms
+ctx.transform.deref()                            // only read path
+Invariants that must hold — these are checkable at runtime:
+∀ ambient a with parent p:  a.terminatesAt ≤ p.terminatesAt
+∀ command c in ambient a:   c modifies only a.transform, no other ambient
+∀ tick:                     Σ(generator.next() durations) < 16ms  [60fps budget]
+∀ channel:                  no put() after close()
+∀ Mat4 in any Atom:         SE3.isValid(m) = true  [determinant = 1, no NaN]
+∀ crash in ambient a:       ¬corrupts(a.sibling) ∧ ¬corrupts(a.parent)
+
+> Values
+Gradual Complexity: The Logo Gradient That Must Be Preserved
+Kay and Papert shared an insight that most PL designers miss: the same language should work for a five-year-old and a mathematician. Should work with zero conceptual overhead, engage body and W. The recursive fractal should be in the same language, not a different mode.
+This gradient — immediate feedback, zero ceremony at the simple end, full power at the complex end — is Logo's lasting contribution. Most subsequent "beginner" languages betray it by simplifying the language surface at the cost of expressive power. Scratch is the extreme case: maximum immediate feedback, zero programmability at depth.

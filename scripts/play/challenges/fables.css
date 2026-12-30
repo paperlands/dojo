@@ -1,0 +1,29 @@
+main{width:min(1100px,94%);margin-top:24px}
+#places{display:flex;flex-wrap:wrap;gap:3px;justify-content:center;margin:20px 0 30px;padding:10px 0;border-block:1px solid var(--rule)}
+#places a{flex:auto;padding:6px 9px;border:none;font-size:15px}
+#places a[aria-current]{background:var(--ink);color:var(--paper)}
+article{display:grid;grid-template-columns:35% 1fr;gap:4%;align-items:center}
+h1{font-size:clamp(36px,4.2vw,54px);line-height:1.06;margin:.32em 0}
+#story{font:21px/1.43 Georgia,serif}
+#invitation{margin:20px 0;color:#38565d}
+#rules{display:flex;flex-wrap:wrap;gap:6px}
+button{padding:7px 14px;font-size:15px}
+pre{font:14px/1.55 ui-monospace,monospace;color:#075c5a;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2}
+#line{margin-bottom:0;border-left:3px solid #cf9728;padding-left:12px}
+figure{max-width:none}
+#page{background:linear-gradient(#ffffff66,#f3e7c633),radial-gradient(#ded4bc .8px,transparent 1px) center/21px 21px;border-radius:18px;box-shadow:inset 0 0 0 1px var(--rule);touch-action:none;cursor:crosshair;aspect-ratio:1.33}
+#page.night{background:radial-gradient(#50717c .8px,transparent 1px) center/32px 32px,#122f40}
+#page .handle{stroke:none;fill:transparent}
+#page .handle circle{fill:transparent;stroke:none}
+#page .handle .halo{stroke:#aa512b;stroke-width:.8;stroke-dasharray:2 2}
+#page.night .halo{stroke:var(--paper)}
+#page .handle:focus-visible .halo,#page .handle:hover .halo{stroke-width:1.7;stroke-dasharray:none}
+#page:focus-visible{outline-offset:-3px}
+figcaption{display:flex;gap:6px;align-items:center;justify-content:space-between;font:14px/1.4 system-ui,sans-serif;color:#45636a;text-align:left;margin:10px 0 0}
+figcaption button{flex:none}
+#issue{color:#a4351a}
+#turn{margin:25px 0 15px;padding-block:14px;border-block:1px solid var(--rule)}
+summary{width:fit-content}
+details .top{margin:1em 0}
+#code{background:#f6f1de;padding:20px;border-radius:10px;user-select:all}
+@media(max-width:780px){main{margin-top:12px}article{display:flex;flex-direction:column;gap:12px}figure,section{width:100%}#places{margin:10px 0 16px;gap:0}#places a{padding:4px 7px;font-size:14px}.top .kicker{font-size:10px;letter-spacing:.1em}#story{font-size:18px}#invitation{margin:10px 0}#line{margin-top:10px}#turn{margin-top:14px}}

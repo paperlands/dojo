@@ -1,0 +1,15 @@
+let A
+jmp 2
+let J
+jmp 3
+let K
+jmp 5
+let L
+jmp 1
+let B
+let distance(A,J) = 2
+let distance(A,K) = 5
+let distance(A,L) = 10
+let distance(J,B) = 9
+let distance(K,B) = 6
+let distance(L,B) = 1

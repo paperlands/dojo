@@ -1,8 +1,6 @@
 defmodule DojoWeb.PaperLangController do
   use DojoWeb, :controller
 
-  # Extensionless compatibility pointer. The public executable URLs are
-  # first-party raw ESM at paperland.sg; npm is an independent channel.
   @site "https://paperland.sg/paperlang/"
   @line ~r/\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\z/
 

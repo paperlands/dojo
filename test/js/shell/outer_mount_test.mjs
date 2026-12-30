@@ -12,11 +12,25 @@ const listeners = []
 // The port tests own the world's identity and its breath; everything else sees null.
 let currentWorld = null
 const wakes = []
+let toggleFollow
 const attends = []
+const peerMarks = []
 const pushes = []
 const forks = []
 const reaches = []
 const follows = []
+// The address bar is a fact store: the harness reads it as a Map.
+const bar = new Map()
+const link = {
+    read: (key) => (bar.has(key) ? bar.get(key) : null),
+    carry: (key, value) => {
+        const held = bar.has(key) ? bar.get(key) : null
+        if (value == null ? held == null : held === String(value)) return
+        if (value == null) bar.delete(key)
+        else bar.set(key, String(value))
+    },
+    address: () => "",
+}
 
 function makeArena() {
     return {
@@ -33,10 +47,10 @@ const mock = {
     temporal: { quiet: (fn) => Object.assign(fn, { cancel: noop }) },
     printAST: () => "",
     mountReach: (_view, options) => { reaches.push(options); return { cleanup: noop, reset: noop, pause: noop } },
-    setPeerCell: noop,
+    setPeerCell: (_view, line) => peerMarks.push(line),
     follow: (...args) => follows.push(args),
     haltFollow: noop,
-    mountChase: () => ({ cleanup: noop, stir: noop, update: noop }),
+    mountChase: (_view, options) => { toggleFollow = options.onToggle; return { cleanup: noop, stir: noop, update: noop } },
     openWatch,
     step,
     mountDiagnosticsInk: stops,
@@ -55,6 +69,7 @@ const mock = {
     attach: stops,
     safePush: (_hook, name, payload) => pushes.push([name, payload]),
     dispatchPhx: (name, detail) => globalThis.__outerDispatch?.(name, detail),
+    isKeepAddress: addr => /^\/keeps\/[a-f0-9]{64}$/.test(addr),
 }
 
 const exportsByFile = {
@@ -74,10 +89,11 @@ const exportsByFile = {
     "/nerve/sun.js": ["mountSun"],
     "/hooks/nerve.js": ["nerve", "nerveSeat"],
     "/shell/core.js": ["listeners"],
-    "/shell/outer-shell-payload.js": ["dispatchPhx"],
+    "/shell/outer-shell-payload.js": ["dispatchPhx", "isKeepAddress"],
     "/kernel/arena.js": ["createArena"],
     "/kernel/attach.js": ["attach"],
     "/adapter.js": ["safePush"],
+    "/assets/js/link.js": ["link"],
 }
 
 registerHooks({
@@ -95,7 +111,7 @@ registerHooks({
     },
 })
 
-globalThis.__outerMountMocks = mock
+globalThis.__outerMountMocks = { ...mock, link }
 const { outer } = await import("../../../assets/js/hooks/shell/outer.js")
 const { makeShellHook } = await import("../../../assets/js/hooks/shell/lifecycle.js")
 
@@ -118,6 +134,8 @@ async function mount({ deferBoot = false } = {}) {
     reaches.length = 0
     follows.length = 0
     attends.length = 0
+    peerMarks.length = 0
+    bar.clear()
     const selectionStatus = { dataset: {}, querySelector: () => null }
     const forkButton = { disabled: true }
     globalThis.document = {
@@ -135,7 +153,7 @@ async function mount({ deferBoot = false } = {}) {
             scrollDOM: {},
             state: {
                 selection: { main: { head: 0 } },
-                doc: { lineAt: () => ({ number: 1 }), lines: 1 },
+                doc: { lineAt: () => ({ number: 1 }), lines: 4 },
             },
         },
         bridge: { sub: stops },
@@ -275,10 +293,39 @@ async function mount({ deferBoot = false } = {}) {
         intent,
         selectPeer,
         close,
+        bar,
         resolveRequest,
         tick,
     }
 }
+
+describe("the address bar holds the fact, not the step", () => {
+    test("a keep names itself in the bar; a hand clears it", async () => {
+        const shell = await mount()
+        const keep = "/keeps/" + "a".repeat(64)
+
+        shell.see(keep, "fw 1")
+        assert.equal(shell.bar.get("addr"), keep)
+
+        // A hand is presence, not an address: the word leaves the bar.
+        shell.selectPeer(A)
+        shell.resolveRequest("restoreShell", { addr: A, view: "watch", draft_live: true, follow_peer: true })
+        await shell.tick()
+        shell.see(A, "fw 1")
+        assert.equal(shell.bar.has("addr"), false)
+    })
+
+    test("closing takes the name out of the bar", async () => {
+        const shell = await mount()
+        const keep = "/keeps/" + "b".repeat(64)
+
+        shell.see(keep, "fw 1")
+        assert.equal(shell.bar.get("addr"), keep)
+
+        shell.close()
+        assert.equal(shell.bar.has("addr"), false)
+    })
+})
 
 describe("explicit switch: displayed code is not yet the selected document", () => {
     test("waiting code is labelled and cannot be forked under the next peer", async () => {
@@ -314,16 +361,57 @@ describe("explicit switch: displayed code is not yet the selected document", () 
     })
 
     test("peer-update consent does not take or return local user attention", async () => {
-        const shell = await mount()
-        shell.see(A, "fw 10")
-        assert.equal(shell.readerHasAttention(), false)
-        shell.intent(A, "watch", true, false)
-        assert.equal(shell.readerHasAttention(), false)
+        currentWorld = { attentionAt: () => "outershell" }
+        try {
+            const shell = await mount()
+            shell.see(A, "fw 10")
+            shell.fire("outerAttend", { addr: A, attend: { line: 1 } })
+            toggleFollow()
+            assert.equal(shell.readerHasAttention(), false)
+            shell.intent(A, "watch", true, false)
+            assert.equal(shell.readerHasAttention(), false)
+            shell.takeAttention()
+            assert.equal(shell.readerHasAttention(), true)
+            shell.intent(A, "watch", true, true)
+            assert.equal(shell.readerHasAttention(), true)
+        } finally { currentWorld = null }
+    })
 
-        shell.takeAttention()
-        assert.equal(shell.readerHasAttention(), true)
-        shell.intent(A, "watch", true, true)
-        assert.equal(shell.readerHasAttention(), true)
+    test("following is explicit; the peer can move a mark in the background but never the viewport", async () => {
+        let place = "coreshell"
+        currentWorld = { attentionAt: () => place }
+        try {
+            const shell = await mount()
+            shell.see(A, "fw 10\nfw 20\nfw 30\nfw 40")
+            const line = n => shell.fire("outerAttend", { addr: A, attend: { line: n } })
+            line(1)
+            assert.equal(peerMarks.at(-1), 1)
+            assert.deepEqual(follows, [])
+            assert.deepEqual(attends, [])
+
+            toggleFollow()
+            assert.deepEqual(attends.at(-1), [A, 1, { place: "outershell", witness: "self", claim: null }])
+            place = "outershell"
+            wakes.at(-1)()
+            line(2)
+            assert.deepEqual(attends.at(-1), [A, 2, { place: "outershell", witness: "peer", claim: null }])
+            assert.deepEqual(follows.map(([, n]) => n), [1, 2])
+
+            place = "coreshell"
+            wakes.at(-1)()
+            line(3)
+            place = "outershell"
+            wakes.at(-1)()
+            line(4)
+            assert.equal(peerMarks.at(-1), 4)
+            assert.deepEqual(follows.map(([, n]) => n), [1, 2], "returning does not silently follow")
+            assert.equal(shell.readerHasAttention(), true)
+            toggleFollow()
+            assert.equal(follows.at(-1)[1], 4)
+        } finally {
+            currentWorld = null
+            wakes.length = 0
+        }
     })
     test("a pending selection rejects a key without entering a draft", async () => {
         const { press, see, selectPeer, resolveRequest, tick: wait } = await mount()
@@ -382,13 +470,16 @@ describe("explicit switch: displayed code is not yet the selected document", () 
 describe("a keep opens through the hand's door, at its beginning", () => {
     const KEEP = "/keeps/" + "a".repeat(64)
 
-    test("a lamp subject lands on line 1 and claims it, so the light turns", async () => {
+    test("a keep lands on line 1 without inventing attention", async () => {
         const shell = await mount()
         shell.see(KEEP, "fw 10")
         assert.equal(text, "fw 10")
         assert.equal(follows.length, 1, "one landing per arrival")
         assert.equal(follows[0][1], 1)
-        assert.deepEqual(attends, [[KEEP, 1]], "the claim is what moves the light")
+        assert.deepEqual(attends, [], "the arrival is not a reader gesture")
+        shell.fire("outerAttend", { addr: KEEP, attend: { line: 1 } })
+        assert.deepEqual(peerMarks, [null], "a saved document has no live peer marker")
+        assert.equal(attends.length, 0)
     })
 
     test("a repeated push of the same keep keeps the reader's place", async () => {
@@ -396,7 +487,7 @@ describe("a keep opens through the hand's door, at its beginning", () => {
         shell.see(KEEP, "fw 10")
         shell.see(KEEP, "fw 10")
         assert.equal(follows.length, 1, "opening is the arrival, not every push")
-        assert.equal(attends.length, 1)
+        assert.equal(attends.length, 0)
     })
 
     test("a hand without a line is not invented one", async () => {
@@ -434,44 +525,44 @@ describe("matching refresh, reconnect, and local weave open preserve a live draf
     })
 
     test("an invalid restore reply keeps the pending selection", async () => {
-        const { see, intent, fire, requests, selection, tick: wait } = await mount()
+        const { hook, see, intent, requests, selection, tick: wait } = await mount()
         see(A, "fw 10")
         intent(A)
 
         const latest = () => [...requests].reverse().find((entry) => entry.name === "restoreShell")
         const valid = { addr: A, view: "draft", draft_live: true, follow_peer: true }
 
-        fire("syncShell")
+        hook.reconnected()
         latest().resolve(undefined)
         await wait()
         assert.ok(selection.pending(), "silence keeps protection")
 
-        fire("syncShell")
+        hook.reconnected()
         latest().resolve({ ...valid, addr: B })
         await wait()
         assert.ok(selection.pending(), "wrong address keeps protection")
 
-        fire("syncShell")
+        hook.reconnected()
         latest().resolve(valid)
         await wait()
         assert.equal(selection.pending(), null)
     })
 
-    test("syncShell restores the same address with a correlated request", async () => {
-        const { press, see, intent, fire, requests, selection, tick: wait } = await mount()
+    test("reconnected() restores the same address with a correlated request", async () => {
+        const { hook, press, see, intent, requests, selection, tick: wait } = await mount()
         see(A, "fw 10")
         intent(A)
         press("9")
         text = "9fw 10"
 
-        fire("syncShell")
+        hook.reconnected()
 
         const request = [...requests].reverse().find((entry) => entry.name === "restoreShell")
-        assert.ok(request, "readiness sends a correlated restoreShell")
+        assert.ok(request, "reconnect sends a correlated restoreShell")
         assert.equal(request.payload.addr, A)
         assert.equal(request.payload.view, "draft")
         assert.equal(request.payload.draft_live, true)
-        assert.ok(selection.pending(), "readiness holds a new pending incarnation")
+        assert.ok(selection.pending(), "reconnect holds a new pending incarnation")
 
         request.resolve({ addr: A, view: "draft", draft_live: true, follow_peer: true })
         await wait()
@@ -481,19 +572,19 @@ describe("matching refresh, reconnect, and local weave open preserve a live draf
         assert.equal(text, "9fw 10")
     })
 
-    test("a queued syncShell restores newest local B, never retired A", async () => {
-        const { hook, requests, seeLocal, fire, boot, selection, tick: wait } =
+    test("a reconnect during boot restores newest local B, never retired A", async () => {
+        const { hook, requests, seeLocal, boot, selection, tick: wait } =
             await mount({ deferBoot: true })
 
         seeLocal(A, "fw A")
         seeLocal(B, "fw B")
-        fire("syncShell")
+        hook.reconnected()
 
-        assert.equal(hook.surface, null, "readiness is queued while boot is pending")
+        assert.equal(hook.surface, null, "reconnect is queued while boot is pending")
         await boot()
 
         const restores = requests.filter((entry) => entry.name === "restoreShell")
-        assert.equal(restores.length, 1, "readiness asks once")
+        assert.equal(restores.length, 1, "reconnect asks once")
         assert.equal(restores[0].payload.addr, B, "newest local descriptor wins")
         assert.equal(
             restores.some((entry) => entry.payload.addr === A),
@@ -667,8 +758,8 @@ describe("local close is one correlated request with a close fence", () => {
         assert.equal(selection.pending(), token)
     })
 
-    test("a hung close is retried by syncShell and a later peer is accepted", async () => {
-        const { press, see, seeLocal, selectPeer, resolveRequest, close, fire, requests, selection, tick: wait } = await mount()
+    test("a hung close is retried by reconnected() and a later peer is accepted", async () => {
+        const { hook, press, see, seeLocal, selectPeer, resolveRequest, close, requests, selection, tick: wait } = await mount()
         seeLocal(A, "lib 10")
         press("9")
         text = "9lib 10"
@@ -679,9 +770,9 @@ describe("local close is one correlated request with a close fence", () => {
         await wait()
         assert.ok(selection.pending(), "failed close keeps the fence")
 
-        fire("syncShell")
+        hook.reconnected()
         const closes = requests.filter((entry) => entry.name === "closeTurtle")
-        assert.equal(closes.length, 2, "syncShell retries closeTurtle")
+        assert.equal(closes.length, 2, "reconnected() retries closeTurtle")
         assert.equal(requests.some((entry) => entry.name === "restoreShell"), false)
         assert.notEqual(closes[1], first)
 
@@ -757,17 +848,14 @@ describe("local close is one correlated request with a close fence", () => {
         assert.equal(selection.pending()?.addr, null)
     })
 
-    test("a queued syncShell before the peer domain needs no pending-selector branch", async () => {
-        const { fire, selectPeer, requests, selection, boot } = await mount({ deferBoot: true })
+    test("outer does not listen to syncShell — Table attach never duplicates restoreShell", async () => {
+        const { see, intent, fire, requests } = await mount()
+        see(A, "fw 10")
+        intent(A)
 
+        assert.equal(outer.events.includes("syncShell"), false)
         fire("syncShell")
-        selectPeer(B)
-        await boot()
-
-        const restores = requests.filter((entry) => entry.name === "restoreShell")
-        assert.equal(restores.length, 1, "the raw departure already sent the selector")
-        assert.equal(restores[0].payload.addr, B)
-        assert.equal(selection.pending()?.addr, B)
+        assert.equal(requests.filter((entry) => entry.name === "restoreShell").length, 0)
     })
 
     test("a malformed outerSelect cannot close or own", async () => {
@@ -786,6 +874,23 @@ describe("local close is one correlated request with a close fence", () => {
             "a malformed command cannot close the selected subject",
         )
         assert.equal(selection.current()?.addr, B)
+    })
+
+    test("reconnected() during deferred boot restores an offline outerSelect once boot finishes", async () => {
+        const { hook, selectPeer, requests, boot, selection, tick: wait } =
+            await mount({ deferBoot: true })
+
+        selectPeer(B)
+        requests[0].reject(new Error("offline during boot"))
+        await wait()
+        assert.equal(selection.pending()?.addr, B)
+
+        hook.reconnected()
+        await boot()
+
+        const restores = requests.filter((entry) => entry.name === "restoreShell")
+        assert.equal(restores.length, 2, "deferred reconnect replays restoreShell after boot")
+        assert.equal(restores[1].payload.addr, B)
     })
 
 })
@@ -912,6 +1017,80 @@ describe("the outer port — bound by registration, not by paint", () => {
         } finally {
             currentWorld = null
             wakes.length = 0
+        }
+    })
+})
+
+describe("outer close syncs right-pane deck projection and returns focus only on accepted close", () => {
+    test("open/close syncs #toggle-deck and returns focus only when close is accepted and focus is not elsewhere", async () => {
+        const shell = await mount()
+        const hadWindowKeydown = listeners.some(([target, ev]) => target === globalThis.window && ev === "keydown")
+        assert.equal(hadWindowKeydown, false, "outer does not attach a competing window Escape listener")
+
+        const makeClassList = (initial = []) => {
+            const set = new Set(initial)
+            return {
+                add: (c) => set.add(c),
+                remove: (c) => set.delete(c),
+                contains: (c) => set.has(c),
+                toggle: (c, force) => {
+                    const next = force === undefined ? !set.has(c) : Boolean(force)
+                    if (next) set.add(c)
+                    else set.delete(c)
+                    return next
+                },
+            }
+        }
+        const attrs = new Map()
+        const toggleDeck = {
+            title: "",
+            setAttribute: (k, v) => attrs.set(k, String(v)),
+            getAttribute: (k) => attrs.get(k) ?? null,
+        }
+        const deckState = { classList: makeClassList(["deck-open"]) }
+        const outerOpen = { classList: makeClassList([]) }
+        const body = {}
+        const externalInput = {}
+        const prevDoc = globalThis.document
+        const origGet = prevDoc.getElementById
+        globalThis.document = {
+            body,
+            activeElement: body,
+            getElementById: (id) => ({
+                "toggle-deck": toggleDeck,
+                "deck-state": deckState,
+                "outer-open": outerOpen,
+            })[id] ?? origGet(id),
+        }
+
+        let coreFocuses = 0
+        const { register } = await import("../../../assets/js/hooks/shell/term-cell.js")
+        const releaseCore = register("coreshell", { shell: { focus: () => { coreFocuses++ } } })
+        try {
+            shell.see(A, "fw 10")
+            assert.equal(outerOpen.classList.contains("is-open"), true)
+            assert.equal(toggleDeck.title, "open command deck")
+            assert.equal(toggleDeck.getAttribute("aria-expanded"), "false")
+
+            shell.selectPeer(B)
+            shell.close(false)
+            assert.equal(outerOpen.classList.contains("is-open"), true, "rejected server close during newer local select does not close peek")
+            assert.equal(coreFocuses, 0, "rejected close never steals focus")
+
+            globalThis.document.activeElement = externalInput
+            shell.close()
+            assert.equal(outerOpen.classList.contains("is-open"), false)
+            assert.equal(toggleDeck.title, "close command deck")
+            assert.equal(toggleDeck.getAttribute("aria-expanded"), "true")
+            assert.equal(coreFocuses, 0, "accepted close does not steal focus from another input")
+
+            shell.see(A, "fw 10")
+            globalThis.document.activeElement = body
+            shell.close()
+            assert.equal(coreFocuses, 1, "accepted close returns focus to coreshell when focus fell to body")
+        } finally {
+            releaseCore?.()
+            globalThis.document = prevDoc
         }
     })
 })

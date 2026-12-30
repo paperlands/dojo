@@ -1,0 +1,58 @@
+hide
+jmpto 90 0
+let hand
+let hand.y = 0
+let hand.z = 0
+let hand.x >= 45
+let hand.x <= 360
+jmpto 0 0
+
+fn up [0,0,1]
+fn length(v) sqrt(dot(v,v))
+fn roll(v,s) (cos(s/2)*up+sin(s/2)*v/s)*up
+
+def travel ink do
+  hide
+  fn g 1
+  loop b in ink do
+    when b.start == 0 do
+      when length(b-a) > 0 do
+        fn g roll(b-a,length(b-a))*g
+      end
+    end
+    fn a b
+  end
+  fn carry(v) act(g,v)
+end
+
+let height = 8100/hand.x
+color silver
+let rail = path((45,0),(360,0))
+let square = path((90,-4),(90,4))
+let half = path((180,-4),(180,4))
+let full = path((360,-4),(360,4))
+color steelblue
+bold 2
+let road = path((0,0),(hand.x,0),(hand.x,height),(0,height),(0,0))
+let ball = travel road
+
+fn view(p) (-100+36*sqrt(3)*(p.x-p.y),90-36*(p.x+p.y+2*p.z))
+fn spoke(p) path((-100,90),view(p))
+fn rim(t) (-100+36*sqrt(6)*cos(t),90+36*sqrt(6)*sin(t))
+
+color silver
+bold 1
+let ring = path(rim,steps(0..360,96))
+let east = spoke([1,0,0])
+let north = spoke([0,1,0])
+let down = spoke(-up)
+
+bold 4
+color coral
+let red = spoke(ball.carry([1,0,0]))
+color teal
+let green = spoke(ball.carry([0,1,0]))
+color gold
+let goldTip = spoke(ball.carry(-up))
+bold 7
+let grip = path((hand.x-3,0),(hand.x+3,0))

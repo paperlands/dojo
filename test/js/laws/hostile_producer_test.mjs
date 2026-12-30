@@ -90,6 +90,15 @@ test("hostile producer: a valid but UNRELATED edit is refused by the operation's
     assert.equal(scheduler.root._motionRevision, 1, "no revision is named")
 })
 
+test("hostile producer: permission to recover a sibling is not the coordinate producer's", () => {
+    const s = runFaulty("let A\nlet B\nlet distance(A,B) = 5\nlet A.y = 0\nlet A.x = 100", (lawful, a, b) =>
+        ({ ...lawful, worlds: new Map([[a.id, lawful.world], [b.id, [105, 0, 0]]]) }))
+    assert.equal(s.root.children.get("host").error?.kind, "rejected")
+    assert.deepEqual(at(byName(s, "A")), [-2.5, 0, 0])
+    assert.deepEqual(at(byName(s, "B")), [2.5, 0, 0])
+    assert.deepEqual(s.laws.active().map(law => law.owner.line), [3, 4])
+})
+
 test("candidate outcomes are named, never overloaded: INAPPLICABLE is a distinct value", () => {
     assert.ok(Object.isFrozen(INAPPLICABLE), "the sentinel is immutable")
     assert.deepEqual(INAPPLICABLE, { kind: "inapplicable" })

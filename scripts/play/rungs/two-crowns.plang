@@ -1,0 +1,11 @@
+hide
+let w = 18
+let A
+let A.distance = 50
+let A.x >= -w
+let A.x <= w
+let A.y >= -w
+let A.y <= w
+
+color teal
+let ink = trace A world

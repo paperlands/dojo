@@ -1,0 +1,55 @@
+* YOUR OWN MAGIC WORD **
+:PROPERTIES:
+:ID: frag-magic-word
+:TYPE: pattern
+:INVARIANCE: invariant
+:THEME: Movement Process
+:STATE: interwoven
+:TOWARD: [[id:codex-vision-worthy]]
+:LINEAGE: [[id:codex-corpus-sicp]] [[id:codex-corpus-beast-fable]] [[id:codex-vision-worthy]]
+:END:
+#+title: Your Own Magic Word
+#+FILETAGS: :codex:fragment:movement:process:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+There was a Dance too long to say twice.
+
+Six steps. Six turns. A small closed walk. The child loved it at first sight. Then the child wanted
+it again, and the whole of it had to be spoken out once more, step by step, turn by turn. One slip
+spoiled the page. The hand grew tired. The love grew thin.
+
+"Must I say all of you every time?" the child asked.
+
+"No," said the Dance. "Walk me once. Give me a true name. Then only say the name."
+
+#+BEGIN_SRC paperlang
+def petal do
+  loop 6 do
+    fw 20
+    rt 60
+  end
+end
+
+petal
+#+END_SRC
+
+=def petal do … end= teaches the arrowhead the true name. Then =petal= alone walks the whole small
+hexagon. Say it once. Say it a hundred times. The Dance comes. It is yours.
+
+A name turns something big into something you can hold and hand around. The Dance is still the Dance.
+The name is only the handle. But with a handle, the child can carry it into every larger figure.
+
+- Give the name an ear. =def petal size do= … =fw size=. Then =petal 30= and =petal 50=. A name that
+  hears becomes a family. That listening opens [[id:frag-spiral][Spiralling to the End]].
+- Let the name say itself. Inside =petal=, call =petal= again. Does it ever stop?
+  ([[id:frag-spiral]].)
+- Say it in a ring. Repeat the name with a turn between each. What grows?
+  ([[id:frag-the-endless-chain][The Endless Chain]].)
+
+The first word a child learns is a kind of magic. Say /up/, and you are lifted. The Dance has not
+grown tired of answering. The child has not grown tired of calling. One night the name will want an
+ear. That night has not come yet.
+
+The gesture itself is [[id:prim-def]]. A named word runs in [[id:frag-a-corner]] and is made of
+[[id:frag-footprints]]. · [[id:frag-the-endless-chain]] · [[id:frag-spiral]].

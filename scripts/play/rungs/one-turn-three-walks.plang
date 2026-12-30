@@ -1,0 +1,15 @@
+hide
+let A
+let A.distance = 50
+
+let X = A.x
+let Y = A.y
+let B = (140+(X^2-Y^2)/50,2*X*Y/50,0)
+let C = (-140+X,0,0)
+
+beColour steelblue
+let walkA = trace A
+beColour gold
+let walkB = trace B
+beColour teal
+let walkC = trace C

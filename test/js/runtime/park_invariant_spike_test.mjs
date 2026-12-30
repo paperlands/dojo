@@ -76,7 +76,7 @@ const PROGRAMS = {
 
     // Frame targeting: ink routed into ANOTHER frame's channel, so the sink that
     // refuses is not the producer's own.
-    targeted: `as anchor do\n  fw 1\nend\nas painter in anchor do\n  loop 120 do\n    fw 1\n    rt 3\n  end\nend`,
+    targeted: `as anchor do\n  fw 1\nend\nas painter anchor do\n  loop 120 do\n    fw 1\n    rt 3\n  end\nend`,
 }
 
 // ---------------------------------------------------------------------------

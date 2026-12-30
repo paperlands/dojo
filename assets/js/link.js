@@ -1,5 +1,3 @@
-// Page link + fork ladder (id:la-not). Only location.search reader in the tree.
-
 import { createLink, SERVER } from "./kernel/link.js"
 import { name, read, V } from "./keep/entry.js"
 import { checkKeepProof } from "./keep/auth.js"
@@ -16,6 +14,8 @@ export const WORDS = Object.freeze({
     weave: "hooks/shell/weave.js",
     perf: "hooks/shell/inner.js",
     reveal: "hooks/shell/inner.js",
+
+    addr: "hooks/shell/outer.js",
 })
 
 export const link = createLink(
@@ -30,7 +30,6 @@ export const link = createLink(
 
 const HEX64 = /^[0-9a-f]{64}$/
 
-/** Mint reading intent beside the fork owner, not in the address engine. */
 export function shareForkRef(bytes, { headId = null, origin = null, proof = null, originProof = null } = {}) {
     if (typeof bytes !== "string" || !bytes) return null
     const id = name(bytes)
@@ -38,18 +37,17 @@ export function shareForkRef(bytes, { headId = null, origin = null, proof = null
         const value = read(bytes)
         const work = value.target ?? id
         const birth = origin ?? (value.target == null ? bytes : null)
-        // Evidence is supplied by the copy owner; no self-origin shortcut without it.
+
         const evidenced = proof != null && (birth === bytes || originProof != null)
         if (id === headId && evidenced && originOf(birth, work) && memberOf(bytes, birth, work)) {
             return `work:${work}`
         }
     } catch {
-        // Opaque retained bytes still have an exact address.
+
     }
     return `keep:${id}`
 }
 
-/** Exact keep, evidenced work, deprecated bare reference, or corpus word. */
 export async function forkRef(ref, doors = {}) {
     const { door, term, corpus, pull, pullWork, pullLegacy = pull, say = note } = doors
     if (typeof ref !== "string" || !ref) return null
@@ -106,7 +104,6 @@ export async function pullLegacy(ref) {
     return fetchKept(ref)
 }
 
-// Lazy read-only river page for a work. The server owns the cursor and bound.
 export async function pullHistory(ref, { of = "target", n = REACH, fetchImpl = fetch } = {}) {
     if (!HEX64.test(ref)) return null
     try {
@@ -128,29 +125,32 @@ async function fetchKept(ref, reading = null) {
     return res.json()
 }
 
-const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+function imageType(bytes) {
+    const head = String.fromCharCode(...bytes.subarray(0, 16))
+    if (head.startsWith("\x89PNG\r\n\x1a\n")) return "image/png"
+    if (head.startsWith("\xff\xd8\xff")) return "image/jpeg"
+    if (head.startsWith("RIFF") && /^WEBPVP8[ LX]/.test(head.slice(8))) return "image/webp"
+    return null
+}
 
-// Same-origin current availability only: content type + non-empty PNG signature.
-// This is not an author image commitment.
 export async function pullImage(id, { fetchImpl = fetch } = {}) {
     if (!HEX64.test(id)) return null
     let res
     try {
-        res = await fetchImpl(`/keeps/${id}/image`, { headers: { accept: "image/png" } })
+        res = await fetchImpl(`/keeps/${id}/image`, { headers: { accept: "image/png, image/jpeg, image/webp" } })
     } catch {
         return null
     }
     if (!res?.ok) return null
-    const type = res.headers?.get?.("content-type") ?? ""
-    if (!/^image\/png(?:\s*;|$)/i.test(type)) return null
+    const type = res.headers?.get?.("content-type")?.split(";")[0].trim().toLowerCase()
+    if (!type?.startsWith("image/")) return null
     let bytes
     try {
         bytes = new Uint8Array(await res.arrayBuffer())
     } catch {
         return null
     }
-    if (bytes.length < PNG_SIG.length || !PNG_SIG.every((b, i) => bytes[i] === b)) return null
-    return { bytes, type }
+    return imageType(bytes) === type ? { bytes, type } : null
 }
 
 async function liveExact(id, { pull, image, check, needImage = true }) {
@@ -185,8 +185,7 @@ async function liveExact(id, { pull, image, check, needImage = true }) {
 function sameProof(a, b) {
     return a === b || (a?.v === b?.v && a?.genesis === b?.genesis && a?.signature === b?.signature)
 }
-// A head record with fields must bind to the exact selected reading; an
-// id-only record is the test seam, not a contradictory full record.
+
 function headMatches(head, exact) {
     if (head?.id !== exact.id) return false
     if (head.message !== undefined && head.message !== exact.message) return false
@@ -195,7 +194,6 @@ function headMatches(head, exact) {
     return true
 }
 
-// The copy owner's one live gate. Same-origin HTTP only, no peer fanout.
 export async function liveForkRef({
     id,
     work = null,
@@ -254,7 +252,7 @@ function memberOf(bytes, origin, work) {
         return false
     }
 }
-// Evidence is a retained proof; a root failure must not block exact reads.
+
 async function retained(door, bytes) {
     try {
         return (await door.proof(bytes)) ?? null
@@ -270,7 +268,7 @@ async function mineOf(door) {
         return null
     }
 }
-// One classification door: exact bytes are borrowable, automatic work needs evidence.
+
 async function classifiedWork(door, bytes, ref) {
     const value = read(bytes)
     if (!await retained(door, bytes)) return null
@@ -327,7 +325,7 @@ async function workFace(work, { door, pull, pullWork: head, say, mine }) {
     if (got && !memberOf(got.bytes, origin, work)) {
         say("the room answered a nonmember of this work")
     } else if (got && got.proof != null && newerKeep(bytes, got.bytes) === got.bytes) {
-        // Missing/invalid incoming proof cannot advance; a verified pull can.
+
         if (await keepPulled(door, got, say)) {
             return { bytes: got.bytes, source: got.source, mine, work }
         }
@@ -341,7 +339,7 @@ async function holdLegacyFace(ref, { door, pull, say }) {
     const mine = await mineOf(door)
     const asKeep = await door.get(ref)
     if (asKeep && name(asKeep) === ref) return { bytes: asKeep, source: null, mine }
-    // Bounded local alias lookup: availability without authentication.
+
     const local = mine == null ? null : ofWork(await door.list(mine, REACH), ref)[0] ?? null
     if (local) {
         const got = await askRoom(ref, { pull, say: () => {} }, true)
@@ -363,8 +361,6 @@ const REFUSAL = Object.freeze({
     choices: "the kept choices are unreadable; this construction is not opened",
 })
 
-// One current-construction reader: version, kind and choices live here, not in
-// a carrier and not in a second gate. Source identity is checked by the caller.
 function readConstruction(bytes) {
     let value
     try {
@@ -460,7 +456,6 @@ async function keepPulled(door, got, say) {
     }
 }
 
-// The requested reading, not cache presence, determines what counts as an answer.
 async function askRoom(ref, { pull, say }, legacyOrWork) {
     if (!pull) return null
     let got

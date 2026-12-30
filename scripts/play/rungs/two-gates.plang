@@ -1,0 +1,65 @@
+hide
+fn height 50
+fn spin 1/2
+fn looks 80
+fn angle 180*spin/pi
+
+as fixed do
+  hide
+  dive 90
+end
+as wheel do
+  hide
+  lt 2*angle
+  as gate do
+    hide
+    dive 90
+  end
+  turnSpeed angle
+  rt 4*angle
+end
+
+color goldenrod
+as bead do
+  hide
+  jmpto -60 height
+  speed 30
+  fw 120
+end
+
+fn face(h) [sin(h),cos(h),0]
+let n = face(wheel.heading)
+fn side(p,w) dot(w.local(p),[0,0,1])
+let carried = side(bead,gate)
+let still = side(bead,fixed)
+
+fn tangent(v) [-v.y,v.x,0]
+fn corner(p,v) path(p-5*v,p+5*v)
+color silver
+let rail = path((-60,height),(60,height))
+let zero = path((-100,-120),(100,-120))
+color steelblue
+bold 2
+let post = path((0,-30),(0,95),(9,95))
+color coral
+let tip = 95*tangent(n)
+let blade = path(-30*tangent(n),tip,tip+9*n)
+bold 3
+let offset = path(bead.position,bead.position-carried*n)
+color goldenrod
+bold 5
+let centre = corner(bead.position,[1,0,0])
+
+fn plot(x,y) [5*x/3,-120+2*y,0]
+as pencil do
+  hide
+  color coral
+  bold 2
+  jmpto plot(still,carried)
+  loop looks do
+    wait (4/looks)
+    goto plot(still,carried)
+  end
+end
+color coral
+let mark = corner(plot(still,carried),[0,1,0])

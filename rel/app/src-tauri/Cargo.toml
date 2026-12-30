@@ -1,7 +1,7 @@
 [package]
 name = "paperland-dojo"
 # Keep in lockstep with mix.exs — CI fails the build if they drift.
-version = "0.6.0"
+version = "0.7.0"
 description = "PaperLand Dojo desktop shell"
 authors = ["PaperLand"]
 license = "AGPL-3.0-only"

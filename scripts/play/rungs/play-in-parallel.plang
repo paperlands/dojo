@@ -1,0 +1,47 @@
+hide
+
+def slot driver bead y r do
+  let bead.y = y
+  let bead.z = 0
+  let bead.x >= driver.x - r
+  let bead.x <= driver.x + r
+end
+
+let hand
+let hand.y = -32
+let hand.z = 0
+let hand.x >= -36
+let hand.x <= 36
+
+let p = 6
+let q = 18
+let A
+let B
+slot hand A -16 p
+slot hand B 16 q
+
+let mix
+let mix.x = 48
+let mix.z = 0
+let mix.y >= A.y
+let mix.y <= B.y
+let t = (mix.y - A.y)/(B.y - A.y)
+let response = A.x + t*(B.x - A.x)
+
+beColour silver
+let rail = path (-36,-32,0) (36,-32,0)
+let scale = path (mix.x,A.y,0) (mix.x,B.y,0)
+beColour turquoise
+let short = path (hand.x-p,A.y,0) (hand.x+p,A.y,0)
+let long = path (hand.x-q,B.y,0) (hand.x+q,B.y,0)
+beColour gold
+let lever = path A B
+beColour tomato
+let pointer = path (response,mix.y,0) mix
+
+beColour silver
+let axis = path (-36,56,0) (36,56,0)
+let upright = path (0,30,0) (0,82,0)
+beColour tomato
+let pen = (hand.x,56+response,0)
+let curve = trace pen

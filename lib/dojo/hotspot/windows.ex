@@ -44,8 +44,6 @@ defmodule Dojo.Hotspot.Windows do
   $tetheringManager = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager]::CreateFromConnectionProfile($wifiProfile)
   """
 
-  # ── Public API ───────────────────────────────────────────────────────
-
   @spec start(String.t(), String.t()) :: :ok | {:error, term()}
   def start(ssid, password) do
     script =
@@ -128,8 +126,6 @@ defmodule Dojo.Hotspot.Windows do
 
   @spec connected_ssid(String.t()) :: String.t() | nil
   def connected_ssid(_iface), do: nil
-
-  # ── Helpers ──────────────────────────────────────────────────────────
 
   defp run_powershell(script, action) do
     case System.find_executable("powershell") do

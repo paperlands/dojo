@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The machine garden · PaperLang</title>
+<link rel="icon" href="data:,">
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#fbf8f0; color:#233534; font:15px/1.4 system-ui,sans-serif }
+main { width:min(95%,1130px); margin:20px auto }
+header,nav,.row,label { display:flex; gap:7px; align-items:center; flex-wrap:wrap }
+header { justify-content:space-between; padding-bottom:10px; border-bottom:1px solid #d2ccbf }
+h1 { font:normal clamp(32px,5vw,47px) Georgia,serif; margin:.3em 0 .1em }
+p { margin:.35em 0 .85em }
+small { letter-spacing:.16em; font-weight:bold; font-size:11px }
+a { color:#156859 }
+button,select { font:inherit; color:inherit; background:#fffcf6; border:1px solid #cec8ba; border-radius:7px; padding:6px 10px; cursor:pointer }
+button:hover,select:hover { border-color:#156859 }
+button[aria-pressed=true],#play,#graft { background:#156859; color:white; border-color:#156859 }
+button:disabled { opacity:.48; cursor:default }
+nav,fieldset,details,header,.row { font-size:14px }
+fieldset { min-width:0; padding:0; border:0; margin:0 }
+nav { margin:.7em 0 }
+#stages { margin-right:auto }
+#chain { border-color:#156859; color:#156859; font-weight:600 }
+.grid { display:grid; grid-template-columns:1.1fr 1.5fr 1fr; gap:22px; margin:12px 0 }
+section,footer,details { min-width:0; border-top:1px solid #ccc7b9; padding-top:10px }
+svg { display:block; width:100%; overflow:visible }
+#joint { cursor:grab; touch-action:none }
+#picture { cursor:crosshair }
+path,circle,line { vector-effect:non-scaling-stroke; stroke-linecap:round; stroke-linejoin:round }
+path { fill:none }
+section>small { display:block; color:#4e6059; margin-bottom:8px }
+label { flex-wrap:nowrap; margin-bottom:9px; font-variant-numeric:tabular-nums }
+label>span { min-width:66px }
+input,select { min-width:0; flex:1; accent-color:#126b5a }
+input { cursor:ew-resize }
+output { text-align:right; min-width:31px }
+#settings { border-top:1px solid #d6d1c6; padding-top:12px }
+#note { font:19px/1.35 Georgia,serif; min-height:2.7em }
+#reading { color:#974921 }
+#reading,#status { font-size:14px; min-height:1.5em }
+#status { color:#156859 }
+#time { flex:1; margin:auto 0 }
+#time output { min-width:40px }
+#clock { margin-bottom:6px }
+details { margin-top:16px }
+summary { cursor:pointer }
+textarea { width:100%; min-height:9em; font:13px monospace; color:inherit; background:#fffdf7 }
+@media(max-width:900px) {
+.grid { grid-template-columns:1fr 1.22fr }
+.grid section:last-child { grid-column:1/-1; display:grid; grid-template-columns:1fr 1fr; gap:14px }
+#settings { border:none; padding:0 }
+}
+@media(max-width:560px) {
+main { margin-top:10px }
+.grid { display:flex; flex-direction:column; gap:10px }
+.grid section:first-child { order:2; display:grid; grid-template-columns:1fr 1fr; gap:8px }
+.grid section:first-child small { display:none }
+.grid section:last-child { order:3; display:block }
+button,select { padding:5px 8px }
+svg { max-height:340px }
+#note { font-size:16px }
+#settings { padding-top:6px }
+}
+</style>
+<main>
+<header><small>PAPERLANG · FOOTPRINTS</small><a href="./mirror.html">Move the mirror</a><a href="./wheel.html">A wheel for the crossing</a><a href="./orchestra.html">Two hands, one pen</a></header>
+<h1>The machine garden</h1>
+<p>Pick a machine. Move its parts. Graft another onto its pen, then go back and change the first.</p>
+<fieldset id="bench" disabled>
+<nav id="presets" aria-label="Replace the selected machine"><button id="chain">Try five together</button></nav>
+<div class="row">
+<nav id="stages" aria-label="Choose a machine to edit"></nav>
+<button id="graft">+ Graft</button><button id="cam">Use as cam</button>
+<button id="remove">Remove last</button><button id="undo">Undo</button>
+</div>
+<div class="grid">
+<section>
+<small id="name">Inside</small>
+<svg id="joint" viewBox="-30 -30 60 60" role="img" aria-label="Local mechanism and its pen"><g transform="scale(1 -1)" id="parts"></g></svg>
+<div><p id="note"></p>
+<p id="reading"></p>
+<div class="row"><button id="draw">Draw A</button><button id="swap">Swap A & B</button></div></div>
+</section>
+<section>
+<small>Outside · whole drawing</small>
+<svg id="picture" viewBox="-30 -30 60 60" role="img" aria-label="All pens of the final machine"><g transform="scale(1 -1)"><g id="ghost"></g><g id="lines"></g><g id="heads"></g></g></svg>
+<div class="row" id="clock"><button id="play">Turn</button>
+<label id="time"><input id="phase" aria-label="Moment" type="range" min="0" max="72" value="9"><output id="angle"></output></label>
+<button id="hold">Keep pen</button></div>
+<div class="row" id="kept"></div>
+</section>
+<section>
+<div id="inputs"><small>Connect</small></div>
+<div id="settings"><small>Graft & repeat</small></div>
+</section>
+</div>
+</fieldset>
+<footer>
+<div id="status" role="status">Taking one turn of the PaperLang wheel…</div>
+<details><summary>Things to try</summary>
+<p><b>Try five together.</b> A sliding pen makes an ellipse. That ellipse becomes a cam, the cam feeds a loom, the loom mixes with its own echo, and the echo carries a garden. Adjust Mix on the first machine. At 50% the ellipse becomes a circle. Which movements disappear? Undo restores the previous arrangement.</p>
+<p><b>From a trammel to a flower.</b> Pick Trammel. Drag the gold pen along the bar. Choose Use as cam. Change the first machine and watch the last drawing change. Try a garden on top.</p>
+<p><b>From a drawing to a machine.</b> Pick Cam, choose Draw A, then draw around the centre of the left page. Lifting your hand closes the outline. A follower descends from above. A miss lifts the pen. Redrawing A changes every use of your sketch.</p>
+<p><b>Give a movement to another machine.</b> Graft adds a wheel riding on the previous pen. The eighth experiment uses the same Ride control to carry a garden. Each machine offers its first pen to later ones. Keep pen takes a separate snapshot for comparison or reuse as an input.</p>
+<p><b>Let the hand itself move.</b> Choose Trammel and set Nudge to Wheel. It adds the wheel’s horizontal reading divided by 30 to the mix. The pen now slides along the moving bar. Centre gives no nudge. A preset replaces the selected machine but keeps a live Ride connection.</p>
+<p>Each picture samples 72 intervals of a cycle. A negative rate reverses a turn. Lag borrows earlier samples of a completed cycle, wrapping at the start. Repeating a drawing at different moments need not change its shape. Pick a mark outside to revisit the nearest sample; pick again to cycle through ties.</p>
+</details>
+<details id="export"><summary>Take the last drawing into PaperLang</summary>
+<p>Copy these ordinary paths. They preserve the strokes, not the machinery. Gaps start new paths.</p>
+<textarea id="code" readonly aria-label="PaperLang strokes"></textarea>
+</details>
+</footer>
+</main>
+<script type="module" src="./bench.mjs"></script>
+</html>

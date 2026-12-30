@@ -1,0 +1,22 @@
+hide
+let M
+let t = M.x
+let u = 2*t
+let v = 35*sin(t)
+let r = 50*cos(v)
+let A = (r*cos(u),r*sin(u),50*sin(v))
+let B = (140+A.x,A.y,0)
+let C = (t-180,A.y-125,0)
+
+beColour steelblue
+trace A
+beColour gold
+trace B
+beColour teal
+trace C
+
+as M do
+  hide
+  speed 45
+  jmp 360
+end

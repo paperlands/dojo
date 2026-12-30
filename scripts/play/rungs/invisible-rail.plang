@@ -1,0 +1,47 @@
+hide
+def pair centre a b radius do
+  let distance(centre,a) = radius
+  let distance(centre,b) = radius
+end
+
+def fold tie o p a b x reach side do
+  let arms = tie o a b reach
+  let edges = tie a p x side
+  let a.position-p.position = x.position-b.position
+end
+
+let c = 30
+let O = (0,0)
+let C = (c,0)
+jmpto 60 0
+let P
+jmpto 90 40
+let A
+jmpto 90 -40
+let B
+jmpto 120 0
+let X
+let P.z = 0
+let A.z = 0
+let B.z = 0
+let X.z = 0
+
+let machine = fold pair O P A B X sqrt(9700) 50
+let distance(P,C) = 60-c
+
+fn unit(t) [cos(t),sin(t),0]
+color silver
+let ring = path(C.position+(60-c)*unit,0..360)
+let crank = path(C.position,P.position)
+color teal
+bold 2
+let arms = path(A.position,O.position,B.position)
+let sides = path(P.position,A.position,X.position,B.position,P.position)
+color coral
+bold 4
+let handle = path((P.x-4,P.y),(P.x+4,P.y))
+color gold
+let nib = path((X.x-4,X.y),(X.x+4,X.y))
+bold 2
+let ruler = path((120,0),(X.x,X.y))
+let visits = trace X world

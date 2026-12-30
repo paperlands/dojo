@@ -93,7 +93,7 @@ end
 describe("word domain (ink / label)", () => {
     test("beColour silver accepts bare colour name", () => {
         const events = drainEvents(
-            [call("fw", 10), call("beColour", "silver"), call("fw", 10)],
+            [call("color", "red"), call("fw", 10), call("beColour", "silver"), call("fw", 10)],
             realDeps(),
         )
         const paths = eventsOfType(events, "path")
@@ -104,7 +104,7 @@ describe("word domain (ink / label)", () => {
     test("color and colour accept the same bare word as beColour", () => {
         for (const verb of ["color", "colour"]) {
             const events = drainEvents(
-                [call("fw", 10), call(verb, "silver"), call("fw", 10)],
+                [call("color", "red"), call("fw", 10), call(verb, "silver"), call("fw", 10)],
                 realDeps(),
             )
             const paths = eventsOfType(events, "path")

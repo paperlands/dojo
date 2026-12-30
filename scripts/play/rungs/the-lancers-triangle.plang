@@ -1,0 +1,35 @@
+hide
+let R = 100
+let span = 90
+let A = (0,0,R)
+let B = (R,0,0)
+let C = (R*cos(span),-R*sin(span),0)
+
+def triangle a b c do
+  goto a
+  goto b
+  goto c
+  goto a
+end
+
+jmpto A
+let rider
+home
+let distance(rider,origin) = R
+
+as rider do
+  as oath world do
+    hide
+    color coral
+    fw 45
+  end
+  as spear do
+    hide
+    color gold
+    fw 40
+  end
+  color steelblue
+  show 18
+  speed (pi*R/6)
+  triangle A B C
+end

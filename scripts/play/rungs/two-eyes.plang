@@ -1,0 +1,22 @@
+hide
+jmpto -40 0 0
+let bead
+jmpto 0 0 0
+let bead.x = -40
+let bead.z = 0
+let farMark = (80,0,0)
+let gap = view.span(bead.position,farMark.position)
+
+beColour steelblue
+bold 2
+let nearRing = path (bead.x,bead.y,18) (bead.x,bead.y+18,0) (bead.x,bead.y,-18) (bead.x,bead.y-18,0) (bead.x,bead.y,18)
+beColour gold
+let farRing = path (80,0,48) (80,48,0) (80,0,-48) (80,-48,0) (80,0,48)
+
+let scout = (-200,0,0)
+let side = (0,-240,80)
+let glass = (-100,0,0)
+
+let scout.facing = farMark
+let side.facing = origin
+let glass.facing = scout

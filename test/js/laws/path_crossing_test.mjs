@@ -9,7 +9,8 @@ import { parseProgram } from '../../../assets/js/turtling/parse.js'
 import { SE3 } from '../../../assets/js/turtling/se3.js'
 import { readFileSync } from 'node:fs'
 import { collectErrors } from '../../../assets/js/turtling/parse.js'
-import { intersectPaths, isCrossing, isPath, makePath, snapshotPath, spanCrossing } from '../../../assets/js/turtling/geometry.js'
+import { intersectPaths, isCrossing, isPath, makePath, pathFromTrace, snapshotPath, spanCrossing } from '../../../assets/js/turtling/geometry.js'
+import { sameValue } from '../../../assets/js/turtling/mafs/value.js'
 
 const near = (actual, expected, label = '') => assert.ok(
     Math.hypot(...actual.map((x, i) => x - expected[i])) < 1e-9,
@@ -25,7 +26,7 @@ function play(source, opts = {}) {
 }
 
 const stateOf = (frame) => frame ? (frame.batch ?? frame.actorState) : null
-const traceOf = (frame) => stateOf(frame)?.trace ?? null
+const traceOf = (frame) => stateOf(frame)?.traceBuilder?.materializeRuns() ?? null
 const placeOf = (host, name) => worldOf(host.children.get(name))
 
 // The consumer is the SAME TEXT in both programs below: only the maker changes.
@@ -64,6 +65,29 @@ as guide do
   path A B
 end
 ${consumer}`
+test('prepared bounds preserve left-major errors, inclusive contact and empty-path identity', () => {
+    const rail = [[0,0,0],[4,0,0]], invalid = [[NaN,0,0]]
+    const against = makePath([rail])
+    assert.deepEqual(intersectPaths(makePath([invalid]),makePath([])).points,[])
+    assert.throws(() => intersectPaths(makePath([rail,invalid]),against),/overlap/)
+    assert.throws(() => intersectPaths(makePath([invalid,rail]),against),/not a finite place/)
+    assert.throws(() => intersectPaths(against,makePath([rail,invalid])),/overlap/)
+    const contacts = makePath([[[4,0,0]],[[0,1,0],[0,0,0]],[[4,0,0]]])
+    assert.deepEqual(intersectPaths(against,contacts).points,[[4,0,0],[0,0,0]])
+})
+
+test('a crossing reads each path once regardless of how many spans the other supplies', () => {
+    const rail = makePath([[[0.5,-1,0],[0.5,1,0]]])
+    let reads = 0
+    const observed = new Proxy(rail, { get(target, key) {
+        if (key === 'runs') reads++
+        return target[key]
+    } })
+    const path = makePath([Array.from({ length: 98 }, (_,i) => [i,0,0])])
+    assert.deepEqual([...intersectPaths(path,observed)],[0.5,0,0])
+    assert.equal(reads,1)
+})
+
 test('two makers, one consumer: the declared guide and the turtle twin cross the same rail', () => {
     const a = play(declared)
     const b = play(walked)
@@ -105,7 +129,7 @@ let rail = path((-6, 0, 0), (6, 0, 0))
 let cross = intersect(rail.path, guide.path)`)
     assert.deepEqual(value.errors, [])
     assert.equal(value.host.children.has('guide'), false)
-    assert.deepEqual(value.host.params.get('guide').runs, [[[0, -6, 0], [0, 6, 0]]])
+    assert.deepEqual(value.scheduler.bindings.raw(value.host, 'guide').runs, [[[0, -6, 0], [0, 6, 0]]])
     assert.deepEqual([...value.ink.values()].flat().filter((e) => e.type === 'path'), [])
     near(placeOf(value.host, 'cross'), [0, 0, 0], 'crossing')
 
@@ -116,12 +140,12 @@ let cross = intersect(rail.path, guide.path)`)
 })
 
 test('a trace is the geometry a declaration would have made', () => {
-    const { host, errors } = play(walked)
+    const { host, errors, scheduler } = play(walked)
     assert.deepEqual(errors, [])
     // The pen walked the guide, with no span invented for the jmpto.
     assert.deepEqual(traceOf(host.children.get('pen')), [[[0, -6, 0], [0, 6, 0]]])
     // `pen.path` retained as a value is the same runs a declaration would hold.
-    assert.deepEqual(host.params.get('guide').runs, [[[0, -6, 0], [0, 6, 0]]])
+    assert.deepEqual(scheduler.bindings.raw(host, 'guide').runs, [[[0, -6, 0], [0, 6, 0]]])
     // And `.path` on a retained path is that path: the read does not change the shape.
     const again = play(`${walked}
 let twice = intersect(guide.path, guide.path)`)
@@ -149,7 +173,7 @@ let none = intersect(rail.path, guide.path)
 as probe do
   path none (2, 2, 0)
 end`)
-    const none = host.params.get('none')
+    const none = scheduler.bindings.raw(host, 'none')
     assert.ok(isCrossing(none))
     assert.deepEqual(none.points, [])
     // Nothing was walked, and the author was told at the line that asked.
@@ -161,7 +185,7 @@ end`)
 })
 
 test('a jump is not a bridge: the gap is provably empty', () => {
-    const { host, errors } = play(`as pen do
+    const { host, errors, scheduler } = play(`as pen do
   path (-6, 0, 0) (-1, 0, 0)
   path (1, 0, 0) (6, 0, 0)
 end
@@ -171,7 +195,7 @@ let none = intersect(guide.path, wall.path)`)
     assert.deepEqual(errors, [])
     assert.deepEqual(traceOf(host.children.get('pen')),
         [[[-6, 0, 0], [-1, 0, 0]], [[1, 0, 0], [6, 0, 0]]])
-    assert.deepEqual(host.params.get('none').points, [])
+    assert.deepEqual(scheduler.bindings.raw(host, 'none').points, [])
 })
 
 test('two hits are a place set, and a set is not a walk', () => {
@@ -182,7 +206,7 @@ let hits = intersect(zig.path, line.path)
 as probe do
   path hits (9, 9, 0)
 end`)
-    const hits = host.params.get('hits')
+    const hits = scheduler.bindings.raw(host, 'hits')
     assert.ok(isCrossing(hits))
     assert.deepEqual(hits.points, [[0, 5, 0], [5, 5, 0]])
     // The author must choose; walking a set would be an arbitrary pick.
@@ -292,11 +316,15 @@ test('one appended place per accepted mover, and a rebase is not an edge', () =>
   end
 end`)
     assert.deepEqual(errors, [])
-    const trace = traceOf(host.children.get('pen'))
-    assert.equal(trace.length, 1)
+    const pen = host.children.get('pen')
+    const builder = stateOf(pen).traceBuilder
+    const count = builder.pointCount
+    const trace = traceOf(pen)
     // The turtle's standing place, then one per accepted goto. No history is rewritten.
+    assert.equal(trace.length, 1)
     assert.equal(trace[0].length, 121)
-    assert.equal(stateOf(host.children.get('pen')).trace === trace, true)
+    assert.equal(stateOf(pen).traceBuilder, builder)
+    assert.equal(builder.pointCount, count)
 })
 
 
@@ -326,15 +354,38 @@ end`, { traceMax: 3 })
     assert.deepEqual(bounded.scheduler.errors.map((e) => e.message),
         ['No path: pen walked past its trace bound of 3 places'])
 })
+test('path equality keeps breaks, repeats and order without opening a trace', () => {
+    const a = [1,0,0], b = [2,0,0]
+    const path = makePath([[a,b,b]])
+    assert.ok(sameValue(path, snapshotPath([[a,b,b]])))
+    for (const runs of [[[a,b],[b]], [[a,b]], [[b,b,a]], [[a,a,b]]]) {
+        assert.equal(sameValue(path, makePath(runs)), false)
+    }
+    const lazy = () => pathFromTrace({ truncatedAtTail: true }, x => x)
+    const trace = lazy()
+    assert.ok(sameValue(trace, trace))
+    assert.equal(sameValue(trace, lazy()), false)
+    assert.equal(sameValue(path, trace), false)
+})
+
+test('a path shares sealed runs but not a frozen container around a mutable point', () => {
+    const point = [1, 2, 3]
+    const runs = Object.freeze([Object.freeze([point])])
+    const snapshot = snapshotPath(runs)
+    point[0] = 4
+    assert.deepEqual(snapshot.runs, [[[1, 2, 3]]])
+    Object.freeze(point)
+    assert.equal(snapshotPath(runs).runs, runs)
+})
 test('a retained path is a snapshot: a later step cannot rewrite the read', () => {
     const runs = [[[0, 0, 0], [1, 0, 0]]]
     const held = snapshotPath(runs)
     runs[0].push([2, 0, 0])
     assert.deepEqual(held.runs, [[[0, 0, 0], [1, 0, 0]]])
-    // The container cannot gain a run under the consumer that was handed it, and a
-    // place is that consumer's own copy.
+    assert.throws(() => { held.runs = [] }, TypeError)
     assert.throws(() => { held.runs.push([[9, 9, 9]]) }, TypeError)
-    held.runs[0][0][2] = 42
+    assert.throws(() => { held.runs[0].reverse() }, TypeError)
+    assert.throws(() => { held.runs[0][0][2] = 42 }, TypeError)
     assert.deepEqual(runs[0][0], [0, 0, 0])
     assert.ok(isPath(makePath([])))
 })
@@ -418,7 +469,7 @@ test('an adopted rebase starts a new run at the place it landed on', () => {
     state.rebase = { rotation: SE3.identity().rotation, position: [5, 0, 0] }
     drainEvents(parseProgram(`goto 1 0 0
 goto 2 0 0`), deps(), { actorState: state })
-    assert.deepEqual(state.trace, [[[5, 0, 0], [1, 0, 0], [2, 0, 0]]])
+    assert.deepEqual(state.traceBuilder.materializeRuns(), [[[5, 0, 0], [1, 0, 0], [2, 0, 0]]])
 })
 
 test('a refused step adds no place, and the next real step still starts where it stands', () => {

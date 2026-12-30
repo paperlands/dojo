@@ -1,0 +1,35 @@
+main{width:min(1040px,94%)}
+header{margin-bottom:18px}
+header p,aside p{font:20px/1.45 Georgia,serif}
+#tools{margin-bottom:20px;font:20px Georgia,serif}
+#tools button{padding:6px 14px;min-width:58px}
+article{display:grid;grid-template-columns:1.3fr 1fr;gap:14px}
+figure,section,aside{min-width:0;padding:20px;background:#fffdf7;border:1px solid var(--rule);border-radius:18px}
+figure{background:#f0f5ec;align-self:start}
+figure label,.row{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px}
+figure input{width:48%;accent-color:var(--blue)}
+#group{font:22px Georgia,serif}
+#world{background:none;touch-action:pan-y;cursor:grab;max-height:none}
+#world:active{cursor:grabbing}
+#world text{font:italic 18px Georgia,serif;stroke:#f0f5ec;stroke-width:6px}
+figcaption,.small,#hand{font:14px/1.4 system-ui,sans-serif;text-align:center;color:#4d666c;margin-top:10px}
+section h2{margin-bottom:8px}
+#moves{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:16px}
+#moves button{font:21px Georgia,serif;border-radius:10px;padding:9px 0}
+#moves button:nth-child(4n){background:#10747b;color:white;border-color:#10747b}
+#moves button:active{background:#203c46;color:white}
+#record{background:#f9f2df;padding:14px;border-radius:12px;margin:14px 0;text-align:center}
+#word{font:22px Georgia,serif;color:#a43529;max-height:4em;overflow:auto;overflow-wrap:anywhere}
+#where{margin:6px 0;font-variant-numeric:tabular-nums}
+#verdict{font:18px Georgia,serif;color:#593967}
+#hand{border-top:1px solid var(--rule);padding-top:12px;margin:16px 0 8px}
+button{font-size:14px;padding:7px 12px}
+button:disabled{opacity:.5;cursor:default}
+aside{background:#f9f2df;margin:16px 0}
+aside p{font-size:18px;margin-top:10px}
+aside button{font:17px Georgia,serif;margin-right:6px;background:#fffbf1}
+details{border-bottom:1px solid var(--rule);padding:14px 0}
+details p{max-width:78ch;margin-top:12px}
+summary{font-size:18px}
+#error{text-align:center;color:#ae4238}
+@media(max-width:820px){article{grid-template-columns:1fr}figure{width:100%;max-width:none}#world{max-height:45vh}section,figure,aside{padding:12px}header p{font-size:17px}#tools button{min-width:42px;padding:5px 10px}#tools{gap:6px}.row{gap:5px}button{padding:7px 9px}}

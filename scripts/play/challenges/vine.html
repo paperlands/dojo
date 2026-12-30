@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The vine and the missing stars · Dojo</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="garden.css">
+<link rel="stylesheet" href="vine.css">
+<main>
+  <div class="top"><a href="index.html">← Geometry garden</a><span class="kicker">DOJO &nbsp; / &nbsp; CRYSTAL GARDEN</span></div>
+  <header>
+    <h1>The vine and the missing stars</h1>
+    <p>Grow a leaf. Turn a quarter. How far should the next leaf climb?</p>
+  </header>
+  <div id="tools" role="group" aria-label="Storeys per quarter-turn">
+    <span>Rise</span>
+    <button data-rise="0">0</button><button data-rise="1" aria-pressed="true">+¼</button>
+    <button data-rise="2">+½</button><button data-rise="3">+¾</button><button data-rise="-1">−¼</button>
+  </div>
+  <p id="error" role="alert"></p>
+  <article>
+    <section>
+      <div class="top"><h2>Four turns</h2><button id="wrap" aria-pressed="false">Fold into one storey</button></div>
+      <figure>
+        <svg id="plant" viewBox="0 0 420 348" role="img" aria-label="A vine seen from the side. Drag to turn the view."></svg>
+        <label>Turn the view <input type="range" id="angle" min="-180" max="180" value="-34"></label>
+      </figure>
+      <p id="travel"></p>
+      <div id="methods" role="group" aria-label="Compare constructions">
+        <button id="reverse" aria-pressed="false">Reverse walk</button>
+        <button data-mode="walk">Walk</button><button data-mode="fold">Mirrors</button><button data-mode="both" aria-pressed="true">Overlay</button>
+      </div>
+      <p class="fine" id="agreement"></p>
+    </section>
+    <section>
+      <div class="top"><h2>Four echoes</h2><span class="kicker" id="frequency"></span></div>
+      <p>Choose a beat. Each leaf sends an arrow. A quarter-storey turns the arrow a quarter-turn for each beat.</p>
+      <div id="sky" role="group" aria-label="Choose an axial beat"></div>
+      <figure>
+        <svg id="echo" viewBox="0 0 420 211" role="img" aria-label="Four arrows laid head to tail"></svg>
+        <label>Arrows <input type="range" min="1" max="4" id="count" value="4"><output id="howmany" for="count">4</output></label>
+      </figure>
+      <p id="answer" role="status"></p>
+      <p class="fine">Only the lights above are measured in this model. The arrows show how they arise.</p>
+    </section>
+  </article>
+  <aside>
+    <h2>Can you fool the sky?</h2>
+    <p>Compare <b>+¼</b> and <b>−¼</b> at beat 1. Does the arrow journey know something the lights don’t?</p>
+    <p>Now compare <b>+¾</b> and <b>−¼</b>. Fold both into one storey. What did the fold forget?</p>
+    <p>Reverse just the coral walk. Its final leaf still meets the teal one. Is that enough to prove the two rules agree?</p>
+  </aside>
+  <details>
+    <summary>Read the two Paperlang drawings</summary>
+    <p>Copy either drawing into Dojo. Change <code>rise</code> in quarter-storeys. The vine walks in coral and repeats the first leaf with two pairs of mirrors in teal. Change only the walk’s <code>roll 90</code> to <code>roll -90</code>. Which leaves still agree?</p>
+    <div id="book"><pre id="vineCode"></pre><pre id="skyCode"></pre></div>
+  </details>
+  <details>
+    <summary>What belongs to the crystal?</summary>
+    <p>One storey is 80 units on the turtle’s forward axis. A step turns 90° and advances 20 × rise. After four steps the orientation returns; the height has changed by <em>rise</em> whole storeys. Folding shifts each whole leaf to put its root in the first storey. The dotted leaf is the return, not a fifth source.</p>
+    <p>Assume the pattern repeats every storey. At axial index <em>l</em>, the four equal scatterers contribute four unit arrows, each turned by 90° × rise × <em>l</em> from the previous one. Their total length squared is 0 or 16. A light means the symmetry permits a reflection, not that every real crystal must give a bright spot.</p>
+    <p>The four possible layers give the generators 4, 4₁, 4₂ and 4₃. A step of −¼ differs from +¾ by a lattice translation. The two hands 4₁ and 4₃ have the same axial absences. This sketch shows one orbit about one axis, not a complete space group or an X-ray image.</p>
+  </details>
+  <footer><a href="crystal.html">Grow a garden without edges →</a><a href="../symmetry/index.html">The seventeen floors</a><a href="seeds.html">From a blank page</a></footer>
+</main>
+<script type="module" src="vine.js"></script>
+</html>

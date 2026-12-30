@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Move the mirror · PaperLang</title>
+<style>
+:root{font:16px/1.5 system-ui;color:#203d3d;background:#faf7ee}
+body{max-width:970px;margin:3vh auto;padding:0 4vw}
+h1{font:normal clamp(32px,6vw,56px) Georgia,serif;letter-spacing:-.04em;margin:10px 0}
+nav,header,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,footer{justify-content:space-between}header{font:600 12px monospace;letter-spacing:.12em}
+a,summary{color:#136e69}button,summary,label{cursor:pointer}button{color:inherit;background:transparent;font:inherit;padding:5px 13px;border:1px solid #adbfbb;border-radius:22px}button:hover{background:#dcece7}
+input{accent-color:teal}#reset{margin-left:auto}svg{display:block;width:100%;touch-action:none;border:1px solid #c9c9ba;background:#fffdf7;border-radius:12px;margin:18px 0 8px;user-select:none}
+[data-grip]{cursor:grab}svg:active [data-grip]{cursor:grabbing}
+footer{font-size:14px}pre{padding:1em;background:#f2eee3;overflow:auto}#error{color:#923619}details{margin:18px 0}
+form{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin-top:1em}#rule{font:16px monospace;padding:7px;background:#fffdf7;color:inherit;border:1px solid #adbfbb;border-radius:6px;flex:1;min-width:14em}#reach{vertical-align:middle}#reading{display:inline-block;width:3em}small{display:block;margin:.5em 0}
+</style>
+<header>PAPERLANG · FOOTPRINTS <a href="./bench.html">Machine garden</a></header>
+<h1>Move the mirror</h1>
+<p>Drag the teal bar to slide the mirror. Pull either end to turn it. Drag the orange drawing to cross the glass.</p>
+<nav><button id="swap">Try a broken line</button><label><input type="checkbox" id="guide" checked> Join the tips</label><label><input type="checkbox" id="extra"> Reflect again</label><button id="reset">Reset</button></nav>
+<svg id="map" viewBox="-225 -128 450 256" aria-label="Drawing and its reflections across movable mirrors">
+<defs><pattern id="grid" patternUnits="userSpaceOnUse" width="10" height="10"><circle r=".46" fill="#b4b6a9"/></pattern></defs>
+<rect x="-225" y="-128" width="450" height="256" fill="url(#grid)"/>
+<g id="scene" transform="scale(1,-1)" fill="none" stroke-linecap="round" stroke-linejoin="round"></g>
+</svg>
+<footer><span><b style="color:#bb5315">● Drawing</b>　<b style="color:#6550ad">● Image</b>　<b id="green" style="color:#438344" hidden>● Second image</b></span><output id="measure"></output></footer>
+<p id="explain"><code>midpoint P M Q</code> · P visits the drawing. M sits straight across on the glass. Q draws the other end.</p>
+<label><input type="checkbox" id="direct"> Compare with an editable point rule</label>
+<section id="workshop" hidden>
+<form id="editor">
+<label for="rule"><code>fn fold(p)</code></label>
+<input id="rule" maxlength="120" autocomplete="off" spellcheck="false" required>
+<button>Try rule</button>
+<label>Reach <input id="reach" type="range" min="-1" max="3" step="0.05" value="2"> <output id="reading">2</output></label>
+</form>
+<small>From each point <code>p</code>, the arrow <code>toGlass(p)</code> goes straight to the bar. Try reach 0, 1, 2. Or turn the arrow: <button id="slide">Slide along the glass</button> <button id="fold">Fold across</button></small>
+</section>
+<div id="error" role="alert"></div>
+<details><summary>See the PaperLang construction</summary><pre id="code"></pre></details>
+<script type="module">
+import { instrument, withRule, kite, second, secondBar } from './mirror.mjs'
+const $ = id => document.getElementById(id)
+const map = $('map')
+const [machine,paper]=await Promise.all(['midpoint-mirror','looking-glass'].map(async name=>{
+    const response=await fetch('../rungs/'+name+'.plang')
+    if (!response.ok) throw Error('Missing '+name)
+    return response.text()
+}))
+const original = paper.match(/fn fold\(p\) \((.+)\)/)[1]
+$('rule').value=original
+const pos = ([x,y]) => `${x},${y}`
+const pair = { glass:['A','B'],other:['C','D'] }
+const segment = (a,b,opts) => `<path d="M${pos(a)}L${pos(b)}" ${opts}/>`
+const dot = ([x,y],r,opts) => `<circle cx="${x}" cy="${y}" r="${r}" ${opts}/>`
+let model, broken=false, rule=original, drag=null, saved={}
+function drawing(name,color,grab=false) {
+    return model.runs(name).map(run=>{
+        if (!run.length) return ''
+        const d='M'+run.map(pos).join('L')
+        const grip=grab ? `<path d="${d}" data-grip="S" stroke="transparent" stroke-width="12"/>` : ''
+        return `<path d="${d}" stroke="${color}" stroke-width="2"/>`+grip+dot(run[0],2.4,`fill="${color}" pointer-events="none"`)
+    }).join('')
+}
+function bar(name) {
+    const [a,b] = model.runs(name)[0], [p,q]=pair[name]
+    const step = k=>[a[0]+k*(b[0]-a[0]),a[1]+k*(b[1]-a[1])]
+    return segment(step(-50),step(50),'stroke="#74a59b" stroke-dasharray="2 3" stroke-width=".7"')+
+        segment(a,b,'stroke="#13736e" stroke-width="3"')+
+        segment(a,b,`data-grip="${name}" stroke="transparent" stroke-width="12"`)+
+        [p,q].map((key,i)=>dot(i?b:a,5,`data-grip="${key}" fill="#fffdf7" stroke="#13736e" stroke-width="1.7"`)).join('')
+}
+function paint() {
+    const more=$('extra').checked
+    const [a,m,b]=$('direct').checked ? [model.runs('target')[0][0],null,model.runs('image')[0][0]] : model.bar('image')
+    const length=(u,v)=>Math.hypot(...u.map((x,i)=>x-v[i])).toFixed(1)
+    $('measure').textContent=m ? 'P to M: '+length(a,m)+'   ·   M to Q: '+length(m,b) : 'Tip to tip: '+length(a,b)
+    $('reading').value=$('reach').value
+    $('green').hidden=!more
+    $('scene').innerHTML=($('guide').checked ? segment(a,b,'stroke="#928e80" stroke-dasharray="2 2" stroke-width=".9"') : '')+
+        (more?drawing('echo','#438344'):'')+drawing('image','#6550ad')+drawing('target','#c96219',true)+bar('glass')+(more?bar('other'):'')
+    if (m && $('guide').checked) $('scene').innerHTML+=dot(m,2.5,'fill="#f5c54f" stroke="#516955" pointer-events="none"')
+}
+function update(positions) {
+    try {
+        model.move(positions)
+        Object.assign(saved,positions)
+        paint()
+        $('error').textContent=''
+    } catch(e) { $('error').textContent=e.message }
+}
+function start(next=rule) {
+    try {
+        const direct=$('direct').checked
+        const base=direct ? withRule(paper,next) : machine
+        const src=(broken ? kite+base.replace('place star','place kite') : base)+($('extra').checked?(direct?second:secondBar):'')
+        const candidate=instrument(src)
+        candidate.move(Object.fromEntries(Object.entries(saved).filter(([key])=>
+            (key!=='dial'||direct) && ($('extra').checked||!pair.other.includes(key)))))
+        $('explain').hidden=direct
+        $('workshop').hidden=!direct
+        model=candidate
+        rule=next
+        $('rule').value=rule
+        $('code').textContent=src
+        $('swap').textContent=broken?'Try the star':'Try a broken line'
+        $('error').textContent=''
+        paint()
+    } catch(e) { $('error').textContent=e.message }
+}
+const point=e=>{
+    const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(map.getScreenCTM().inverse())
+    return [p.x,-p.y]
+}
+map.onpointerdown=e=>{
+    const key=e.target.dataset.grip
+    if (!key || drag) return
+    map.setPointerCapture(e.pointerId)
+    drag={ id:e.pointerId, key, from:point(e), origins:(pair[key]??[key]).map(n=>[n,model.place(n)]) }
+}
+map.onpointermove=e=>{
+    if (drag?.id!==e.pointerId) return
+    const [x,y]=point(e), [u,v]=drag.from
+    const next=Object.fromEntries(drag.origins.map(([n,[a,b]])=>[n,[a+x-u,b+y-v]]))
+    for (const [a,b] of Object.values(next)) if (Math.abs(a)>216 || Math.abs(b)>120) return
+    for (const names of Object.values(pair)) {
+        if (!names.includes(drag.key)) continue
+        const [[a,b],[c,d]]=names.map(n=>next[n]??model.place(n))
+        if (Math.hypot(c-a,d-b)<18) return
+    }
+    update(next)
+}
+map.onlostpointercapture=()=>{drag=null}
+$('swap').onclick=()=>{broken=!broken;start()}
+$('guide').onchange=paint
+$('extra').onchange=()=>start()
+$('direct').onchange=()=>start()
+$('reach').oninput=()=>update({dial:[+$('reach').value,0]})
+$('editor').onsubmit=e=>{e.preventDefault();start($('rule').value)}
+$('slide').onclick=()=>start('p + reach*turn(toGlass(p))')
+$('fold').onclick=()=>start(original)
+$('reset').onclick=()=>{saved={};broken=false;$('direct').checked=false;$('extra').checked=false;$('guide').checked=true;$('reach').value=2;start(original)}
+start()
+</script>
+</html>

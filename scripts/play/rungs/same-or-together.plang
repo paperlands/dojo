@@ -1,0 +1,30 @@
+hide
+let A
+let B
+let C = (A.x,A.y)
+let old = C
+let thisOne = A
+let thatOne = B
+let distance(thisOne,thatOne) = 0
+
+color silver
+bold 2
+let thread = path(thisOne.position,thatOne.position)
+bold 6
+color coral
+let across = path((thisOne.x-12,thisOne.y),(thisOne.x+12,thisOne.y))
+color teal
+let upright = path((thatOne.x,thatOne.y-12),(thatOne.x,thatOne.y+12))
+
+wait 1
+let distance(thatOne,thisOne) = 120
+wait 1
+let distance(thisOne,thatOne) = 0
+
+color gold
+bold 4
+wait 1
+let distance(thisOne,thatOne) = 60
+let sign = path((old.x-6,old.y+22),(old.x,old.y+16),(old.x+6,old.y+22))
+wait 1
+let C = (B.x,B.y)

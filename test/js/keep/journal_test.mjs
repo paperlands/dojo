@@ -308,6 +308,42 @@ describe("journal: share is a fact beside; genesis is once", () => {
 })
 
 describe("journal: blobs capped; source never evicted; messages forever", () => {
+    test("two writers share the byte count, duplicates cost nothing, missing accounting rebuilds", async () => {
+        const memory = createMemoryIDB()
+        const opts = { ...memory, dbName: "byte-count", blobCap: 100 }
+        const a = createEngine(opts), b = createEngine(opts)
+        const root = "f".repeat(64)
+        const message = t => snap(root, { tag: String(t) }, { t, n: 0 })
+        const put = (engine, t, size) => engine.put(message(t), { image: new Blob([new Uint8Array(size)]) })
+        const first = await put(a, 1, 30)
+        const db = await new Promise((resolve, reject) => {
+            const open = memory.idb.open(opts.dbName)
+            open.onsuccess = () => resolve(open.result)
+            open.onerror = () => reject(open.error)
+        })
+        try {
+            const stores = db._state.stores
+            const blobs = stores.get("blobs"), get = blobs.get.bind(blobs)
+            let loads = 0
+            blobs.get = id => { loads++; return get(id) }
+            await a.share(first, { at: 1, node: "n", retained: { image: imageDigest(30) } })
+            await Promise.all([put(a, 2, 40), put(b, 3, 20)])
+            await put(b, 1, 90)
+            assert.equal(loads, 0)
+            stores.get("self").delete("blob-usage-v1")
+            await put(b, 4, 10)
+            assert.equal(loads, 4)
+            await put(a, 5, 1)
+            assert.equal(await b.image(first), undefined)
+            const settled = loads
+            await put(a, 6, 20)
+            assert.equal(loads, settled)
+        } finally {
+            db.close()
+            await a.close()
+            await b.close()
+        }
+    })
     test("write past the cap → oldest shared blob gone; local blobs stay; messages stay", async () => {
         // Cap 100 bytes. Each image is 60 bytes. Two shared images → over cap.
         const j = freshJournal({ blobCap: 100 })

@@ -1,0 +1,52 @@
+* as — YOU BE THE BIRD
+:PROPERTIES:
+:ID: prim-as
+:TYPE: primitive
+:PRIMITIVE: gesture
+:OF: codex-prim-ambient
+:TOWARD: [[id:codex-vision-shared-room]]
+:PART_OF: [[id:codex-prim-ambient]] [[id:codex-prim-whole]]
+:LINEAGE: [[id:codex-prim-frame-target]]
+:GROUND: =deck.ex:32= /(Summon Assistant)/ · =communication_test.mjs= /(=as a do … end= — two walks advanced in one world)/ · =scheduler.js= /(=createFrame= — each summons is a frame in the one tree)/ · [[id:gettingstarted]] (=gs-world= — the room, now recognized).
+:END:
+#+title: as — Summon a Friend
+#+FILETAGS: :codex:primitive:control:communication:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*Say a name — =as bird do … end= — and a friend is there: a walker of their own, walking the walk
+you gave them while you walk yours. You have played this game your whole life: /you be the bird./*
+
+That is what the word means — /as/, in the role of. Between =do= and =end= you speak the bird's
+part, the way you'd speak the hare's part in a playground game; close it, and you are yourself
+again — but the bird walks on without you:
+
+#+BEGIN_SRC paperlang
+as bird do
+  loop 4 do
+    fw 80
+    rt 90
+  end
+end
+fw 120
+#+END_SRC
+
+The bird walks its square; you walk your line. Two walks, one world — and neither waits for the
+other.
+
+And you have met this friend before. The room of your own from the doorway
+([[id:gettingstarted]])? *A room is a friend standing still; a friend is a room out walking* — the
+same one thing, which runs, draws, keeps what is inside it, and tidies up after itself when its
+walk is done. Nothing you learned in the room was pretend-to-be-thrown-
+away; the room just hadn't started walking yet.
+
+Say /two/ names — =as fox hare do … end= — and fox is born riding in hare's world, carried
+wherever hare walks: piggyback. That is how the fox keeps its
+chase even while the hare runs ([[id:frag-the-chase]]).
+
+A friend, once there, can be looked at, faced, called, and answered — those are the next walks.
+But first comes the oldest move of every game there is: /who will you be?/
+
+/begets./ the friend whose names the room then keeps — [[id:prim-world]] (=bird.heading=, =bird.sync=) — and a frame of their own ([[id:prim-position]], [[id:prim-heading]]).
+/will serve./ Facing a friend ([[id:prim-faceto]]) · calling and answering ([[id:prim-shout]], [[id:prim-when]]) · the games already being played: [[id:frag-follow-the-leader]] · [[id:frag-the-chase]].
+/See also./ [[id:gettingstarted]].

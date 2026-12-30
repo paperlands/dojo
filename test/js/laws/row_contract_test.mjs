@@ -4,6 +4,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { AUTHORED, boundTerm, payloadOf, withPayload } from "../../../assets/js/turtling/laws/authored.js"
 import { bindLaw } from "../../../assets/js/turtling/laws/replacement.js"
+import { bindEquality } from "../../../assets/js/turtling/laws/equality.js"
 import { SE3 } from "../../../assets/js/turtling/se3.js"
 
 const IDENT = SE3.identity()
@@ -13,7 +14,18 @@ const bearAt = (deg) => [Math.sin((deg + 90) * Math.PI / 180), Math.cos((deg + 9
 const tiltAt = (deg) => [Math.cos(deg * Math.PI / 180), Math.sin(deg * Math.PI / 180), 0]
 const framedReads = [["worldOf", "A"], ["placementOf", "S"]]
 
+const equationAt = x => bindEquality("A", {
+    value: x, reads: { samples: [], calc: { type: 'literal', value: x } },
+}, 'x').value
+const five = equationAt(5)
 const FIXTURE = {
+    equation: [{ at: [5, 0, 0], value: five, off: [6, 0, 0], offValue: equationAt(6), offResidual: 1,
+        payloadField: "value", required: [["worldOf", "A"]],
+        term: { type: "equation", references: ["A"], value: five } }],
+    radial: [{ at: [4, 0, 0], value: 2, off: [5, 0, 0], offValue: 3, offResidual: 1,
+        payloadField: "radius", positions: { B: [2, 0, 0] },
+        required: [["worldOf", "A"], ["worldOf", "B"]],
+        term: { type: "radial", op: "<=", references: ["A", "B"], radius: 2 } }],
     distance: [
         { at: [4, 0, 0], value: 2, off: [5, 0, 0], offValue: 3, offResidual: 1,
             payloadField: "radius", required: framedReads,
@@ -30,7 +42,7 @@ const FIXTURE = {
         payloadField: "value", required: [["worldOf", "A"]],
         term: { type: "coordinate", references: ["A"], frame: "S", axis: "z", value: 0 } }],
     tilt: [{ at: tiltAt(30), value: 30, off: tiltAt(40), offValue: 40, offResidual: 10,
-        payloadField: "value", required: framedReads,
+        payloadField: "value", required: [["worldOf", "A"], ["livePoseOf", "S"]],
         term: { type: "tilt", references: ["A"], frame: "S", value: 30 } }],
     bearing: [{ at: bearAt(30), value: 30, off: bearAt(50), offValue: 50, offResidual: 20,
         payloadField: "value", required: framedReads,

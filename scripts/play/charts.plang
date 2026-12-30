@@ -1,0 +1,5 @@
+fn keep(a,b) a
+fn q(t) ((4+t^2)/(1+t^2), 3*t/(1+t^2))
+fn alt(t) ((4*t^2+1)/(1+t^2), 3*t/(1+t^2))
+fn w(t) (t/(1+t^2))
+fn fold(t) (w(t), 1-2*w(t))

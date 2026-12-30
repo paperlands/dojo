@@ -1,0 +1,26 @@
+hide
+as dancer do
+  as arm do
+    jmp 60
+    as ribbon do
+      show 10
+      jmp 30
+    end
+  end
+  let arm.turn = -3*my.turn
+  wait 1
+  turnSpeed 90
+  lt 360
+end
+
+color steelblue
+let track = trace ribbon world
+wait 5.5
+
+as friend do
+  jmp 90
+  show 12
+  color coral
+  speed 80
+  path track
+end

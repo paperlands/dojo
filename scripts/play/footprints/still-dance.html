@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The still dance · Dojo</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:3vw;max-width:1120px;background:#faf8f1;color:#213a40;font:16px/1.5 system-ui}h1{font:normal clamp(36px,5vw,64px)/1.1 Georgia;margin:.2em 0}small,summary{font-weight:600}main{display:grid;grid-template-columns:minmax(0,2fr) minmax(250px,1fr);gap:24px;margin:22px 0}svg{width:100%;background:#fffefa;touch-action:none;border-radius:18px;display:block}button,textarea{background:white;border:1px solid #bbcac6;border-radius:8px;color:inherit;padding:8px 12px;font:inherit}button,summary,[data-grip]{cursor:pointer}button:hover,button[aria-pressed=true]{background:#deefeb}button:focus-visible,svg:focus-visible{outline:3px solid #368d9c}button{margin:3px 0}details{border-top:1px solid #bdcac7;margin-top:14px;padding:12px 0}textarea,pre,code{font:14px/1.5 monospace}textarea{display:block;width:100%;margin:10px 0}pre{overflow:auto}aside p{margin-top:0}output{display:block;margin:8px 0;color:#115f5c}#error{color:#922e20}#legend{display:flex;gap:16px;flex-wrap:wrap;margin-top:8px;font-size:14px}#legend span{font-weight:700}@media(max-width:720px){main{grid-template-columns:1fr;gap:16px}}
+</style>
+<small>DOJO　/　FIGURES AS OPERANDS</small>
+<h1>The still dance</h1>
+Make the teal dancer move. Can you bring the coral dancer back to its outline without putting either mirror back?
+<main>
+<section>
+<svg id="paper" viewBox="-180 -175 360 350" tabindex="0" aria-label="Drag A and B around the pivot or drag the gold dancer. The left and right keys turn A; the up and down keys turn B.">
+<defs><pattern id="dots" width="12" height="12" patternUnits="userSpaceOnUse"><circle r=".6" fill="#dce3df"/></pattern></defs>
+<rect x="-180" y="-175" width="360" height="350" fill="url(#dots)"/>
+<g id="scene" transform="scale(1 -1)" fill="none" stroke-linecap="round" stroke-linejoin="round"></g>
+</svg>
+<div id="legend"><span style="color:#985613">Gold · your drawing</span><span style="color:#00736d">Teal · first mirror</span><span style="color:#bc422b">Coral · second mirror</span></div>
+</section>
+<aside>
+<p>Drag <b>A</b>, then <b>B</b>. Or focus the stage and use ← → for A and ↑ ↓ for B. Watch the raised hand, not just the feet.</p>
+<button id="mark">Remember this pose</button> <button id="reset">Reset</button>
+<details id="notice"><summary>What did your hands keep?</summary>
+<p>Watch the gap between the two handles. Can you use just one finger to move both?</p>
+<output id="gap"></output><button id="link" aria-pressed="false">Hold this gap</button>
+<output><code id="law"></code></output>
+</details>
+<details><summary>Which mirror goes first?</summary>
+<p>Predict where the coral hand will land before swapping the mirrors.</p>
+<button id="swap">Swap A and B</button><output id="order"></output>
+</details>
+<details><summary>Give it your own drawing</summary>
+<p>Drag gold to place it. Try an uneven shape. Use fw, jmp, lt or rt, one instruction per line.</p>
+<textarea id="steps" aria-label="Drawing instructions" rows="6" spellcheck="false">fw 30
+lt 120
+fw 21
+jmp 8
+rt 95
+fw 12</textarea>
+<button id="draw">Use my drawing</button> <button id="restore">Use dancer</button>
+</details>
+<details><summary>Read the Paperlang score</summary><pre id="code"></pre></details>
+<div id="error" role="alert"></div>
+</aside>
+</main>
+<script type="module">
+import { stage, gap } from './still-dance.mjs'
+const $ = id => document.getElementById(id)
+const paper = $('paper'), notice = $('notice')
+const text = await fetch('../rungs/still-dance.plang').then(r => { if (!r.ok) throw Error('Missing score'); return r.text() })
+let world, memory, options = {}, drag
+const xy = ([x,y]) => `${x},${y}`
+const strokes = runs => runs.filter(run => run.length).map(run => 'M'+run.map(xy).join('L')).join(' ')
+function paint() {
+    const A=world.place('A'), B=world.place('B')
+    const handle = (name,[x,y],color) => `<g data-grip="${name}" transform="translate(${x},${y}) scale(1 -1)"><circle r="13" fill="transparent"/><circle r="7.6" fill="${color}"/><text y="3" text-anchor="middle" font-family="system-ui" font-weight="bold" font-size="9" fill="white">${name}</text></g>`
+    const mirror = (p,color) => `<path d="M${xy(p.map(x=>-x))}L${xy(p)}" stroke="${color}" stroke-width="1.4"/>`
+    const drawing = (name,color) => `<path d="${strokes(world.runs(name))}" stroke-width="2.6" stroke="${color}"/>`
+    const link = notice.open || options.linked ? `<path d="M${xy(A)}L${xy(B)}" stroke="#485660" stroke-dasharray="${options.linked?'none':'3 3'}"/>` : ''
+    $('scene').innerHTML = mirror(A,'#8fa7ba') + mirror(B,'#b19ac2') + link + '<circle r="2.4" fill="#213a40"/>' +
+        `<path d="${memory}" stroke="#8c837c" stroke-width="1.5" stroke-dasharray="2 3"/>` +
+        drawing('original','#c07b16')+drawing('middle','#00817a')+drawing('echo','#d45237')+
+        `<path data-grip="S" d="${strokes(world.runs('original'))}" stroke="transparent" stroke-width="11"/>`+
+        handle('A',A,'#385a82')+handle('B',B,'#745090')
+    $('gap').value = `A to B: ${gap(world).toFixed(2)}`
+}
+function rebuild(next, remember=false, reset=false) {
+    try {
+        world=stage(text,{...next,from:reset?null:world})
+        options=next
+        if (remember) memory=strokes(world.runs('echo'))
+        $('code').textContent=world.source
+        $('law').textContent=world.law
+        $('link').textContent=options.linked?'Release the gap':'Hold this gap'
+        $('link').setAttribute('aria-pressed',String(!!options.linked))
+        $('order').value=options.reverse?'B then A':'A then B'
+        $('error').textContent=''
+        paint()
+    } catch(e) { $('error').textContent=e.message }
+}
+function move(name,p) {
+    try { world.move({[name]:p}); paint(); $('error').textContent='' }
+    catch(e) { $('error').textContent=e.message }
+}
+function point(e) {
+    const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(paper.getScreenCTM().inverse())
+    return [p.x,-p.y]
+}
+paper.onpointerdown=e=>{
+    const name=e.target.closest('[data-grip]')?.dataset.grip
+    if (!name || drag) return
+    const p=point(e)
+    drag={id:e.pointerId,name,offset:world.place(name).slice(0,2).map((x,i)=>x-p[i])}
+    paper.setPointerCapture(e.pointerId)
+}
+paper.onpointermove=e=>{
+    if (drag?.id!==e.pointerId) return
+    move(drag.name,point(e).map((x,i)=>x+drag.offset[i]))
+}
+paper.onlostpointercapture=e=>{if (drag?.id===e.pointerId) drag=null}
+paper.onkeydown=e=>{
+    if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) return
+    e.preventDefault()
+    const name=['ArrowLeft','ArrowRight'].includes(e.key)?'A':'B'
+    const [x,y]=world.place(name), t=(['ArrowLeft','ArrowUp'].includes(e.key)?1:-1)*Math.PI/36
+    move(name,[x*Math.cos(t)-y*Math.sin(t),x*Math.sin(t)+y*Math.cos(t)])
+}
+$('mark').onclick=()=>{memory=strokes(world.runs('echo'));paint()}
+$('reset').onclick=()=>rebuild({},true,true)
+$('link').onclick=()=>rebuild({...options,linked:!options.linked})
+$('swap').onclick=()=>rebuild({...options,reverse:!options.reverse})
+$('draw').onclick=()=>rebuild({...options,steps:$('steps').value},true)
+$('restore').onclick=()=>rebuild({...options,steps:null},true)
+notice.ontoggle=()=>paint()
+rebuild({},true,true)
+</script>
+</html>

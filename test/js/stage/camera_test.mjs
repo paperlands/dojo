@@ -8,6 +8,20 @@ import { PerspectiveCamera } from '../../../assets/js/utils/three-entry.js'
 import { OrbitControls } from '../../../assets/js/utils/threeorbital.js'
 import { DojoOrbitControls } from '../../../assets/js/turtling/orbit.js'
 
+test('a settled drag cannot displace the next ray when a preview requests another frame', () => {
+    const camera = new PerspectiveCamera(60, 4 / 3, 0.1, 10000)
+    camera.position.set(0, 0, 500)
+    const controls = new DojoOrbitControls(camera)
+    controls.enableDamping = true
+    controls.domElement = { clientHeight: 600, clientWidth: 800 }
+    controls.pan(80, 60)
+    let frames = 0
+    while (controls.update() && ++frames < 500) {}
+    assert.ok(frames > 1 && frames < 500)
+    const held = controls.target.clone()
+    for (let i = 0; i < 10; i++) assert.equal(controls.update(), false)
+    assert.deepEqual(controls.target, held)
+})
 function view(x) {
     const state = { x, y: 0, z: 0 }
     return {
@@ -76,5 +90,12 @@ describe("one camera command, one view", () => {
         assert.match(innerSrc, /cameraBridge\.sub\(/)
         assert.match(innerSrc, /turtle\.stage\.command/)
         assert.match(innerSrc, /arena\.add\(stopCamera\)/)
+    })
+
+    test("the stage exposes a bounded per-pass renderView using a private passCamera", () => {
+        assert.match(stageSrc, /const passCamera = new PerspectiveCamera\(\)/)
+        assert.match(stageSrc, /renderView\(view,\s*\{\s*scene:\s*targetScene\s*=\s*scene,\s*renderTarget,\s*clear\s*=\s*true\s*\}\s*=\s*\{\}\)/)
+        assert.match(stageSrc, /if \(disposed\) return false/)
+        assert.match(stageSrc, /return renderViewPass\(renderer,\s*targetScene,\s*view,\s*\{[\s\S]*camera:\s*passCamera/)
     })
 })

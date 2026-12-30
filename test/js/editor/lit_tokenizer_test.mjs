@@ -68,6 +68,13 @@ describe("let is a keyword", () => {
     })
 })
 
+describe("trace is a keyword", () => {
+    test("a trace inks like a command", () => {
+        const toks = lex("let ink = trace B")
+        assert.deepEqual(stylesOf(toks, "trace"), ["keyword"])
+    })
+})
+
 
 
 describe("the margin door", () => {
@@ -306,6 +313,15 @@ describe("the code cell — folds like a phase (scrollable groundwork)", () => {
         const doc = docFrom("```\nfw 100\n```")                 // no ### — this is code space, not prose
         assert.equal(isCellOpener(doc, 1), false)
         assert.equal(codeCellFoldService({ doc }, doc.line(1).from, doc.line(1).to), null)
+    })
+
+    test("a fold query resolves the viewport position once, not once per preceding cell", () => {
+        const source = docFrom("###\n```\nfw 1\n```\n```\nfw 2\n```\n###")
+        let reads = 0
+        const doc = { ...source, lineAt: at => { reads++; return source.lineAt(at) } }
+        const open = doc.line(5)
+        assert.deepEqual(codeCellFoldService({ doc }, open.from, open.to), { from: open.to, to: doc.line(7).to })
+        assert.equal(reads, 1)
     })
 
     test("two cells in one meadow each fold from their own opener", () => {

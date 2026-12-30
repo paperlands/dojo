@@ -1,0 +1,22 @@
+# Paced rigid spine — one `speed` glides the leader and pulls every linked joint
+# smoothly along the exact distance manifold without per-frame loops or stepping drift.
+def spine links spacing do
+  loop links+1 do
+    let "J[count]"
+    let "J[count]".z = 0
+    jmp 0-spacing
+  end
+  loop links do
+    let distance("J[count]", "J[count+1]") = spacing
+  end
+end
+
+spine 6 40
+as "J0" do
+  speed 120
+  beColour gold
+  loop 6 do
+    fw 120
+    rt 60
+  end
+end

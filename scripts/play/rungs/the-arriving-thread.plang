@@ -1,0 +1,108 @@
+hide
+fn reverse 0
+fn span 1
+fn rounds 12
+fn exchange(v,a) v>0
+
+fn start(p,q) (1-reverse)*p+reverse*q
+fn direction 1-2*reverse
+fn norm(v) sqrt(dot(v,v))
+fn turn(v) [-v.y,v.x,0]
+fn next(p,q,s) (p+q+s*turn(p-q))/2
+
+def move target do
+  fn travel norm(target-my.position)
+  wait 0
+  speed travel/span
+  goto target
+  wait 0
+  fn direction 1
+  shout "landed" 1
+end
+
+def pair p q mode do
+  when mode==0 do
+    move next(my.position,p.position,direction)
+  end
+  when mode==1 do
+    move next(my.position,q.position,direction)
+  end
+end
+
+color coral
+jmpto start([90,45,0],[40,-75,0])
+let A = when "pair" mode do
+  pair B C mode
+end
+color steelblue
+jmpto start([40,-75,0],[90,45,0])
+let B = when "pair" mode do
+  pair A D mode
+end
+color teal
+jmpto start([-100,20,0],[-50,-40,0])
+let C = when "pair" mode do
+  pair D A mode
+end
+color slategray
+jmpto start([-50,-40,0],[-100,20,0])
+let D = when "pair" mode do
+  pair C B mode
+end
+jmpto 0 0
+
+let middle = (B.position+C.position)/2
+let ray = A.position-middle
+let gap = norm(ray)
+fn radial(r,u) dot(r,u)/norm(r)
+fn rise(r,u) (dot(u,u)-radial(r,u)^2)/norm(r)
+
+color silver
+let chord = path(B.position,C.position)
+color goldenrod
+bold 2
+let thread = path(A.position,middle)
+bold 5
+let eyelet = path(middle-[2,0,0],middle+[2,0,0])
+fn mark(p) path((p.x-2,p.y),(p.x+2,p.y))
+color coral
+let rose = mark(A)
+color steelblue
+let blue = mark(B)
+color teal
+let pine = mark(C)
+color slategray
+let ash = mark(D)
+
+fn previous ray
+fn mode 0
+fn waiting 4
+fn remaining rounds
+def decide r u do
+  fn v radial(r,u)
+  fn a rise(r,u)
+  shout "rate" v
+  shout "rise" a
+  fn mode mod(mode+exchange(v,a),2)
+  fn previous ray
+  fn remaining remaining-1
+  when remaining>0 do
+    shout "pair" mode
+  end
+end
+
+let eye = when "landed" n do
+  fn waiting waiting-n
+  when waiting==0 do
+    fn waiting 4
+    when gap>0 do
+      decide ray ((ray-previous)/span)
+    end
+    when gap==0 do
+      shout "contact" 1
+    end
+  end
+end
+
+wait 0
+shout "pair" 0

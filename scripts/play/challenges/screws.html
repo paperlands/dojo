@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The third staircase · Dojo</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="garden.css">
+<link rel="stylesheet" href="crystal.css">
+<style>
+#moves{grid-template-columns:repeat(3,1fr)}
+#moves button:nth-child(n){background:#fffdf7;color:var(--ink);border-color:#cfcab7}
+#moves button:nth-child(-n+3){color:white;background:var(--blue);border-color:var(--blue)}
+#moves button:active{background:var(--ink);color:white}
+#tools button{font-size:17px}
+#steps{margin-top:14px}
+#signs{font:17px/1.6 system-ui,sans-serif;letter-spacing:.04em}
+#return{margin-top:12px}
+#verdict{min-height:2.3em;margin:6px auto 0;display:grid;align-content:center}
+</style>
+<main>
+  <div class="top"><a href="crystal.html">← A garden without edges</a><span class="kicker">DOJO &nbsp; / &nbsp; CRYSTAL GARDEN</span></div>
+  <header><h1>The third staircase</h1>
+    <p>Three stairs. Three steps. Read them backwards. Are you still home?</p>
+  </header>
+  <div id="tools" role="group" aria-label="Choose a walk, in travel order">
+    <button data-word="ZYX">Z → Y → X</button>
+    <button data-word="XYZ">X → Y → Z</button>
+    <button data-word="xy">X⁻¹ → Y⁻¹</button>
+    <button data-word="Z">Z</button>
+  </div>
+  <p id="error" role="alert">Growing the garden…</p>
+  <article>
+    <figure>
+      <div class="top"><strong>P2₁2₁2₁ · № 19</strong><button id="fold" aria-pressed="false">Fold into one cell</button></div>
+      <svg viewBox="0 0 500 436" id="world" role="img" aria-label="Coral marks the last sprig, gold the first. Drag sideways to rotate."></svg>
+      <label>View <input id="angle" type="range" min="-180" max="180" value="35"><button id="above" aria-pressed="false">From above</button></label>
+      <figcaption>Gold is home. Coral is you. Dots join your visits.</figcaption>
+      <div id="steps" class="row" role="group" aria-label="Grow the Paperlang drawing">
+        <button data-stage="0">4 sprigs</button><button data-stage="1">12</button><button data-stage="2">36</button><button data-stage="3">108</button>
+      </div>
+    </figure>
+    <section>
+      <h2>Choose your stairs</h2>
+      <p>Each step turns you halfway around a fixed line and slides you half a cell along it. The three lines point in perpendicular directions.</p>
+      <div id="moves" role="group" aria-label="Screws and their inverses">
+        <button data-step="X">X</button><button data-step="Y">Y</button><button data-step="Z">Z</button>
+        <button data-step="x">X⁻¹</button><button data-step="y">Y⁻¹</button><button data-step="z">Z⁻¹</button>
+      </div>
+      <div id="record" role="status"><p id="word"></p><p id="where"></p><p id="signs"></p><p id="verdict"></p></div>
+      <div class="row"><button id="undo">Undo</button><button id="reverse">Reverse order</button><button id="clear">Start over</button></div>
+      <div class="row" id="return"><button id="back">Walk back with inverse steps</button></div>
+      <p class="small">The numbers count half-cells from the original frame. Each sign tells which way an axis points now.</p>
+    </section>
+  </article>
+  <aside>
+    <h2>Can you make Z disappear?</h2>
+    <p><button data-word="xy">X⁻¹ → Y⁻¹</button> Compare with <button data-word="Z">Z</button> Do the sprigs coincide, or only their directions?</p>
+    <p><button data-word="XYZ">X → Y → Z</button> Fold the garden into one cell. Did you really come home? Unfold it, then try <b>Reverse order</b>. How is that different from walking back?</p>
+    <p><button data-word="XX">X → X</button> Where did the turn go? Try Y twice and Z twice. Grow the garden from 4 sprigs to 108.</p>
+  </aside>
+  <details><summary>Read the Paperlang garden</summary>
+    <p>Look for a spin around Z. There isn’t one. The author made the third staircase by going backwards on the first two. Each pair of identical steps makes a whole-cell slide. The same brush spreads a cluster into a stem, a hedge and a garden.</p>
+    <pre id="code"></pre>
+  </details>
+  <details><summary>Where did the turn go?</summary>
+    <p>The three lines do not meet. In cell fractions, X runs along x at y = ¼, z = 0. Y runs along y at x = 0, z = ¼. Z runs along z at x = ¼, y = 0. The sides measure 60, 70 and 80.</p>
+    <p>Count the displacement of the frame’s origin in half-cells: (i, j, k). The sum stays even. An odd k reverses the x direction, an odd i reverses y, and an odd j reverses z. So the address alone tells you the turn. This rule depends on this choice of origin.</p>
+    <p>Folding moves each whole sprig into the first cell. It forgets whole translations but preserves these three parities. Reading a walk in reverse order always gives the same folded result. To retrace the actual walk you must also invert each step.</p>
+  </details>
+  <footer><a href="glide.html">Find the mirror that walks →</a><a href="index.html">Geometry garden</a><a href="crystal.html">Return to the fourfold garden</a></footer>
+</main>
+<script type="module" src="screws.js"></script>
+</html>

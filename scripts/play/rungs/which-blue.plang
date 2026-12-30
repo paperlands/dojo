@@ -1,0 +1,30 @@
+hide
+color silver
+let spine = path((0,-85),(0,90))
+let scale = path((80,-85),(80,90))
+
+jmpto 80 -20
+let A
+let A.y = -20
+let A.z = 0
+let old = A
+let Blue = (A.x,75)
+let seen = Blue
+bold 5
+color steelblue
+let whole = path((0,75),seen.position)
+color coral
+let first = path((0,-20),old.position)
+let endA = path((A.x,-25),(A.x,-15))
+
+wait 1
+jmpto 0 20
+let D
+let D.y = 20
+let D.z = 0
+let Blue = (A.x+D.x,75)
+color teal
+let ring = path((0,20),D.position)
+let endD = path((D.x,15),(D.x,25))
+color gold
+let difference = path((0,-75),(old.x-D.x,-75))

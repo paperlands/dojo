@@ -107,6 +107,23 @@ describe("the seed law — an unchanged seat is skipped whole", () => {
         assert.notEqual(reborn, first)
     })
 
+    test("the seed compares every starting instrument, never its live setting", () => {
+        const s = makeScheduler()
+        const spec = fork("spiral", parseProgram("bold 4\nhide\nwait 5\nfw 10"))
+        const first = s.hotSwapChild("buf", spec)
+        assert.equal(s.hotSwapChild("buf", { ...spec, style: {} }), first, "same effective colour")
+        let prior = first
+        for (const [key, value] of Object.entries({
+            thickness: 6, down: false, speed: 100, turnSpeed: 90, showTurtle: false, label: 12,
+        })) {
+            spec.style[key] = value
+            const changed = s.hotSwapChild("buf", spec)
+            assert.notEqual(changed, prior, key)
+            assert.equal(s.hotSwapChild("buf", { ...spec, style: { ...spec.style } }), changed, key)
+            prior = changed
+        }
+    })
+
     test("a rename updates in place — display is a view, the address holds", () => {
         const s = makeScheduler()
         const ast = parseProgram("fw 10")

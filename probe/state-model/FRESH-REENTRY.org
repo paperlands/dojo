@@ -1,3 +1,4 @@
+#+PROBE-STATUS: active
 #+TITLE: A retired drive lends its horizon to a fresh play
 #+STATUS: active
 #+FILETAGS: :host:lifecycle:reentrancy:

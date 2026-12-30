@@ -1,18 +1,8 @@
 defmodule Dojo.Desktop.Shell do
   @moduledoc """
-  The shell's inbox.
-
-  `Dojo.Desktop` publishes *to* the shell; this process is the way back. It
-  subscribes to the same topic and acts on two verbs:
-
-    * `{"event" => "update-drain"}` — the shell is about to replace the release
-      tree this VM is running from. We tell any open tab that the app is
-      restarting, then stop the VM ourselves so `prep_stop/1` still runs: the
-      mDNS goodbye goes out and SQLite checkpoints its WAL. A `taskkill` cannot
-      do either, and the installer will `taskkill` if we take too long.
-
-  Subscribing requires a live PubSub, so on a server release (`:ignore`) this
-  process simply does not start.
+  Announces the local URL once Phoenix binds. A network observation can
+  remove the LAN link even while Partisan holds its last working address.
+  On update-drain, stop through OTP so the mDNS goodbye and WAL flush run.
   """
 
   use GenServer
@@ -26,11 +16,22 @@ defmodule Dojo.Desktop.Shell do
   def init(_opts) do
     if Dojo.Desktop.enabled?() do
       :ok = ElixirKit.PubSub.subscribe(@topic)
-      {:ok, %{}}
+      {:ok, {_address, port}} = DojoWeb.Endpoint.server_info(:http)
+      ip = List.first(Dojo.Cluster.MDNS.routable_ipv4_addrs())
+      Dojo.Desktop.announce("ready", port, ip)
+      {:ok, %{port: port, ip: ip}}
     else
       :ignore
     end
   end
+
+  @impl true
+  def handle_cast({:network, ip}, %{port: port, ip: old} = state) when ip != old do
+    Dojo.Desktop.announce("network", port, ip)
+    {:noreply, %{state | ip: ip}}
+  end
+
+  def handle_cast({:network, _}, state), do: {:noreply, state}
 
   @impl true
   def handle_info(payload, state) when is_binary(payload) do

@@ -1,0 +1,16 @@
+def mirror mydrawing do
+  let original = mydrawing
+  roll 180
+  let reflection = mydrawing
+  roll 180
+end
+
+def star do
+  loop 5 do
+    fw 100
+    rt 144
+  end
+end
+
+jmp 100
+mirror star

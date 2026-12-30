@@ -1,7 +1,3 @@
-// Layout sizes the buffer; client content pixels place marks; DPR sets density.
-// A connected zero stays collapsed. Transformed projection is unsupported.
-// The window substitutes only for an unavailable surface. (id:host-surface)
-
 const MAX_DPR = 2
 const TRANSFORM_SLOP = 1
 
@@ -13,15 +9,6 @@ function box(left, top, width, height) {
     return { left, top, width, height, right: left + width, bottom: top + height }
 }
 
-/**
- * Client-space content box, or an explicit refusal when layout and the visual
- * box are not the same space.
- *
- * `visual` is the border box from getBoundingClientRect. `layout` is the
- * untransformed content size. Border and padding are CSS pixels of the
- * untransformed element. Under a transform those insets are not in `visual`'s
- * space, so the box is not invented by mixing the two.
- */
 export function clientContentBox({ visual, border, padding, layout }) {
     const padX = (padding?.left || 0) + (padding?.right || 0)
     const padY = (padding?.top || 0) + (padding?.bottom || 0)
@@ -55,11 +42,7 @@ export function clientContentBox({ visual, border, padding, layout }) {
     return { supported: true, ...content, layout: { width: layoutW, height: layoutH } }
 }
 
-/**
- * A projected client point is inside the content box, or it is not. A box that
- * does not name its far edges is not treated as unbounded.
- */
-export function withinClient(rect, x, y) {
+function withinClient(rect, x, y) {
     if (!rect || rect.supported === false) return false
     if (!(rect.width > 0) || !(rect.height > 0)) return false
     const right = Number.isFinite(rect.right) ? rect.right : rect.left + rect.width
@@ -67,7 +50,6 @@ export function withinClient(rect, x, y) {
     return x >= rect.left && x <= right && y >= rect.top && y <= bottom
 }
 
-/** NDC (after the camera projection) into a client point, or null when it misses the box. */
 export function projectClient(rect, ndcX, ndcY) {
     if (!rect || rect.supported === false || !(rect.width > 0) || !(rect.height > 0)) return null
     const x = rect.left + (ndcX * 0.5 + 0.5) * rect.width
@@ -85,19 +67,6 @@ function describe({ state, width, height, dpr, left, top, right, bottom, windowe
     }
 }
 
-/**
- * A surface folded from a measured box and a device ratio.
- *
- * @param {object} o
- * @param {object|null} o.rect        client content box, when there is one
- * @param {number} o.dpr
- * @param {object|null} o.fallback    window size, only for an unavailable surface
- * @param {boolean} o.connected
- * @param {boolean} o.transformed
- * @param {object|null} o.layout      untransformed content size, when transformed
- * @param {object|null} o.visual      transformed border box in client pixels
- * @returns {object|null}
- */
 export function surfaceOf({
     rect = null, dpr = 1, fallback = null, connected = false,
     transformed = false, layout = null, visual = null,
@@ -119,9 +88,7 @@ export function surfaceOf({
         })
     }
     const boxed = !!(rect && rect.width > 0 && rect.height > 0)
-    // A connected canvas with no box has been collapsed by the page. The
-    // measurement is that zero. A previous buffer may stay; this object does
-    // not replace the zero with the window.
+
     if (!boxed && connected) {
         const left = rect?.left || 0
         const top = rect?.top || 0
@@ -149,7 +116,6 @@ export function surfaceOf({
     })
 }
 
-/** The surface a canvas is. */
 export function surfaceOfCanvas(canvas, { host = globalThis } = {}) {
     const box = canvas ? contentRectOf(canvas) : null
     const transformed = box?.supported === false
@@ -160,8 +126,7 @@ export function surfaceOfCanvas(canvas, { host = globalThis } = {}) {
         visual: transformed ? box.visual : null,
         dpr: host?.devicePixelRatio,
         fallback: { width: host?.innerWidth ?? 0, height: host?.innerHeight ?? 0 },
-        // Explicitly `=== true`. A canvas with no `isConnected` at all — a plain
-        // object, a stub — is DETACHED, which is the fallback path.
+
         connected: canvas?.isConnected === true,
     })
 }
@@ -170,16 +135,6 @@ function px(style, name) {
     return parseFloat(style?.[name]) || 0
 }
 
-/**
- * The box a canvas DRAWS in: its content box, in one space.
- *
- * A border is decoration around the bitmap. The runtime detects the
- * intrinsic-size echo by comparing the box it measured against the bitmap it
- * wrote, and a border made those two numbers never equal.
- *
- * CSS transform is unsupported for projection. The returned box says so
- * instead of pairing an untransformed clientWidth with a transformed rect.
- */
 export function contentRectOf(canvas) {
     const visual = canvas.getBoundingClientRect()
     const style = getComputedStyle(canvas)
@@ -193,9 +148,7 @@ export function contentRectOf(canvas) {
     }
     const padX = padding.left + padding.right
     const padY = padding.top + padding.bottom
-    // A real element always has clientWidth, including 0. A stub that only has
-    // a rect is measured from that rect, which is the same space when nothing
-    // is transformed.
+
     const layout = {
         width: Math.max(0, (Number.isFinite(canvas.clientWidth) ? canvas.clientWidth : visual.width) - padX),
         height: Math.max(0, (Number.isFinite(canvas.clientHeight) ? canvas.clientHeight : visual.height) - padY),
@@ -203,13 +156,6 @@ export function contentRectOf(canvas) {
     return clientContentBox({ visual, border, padding, layout })
 }
 
-/**
- * Watch everything that can change a surface, and report each change.
- *
- * A ResizeObserver cannot see a device ratio change: the box is identical when
- * the window moves to another display, or the page zooms. So the ratio is
- * watched by a media query re-armed on every hit. Returns the disposer.
- */
 export function observeSurface(element, onChange, { host = globalThis } = {}) {
     let stopRatio = () => {}
     const arm = () => {

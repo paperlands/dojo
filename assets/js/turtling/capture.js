@@ -1,6 +1,3 @@
-// One active cut and one unissued demand. The cut is a value, not a live alias.
-// Claim stays off the server payload; pace checks the same object again.
-
 export function copyValue(value) {
     return structuredClone(value)
 }
@@ -10,7 +7,6 @@ export function copyBody(body) {
     return copyValue(body)
 }
 
-/** Collapsed layers are absent. A sized layer that cannot be drawn is a failed cut. */
 export function copySurface(layer, make) {
     if (!(layer?.width > 0) || !(layer?.height > 0)) return undefined
     const surface = make?.(layer.width, layer.height)
@@ -135,7 +131,6 @@ export function currentDemand(current, bufferId, workId = null, baseId = null) {
     }
 }
 
-/** The lent body is the document. An unbound source, or no claim, is not a hatch. */
 export function publishCapture(payload, pacedHatch) {
     const body = payload?.body
     if (!body || typeof body !== "object" || !payload.claim) return false

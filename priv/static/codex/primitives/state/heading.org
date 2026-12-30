@@ -1,0 +1,34 @@
+* heading — WHICH WAY YOU FACE
+:PROPERTIES:
+:ID: prim-heading
+:TYPE: primitive
+:PRIMITIVE: member
+:OF: codex-prim-se3
+:TOWARD: [[id:codex-vision-movement]]
+:PART_OF: [[id:codex-prim-se3]]
+:LINEAGE: [[id:codex-prim-communication]]
+:GROUND: =se3.js= /(=rotation: Versor= — the turning part of the transform; the step translates along heading = +x)/ · [[id:gettingstarted]] (=gs-place=).
+:END:
+#+title: heading — Which Way You Face
+#+FILETAGS: :codex:primitive:state:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*Which way is your nose pointing? That direction is your heading. A step always goes the way the
+heading points, never any other way.*
+
+Here is the quiet magic of a turn: watch how it changes /nothing/ on the page, yet changes
+/everything/ about the step that comes after it.
+
+#+BEGIN_SRC paperlang
+fw 50
+rt 90      # nothing was drawn — but your heading swung a quarter turn
+fw 50      # and now the step goes the new way, and a corner appears
+#+END_SRC
+
+Turning *sets* the heading; stepping *spends* it. With just those two, a turn to choose a direction and
+a step to spend it, you can face anywhere, and so reach anywhere.
+
+/set by./ [[id:prim-rt]] · [[id:prim-lt]] · [[id:prim-roll]] · [[id:prim-dive]] · [[id:prim-faceto]] (aim at a spot, or a friend) · /spent by./ [[id:prim-fw]] (a step goes the way you face).
+/will serve./ A /constant/ turn between steps is the secret of every curve drawn line by line, and the closing of a path all the way home into a shape; one day, reading /which way a sibling faces/ live — =bird.heading=, or the angle you must turn to meet them, =bird.bearing=.
+/See also./ [[id:prim-state]] · [[id:gettingstarted]].

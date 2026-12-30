@@ -1,0 +1,9 @@
+hide
+color steelblue
+let water = path((-140,0),(140,0))
+bold 3
+color goldenrod
+let word = trace pointer
+color teal
+fn pond [0,1]
+let answer = flip(pond,word)

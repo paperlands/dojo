@@ -1,0 +1,38 @@
+hide
+let rise = 1
+fn turn(p) act([0,1,-1]*[0,0,1],p)
+fn climb(p) act((10*rise,0,0)*(0,0,0),p)
+fn step(p) climb(turn(p))
+
+def leaf do
+  lt 60
+  loop 2 do
+    loop 7 do
+      fw 5
+      lt 10
+    end
+    lt 110
+  end
+  lt 25
+  fw 26
+  jmp -26
+  rt 85
+end
+
+color teal
+as bud do
+  hide
+  leaf
+end
+color coral
+loop 4 do
+  roll 90
+  jmp 20*rise
+  leaf
+end
+
+color teal
+let first = step(bud)
+let second = step(first)
+let third = step(second)
+let fourth = step(third)

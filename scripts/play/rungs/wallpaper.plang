@@ -1,0 +1,87 @@
+hide
+def repeat ink step n do
+  path ink
+  when n>1 do
+    repeat step(ink) step n-1
+  end
+end
+
+def gather ink step n do
+  color transparent
+  repeat ink step n
+end
+
+def weave ink turn n mate m east north do
+  fn shift (x/2,y/2)*(0,0)
+  let wheel = gather ink turn n
+  let cell = gather wheel.path mate m
+  let row = gather act(shift,cell.path) east 2
+  repeat row.path north 2
+end
+
+fn stay(p) p
+fn floor(p) flip([0,1],p)
+fn wall(p) flip([1,0],p)
+fn diagonal(p) flip([1,-1],p)
+fn slope(p) flip([1,-sqrt(3)],p)
+fn seam(p) flip([1,1],p,(20,0))
+
+fn half(p) wall(floor(p))
+fn quarter(p) diagonal(floor(p))
+fn sixth(p) slope(floor(p))
+fn third(p) sixth(sixth(p))
+
+fn east(p) act((20,0)*(0,0),p)
+fn north(p) act((0,20)*(0,0),p)
+fn skew(p) act((5,16)*(0,0),p)
+fn short(p) act((0,15)*(0,0),p)
+fn high(p) act((15,10)*(0,0),p)
+fn low(p) floor(high(floor(p)))
+fn honey(p) act((10,10*sqrt(3))*(0,0),p)
+
+fn slide(p) act((0,7.5)*(0,0),wall(p))
+fn stagger(p) act((10,0)*(0,0),slide(p))
+
+color transparent
+let feather = path((7,2),(14,3),(10,5))
+color teal
+jmpto -276 173
+let p1 = weave feather stay 1 stay 1 east skew
+jmpto -150 173
+let p2 = weave feather half 2 stay 1 east skew
+jmpto -24 173
+let pm = weave feather stay 1 wall 2 east short
+jmpto 102 173
+let pg = weave feather stay 1 slide 2 east short
+jmpto 226 188
+let cm = weave feather stay 1 floor 2 high low
+
+color steelblue
+jmpto -213 56
+let pmm = weave feather half 2 wall 2 east short
+jmpto -87 56
+let pmg = weave feather half 2 slide 2 east short
+jmpto 39 56
+let pgg = weave feather half 2 stagger 2 east short
+jmpto 155 71
+let cmm = weave feather half 2 floor 2 high low
+
+color coral
+jmpto -150 -63
+let p4 = weave feather quarter 4 stay 1 east north
+jmpto -24 -63
+let p4m = weave feather quarter 4 floor 2 east north
+jmpto 102 -63
+let p4g = weave feather quarter 4 seam 2 east north
+
+color teal
+jmpto -282 -185
+let p3 = weave feather third 3 stay 1 east honey
+jmpto -156 -185
+let p3m1 = weave feather third 3 slope 2 east honey
+jmpto -30 -185
+let p31m = weave feather third 3 floor 2 east honey
+jmpto 96 -185
+let p6 = weave feather sixth 6 stay 1 east honey
+jmpto 222 -185
+let p6m = weave feather sixth 6 floor 2 east honey

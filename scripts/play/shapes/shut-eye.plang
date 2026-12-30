@@ -1,0 +1,31 @@
+hide
+let A = (0,0)
+jmp 76
+let B
+let B.z = 0
+
+def hoop do
+  hide
+  jmpto 100 0
+  lt 90
+  arc 100 360
+end
+
+color silver
+let ring = hoop
+
+fn twin(A,B,P) flip(B-P,A,B+P)
+
+def sew A B rim do
+  hide
+  loop p in rim do
+    fn P (p.x,p.y,p.z)
+    when dot(B-P,B-P) > 0 do
+      jmpto (B+P)
+      goto (A+twin(A,B,P))
+    end
+  end
+end
+
+color teal
+let lace = sew A B ring.path

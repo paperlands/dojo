@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseMemo } from '../../../assets/js/turtling/mafs/parse_memo.js'
-import { Parser as RealParser } from '../../../assets/js/turtling/mafs/parse.js'
+import { Parser as RealParser, ReadingParser } from '../../../assets/js/turtling/mafs/parse.js'
 import { Evaluator } from '../../../assets/js/turtling/mafs/evaluate.js'
 import { buildWorld, fork } from '../laws/harness.mjs'
 
@@ -69,10 +69,63 @@ test('a live store larger than the fallback does not reparse its authored scalar
         }, scheduler.motionRevision).kind, 'accept')
         scheduler.readouts.recompute()
         assert.equal(calls, 0)
-        assert.equal(scheduler.readouts.value(host.scalars.get('s599')), 602)
+        assert.equal(scheduler.readouts.value(scheduler.bindings.readoutId(host, 's599')), 602)
     } finally {
         p.parse = original
     }
+})
+
+test('a scalar edit copies the changed path, not prior values or the source coordinates', () => {
+    const p = new ReadingParser()
+    const calls = []
+    const parse = p.parse.bind(p)
+    p.parse = (expr, options) => { calls.push(expr); return parse(expr, options) }
+    const expr = '(angle+38)/2', term = {}
+    const read = () => parseMemo(p, expr, term)
+    const leaf = tree => tree.children[0].children[0]
+    p.defineFunction('angle', 7)
+    const first = read()
+    const [a] = p.recordDefinition('angle', 1)
+    assert.equal(p.writeOf(leaf(first)), a)
+    p.defineFunction('unused', 1)
+    for (let i = 0; i < 600; i++) parseMemo(p, String(i))
+    p.defineFunction('unused', 2)
+    assert.equal(read(), first)
+    p.defineFunction('angle', 7)
+    const [b] = p.recordDefinition('angle', 2)
+    const second = read()
+    assert.notEqual(a, b)
+    assert.notEqual(first, second)
+    assert.equal(p.writeOf(leaf(second)), b)
+    assert.equal(leaf(second).meta.expansion.entry, p.getUserFunction('angle', 0))
+    assert.equal(second.children[1], first.children[1])
+    assert.equal(p.positions.get(leaf(first)), p.positions.get(leaf(second)))
+    p.defineFunction('angle', 42)
+    const third = read()
+    assert.equal(leaf(third).value, 42)
+    assert.equal(leaf(first).value, 7)
+    assert.equal(p.writeOf(leaf(first)), a)
+    assert.equal(calls.filter(s => s === expr).length, 1)
+    p.reset()
+    assert.equal(leaf(read()).type, 'operand')
+})
+
+test('a missing name, a non-scalar expansion and a callable are rechecked against the current vocabulary', () => {
+    const p = new ReadingParser(), term = {}
+    const read = () => parseMemo(p, 'n+1', term)
+    assert.equal(read().children[0].type, 'operand')
+    p.defineFunction('n', 10)
+    assert.equal(read().children[0].value, 10)
+    p.defineFunction('n', '3+4')
+    assert.equal(new Evaluator().run(read(), {}), 8)
+    p.defineFunction('n', 5)
+    assert.equal(read().children[0].value, 5)
+    p.hasValue = name => name === 'apply'
+    parseMemo(p, 'apply(n)', term)
+    p.hasValue = () => false
+    assert.throws(() => parseMemo(p, 'apply(n)', term), /Unknown function/)
+    p.defineFunction('unused', 3)
+    assert.throws(() => parseMemo(p, 'apply(n)', term), /Unknown function/)
 })
 
 test('a REAL userspace write discards a CHANGED expanded meaning, not only an identity', () => {

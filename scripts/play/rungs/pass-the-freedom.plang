@@ -1,0 +1,60 @@
+hide
+fn spinA(u,v) (1+2*u)/3
+fn spinB(u,v) (1-u+sqrt(3)*v)/3
+fn spinC(u,v) (1-u-sqrt(3)*v)/3
+fn energy(u,v) (spinA(u,v)^2+spinB(u,v)^2+spinC(u,v)^2)/2
+fn positive(x) x*(x>0)
+fn radius(e) 60*sqrt(positive(3*e-1/2))
+
+let O = (75,0)
+jmpto -45 0
+let give
+let give.z = 0
+let give.x >= -120
+let give.x <= -30
+let give.y >= -45
+let give.y <= 45
+let offered = energy((give.x+75)/60,give.y/60)
+fn first offered
+let opening = first
+let reach = radius(offered)
+
+jmpto 75 30
+let take
+let take.z = 0
+let distance(take,O) = reach
+let u = (take.x-75)/60
+let v = take.y/60
+let received = energy(u,v)
+let a = spinA(u,v)
+let b = spinB(u,v)
+let c = spinC(u,v)
+
+let target = 0
+fn least(s) s^2/2+(1-s)^2/4
+let threshold = least(target)
+let gateX = 45+90*target
+
+color silver
+let field = path((-120,-45),(-30,-45),(-30,45),(-120,45),(-120,-45))
+fn memory(t) (-75+radius(opening)*cos(t),radius(opening)*sin(t))
+let remembered = path(memory,steps(0..360,72))
+let middle = path((-79,0),(-71,0))
+let post = path((-75,-4),(-75,4))
+let zero = path((75,-77),(75,-113))
+let unit = path((135,-77),(135,-113))
+fn rim(t) (75+reach*cos(t),reach*sin(t))
+let freedom = path(rim,steps(0..360,72))
+color coral
+let gate = path((gateX,-66),(gateX,66))
+let spoke = path((gateX,take.y),take.position)
+
+bold 4
+let shareA = path((75,-80),(75+60*a,-80))
+color steelblue
+let shareB = path((75,-95),(75+60*b,-95))
+color teal
+let shareC = path((75,-110),(75+60*c,-110))
+let gift = path((give.x-5,give.y),give.position,(give.x,give.y+5))
+color goldenrod
+let choice = path((take.x-5,take.y),take.position,(take.x,take.y+5))

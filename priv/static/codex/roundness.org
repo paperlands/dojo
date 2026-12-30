@@ -1,0 +1,91 @@
+* ROUNDNESS
+:PROPERTIES:
+:ID: frag-roundness
+:TYPE: pattern
+:INVARIANCE: invariant
+:THEME: Shapes Change
+:STATE: interwoven
+:TOWARD: [[id:codex-vision-movement]]
+:LINEAGE: [[id:codex-corpus-feynman]] [[id:codex-corpus-waldorf]] [[id:codex-corpus-beast-fable]] [[id:codex-corpus-exupery]] [[id:codex-vision-movement]]
+:END:
+#+title: Roundness
+#+FILETAGS: :codex:fragment:shapes:change:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+A newborn Snake set out with nothing in its head but the next small thing.
+
+Step. A little turn. Step again, no longer than the first. The same little turn. The ground was wide
+and the day was long, and that was enough. It was not going home. It had never thought of home.
+
+It was just repeating its small turns.
+
+There is no command on the deck that draws a circle. There are only steps that go dead straight,
+and turns that face you somewhere new. So how does anything round ever appear?
+
+#+BEGIN_SRC paperlang
+loop 36 do
+  fw 1
+  rt 10
+end
+#+END_SRC
+
+The mouth finds the tail.
+
+The Snake freezes. The path under its belly is a closed ring, a many-sided turn.
+
+And somehow it has bitten itself.
+
+"Can I be rounder?" it asks, its tail still caught in its mouth. "Maybe I just need to turn less each time?"
+
+
+#+BEGIN_SRC paperlang
+loop 360 do
+  fw 1
+  rt 1
+end
+#+END_SRC
+
+Look at the trail again, slowly. Each step has the same length. The same turn was taken.
+Add the turns and they make one full round, 360 degrees, whether you take them as
+three hundred and sixty ones or 36 tens.
+When a walk faces as it first faced, after equal steps, its beginning is under its chin.
+
+
+The number of sides can change. Six bold steps and six turns of sixty leave a hexagon, corners plain as
+day. Ninety-six tiny ones almost hide the joints. A curve is just a series of continuous turns.
+One complete turn of the head, and equal strides, and your return home.
+Archimedes once squeezed a circle between two polygons and felt the same law with his hands. 
+
+The Snake lies in its ring a long while.
+
+"I returned home," it says, "I only kept the step true and the turn steady.
+Is that always enough?"
+
+So on other afternoons the Snake tries fewer sides, half a spin, the other hand,
+and each time the ring reveals a little more of the same secret.
+
+- Fewer sides, louder corners: =loop 6= with =fw 60= and =rt 60=. How few until it stops looking
+  round? Is the full spin still there when you can count every joint?
+  [[id:frag-the-endless-chain][The Endless Chain]] keeps a whole family of these closed walks.
+- Not all the way: =loop 90=. An arc. A mouth that has not met the tip. How much is half a spin? A
+  quarter?
+- The other hand: =lt= instead of =rt=. Does the bite still close?
+- A hare once ran a ring to mock a fox. Their long quarrel bends around this closed walk:
+  [[id:frag-the-chase][The Chase]].
+- One full spin closed the ring. There is a stargazer who wants to know what happens at a point where
+  the spin runs /out/ — where shapes crowd in and a wedge of room is left over, and the flat ground
+  will not hold them: [[id:frag-keplers-world][Kepler's World]].
+
+Still the first question will not sleep. What if the step grew? Same turn, each tread a little
+longer than the last. Would the mouth miss home?
+
+That is not this afternoon's walk. This afternoon the young Snake learned one true thing by
+accident: keep the step, keep the turn through one full spin, and home arrives whether you meant it
+or not. When the hunger to lengthen comes, and with it a different kind of ending awaits, the path leads to
+[[id:frag-spiral][Spiralling to the End]].
+
+** Related
+Every tiny step-and-turn is [[id:frag-footprints]]. The name that folds a ring into a word is
+[[id:frag-magic-word]]. And a knight who rides one smooth ring carrying another onto the shared
+floor finds his heart in [[id:frag-the-lancers-heart][The Lancer's Heart]].

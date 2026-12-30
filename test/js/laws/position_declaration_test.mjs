@@ -56,15 +56,13 @@ test("a coordinate names a place; a vector names a value", () => {
         "but the value it holds MOVES a location")
 })
 
-test("the algebra is typed: two points do not add; their difference is a vector", () => {
-    // A location has no sum and no scale; the displacement between two locations is a
-    // VECTOR VALUE; a location moved by a displacement is a location.
-    // (id:notation-coordinate-vector)
+test("the normalized sum of two points is their midpoint; their difference is a vector", () => {
     const scheduler = buildWorld({ admit: pass })
     const host = scheduler.hotSwapChild("host", fork("host", [
         "let D = (4, 5, 6) - (1, 2, 3)",
         "let W = (0, 0, 0) + D",
         "let P = (1, 1, 1) + [1, 2, 3]",
+        "let M = (1, 2, 3) + (4, 5, 6)",
     ].join("\n")))
     drive(scheduler)
     assert.equal(host.children.get("D"), undefined, "a difference of locations is a vector value")
@@ -72,10 +70,7 @@ test("the algebra is typed: two points do not add; their difference is a vector"
         "and it moves a location")
     assert.deepEqual(nz(frameWorldTransform(host.children.get("P")).position), [2, 3, 4],
         "a location moved by a displacement is a location")
-    const bad = buildWorld({ admit: pass })
-    const wound = bad.hotSwapChild("host", fork("host", "let A = (1, 2, 3) + (4, 5, 6)"))
-    drive(bad)
-    assert.equal(wound.error?.kind, "walk", "two locations do not add")
+    assert.deepEqual(nz(frameWorldTransform(host.children.get("M")).position), [2.5, 3.5, 4.5])
 })
 
 test("a computed position reaches the framed pipeline", () => {

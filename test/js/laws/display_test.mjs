@@ -42,7 +42,7 @@ test("display: the side count follows the drag at the commit, with no replay", (
         "wait 1",
     ].join("\n")))
     const A = find(host, "A")
-    const id = host.scalars.get("n")
+    const id = scheduler.bindings.readoutId(host, "n")
 
     let sides = 0
     let vertices = []

@@ -1,0 +1,15 @@
+let A
+fw 60
+let B
+rt 90
+fw 30
+
+beColour coral
+let twin = flip(A, world)
+
+beColour teal
+let echo = act(B*A, world)
+
+let M = A+B
+beColour goldenrod
+let middle = flip(M, world)
