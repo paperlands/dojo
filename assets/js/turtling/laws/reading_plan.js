@@ -1,8 +1,10 @@
 import { placementCoordinate, placementPoint, placementTerm, samePlacementFrame } from './authored.js'
-import { incidentLaws, installedDriver, placementGroups } from './replacement.js'
+import { awaitingPlacement, incidentLaws, installedDriver, placementGroups } from './replacement.js'
 import { AXES } from './relationships.js'
 import { identicalPose, SE3 } from '../se3.js'
-import { carriedBasis, localPoseAt } from '../frame_tree.js'
+import { aimedCarrier, carriedBasis, frameWorldTransform, hasFlyingAncestor, localPoseAt, worldTransform } from '../frame_tree.js'
+import { turnsInPlace } from '../flow.js'
+import { readConfiguration } from '../passage_reading.js'
 import { liveIn } from '../frame.js'
 import { SPACE } from '../space.js'
 
@@ -83,7 +85,8 @@ function carriedPlacement(target, members, instant) {
     return { projection: { inputs: [basis.parent], project, current }, ride: flight?.group?.members[0] ?? flight }
 }
 
-export function readingPlan(members, targets, { readouts, laws, registry }, instant) {
+const translating = frame => frame.inFlight && !turnsInPlace(frame.inFlight)
+export function readingPlan(members, targets, { readouts, laws, registry }, instant, varies = null) {
     const resolved = new Map(), readings = []
     const movingFrames = new Set(members)
     const building = new Set()
@@ -99,13 +102,17 @@ export function readingPlan(members, targets, { readouts, laws, registry }, inst
         }
         return current
     }
-    for (const target of movingFrames) resolved.set(target, { target, moving: true, current: authority(target) })
+    for (const target of movingFrames) resolved.set(target, {
+        target, moving: !varies || varies(target), current: authority(target),
+    })
     function resolve(target) {
         if (resolved.has(target)) return resolved.get(target)
         resolved.set(target, null)
         const scalar = typeof target === 'number'
         if (!scalar && (target.error || (target.inFlight && instant === undefined))) return null
-        const placement = !scalar && ((!target.inFlight && target.done ? placementOf(target, readouts, laws) : null) ??
+        const placed = !scalar && (!target.inFlight && target.done ||
+            instant !== undefined && !translating(target) && readouts.isDriven(target))
+        const placement = !scalar && ((placed ? placementOf(target, readouts, laws) : null) ??
             carriedPlacement(target, movingFrames, instant))
         if (placement?.position) {
             placement.current = authority(target, placement.current)
@@ -140,8 +147,12 @@ export function readingPlan(members, targets, { readouts, laws, registry }, inst
         if (!current(building)) return null
         const ride = placement?.ride ?? upstream.find(input => input.ride)?.ride
         if (ride && upstream.some(input => input.ride && input.ride !== ride)) unsupported = true
-        const reading = { target, writers: placement?.writers, scalar, projection, moving, guards, ride,
-            unsupported, upstream, limits, current }
+        const held = varies && !moving && !scalar && !varies(target) &&
+            awaitingPlacement(target, { readouts, laws, registry })
+        const reading = held
+            ? { target, position: frameWorldTransform(target).position, moving, current }
+            : { target, writers: placement?.writers, scalar, projection, moving, guards, ride,
+                unsupported, upstream, limits, current }
         resolved.set(target, reading)
         readings.push(reading)
         return reading
@@ -149,4 +160,84 @@ export function readingPlan(members, targets, { readouts, laws, registry }, inst
     let moving = false
     for (const target of targets) if (resolve(target)?.moving) moving = true
     return moving ? readings : []
+}
+
+function placementSources(targets, readouts, trace) {
+    const frames = new Set(), seen = new Set()
+    for (const target of targets) readouts.drivenSources(target, frames, seen)
+    const members = [...frames].filter(f => !readouts.isDriven(f) || translating(f))
+    trace?.emit('dependencies', { nodes: seen.size, frames: frames.size, sources: members.length })
+    return members
+}
+
+function projected(plan, members, instant, sample, trace) {
+    const poses = members.map(f => [f, sample ? sample(f) : SE3.compose(worldTransform(f, instant), localPoseAt(f, instant))])
+    trace?.supply(members, instant)
+    if (poses.some(([, pose]) => !pose)) return null
+    return readConfiguration(plan, poses, trace?.project).poses
+}
+
+function writesAt(frame, instant) {
+    const turn = frame._root?._turn
+    return turn?.at === instant ? turn?.writes : undefined
+}
+
+function movingSource(frame, instant) {
+    const writes = writesAt(frame, instant)
+    return !!frame.inFlight || writes?.has(frame) || hasFlyingAncestor(frame, writes)
+}
+export function samplePlacement(target, instant, world, sample, trace) {
+    if (translating(target) || !world.readouts.isDriven(target)) return
+    const members = placementSources([target], world.readouts, trace)
+    const varies = sample ? null : frame => movingSource(frame, instant)
+    if (varies && !members.some(varies)) return
+    const plan = readingPlan(members, [target], world, instant, varies)
+    const result = plan.at(-1)
+    const supported = result?.target === target && !result.unsupported
+    trace?.plan([target], members, plan, supported ? plan.length : 0)
+    if (!supported) return
+    return projected(plan, members, instant, sample, trace)?.get(target)?.position ?? null
+}
+
+export function sharedPlacements(subjects, instant, world, trace) {
+    const { readouts } = world
+    if (!readouts?.hasDriven()) return
+    const positions = new Map()
+    let demands = 0
+    function include(frame) {
+        if (!frame.isPlace || translating(frame) || !readouts.isDriven(frame)) return
+        positions.set(frame, undefined)
+        demands++
+    }
+    for (const subject of subjects) {
+        include(subject)
+        for (let edge = subject; edge.parent; edge = edge.parent) if (!edge.origin) include(edge.parent)
+    }
+    if (demands < 2) return
+    const members = placementSources(positions.keys(), readouts, trace)
+    const varies = frame => !!frame.inFlight || !!writesAt(frame, instant)?.has(frame)
+    for (const f of members) {
+        const reason = f.inFlight?.sample && !f.inFlight.pureSampler ? 'opaque-sampler'
+            : hasFlyingAncestor(f, writesAt(f, instant)) || aimedCarrier(f) ? 'dependent-basis' : null
+        if (reason) {
+            trace?.isolate(f, reason)
+            return
+        }
+    }
+    if (!members.some(varies)) return positions
+    const plan = readingPlan(members, positions.keys(), world, instant, varies)
+    const needed = new Set()
+    for (let i = plan.length - 1; i >= 0; i--) {
+        const row = plan[i]
+        if (positions.has(row.target) && row.moving && !row.unsupported) needed.add(row.target)
+        if (needed.has(row.target)) for (const input of row.upstream ?? []) needed.add(input.target)
+    }
+    const work = plan.filter(row => needed.has(row.target))
+    trace?.plan(positions.keys(), members, plan, work.length)
+    if (!work.length) return positions
+    const poses = projected(work, members.filter(f => needed.has(f)), instant, null, trace)
+    for (const { target, moving } of work) {
+        if (moving && positions.has(target)) positions.set(target, poses.get(target)?.position ?? null)
+    }
+    return positions
 }

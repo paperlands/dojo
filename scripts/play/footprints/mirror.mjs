@@ -41,7 +41,10 @@ export function instrument(source) {
     drive(s,{ maxTicks:200 })
     const actors = Object.fromEntries(host.children)
     const place = name => worldOf(actors[name])
+    const read = name => s.readScalar(name, 'host')
     const runs = name => {
+        const ink = read(name).value
+        if (ink?.runs) return ink.runs
         const path = s.readPlace(['host', name], 'path')
         if (path.kind !== 'value') throw Error(path.message ?? 'No walk for ' + name)
         return path.value.runs
@@ -67,5 +70,5 @@ export function instrument(source) {
         check()
     }
     const bar = name => ['P','M','Q'].map(key=>worldOf(actors[name].children.get(key)))
-    return { place, runs, move, bar }
+    return { place, runs, move, bar, read }
 }

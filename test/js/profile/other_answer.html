@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Where would you look? · Dojo Observatory</title>
+<style>
+:root{font:16px/1.45 system-ui,sans-serif;color:#253532;background:#f7f5ed;--line:#d4d7ca;--green:#12695f;--red:#ad4934}
+*{box-sizing:border-box}body{max-width:990px;margin:auto;padding:24px clamp(14px,4vw,42px) 50px}
+h1,h2,p{margin:0}h1{font:normal clamp(2rem,5vw,3rem) Georgia,serif;letter-spacing:-.035em;margin:.45em 0 .25em}h2{font:normal 1.45rem Georgia,serif}p{max-width:78ch}a{color:var(--green)}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:.6em;flex-wrap:wrap}header,footer{font-size:.83rem}header{border-bottom:1px solid var(--line);padding-bottom:14px}header b{letter-spacing:.1em;text-transform:uppercase}footer{margin-top:2em}
+button,select{cursor:pointer;color:inherit;font:inherit;border:1px solid #b6beb4;border-radius:6px;background:#fffdf6;padding:.35em .65em;max-width:100%}button:hover,select:hover{border-color:var(--green)}button:disabled{opacity:.55;cursor:default}button[aria-pressed=true]{color:white;background:var(--green);border-color:var(--green)}button:focus-visible,select:focus-visible{outline:3px solid #df8e24;outline-offset:2px}
+section{margin-top:1.45rem}small,.hint{color:#54675e;font-size:.85rem}.hint{margin-top:.55rem}#status{color:var(--red);margin-top:.8em}.question{display:flex;align-items:center;flex-wrap:wrap;gap:.55rem;margin-top:1.4rem}.question select{font-weight:600}
+#totals{font:normal clamp(1.3rem,3.3vw,2rem) Georgia,serif;margin:.7em 0 .25em}#totals b{color:var(--red);font-weight:normal}#result{padding-bottom:1em;border-bottom:1px solid var(--line)}
+#pair{margin-top:.85em;overflow:auto}table{border-collapse:collapse;text-align:center;width:100%;font-variant-numeric:tabular-nums}th,td{padding:.35em .2em;font-weight:500}th{font-size:.75rem}td{font-size:1.25rem}td:first-child,td:last-child{font:600 .87rem system-ui;white-space:nowrap}td:last-child{width:13%;text-align:right}td[data-letter]{background:#faeabe;color:#714c09}td[data-kept]{background:#cee5d9;color:#0c564d}td[data-diff]{color:var(--red)}td abbr{text-decoration:none}th:first-child,td:first-child{text-align:left}details{margin:.8em 0}summary{cursor:pointer;color:var(--green)}
+#cards{display:grid;grid-template-columns:repeat(4,1fr);gap:.7rem;margin:.85em 0}#cards button{text-align:left;padding:.7em}#cards span{display:block;font-size:.79rem;margin-top:.25rem}#cards strong{display:block;font-size:1rem}#cards button:not([aria-pressed=true]) span{color:#54675e}
+#groups{display:flex;gap:6px;flex-wrap:wrap;margin-top:.8em}#groups button{display:flex;flex-wrap:wrap;gap:4px;padding:6px;border-radius:7px}#groups i{font-style:normal;display:inline-grid;place-items:center;width:1.55em;height:1.65em;font-size:.8rem;background:#d7e9dc;color:#164d44;border-radius:3px}#groups i.other{background:#f8d9ce;color:#913c29}#groups button:disabled{opacity:1}#groups button:disabled i:only-child{background:#e6e5dd;color:#636965}
+#witness,#scope{margin-top:.55em}#clear,#history,#controls{font-size:.86rem}#why{max-width:80ch;font-size:.93rem}#why p{margin-top:.75em}
+#audit{border-left:3px solid var(--green);padding:.4em .85em;margin-top:1.1em;background:#e9ede2}#omission{margin-top:.25rem}
+#writer{border:1px solid var(--line);padding:.9rem;border-radius:8px;background:#f1f0e6}#writer input{border:1px solid #b6beb4;border-radius:5px;font:inherit;padding:.35rem .5rem;max-width:100%;width:10em}#writer button[type=submit]{color:white;background:var(--green)}
+#formula,#controls,#history,.actions{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap}#formula{margin:.6rem 0}#formula select{max-width:min(100%,13em)}#controls{margin-top:.65rem}#history{margin:1em 0}#history button:last-child{margin-left:auto}
+#readings article{border-bottom:1px solid var(--line);padding:.7rem 0;display:flex;gap:.65em;flex-wrap:wrap;align-items:center}article .rule{min-width:0;flex:1 1 18em;overflow-wrap:anywhere}article small{display:block}.actions{font-size:.83em}#error{color:var(--red)}#key{margin-bottom:1rem}#pair th button{font:inherit;color:var(--green);padding:.1em .6em}#groups button{max-width:100%}#groups i{width:auto;min-width:1.6em;padding:0 .18em}#value{font-size:.87rem;color:var(--green)}#name{flex:1}#writer p{font-size:.85em}
+@media(max-width:720px){#cards{grid-template-columns:1fr 1fr}table{min-width:520px}td{font-size:1.1rem}#ask{font-size:.9em}body{padding-top:14px}}
+</style>
+<header><b>Dojo · Observatory</b><div><button id="open">Open</button> <input type="file" id="file" hidden> <button id="save" disabled>Save inquiry</button> <button id="export" disabled>Export records</button></div></header>
+<h1>Where would you look?</h1>
+<p>The sun takes twelve quarter-turns but sends only four letters. Rose hears one revolution and moves halfway round her own circle. Would following <em>every</em> step bring her to the same place?</p>
+<p id="status" role="status"></p>
+<main hidden>
+<div id="history"><button id="back">← Undo</button><button id="forward">Redo →</button><span id="revision"></span><button id="clear">Reset view</button></div>
+<div class="question"><label for="ask">Ask</label><select id="ask"></select></div>
+<div id="controls"><label>Stories <select id="scopeSelect"></select></label>
+<label>Shutter <select id="shutter"><option value="">All steps visible</option><option value="north">Hide 9 when north</option></select></label></div>
+<aside id="audit" hidden><h2>Could another reading replace this step?</h2><p id="omission"></p><p id="twin" class="hint"></p></aside>
+<div id="result" aria-live="polite"><div id="totals"></div><p id="finding"></p></div>
+<section><h2>What can we distinguish?</h2>
+<p class="hint">Every story shares the same letters, poses at the bells and step count. Keep another glimpse, or tap it again to take it away.</p>
+<div id="cards"></div></section>
+<section><h2 id="caption"></h2><p id="witness" class="hint"></p><div id="pair"></div>
+<p class="hint" id="key">Arrows show the sun’s place. Gold = letter. Green = kept step. Rust = differing positions. Pick two step numbers to compare them below.</p>
+<div id="writer">
+<form id="maker">
+<div class="row"><h2 id="title">Make a reading</h2><button type="button" id="cancel" hidden>Cancel edit</button></div>
+<div id="formula"><label>Name <input id="name" required maxlength="64" placeholder="e.g. Echo" autocomplete="off"></label><span>=</span>
+<select id="left" aria-label="First input"></select><select id="op" aria-label="Relation"><option value="==">equals</option><option value="!=">differs from</option><option value="and">and</option></select><select id="right" aria-label="Second input"></select>
+<button type="submit" id="create">Add reading</button></div>
+<p id="value"></p><p id="error" role="alert"></p>
+</form>
+<p class="hint">Compare two positions or two earlier readings. Choose <em>and</em> to require both readings to be true. Keep a reading as evidence, ask it as a question or use it in the next one.</p>
+</div>
+<div id="readings"></div>
+<details><summary>Try another reader’s construction</summary><p class="hint">In each quiet interval, check both opposite pairs. Only a full turn changes both. Compare the two turn readings. You can edit each part afterwards.</p><button id="example">Add the seven readings</button></details>
+<div class="actions"><button id="send">Save readings only</button><button id="take">Load readings…</button><input id="recipes" type="file" hidden><small>Loading replaces your readings. Undo restores them.</small></div>
+</section>
+<section><div class="row"><h2>Families of matching stories</h2><button id="all" hidden>All stories</button></div>
+<p id="scope"></p><div id="groups"></div><p class="hint">Each frame groups stories alike in the evidence you kept. Rust marks differ from the first answer in their frame. Select a family to investigate only its members.</p></section>
+<details id="why"><summary>Why half a turn? What is being measured?</summary>
+<p>Rose starts on the right. Each quarter-turn of the sun moves the nearer solution of z² = sun one eighth of a turn. A full turn between letters can change which solution she would have reached. Positive turns run counterclockwise.</p>
+<p>In the original sixteen stories, the sun turns once or rocks twice during each quiet interval (steps 2–5 and 8–11). In story Q the first interval is two steps out and two back. All 64 stories cover every way to close each interval using four quarter-turns. The observer checks the path independently of the <a href="../../../scripts/play/rungs/the-other-answer.plang">PaperLang listeners</a>.</p>
+<p>Try comparing steps 3 and 9. Keep the comparison, then add story Q. What can you see in the arrows that your reading missed?</p>
+<p>The shutter covers step inputs to readings, not the independent answer key or letters. A missing input is never false. A named question and readings built from it pause as evidence while you ask it. Separation tests whether answers are predictable, not whether the reading itself is the answer.</p>
+<p>Save inquiry includes all records and up to 128 revisions. Editing after undo starts a new path. Export records saves the current story collection without readings or family filters. Open either file on the empty desk.</p></details>
+</main>
+<footer><span id="source"></span><a href="other_answer.html">Record anew</a><a href="other_answer.html#replay">Open without recording</a></footer>
+<script type="module" src="./other_answer_desk.mjs"></script>
+</html>

@@ -83,6 +83,20 @@ export const buildExtensions = (cm6, {
     const langCompartment = new Compartment();
     const mergeCompartment = new Compartment();
 
+    const selectLineEdge = forward => ({ state: { doc, selection }, dispatch }) => {
+        const edge = line => forward ? line.to : line.from;
+        const ranges = selection.ranges.map(({ anchor, head }) => {
+            const line = doc.lineAt(head);
+            const adjacent = line.number + (forward ? 1 : -1);
+            const target = head === edge(line) && adjacent >= 1 && adjacent <= doc.lines
+                ? edge(doc.line(adjacent))
+                : edge(line);
+            return EditorSelection.range(anchor, target);
+        });
+        dispatch({ selection: EditorSelection.create(ranges, selection.mainIndex), userEvent: 'select', scrollIntoView: true });
+        return true;
+    };
+
     const extensions = [
 
         EditorView.theme({
@@ -141,6 +155,8 @@ export const buildExtensions = (cm6, {
             ...(onLineNumber ? [{ key: 'Alt-Enter', run: view =>
                 onLineNumber(view, view.state.doc.lineAt(view.state.selection.main.head).number),
             }] : []),
+            { key: 'Ctrl-Shift-ArrowUp', run: selectLineEdge(false) },
+            { key: 'Ctrl-Shift-ArrowDown', run: selectLineEdge(true) },
             ...defaultKeymap,
             ...historyKeymap,
             indentWithTab,
@@ -155,7 +171,11 @@ export const buildExtensions = (cm6, {
             const selected = update.transactions.findLast(tr => tr.selection != null)
             if (selected) {
                 const { selection, doc } = update.state
-                onSelectionChange({ selection, doc, docChanged: update.docChanged, reader: selected.newDoc === doc && selected.isUserEvent("select") })
+                const reader = selected.newDoc === doc && selected.isUserEvent("select")
+                const lineChanged = reader && !update.docChanged &&
+                    doc.lineAt(update.startState.selection.main.head).number !== doc.lineAt(selection.main.head).number
+                const intent = selected.isUserEvent("inspect.step") ? "inspect" : "passive"
+                onSelectionChange({ selection, doc, docChanged: update.docChanged, reader, lineChanged, intent })
             }
         }),
 

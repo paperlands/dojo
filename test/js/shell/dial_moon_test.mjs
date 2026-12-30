@@ -15,7 +15,6 @@ function rig(source = 'fw 10\nwait 1\nfw 5') {
     const scheduler = buildWorld()
     const compositor = createCompositor(scheduler, stage(), { focus: { kindled: null } })
     const turtle = { scheduler, compositor }
-    scheduler.root._onSeatChange = () => compositor.verifyHold()
     scheduler.hotSwapChild('A', fork('A', source))
     scheduler.tick(0)
     return { turtle, scheduler, compositor }

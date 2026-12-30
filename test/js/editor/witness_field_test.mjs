@@ -440,6 +440,33 @@ test('withdrawal clears an untrusted key and lagging pending offers no catch', (
     assert.equal(state.selectedSighting, null)
 })
 
+test('an explicit new line starts without the old watch, transport, or branch', () => {
+    const src = 'def hop x do\n fw x*2\nend\nhop 10\nhop 20\nfw 8'
+    const witness = recordTerms(src), field = createWitnessField()
+    assert.ok(field.attend(witness, 1, src.indexOf('x'), 1))
+    assert.ok(field.watch(field.state.term))
+    assert.ok(field.follow(0, { key: 'old', tMs: 0 }))
+    assert.ok(field.focusLine(6))
+    const { watching, following, followKey, family, term, values } = field.state
+    assert.deepEqual([watching, following, followKey, family, term, values], [false, false, null, null, null, [8]])
+    field.dispose()
+})
+
+test('drift keeps the source stamp, not the recording or the right to rewatch it', () => {
+    const src = 'fn a 10\nfw a+1'
+    const witness = recordTerms(src), field = createWitnessField()
+    const from = src.lastIndexOf('a'), term = { from, to: from + 1, text: 'a' }
+    assert.ok(field.inspectWitness(witness, 2, 1, term))
+    assert.ok(field.watch(term))
+    assert.ok(field.onContextChange({ docRevision: 2 }))
+    assert.equal(field.state.witness, null)
+    assert.equal(field.state.term, null)
+    assert.equal(field.state.watching, false)
+    assert.equal(field.rewatch(witness, 2, 2, term), false)
+    assert.equal(projectWitnessView(field.state).lens.basisDigest, witness.basisDigest)
+    field.dispose()
+})
+
 test('direct attend cannot ask a paused play without scrub permission', () => {
     const source = `as beacon do
   speed 100
@@ -461,4 +488,54 @@ end`
     assert.equal(field.state.phase, 'active')
     field.dispose()
 })
+
+test('choicesKey guards playback matching and alignedReadings against dragged vs undragged mismatch', async () => {
+    const { matchesPlayback } = await import('../../../assets/js/turtling/witness.js')
+    const { alignedReadings } = await import('../../../assets/js/editor/expression-question.js')
+    const { choicesKey } = await import('../../../assets/js/turtling/laws/hand_choices.js')
+    const src = 'let X\nfw X.x+10'
+    const c1 = { v: 1, inputs: [{ route: { root: 'document', names: ['X'] }, action: { kind: 'translation', by: [40, 0, 0] } }] }
+    const c2 = { v: 1, inputs: [{ route: { root: 'document', names: ['X'] }, action: { kind: 'translation', by: [80, 0, 0] } }] }
+    const w0 = recordTerms(src)
+    const w1 = recordTerms(src, c1)
+    const w2 = recordTerms(src, c2)
+    const play = key => ({
+        phase: 'paused', authorized: true, alone: true, canScrub: true, tMs: 0,
+        admittedSource: src, choicesKey: key,
+    })
+    assert.equal(matchesPlayback(w0, play('')), true)
+    assert.equal(matchesPlayback(w0, play(choicesKey(c1))), false)
+    assert.equal(matchesPlayback(w1, play('')), false)
+    assert.equal(matchesPlayback(w1, play(choicesKey(c1))), true)
+    assert.equal(matchesPlayback(w1, play(choicesKey(c2))), false)
+
+    const from = src.indexOf('X.x+10')
+    const term = { from, to: from + 6, text: 'X.x+10' }
+    const field = createWitnessField()
+    assert.equal(field.inspectWitness(w1, 2, 1, term), true)
+    assert.equal(alignedReadings(field.state, src, src, w0), null)
+    assert.equal(alignedReadings(field.state, src, src, w2), null)
+    assert.deepEqual(alignedReadings(field.state, src, src, w1)?.values, [50])
+    field.dispose()
+})
+
+test('a single-visit non-facet timed glance holds while running until its visit time arrives', () => {
+    const src = 'wait 1\nfw 10+5'
+    const from = src.indexOf('10+5')
+    const term = { from, to: from + 4, text: '10+5' }
+    const witness = recordTerms(src)
+    const field = createWitnessField({ turtle: { setCue() {} } })
+    const play = tMs => ({
+        key: 'r1', phase: 'running', tMs, authorized: true, alone: true,
+        caughtUp: true, admittedSource: src, can: { hold: true },
+    })
+    assert.equal(field.attend(witness, 2, from + 4, 1, term, play(200)), true)
+    assert.equal(field.state.visitIndex, -1)
+    assert.equal(field.observe().value, null)
+    followPlay(field, play(1000))
+    assert.equal(field.state.visitIndex, 0)
+    assert.equal(field.observe().value, 15)
+    field.dispose()
+})
+
 

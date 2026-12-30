@@ -1,0 +1,43 @@
+* goto — DRAW STRAIGHT TO A STAR
+:PROPERTIES:
+:ID: prim-goto
+:TYPE: primitive
+:PRIMITIVE: member
+:OF: codex-prim-se3
+:TOWARD: [[id:codex-vision-movement]]
+:PART_OF: [[id:codex-prim-se3]]
+:LINEAGE: [[id:codex-corpus-barnstone]] [[id:turtle-prim-commands]]
+:GROUND: forms.json (goto) · commands.js (goto x y)
+:END:
+#+title: goto — Draw Straight to a Star
+#+FILETAGS: :codex:primitive:command:motion:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+Walk from where you stand straight to a named spot on the floor, leaving a taut line behind you.
+
+With =fw=, you walk from inside your own shoes: forward along wherever your nose happens to point.
+With =goto=, you point to a place out on the room's map — so far across, so far up — and draw a
+straight thread from here to there, the way an eye connects two stars across a dark sky.
+
+#+BEGIN_SRC paperlang
+goto 80 0
+goto 40 70
+goto 0 0
+#+END_SRC
+
+Watch the arrowhead closely as it lands. *Its nose never turned.* =goto= carries your position straight
+to the mark, and leaves your heading untouched. Step forward with =fw 50= right after =goto 60 40=,
+and you will march straight east from that new star, facing the very way you faced before you left
+home.
+
+#+BEGIN_SRC paperlang
+goto 60 40
+fw 50
+#+END_SRC
+
+/changes./ [[id:prim-position]] and [[id:prim-path]] — leaves [[id:prim-heading]] untouched.
+/dark twin./ [[id:prim-jmpto]] — the same leap to a named spot, with the pen lifted.
+/will serve./ Connecting constellations across the coordinate floor ([[id:prim-grid]]), and reaching
+places you have pinned by law ([[id:prim-let]]).
+/See also./ [[id:prim-fw]] · [[id:prim-faceto]].

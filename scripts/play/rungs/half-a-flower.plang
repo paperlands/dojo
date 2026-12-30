@@ -1,0 +1,13 @@
+rt 0
+bold 3
+color coral
+loop 6 do
+  loop 2 do
+    loop 10 do
+      fw 11
+      rt 6
+    end
+    rt 120
+  end
+  rt -30
+end

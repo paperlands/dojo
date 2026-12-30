@@ -10,7 +10,7 @@ import { createVisitComparison, scrubWitness } from '../../../assets/js/editor/v
 import { projectWitnessView } from '../../../assets/js/editor/witness-field.js'
 import { createWitnessField } from '../../../assets/js/hooks/shell/witness-field-bind.js'
 import { visitCue } from '../../../assets/js/turtling/visit_cue.js'
-import { matchesPlayback, readersOf } from '../../../assets/js/turtling/witness.js'
+import { matchesPlayback, readersOf, unfold } from '../../../assets/js/turtling/witness.js'
 import { startHandTrace } from '../../../assets/js/turtling/profile/hand_trace.js'
 import { evaluateCandidate } from '../../../assets/js/turtling/detached_eval.js'
 
@@ -65,7 +65,9 @@ test('only the current measured reading can cross a release; the thread never cr
     display.clear()
     assert.equal(displayed, null)
     assert.deepEqual(visibility, [true, false])
-    assert.equal(held.cue.yieldLight(300).focusLight(300), held.cue.focusLight(300))
+    const landing = held.cue.yieldLight(300)
+    const ink = landing.layers.find(layer => layer.kind === 'stroke-layer')
+    assert.equal(ink.envelope.intensity(300), held.cue.envelope.intensity(300))
 })
 
 test('paint the candidate before its reference settles; reuse the reference across samples', () => {
@@ -127,6 +129,42 @@ test('a held form advances in whole samples, coalesces the hand and drops work o
     assert.equal(seen.at(-1).result, null)
 })
 
+test('backtracking through settled values costs no ticks, interrupts a miss and rebinds the edit receipt', t => {
+    const trace = startHandTrace(null)
+    t.after(trace.stop)
+    const { preview, frames, seen, tick } = rig()
+    const snapshot = source()
+    const move = n => {
+        const next = edit(snapshot, String(n))
+        preview.replace(next, { whole: true })
+        while (frames.size) tick()
+        assert.equal(seen.at(-1).edit, next)
+        assert.equal(seen.at(-1).result.snapshot, next.toSnapshot)
+        return seen.at(-1).result
+    }
+    const a = move(1), b = move(2)
+    preview.replace(edit(snapshot, '9'), { whole: true })
+    tick()
+    const reversed = move(1)
+    assert.equal(reversed.cue, a.cue)
+    assert.equal(reversed.diff, a.diff)
+    assert.notEqual(reversed.snapshot, a.snapshot)
+    assert.equal(move(2).cue, b.cue)
+    assert.deepEqual(trace.read().rows.slice(-2).map(row => [row.slices, row.ticks]), [[1, 0], [1, 0]])
+    preview.clear()
+    assert.notEqual(move(1).cue, a.cue)
+    preview.clear()
+})
+
+test('the first full sample and later compact readings both survive a reversal without exchanging authority', () => {
+    const drag = dragLiteral('fn n 38\nfw n', 1)
+    const a = drag.move('39'), b = drag.move('40')
+    assert.equal(drag.move('39').witness, a.witness)
+    const again = drag.move('40')
+    assert.equal(again.readings, b.readings)
+    assert.equal(again.witness, null)
+    drag.clear()
+})
 test('a whole preview can give way once, then must complete even under continuous input', t => {
     const trace = startHandTrace(null)
     t.after(trace.stop)
@@ -164,6 +202,37 @@ test('a whole preview can give way once, then must complete even under continuou
     assert.equal(frames.size, 0)
     preview.clear()
 })
+
+test('publishing behind the hand does not buy another cancellation until the queue empties', () => {
+    const { preview, frames, seen, tick } = rig()
+    const snapshot = source()
+    const move = n => preview.replace(edit(snapshot, String(n)), { whole: true })
+    const drain = () => {
+        for (let i = 0; frames.size && i < 100; i++) tick()
+        assert.equal(frames.size, 0)
+    }
+    move(0)
+    drain()
+    move(7)
+    tick()
+    move(4)
+    tick()
+    move(6)
+    const count = seen.length
+    for (let i = 0; seen.length === count && i < 100; i++) tick()
+    move(5)
+    tick()
+    move(2)
+    drain()
+    assert.deepEqual(seen.slice(count).map(s => s.edit.change.insert), ['4', '5', '2'])
+    move(9)
+    tick()
+    move(1)
+    drain()
+    assert.equal(seen.at(-1).edit.change.insert, '1')
+    assert.ok(!seen.some(s => s.edit.change.insert === '9'))
+    preview.clear()
+})
 function dragLiteral(source, line, occurrence = 0) {
     const { preview, frames, seen, tick } = rig()
     const snapshot = createSourceSnapshot(source)
@@ -182,6 +251,36 @@ function dragLiteral(source, line, occurrence = 0) {
         clear: preview.clear,
     }
 }
+
+test('a compact visit keeps the captured write through nested calls and its downstream movement', () => {
+    const drag = dragLiteral('fn n 38\nfn f(x) n+x\nfn d f(f(1))\nfw d', 1)
+    const first = drag.move('39').witness
+    const next = drag.move('40').readings
+    drag.clear()
+    for (const [witness, value] of [[first, 79], [next, 81]]) {
+        const [definition, , application, movement] = witness.sightings
+        const [write] = definition.writes
+        assert.deepEqual(readersOf(witness, write), [application])
+        assert.deepEqual(unfold(witness, [write]).moves, [application, movement])
+        assert.equal(application.scalar, value)
+        assert.equal(application.applications.length, 2)
+        assert.ok(Object.isFrozen(application.applications))
+    }
+    assert.deepEqual(readersOf(next, first.sightings[0].writes[0]), [])
+    assert.equal(next.sightings[3].position, undefined)
+})
+
+test('a compact visit reports a truncated call list without keeping a misleading prefix', () => {
+    const source = 'fn n 38\nfn f(x) n+x\nfw ' + Array(65).fill('f(1)').join('+')
+    const drag = dragLiteral(source, 1)
+    for (const witness of [drag.move('39').witness, drag.move('40').readings]) {
+        const last = witness.sightings.at(-1)
+        assert.equal(last.callsTruncated, true)
+        assert.equal(last.applications, undefined)
+        assert.deepEqual(readersOf(witness, witness.sightings[0].writes[0]), [])
+    }
+    drag.clear()
+})
 
 test('only a witnessed binding borrows a smaller capture on later samples', () => {
     for (const [source, measure] of [

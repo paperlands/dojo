@@ -238,6 +238,7 @@ describe('numeric-scrubber — DaVinci operand detection, anchor magnet & bound 
 })
 
 function makeScrubEditorHarness(initialDoc, {
+    onTap = null,
     tokenBox = { left: 30, right: 60, top: 10, bottom: 26 },
     posAtCoords = null,
 } = {}) {
@@ -305,6 +306,11 @@ function makeScrubEditorHarness(initialDoc, {
                     has(c) { return rootClasses.has(c) },
                 },
             },
+        },
+        attributes: new Set(),
+        toggleAttribute(name, on) {
+            if (on) this.attributes.add(name)
+            else this.attributes.delete(name)
         },
         setPointerCapture(id) { capturedPointer = id },
         releasePointerCapture(id) { releasedPointer = id },
@@ -396,6 +402,7 @@ function makeScrubEditorHarness(initialDoc, {
     const scrubber = createNumberScrubExtension(
         { EditorView, StateEffect, StateField, Decoration, WidgetType, Transaction },
         {
+            onTap,
             onScrubStart: (payload) => starts.push(payload),
             onScrubChange: (payload) => changes.push(payload),
             onScrubEnd: (info) => ends.push(info),
@@ -444,11 +451,15 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
         assert.equal(handled, true)
         assert.equal(prevented, true)
         assert.equal(h.scrubber.isScrubbing(), false, 'sub-threshold press is not scrubbing yet')
+        assert.equal(h.view.dom.attributes.has('data-number-scrubbing'), false)
+        assert.equal(h.focused, false)
 
         h.win.emit('pointermove', { clientX: 60, clientY: 18, shiftKey: false, altKey: false })
         assert.equal(h.scrubber.isScrubbing(), true)
+        assert.equal(h.focused, true, 'the hand takes the foreground before release')
         assert.equal(h.capturedPointer, 7)
         assert.equal(h.rootClasses.has('cm-number-scrubbing-active'), true)
+        assert.equal(h.view.dom.attributes.has('data-number-scrubbing'), true)
         assert.equal(h.starts.length, 1)
         assert.equal(h.starts[0].initialDoc, 'fw 50')
         assert.equal(h.doc, 'fw 50', 'document must stay untouched while dragging')
@@ -466,6 +477,7 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
         assert.equal(h.scrubber.isScrubbing(), false)
         assert.equal(h.doc, 'fw 55.2')
         assert.equal(h.rootClasses.has('cm-number-scrubbing-active'), false)
+        assert.equal(h.view.dom.attributes.has('data-number-scrubbing'), false)
         assert.equal(h.releasedPointer, 7)
         assert.equal(h.win.listenerCount(), 0)
         assert.equal(h.ends.length, 1)
@@ -535,11 +547,13 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
         for (const reason of ['blur', 'pointercancel', 'Escape', 'dispose']) {
             const h = holdAt(0)
             h.win.tick(480)
+            assert.equal(h.view.dom.attributes.has('data-number-scrubbing'), true)
             if (reason === 'dispose') h.scrubber.dispose()
             else if (reason === 'Escape') h.win.emit('keydown', {
                 key: 'Escape', preventDefault() {}, stopPropagation() {},
             }, true)
             else h.win.emit(reason, {})
+            assert.equal(h.view.dom.attributes.has('data-number-scrubbing'), false, reason)
             assert.equal(h.doc, 'fw 50')
             assert.equal(h.win.pending, 0)
             assert.equal(h.win.cue, null)
@@ -650,6 +664,20 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
         h.win.emit('pointerup', { pointerId: 5 })
         assert.equal(h.doc, 'fw 60')
     })
+    test('only a mouse tap asks at the scrub handle, never a drag or a cancelled press', () => {
+        for (const kind of ['tap', 'drag', 'cancel', 'touch']) {
+            const taps = []
+            const h = makeScrubEditorHarness('fw 50', { onTap: (_, head) => taps.push(head) })
+            const event = { button:0, pointerId:1, pointerType:kind === 'touch' ? 'touch' : 'mouse',
+                clientX:40, clientY:18, preventDefault() {} }
+            h.handlers.pointerdown(event, h.view)
+            assert.equal(h.scrubber.pressed(), true)
+            if (kind === 'drag') h.win.emit('pointermove', { ...event, clientX:70 })
+            h.win.emit(kind === 'cancel' ? 'pointercancel' : 'pointerup', event)
+            assert.equal(h.scrubber.pressed(), false)
+            assert.deepEqual(taps, kind === 'tap' ? [4] : [], kind)
+        }
+    })
     test('single click places caret and double tap selects token for typing', () => {
         const h = makeScrubEditorHarness('fw 50')
 
@@ -715,7 +743,7 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
         assert.equal(h.ends[0].reverted, true)
     })
 
-    test('clearing coalesces scrub previews to one animation frame, publishes continuation cue, clears on magnet home and release', () => {
+    test('clearing coalesces scrub previews to one animation frame, publishes wet ink, clears on magnet home and release', () => {
         const cueEvents = []
         const activeCues = new Map()
         const world = buildWorld()
@@ -857,7 +885,7 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
         const scrubCue = activeCues.get('number-scrub')
         assert.ok(scrubCue, 'flushed frame publishes candidate cue on number-scrub channel')
         assert.equal(scrubCue.kind, 'proposal')
-        assert.equal(scrubCue.tone, 'continuation')
+        assert.equal(scrubCue.tone, 'wet')
         const guide = cue => cue.layers.find(layer => layer.kind === 'measure-layer')?.measure
         assert.equal(guide(scrubCue).kind, 'distance')
         assert.equal(guide(scrubCue).to[0], 60)
@@ -902,7 +930,7 @@ describe('number-scrub-extension — DaVinci inline drag lifecycle', () => {
         assert.deepEqual(guide(pentagon).from, pentagon.anchors[0].position)
         assert.equal(clearing.faces.audition.suppressesLamp('slot-a'), true)
         assert.equal(clearing.faces.audition.suppressesLamp('slot-b'), false)
-        const proposed = pentagon.layers.find(l => l.tone === 'continuation' && l.kind === 'stroke-layer')
+        const proposed = pentagon.layers.find(l => l.tone === 'wet' && l.kind === 'stroke-layer')
         assert.equal(proposed.segments.length, 4, 'first leg is unchanged')
         assert.ok(pentagon.removed.length > 0)
         assert.ok(pentagon.coverage.changed)

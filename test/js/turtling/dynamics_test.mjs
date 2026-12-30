@@ -277,6 +277,49 @@ describe('Physis Cut 3 pure dynamics module', () => {
         assert.equal(near.witness.charges.bodyAxisSpin, null)
     })
 
+    test('a tiny tilt is not an exact symmetry: two large gravity terms leave a unit torque', () => {
+        const strength = 2 ** 42
+        const ports = [
+            createGravityPort({ strength, bodyAxis: [0, -1, 0] }),
+            createGravityPort({ strength, spaceAxis: [1 / strength, 0, 1], bodyAxis: [0, 1, 0] }),
+        ]
+        const system = createRigidRotorSystem({ inertia: [2, 3, 4], ports })
+        const epoch = integrateRotorEpoch({ knot: { Lb: [0, 0, 0] }, system, horizonSec: 0.125, stepSec: 1 / 1024 })
+        assert.deepEqual(torqueOf(system, epoch.start.R), [0, 0, 1])
+        assert.ok(Math.abs(epoch.end.Ls[2] - 0.125) < 1e-6)
+        assert.equal(epoch.witness.charges.spatialAxisMomentum, null)
+        const tiltedBody = createGravityPort({ strength: 1, bodyAxis: [1 / strength, 0, 1] })
+        const top = createRigidRotorSystem({ inertia: [2, 2, 1], ports: [tiltedBody] })
+        const tilted = integrateRotorEpoch({ knot: epoch.start, system: top, horizonSec: 0.1 })
+        assert.equal(tilted.witness.charges.bodyAxisSpin, null)
+    })
+
+    test('a common axis survives squared potentials, antipodes, scaling, copies and rebinding', () => {
+        const n = [2, 8, 9], inertia = [2, 3, 4]
+        const raw = { kind: 'gravity', strength: 1, spaceAxis: n, bodyAxis: [0, 2, 0] }
+        const field = createGravityPort(raw)
+        const square = createAnisotropyPort({ strength: 1, spaceAxis: n.map(x => -2 * x) })
+        const inactive = createGravityPort({ strength: 0, spaceAxis: [1, 0, 0] })
+        const extremal = createGravityPort({ strength: 1, spaceAxis: [0, -0, Number.MIN_VALUE] })
+        assert.deepEqual(extremal.spaceAxis, [0, -0, 1])
+        assert.throws(() => createGravityPort({ strength: 1, spaceAxis: [Number.MIN_VALUE, 0, 1e100] }))
+        assert.throws(() => createGravityPort({ ...field, spaceAxis: [1, 0, 0] }), /disagrees/)
+        assert.ok(Object.isFrozen(field.sourceAxis))
+        for (const ports of [[square], [raw, field, square], [square, field, raw, inactive]]) {
+            const system = createRigidRotorSystem({ inertia, ports })
+            assert.deepEqual(createRigidRotorSystem(structuredClone(system)), system)
+            const epoch = integrateRotorEpoch({ knot: { Lb: [1, 2, 3] }, system, horizonSec: 0.25 })
+            assert.deepEqual(epoch.system, system)
+            const charge = epoch.witness.charges.spatialAxisMomentum
+            assert.ok(Math.abs(Math.abs(dot(charge.axis, unit(n))) - 1) < 1e-12)
+            assert.ok(charge.knotMax < 1e-11)
+        }
+        const another = createGravityPort({ ...raw, spaceAxis: unit(n) })
+        const mixed = createRigidRotorSystem({ inertia, ports: [field, another] })
+        const epoch = integrateRotorEpoch({ knot: { Lb: [1, 2, 3] }, system: mixed, horizonSec: 0.1 })
+        assert.equal(epoch.witness.charges.spatialAxisMomentum, null)
+    })
+
     test('B2d tilted heavy top: the momentum magnitude moves while Lz and L3 stay put', () => {
         const gravity = createRigidRotorSystem({ inertia: [2, 2, 1], ports: [createGravityPort({ strength: 3.0 })] })
         const tilt = { t: 0, R: rotX(Math.PI / 2), Lb: [1, 0, 0] }

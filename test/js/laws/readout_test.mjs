@@ -20,6 +20,69 @@ const find = (frame, name) => {
 const drag = (scheduler, frame, x, y = 0) => scheduler.requestMotion(frame,
     { rotation: frame.transform.deref().rotation, position: [x, y, 0] }, scheduler.motionRevision).kind
 
+test('pending is membership, not schedule: a drain keeps its original builders but checks their questions live', () => {
+    const r = createReadouts()
+    const built = []
+    let a = 0, b = 0, once = true
+    const register = key => r.register(1, key, {
+        seed: 0, capture: () => b, build(q) { built.push(key + q); return q },
+    })
+    r.register(1, 'A', {
+        seed: 0, capture: () => a,
+        build(q) {
+            built.push('A' + q)
+            if (once) {
+                once = false
+                a = 2
+                b = 1
+                register('C')
+                register('D')
+                r.recompute()
+            }
+            return q
+        },
+    })
+    register('B')
+    register('C')
+    a = 1
+    r.recompute()
+    r.drain()
+    assert.deepEqual(built, ['A1', 'B1'])
+    assert.equal(r.hasPending(), true)
+    r.drain()
+    assert.deepEqual(built, ['A1', 'B1', 'A2', 'C1', 'D1'])
+    assert.equal(r.hasPending(), false)
+})
+
+test('permission, blocked builds, refusal and withdrawal leave distinct pending states', () => {
+    let permitted = false, blocked = true
+    const r = createReadouts({ permits: () => permitted })
+    const queue = () => {
+        r.register(1, 'A', { scope: 1, capture: () => 1, build() {
+            if (blocked) throw Object.assign(new Error(), { blocked: true })
+        } })
+        r.recompute()
+        assert.equal(r.hasPending(), true)
+    }
+    queue()
+    assert.equal(r.hasWork(), false)
+    r.drain()
+    permitted = true
+    assert.equal(r.hasWork(), true)
+    r.drain()
+    assert.equal(r.hasPending(), true)
+    blocked = false
+    r.drain()
+    assert.equal(r.hasPending(), false)
+    for (const withdraw of [() => r.register(1, 'A', () => 0), () => r.retire(1, 'A'),
+        () => r.release(1), () => r.releaseAll()]) {
+        queue()
+        withdraw()
+        assert.equal(r.hasPending(), false)
+        assert.equal(r.hasWork(), false)
+    }
+})
+
 test("store: an unchanged value is not re-announced; a source release takes its nodes", () => {
     const store = createReadouts()
     const seen = []

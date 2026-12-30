@@ -99,6 +99,15 @@ test('a scrub covers visit guides only while its ink is active, without retiring
     turtle._drawCues(20)
     assert.deepEqual(seen, ['peer', 'form', 'visit', 'peer'])
 })
+test('a scrub leaves the watched value above the trial ink, without painting the old guide', () => {
+    const seen = []
+    const witness = { paint: () => seen.push('guide'), paintCallout: () => seen.push('value') }
+    const scrub = { coversVisits: true, active: () => true, paint: () => seen.push('trial') }
+    const { turtle } = rig({ cues: [['witness', witness], ['number-scrub', scrub]], prepare: () => null })
+    turtle._overlay = { left: 0, top: 0, begin() {}, ctx: {} }
+    turtle._drawCues(10)
+    assert.deepEqual(seen, ['trial', 'value'])
+})
 test('each rendered cue brushes its own strokes, and an unbuilt cue brushes none', () => {
     const seen = new Map()
     const cue = (key, state) => ({

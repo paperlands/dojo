@@ -1,0 +1,35 @@
+hide
+jmpto -60 0
+let cat
+let cat.z = 0
+jmpto 60 0
+let mouse
+let mouse.z = 0
+
+let apart = (cat.x-mouse.x,cat.y-mouse.y)
+color transparent
+let visits = trace apart
+
+def tag trail do
+  hide
+  fn it 1
+  fn touching 0
+  loop p in trail do
+    fn near p.x^2+p.y^2 <= 20^2
+    when near > touching do
+      fn it 1-it
+    end
+    fn touching near
+  end
+end
+
+let game = tag visits
+let hat = mouse+game.it*(cat-mouse)
+bold 2
+color goldenrod
+let crown = path((hat.x-10,hat.y+14),(hat.x-12,hat.y+23),(hat.x-5,hat.y+19),(hat.x,hat.y+26),(hat.x+5,hat.y+19),(hat.x+12,hat.y+23),(hat.x+10,hat.y+14),(hat.x-10,hat.y+14))
+color coral
+let ears = path((cat.x-10,cat.y+11),(cat.x-3,cat.y+7),(cat.x+3,cat.y+7),(cat.x+10,cat.y+11),(cat.x+9,cat.y-4),(cat.x,cat.y-10),(cat.x-9,cat.y-4),(cat.x-10,cat.y+11))
+color teal
+let whiskers = path((mouse.x+11,mouse.y),(mouse.x-1,mouse.y+9),(mouse.x-9,mouse.y+4),(mouse.x-9,mouse.y-4),(mouse.x-1,mouse.y-9),(mouse.x+11,mouse.y))
+let tail = path((mouse.x-9,mouse.y),(mouse.x-19,mouse.y-6),(mouse.x-26,mouse.y),(mouse.x-21,mouse.y+5))

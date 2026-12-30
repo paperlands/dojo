@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A garden without edges · Dojo</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="garden.css">
+<link rel="stylesheet" href="crystal.css">
+<main>
+  <div class="top"><a href="vine.html">← The vine and the missing stars</a><span class="kicker">DOJO &nbsp; / &nbsp; CRYSTAL GARDEN</span></div>
+  <header><h1>A garden without edges</h1>
+    <p>Follow the coral sprig. Can you turn it four times and bring it home?</p>
+  </header>
+  <div id="tools" role="group" aria-label="Rise per quarter-turn">
+    <span>Rise</span>
+    <button data-rise="0">0</button><button data-rise="1">+¼</button><button data-rise="2">+½</button><button data-rise="3">+¾</button><button data-rise="-1">−¼</button>
+  </div>
+  <p id="error" role="alert">Growing the garden…</p>
+  <article>
+    <figure>
+      <div class="top"><strong id="group"></strong><button id="wide" aria-pressed="false">27 cells</button></div>
+      <svg viewBox="0 0 500 436" id="world" role="img" aria-label="Drag to turn the crystal. The wire box follows the current cell."></svg>
+      <label>View <input id="angle" type="range" min="-180" max="180" value="150"><button id="above" aria-pressed="false">From above</button></label>
+      <figcaption>Gold marks home. The box follows your sprig.</figcaption>
+    </figure>
+    <section>
+      <h2>Take a step</h2>
+      <p>A and B cross the square floor. C climbs one storey. S turns the whole garden a quarter-turn about the gold axis and adds the rise.</p>
+      <div id="moves" role="group" aria-label="Moves and their inverses">
+        <button data-step="A">A</button><button data-step="B">B</button><button data-step="C">C</button><button data-step="S">S</button>
+        <button data-step="a">A⁻¹</button><button data-step="b">B⁻¹</button><button data-step="c">C⁻¹</button><button data-step="s">S⁻¹</button>
+      </div>
+      <p class="small">The second row undoes the moves above it.</p>
+      <div id="record" role="status"><p id="word"></p><p id="where"></p><p id="verdict"></p></div>
+      <div class="row"><button id="undo">Undo</button><button id="swap">Swap last two</button><button id="clear">Start over</button></div>
+      <p id="hand"></p>
+      <div class="row"><button id="mirror">Mirror garden &amp; restart</button><button id="flip">Flip sprig only</button></div>
+    </section>
+  </article>
+  <aside>
+    <h2>Four things to try</h2>
+    <p><button data-word="SSSS">S · S · S · S</button> Change the rise without changing your walk. How many whole storeys must you undo? Can a whole storey cancel a single quarter-storey?</p>
+    <p><button data-word="AS">A · S</button> Swap the last two steps. Did you reach the same neighbour? Try <b>S · B</b> instead. Look from above.</p>
+    <p><button data-word="SSc">S · S · C⁻¹</button> Two turns, one storey down. Which rise leaves the sprig at its starting height, facing the other way?</p>
+    <p><button data-word="">Home</button> At +¼, mirror the garden. Now flip just the sprig. Which change alters the space group?</p>
+  </aside>
+  <details><summary>Read the Paperlang garden</summary>
+    <p>Copy into Dojo. The original vine grew along the turtle’s forward axis. Here the stem stands along z. The score draws four sprigs per cell in a block of 27 cells. Every point is checked against the group action before the garden appears.</p>
+    <pre id="code"></pre>
+  </details>
+  <details><summary>Where is the space group?</summary>
+    <p>The infinite garden repeats every 60 units along x and y and every 80 along z. Those translations are A, B and C. Its fourth move S turns about the fixed z axis, then adds <em>m</em> quarter-storeys. The buttons act on the left: A then S means S(A(p)), not a turn about the sprig’s new location.</p>
+    <p>Every move has an inverse. Every sequence amounts to a quarter-turn count <em>q</em> from 0 to 3, a whole number of A and B steps, and a height <em>h</em> in quarters. The rule is <em>h ≡ mq (mod 4)</em>. Four S steps equal <em>m</em> steps of C. The screen shows a moving window, never a wall.</p>
+    <p>At zero rise a quarter-turn can fix a point: P4 is symmorphic. In P4₁, P4₂ and P4₃ no whole-storey adjustment can remove the axial part of a quarter-turn. Moving the origin cannot remove it either. These groups are nonsymmorphic. P4₁ and P4₃ are a mirror pair. +¾ and −¼ generate exactly the same group once C is available.</p>
+    <p>The mirror exchanges x and y on every sprig and reverses the sense of rotation. We name the new group using a positive quarter-turn again. Flipping the sprig alone changes its shape, not the rules that repeat it.</p>
+  </details>
+  <footer><a href="screws.html">Find the third staircase →</a><a href="index.html">Geometry garden</a><a href="vine.html">Which hands light the same stars?</a></footer>
+</main>
+<script type="module" src="crystal.js"></script>
+</html>

@@ -1,0 +1,61 @@
+* THE ENDLESS CHAIN **
+:PROPERTIES:
+:ID: frag-the-endless-chain
+:TYPE: pattern
+:INVARIANCE: invariant
+:THEME: Change Form
+:STATE: interwoven
+:TOWARD: [[id:codex-vision-movement]]
+:LINEAGE: [[id:codex-corpus-waldorf]] [[id:codex-corpus-beast-fable]] [[id:codex-vision-movement]]
+:END:
+#+title: The Endless Chain
+#+FILETAGS: :codex:fragment:change:form:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+One bead is a bead. It has never dreamed of a necklace.
+
+It knows only itself. Four sides. Four corners. A true name
+([[id:frag-magic-word][Your Own Magic Word]]). Someone who loved it once wanted a family: a dozen of
+it, each turned a little from the one before, without drawing every single one by hand.
+
+"You could type twelve of me," said the bead. "That is twelve chances to get bored or slip. Call my
+true name. Between each call, turn a little. I will do the rest. A family wants to be grown, not
+copied."
+
+#+BEGIN_SRC paperlang
+def square do
+  loop 4 do
+    fw 60
+    rt 90
+  end
+end
+
+loop 12 do
+  square
+  rt 30
+end
+#+END_SRC
+
+One =square=, twelve times, each nudged thirty degrees. A rosette appears that no single bead could
+have imagined. Square begets square begets square. Look at the change: 0°, 30°, 60°, 90° … the turn
+climbs. The necklace was never in the bead. It was in the repeating, and in the little turn between.
+
+The chain ends where you count. =loop 12= is a decided end, not a question. If a walk must ask whether
+to go on, that quarrel lives with the Owl on [[id:frag-spiral][Spiralling to the End]]. The bead does
+not ask. It only arrives again, a little turned, until the count is done.
+
+- Grow as you go. Let the bead get bigger each time, not only turned. A family that spirals:
+  [[id:frag-spiral]].
+- Let the change drift. If the turn between is not always 30°, the family stops being tidy and starts
+  to flow. ([[id:frag-shapeshifting][Shapeshifting]].)
+- A loop inside a loop. Put a whole chain inside one bead of another. Families of families. How deep
+  can you go?
+- Change the bead. A triangle, a pentagon, your own magic word. The necklace does not care what the
+  bead is. It cares that the bead can be named and called again.
+
+The single bead still does not know it is a necklace. That is the whole wonder. The family was never
+in the one. It was in the chain.
+
+Built from a named word, [[id:frag-magic-word]], which is built from [[id:frag-footprints]]. ·
+[[id:frag-spiral]] · [[id:frag-shapeshifting]] · [[id:frag-roundness]].

@@ -1,0 +1,73 @@
+hide
+let O = (0,0)
+jmpto 0 90
+let hand
+let hand.z = 0
+let distance(hand,O) = 90
+let hand.x >= -72
+jmpto 0 0
+
+fn shell(p) 90*p/sqrt(dot(p,p))
+fn step(a,b) (a+b)*a/(2*dot(a,a))
+
+def arc a b do
+  loop 8 do
+    goto shell(a+(count+1)/8*(b-a))
+  end
+end
+
+def triangle a b c do
+  hide
+  jmpto a
+  arc a b
+  arc b c
+  arc c a
+end
+
+def brush ink nib do
+  hide
+  fn g 1
+  fn edges 0
+  loop b in ink do
+    when b.start do
+      fn g 1
+    end
+    when b.start == 0 do
+      fn g step(a,b)*g
+      fn edges edges+1
+    end
+    path act(g,nib)
+    fn a b
+  end
+  fn carry(shape) act(g,shape)
+end
+
+fn pole [0,0,90]
+fn east [90,0,0]
+fn equator(t) [90*cos(t),90*sin(t),0]
+
+color silver
+let rim = path(equator,steps(0..360,72))
+color teal
+let route = triangle pole east [hand.x,hand.y,0]
+color gold
+let nib = path((0,0,90),(22,0,90))
+let arrows = brush route.path nib
+bold 2
+color steelblue
+let start = path((0,0,90),(44,0,90),(36,4,90),(44,0,90),(36,-4,90))
+color coral
+let finish = arrows.carry(start)
+bold 4
+let grip = path((hand.x-4,hand.y),(hand.x+4,hand.y))
+
+bold 1
+color steelblue
+let seed = path((197,0),(217,8),(242,9),(267,0),(234,-7),(208,-4),(197,0),(240,1))
+fn echo(g) act(g,seed,(192,0,0))
+color coral
+let once = echo(arrows.g)
+color teal
+let double = echo(arrows.g*arrows.g)
+color gold
+let reverse = echo(inverse(arrows.g))

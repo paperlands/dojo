@@ -1,0 +1,46 @@
+* color — THE INK THE TRAIL REMEMBERS
+:PROPERTIES:
+:ID: prim-color
+:TYPE: primitive
+:PRIMITIVE: member
+:OF: codex-prim-arrowhead
+:TOWARD: [[id:codex-vision-movement]]
+:PART_OF: [[id:codex-prim-arrowhead]]
+:LINEAGE: [[id:turtle-prim-commands]] [[id:codex-corpus-steiner]]
+:GROUND: forms.json (color) · commands.js (beColour / color / colour)
+:END:
+#+title: color — The Ink the Trail Remembers
+#+FILETAGS: :codex:primitive:command:style:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+Change the chalk in the arrowhead's hand before you take the next step.
+
+Nothing moves when you call =color=. No line appears, and your nose still points the same way. Yet
+every footprint that follows will glow in the new ink, while everything you already walked keeps the
+coat it was born in.
+
+#+BEGIN_SRC paperlang
+color 'gold'
+fw 60
+rt 90
+color 'crimson'
+fw 60
+rt 90
+color 'cyan'
+fw 60
+rt 90
+color random
+fw 60
+#+END_SRC
+
+A color never looks quite the same once you set it beside another. Give two walkers in the same room
+two different inks, and you can watch their stories cross without ever losing track of who walked
+which line. Say =color random= when you want the dark to deal a fresh coat on every pass. (If you meet
+=beColour= or =colour= in an older walk, they speak the very same word.)
+
+/changes./ the ink of every step that follows — leaves [[id:prim-position]], [[id:prim-heading]], and
+every line already drawn untouched.
+/will serve./ Telling two trails apart in a shared room — [[id:frag-the-chase]] ·
+[[id:frag-the-whirlpool]] · [[id:frag-the-looking-glass]].
+/See also./ [[id:prim-path]] · [[id:prim-fw]].

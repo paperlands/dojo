@@ -1,0 +1,59 @@
+* let — STRETCH A LAW BETWEEN THINGS
+:PROPERTIES:
+:ID: prim-let
+:TYPE: primitive
+:PRIMITIVE: member
+:OF: codex-primitives
+:TOWARD: [[id:codex-vision-worthy]]
+:PART_OF: [[id:codex-primitives]]
+:LINEAGE: [[id:codex-corpus-calvino]] [[id:codex-corpus-macdonald]] [[id:codex-corpus-exupery]]
+:GROUND: forms.json (let — Give a Law) · test/js/laws/
+:END:
+#+title: let — Stretch a Law Between Things
+#+FILETAGS: :codex:primitive:command:law:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+Pin a point into the dark, give it a name, and tie a promise to it that the world will keep.
+
+In an old story of an invisible city called Ersilia, the townsfolk stretch taut strings between their
+houses to show how each one is bound to the next. When the houses are taken down, the web of strings
+stays standing in the air. =let= is how you stretch those strings in PaperLang.
+
+First, =let A= drops a named point right where the arrowhead stands. Then a law — like
+=let distance(A, B) = 80= — binds two points with an invisible rod of that exact length.
+
+#+BEGIN_SRC paperlang
+let A
+fw 80
+let B
+rt 120
+fw 80
+let C
+let distance(A, B) = 80
+let distance(B, C) = 80
+let distance(C, A) = 80
+#+END_SRC
+
+A recipe you write with =fn= calculates a number once and forgets how it got there. A law you write
+with =let= stays awake. It does not tell a walker which steps to take — it tells the world /what must
+remain true/. Tame two points with a law, and if one moves, the tie between them still speaks.
+
+You can also bind a bearing from one friend toward another, or pin a point straight to a place:
+
+#+BEGIN_SRC paperlang
+let B.position = [0, 0, 0]
+goto 50 10
+let P
+as B do
+  let P.bearing = 30
+end
+#+END_SRC
+
+/creates./ a named point or a live constraint — a distance, a position, or a bearing that holds while
+things move.
+/kin to./ [[id:prim-fn]] (which names a value once) and [[id:prim-as]] (which gives a friend a room of
+their own).
+/will serve./ Building linkages, orbits, and shapes held together by their own geometry rather than by
+a frozen script.
+/See also./ [[id:prim-position]] · [[id:prim-goto]] · [[id:prim-world]].

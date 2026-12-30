@@ -220,6 +220,7 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
     let drag = null
     let returnVisit = null
     let touch = null
+    let grip = null, suppressClick = false
     let seekingTimeDrag = null
     let edgeFrame = null
     let edgeTime = null
@@ -321,6 +322,10 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
     }
 
     function resetRailDrag() {
+        if (grip) {
+            try { dial.releasePointerCapture?.(grip.id) } catch {}
+            grip = null
+        }
         touch = null
         const active = drag
         drag = null
@@ -329,7 +334,7 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         stopEdge()
         if (active) {
             rail.removeAttribute('data-rail-contact')
-            try { rail.releasePointerCapture?.(active.id) } catch {}
+            try { active.surface.releasePointerCapture?.(active.id) } catch {}
         }
     }
 
@@ -743,11 +748,12 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
 
         const moon = moonControlsOf(r)
         const scale = proj.ruler === 'time' ? (drag?.scale ?? railScale(r)) : null
-        const digits = scale?.majorMs < 1000 ? 2 : 1
+        const steps = r.timed === false
+        const digits = steps ? 0 : scale?.majorMs < 1000 ? 2 : 1
         const railHoverMs = scale && railHoverX !== null
             ? snapOrigin(railMsAt(railHoverX, railTime(r), scale), r.originMs, scale.msPerPx) : null
         const hoverMs = railHoverMs != null && railHoverMs <= railLimitMs(r) ? railHoverMs : moon.hoverMs
-        const dialMs = paused && Number.isFinite(r.tMs) ? r.tMs : r.ms
+        const dialMs = steps ? 0 : paused && Number.isFinite(r.tMs) ? r.tMs : r.ms
 
         el.classList.toggle('has-moon', moon.hasMoon)
         el.classList.toggle('is-comparing', moon.comparing)
@@ -757,14 +763,19 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         el.classList.toggle('is-hand-grabbing', grabbing)
 
         const shownMs = Number.isFinite(hoverMs) ? hoverMs : dialMs
-        const step = Math.round(shownMs / 1000 * 10 ** digits)
+        const step = steps ? r.step : Math.round(shownMs / 1000 * 10 ** digits)
         if (painted?.step !== step || painted.digits !== digits) {
-            const [value, suffix] = reading(step, digits)
+            const [value, suffix] = steps ? [`Step ${step}`, ''] : reading(step, digits)
             paintText(time, value)
             if (unit) paintText(unit, suffix)
         }
         if (painted?.caught !== r.caught) el.classList.toggle('is-caught', r.caught === true)
         const shown = controlsOf(r)
+        const method = dialGrip(r, rawAxis)
+        if (painted?.method !== method) {
+            dial.toggleAttribute('data-time-grip', !!method)
+            dial.title = method ? 'Drag sideways to scrub time' : ''
+        }
         if (painted?.phase !== r.phase) {
             for (const cls of PHASE_CLASSES) el.classList.toggle(cls, cls === `is-${r.phase}`)
         }
@@ -786,6 +797,7 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         if (!sameVerb(painted?.restart, shown.restart)) winder.disabled = shown.restart == null
         const canSeek = proj.seekOffer !== null
         painted = {
+            method,
             catchTime: rawAxis?.catchTime,
             step, digits, ms: dialMs, key: r.key, phase: r.phase, caught: r.caught,
             ruler: proj.ruler, hasQuestion: proj.hasQuestion,
@@ -829,7 +841,10 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         if (invoke('restart').done) acknowledge()
     }
 
-    function toggle() { invoke('toggle') }
+    function toggle(e) {
+        if (suppressClick && e.detail !== 0) { suppressClick = false; return }
+        invoke('toggle')
+    }
 
     const moonAction = (pick) => () => {
         if (dead || !owned()) return
@@ -997,8 +1012,50 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
             e.clientY >= top + height / 2 && e.clientY <= top + height
     }
 
+    function dialGrip(r, axis) {
+        if (!r?.authorized || r.timed === false || !r.alone || r.key == null || r.handGrabbing || r.caughtUp === false ||
+            r.caught || r.moon?.comparing || (axis && !axis.trace)) return null
+        if (canScrubNow(r)) return 'scrubTo'
+        if (r.phase === 'running' && r.can?.hold && r.pause) return 'pause'
+        if (r.phase === 'finished' && r.can?.replay && r.pinFinish) return 'pinFinish'
+        return null
+    }
+
+    function onDialDown(e) {
+        if (e.isPrimary === false || (e.button != null && e.button !== 0)) return
+        suppressClick = false
+        if (drag || touch || !painted?.method || !Number.isFinite(e.clientX)) return
+        grip = { id: e.pointerId, x: e.clientX, key: painted.key, method: painted.method, series: painted.rawSeries }
+        try { dial.setPointerCapture?.(grip.id) } catch { grip = null }
+    }
+
+    function onDialMove(e) {
+        if (drag?.surface === dial) return onRailPointerMove(e)
+        if (!grip || grip.id !== e.pointerId || !Number.isFinite(e.clientX) || Math.abs(e.clientX - grip.x) < 5) return
+        const { x, key, method, series } = grip
+        grip = null
+        suppressClick = true
+        if (dead || !owned() || drag || touch) return
+        const play = read(), axis = railView(play).raw
+        if (play?.key !== key || (axis?.key ?? null) !== series || dialGrip(play, axis) !== method) return
+        if (method !== 'scrubTo' && !play[method]()) return
+        paint()
+        if (painted?.key !== key || painted.phase !== 'paused' || painted.rawSeries !== series) return
+        const held = railReading()
+        if (!held?.seek || held.profile) return
+        startContact(e, held, x, dial)
+        if (drag) onRailPointerMove(e)
+    }
+
+    function finishDial(e) {
+        if (grip?.id === e.pointerId) {
+            if (grip.key !== painted?.key || grip.method !== painted?.method) suppressClick = true
+            grip = null
+        }
+        if (drag?.surface === dial) finishRailPointer(e)
+    }
     function onRailPointerDown(e) {
-        if (drag || touch || e.isPrimary === false || (e.button != null && e.button !== 0)) return
+        if (grip || drag || touch || e.isPrimary === false || (e.button != null && e.button !== 0)) return
         const offer = railReading()
         if (offer?.take && e.pointerType === 'touch') {
             touch = { id: e.pointerId, x: e.clientX, key: painted.key, series: painted.rawSeries, method: painted.catchTime }
@@ -1007,19 +1064,20 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
         startContact(e, offer, e.clientX)
     }
 
-    function startContact(e, offer, clientX) {
+    function startContact(e, offer, clientX, surface = rail) {
         const r = offer?.take ? offer.take() : offer
         if (!r) return
         drag = {
             id: e.pointerId, key: painted.key, ruler: painted.ruler,
             series: painted.series, rawSeries: painted.rawSeries,
             phase: painted.phase, origin: r.origin ?? null, timeLinked: painted.timeLinked,
-            x: railPoint(clientX), time: r.at, scale: r.scale, moved: false, rate: 0,
+            surface, x: surface === rail ? railPoint(clientX) : clientX,
+            time: r.at, scale: r.scale, moved: false, rate: 0,
             timestamp: atTimestamp(e) ? painted.selectedAtMs : null,
             difference: differenceHit && e.target === differenceHit && r.at === painted.visit ? painted.plot : null,
         }
         if (e.type !== 'pointerup') {
-            try { rail.setPointerCapture?.(drag.id) } catch {}
+            try { surface.setPointerCapture?.(drag.id) } catch {}
         }
         rail.setAttribute('data-rail-contact', '')
         rail.setAttribute('data-rail-pointer-focus', '')
@@ -1047,7 +1105,7 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
             if (drag || railHoverX !== null) { resetRailDrag(); paint() }
             return
         }
-        const x = railPoint(e.clientX)
+        const x = drag?.surface === dial ? e.clientX : railPoint(e.clientX)
         if (!drag) {
             if (railHoverX !== x) { railHoverX = x; paint() }
             return
@@ -1060,7 +1118,7 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
             scrubRail(r, r.indexAt(x))
             return
         }
-        const edge = railEdgeRate(x)
+        const edge = drag.surface === rail ? railEdgeRate(x) : 0
         if (dx !== 0) drag.rate = Math.sign(edge) === Math.sign(dx) ? edge : 0
         if (scrubDrag(r, dx) && canRollEdge()) startEdge()
         else stopEdge()
@@ -1185,6 +1243,11 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
 
     winder.addEventListener('click', replay)
     dial.addEventListener('click', toggle)
+    dial.addEventListener('pointerdown', onDialDown)
+    dial.addEventListener('pointermove', onDialMove)
+    dial.addEventListener('pointerup', finishDial)
+    dial.addEventListener('pointercancel', finishDial)
+    dial.addEventListener('lostpointercapture', finishDial)
     revertBtn?.addEventListener('click', revert)
     clearRefBtn?.addEventListener('click', clearRef)
     rail?.addEventListener('pointerdown', onRailPointerDown)
@@ -1208,6 +1271,11 @@ export function mountSill(el, { read, visits = null, onEscape = null }) {
             resetRailDrag()
             winder.removeEventListener('click', replay)
             dial.removeEventListener('click', toggle)
+            dial.removeEventListener('pointerdown', onDialDown)
+            dial.removeEventListener('pointermove', onDialMove)
+            dial.removeEventListener('pointerup', finishDial)
+            dial.removeEventListener('pointercancel', finishDial)
+            dial.removeEventListener('lostpointercapture', finishDial)
             revertBtn?.removeEventListener('click', revert)
             clearRefBtn?.removeEventListener('click', clearRef)
             rail?.removeEventListener('pointerdown', onRailPointerDown)

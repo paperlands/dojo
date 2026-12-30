@@ -213,9 +213,106 @@ nudges his heel.
 He is already riding again, straight off the edge of the ring, carrying the whole shore inside his
 sleeve.
 
+** The Owl Lends You an Eye
+:PROPERTIES:
+:ID: frag-the-lancers-heart-owl
+:END:
+
+He gets as far as the edge of the floor.
+
+"Three corners," he calls back. "I shall make a square."
+
+"Four," says the Owl.
+
+"I know. I was coming back for the other one."
+
+The Owl puts one foot under its feathers. With the other it rolls a little blue world out
+from under the post. A hundred paces will take him a quarter of the way round it.
+
+"Leave me that red spear," it says. "Take the gold one. Lay them together so I can see
+whether you bring it back straight."
+
+"And when I turn the horse?"
+
+"Let your wrist give back every turn you take."
+
+Try it with a pencil balanced across your palm. Turn your shoulders to the right. Let your
+wrist turn just as far to the left. Keep the pencil pointing at the door.
+
+The Owl shuts one eye.
+
+Here. You may have the other.
+
+#+BEGIN_SRC paperlang
+hide
+let rider
+let rider.distance = 200/pi
+let owl = (200,0,100)
+let owl.facing = rider
+
+as rider do
+  dive 90
+  as oath world do
+    color coral
+    fw 30
+  end
+  as wrist do
+    as spear do
+      color gold
+      fw 24
+    end
+  end
+  let wrist.turn = -my.turn
+
+  wait 1
+  color silver
+  show 10
+  speed 50
+  turnSpeed 90
+  loop 3 do
+    fw 100
+    rt 90
+  end
+end
+
+let eye = owl
+color goldenrod
+let memory = trace spear world
+#+END_SRC
+
+Keep your finger on the buckle of his belt, right in the middle of the picture. You needn't
+move it. Watch what happens to the red spear you left behind.
+
+At the first corner the horse turns under the gold. At the second it turns under the gold
+again. At the third the horse puts its left forefoot in a hoofprint.
+
+Its own.
+
+The Lancer lifts his visor. The red spear points down. The gold one points left.
+His fist is exactly where the two sticks meet.
+
+"There's your fourth corner," says the Owl.
+
+For once he takes off his gauntlet. He fits the little square between his thumb and
+forefinger into the angle between the spears.
+
+"Did you see me turn it?"
+
+"No."
+
+"Did you follow me all the way?"
+
+"Every step."
+
+Then where are the Owl's tracks? Change just =trace spear world= to =trace eye world=.
+Ride again. Look under the post.
+
+The Owl takes its warm foot out from under its feathers and fits each claw back into
+its own little dent.
+
 ** Related
 The unbroken ring is [[id:frag-roundness]]; the Owl watches another endless climb in [[id:frag-spiral]]
 and listens at the well in [[id:frag-waves]]; rings blooming by beats live in [[id:frag-the-clover]];
 the twin across glass waits in [[id:frag-the-looking-glass]]; four chasers whirl in
 [[id:frag-the-whirlpool]]. · [[id:prim-as]] · [[id:prim-world]] · [[id:prim-fw]] · [[id:prim-rt]] ·
-[[id:prim-loop]] · [[id:prim-wait]] · [[id:prim-color]].
+[[id:prim-loop]] · [[id:prim-wait]] · [[id:prim-color]] · [[id:prim-trace][The Owl’s Feather]].

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { createReaderSelection } from '../../../assets/js/hooks/shell/core-play-cues.js'
 import { indexWalkCursor, resolveSelection } from '../../../assets/js/turtling/walk_cursor.js'
 import { createSeatCueObserver } from '../../../assets/js/turtling/cue_ledger.js'
-import { makeRelationLayer } from '../../../assets/js/turtling/cue_primitives.js'
+import { makeRelationLayer, makeStrokeLayer } from '../../../assets/js/turtling/cue_primitives.js'
 import { kindleEnvelope } from '../../../assets/js/turtling/cue_light.js'
 import { createClearance } from '../../../assets/js/turtling/clearance.js'
 import { makeLiveWalkLampCue } from '../../../assets/js/turtling/play_cue_paint.js'
@@ -301,6 +301,23 @@ test('lamp clips old pins on mismatch or null read while read-free clear fades a
     assert.ok(levelsAt(live, 1010).has(A))
     open = false
     assert.equal(levelsAt(live, 1050).size, 0)
+})
+
+test('a relation borrows the path lamp, retaining its own direction and the reader’s voice', () => {
+    const segment = span(0,100)
+    const envelope = kindleEnvelope(0, { reducedMotion: true })
+    for (const light of [false,true]) for (const tone of ['hearth','peer']) {
+        const calls = []
+        const env = { now: 0, project: flatProject, palette: { light, sun: '#ef9824', moon: '#fce8d4' },
+            sink: { strokePolyline: (lines,bands) => calls.push({ lines,bands }) } }
+        makeStrokeLayer({ segments: [segment], tone, envelope }).paint(env)
+        makeRelationLayer({ spans: [segment], tone, envelope }).paint(env)
+        const [path, relation] = calls
+        assert.deepEqual(relation.bands, path.bands)
+        assert.deepEqual(relation.lines[0], path.lines[0])
+        assert.equal(relation.lines.length, 2)
+        assert.equal(path.lines.length, 1)
+    }
 })
 
 test('live relation layers clip coincident endpoints only and refresh under cached views', () => {

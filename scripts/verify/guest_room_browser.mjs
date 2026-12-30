@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { chromium } from '../vendor/node_modules/@playwright/test/index.mjs'
 
 const base = new URL(process.argv[2] ?? 'http://paperland.test:4000')
@@ -42,14 +43,62 @@ async function seats(page) {
     return rows
 }
 
+async function draw(page, source) {
+    await page.locator('#runenv .cm-content').click()
+    await page.keyboard.press('Control+a')
+    await page.keyboard.insertText(source)
+}
+
+async function openPaper(page, name, ink) {
+    await page.getByRole('button', { name: `open ${name}'s window` }).click()
+    await page.locator('#outerenv .cm-line').filter({ hasText: `color ${ink}` }).waitFor()
+    return page.getByRole('button', { name: `Follow ${name}`, exact: true })
+}
+
+async function pointTogether(author, reader) {
+    const fan = readFileSync(new URL('../play/rungs/half-a-flower.plang', import.meta.url), 'utf8').trim()
+    const answer = fan.replace('rt 0', 'rt 180').replace('coral', 'turquoise')
+    await Promise.all([draw(author, answer), draw(reader, fan)])
+    const [followReader, followAuthor] = await Promise.all([
+        openPaper(author, 'ppman', 'coral'), openPaper(reader, 'antoine', 'turquoise'),
+    ])
+    const see = (page, text) => page.locator('#outerenv .cm-peer-line').filter({ hasText: text }).waitFor()
+    await followAuthor.click()
+    await author.keyboard.press('Control+Home')
+    assert.equal(await author.locator('#shell-attendance').evaluate(el => el.classList.contains('is-core')), true)
+    await see(reader, 'rt 180')
+    await author.locator('#runenv .cm-content').getByText('fw', { exact: true }).click()
+    await see(reader, 'fw 11')
+    assert.equal(await followAuthor.getAttribute('aria-pressed'), 'true')
+
+    const number = reader.locator('#runenv .cm-content').getByText('11', { exact: true })
+    const { x, y, width, height } = await number.boundingBox()
+    await reader.mouse.move(x + width / 2, y + height / 2)
+    await reader.mouse.down()
+    await reader.mouse.move(x + width / 2 + 24, y + height / 2, { steps: 3 })
+    await reader.locator('#runenv .cm-number-scrub-ghost').waitFor()
+    assert.equal(await followAuthor.getAttribute('aria-pressed'), 'false')
+    await author.locator('#outerenv .cm-line').filter({ hasText: 'fw 11' }).waitFor()
+    await reader.keyboard.press('Escape')
+    await reader.mouse.up()
+    await number.waitFor()
+
+    await followReader.click()
+    await reader.keyboard.press('Control+Home')
+    await see(author, 'rt 0')
+    assert.equal(await followReader.getAttribute('aria-pressed'), 'true')
+    assert.equal(await followAuthor.getAttribute('aria-pressed'), 'false')
+}
+
 try {
     const [a, b] = await Promise.all(['antoine', 'ppman'].map(join))
     const before = await seats(a)
     assert.deepEqual(await seats(b), before)
+    await pointTogether(a, b)
     await b.reload()
     assert.deepEqual(await seats(b), before)
     assert.deepEqual(await seats(a), before)
-    console.log(`Two fresh ${signed ? 'journal' : 'guest'} seats see each other and survive reload.`)
+    console.log(`Two fresh ${signed ? 'journal' : 'guest'} seats trade turns on Half a flower and survive reload.`)
 } finally {
     await browser.close()
 }

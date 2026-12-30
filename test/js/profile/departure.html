@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>At the point of departure · Dojo Observatory</title>
+<style>
+:root{font:16px/1.5 system-ui,sans-serif;color:#203837;background:#f7f5ed;--teal:#006e68;--clay:#b44023;--line:#ccd3c8;--gold:#916217}
+*{box-sizing:border-box}body{max-width:1080px;margin:auto;padding:22px clamp(14px,4vw,46px) 60px}
+h1,h2,p{margin:0}h1,h2{font:normal 1.55rem Georgia,serif;letter-spacing:-.025em}h1{font-size:clamp(2rem,5vw,3.2rem);margin:.5em 0 .2em}a,summary{color:var(--teal)}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}header{font-size:.82rem;border-bottom:1px solid var(--line);padding-bottom:14px}header b{letter-spacing:.12em;text-transform:uppercase}
+main{margin-top:1.4rem}#work{display:grid;grid-template-columns:minmax(0,1.26fr) minmax(18rem,1fr);gap:clamp(1.2em,4vw,3.4em)}
+button,select{cursor:pointer;max-width:100%;font:inherit;color:inherit;background:#fffdf6;border:1px solid #aebdb6;border-radius:6px;padding:.35em .65em}button:hover,select:hover{border-color:var(--teal)}button:disabled{opacity:.48;cursor:default}
+#play{min-width:5em;color:white;background:var(--teal);border-color:var(--teal)}:focus-visible{outline:3px solid #d99624;outline-offset:3px}
+label,small,.hint,output,table,button,select{font-size:.89rem}small,.hint{color:#526664}output,table,#gap,#slip{font-variant-numeric:tabular-nums}
+#stage{position:relative;border:1px solid var(--line);border-radius:10px;background:#fcfbf5;overflow:hidden}#stage .row{padding:.7rem .85rem 0}#stage svg{display:block;width:100%;height:auto}#stage small{position:absolute;bottom:8px;left:12px}
+svg *{vector-effect:non-scaling-stroke}svg{fill:none;stroke:currentColor}#rim{stroke:#9eaca4;stroke-dasharray:3 4}#spoke{stroke:#9eaca4}#thread{stroke:#d49b23;stroke-width:3}
+.bead{color:var(--teal)}.twin{color:var(--clay)}#beadPath,#twinPath{stroke-width:2.3;stroke-linecap:round}#twinPath{stroke-dasharray:5 6}#bead,#twin{stroke-width:2.5}#twin{fill:#f9c2ad}
+.rate{stroke-width:2;stroke-linecap:round;stroke-linejoin:round}#zoom{font-size:.88rem;gap:1em;background:#efeee2;padding:.55rem;margin-top:.6rem}#zoom output{font-weight:600}
+#scale{position:relative;margin:10px 0;line-height:0}input{margin:0;width:100%;accent-color:var(--teal);cursor:pointer;min-height:25px}#tick{position:absolute;background:var(--gold);width:2px;top:0;bottom:0;pointer-events:none}
+#controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}#elapsed{margin-left:auto;color:var(--gold)}#change{margin:.9em 0;padding:.7em 0;border-block:1px solid var(--line)}#change .row+.row{margin-top:.75em}#angle{width:45%}
+#measure{margin:1.2em 0 .75em;display:flex;gap:1.6em}#measure b{font:normal 1.85rem Georgia,serif;display:block}table{width:100%;border-collapse:collapse;text-align:right;margin:.7em 0}td,th{padding:.4em 0;border-bottom:1px solid var(--line)}th{font-weight:550}th:first-child{text-align:left}details{margin:1.5em 0}summary{cursor:pointer}details p{margin:.65em 0;max-width:79ch}pre{overflow:auto;background:#eeede4;padding:1em}#status{color:var(--clay)}
+@media(max-width:750px){#work{grid-template-columns:1fr}#stage{max-width:510px;margin:auto}#elapsed{margin-left:0}#stage .row{padding:.55rem .5rem 0}h1{font-size:2.1rem}}
+</style>
+<header><b>Dojo · Observatory</b><a href="../../../scripts/play/rungs/departure.plang">PaperLang score</a></header>
+<h1>At the point of departure</h1>
+<p>A ring and a diamond travel together. When the diamond leaves the circle, what changes first?</p>
+<p id="status" role="status">Reading the journeys…</p>
+<main hidden>
+<div id="work">
+<section>
+<div id="stage">
+<div class="row"><label>View from <select id="eye"><option value="deck">the ferry</option><option value="wheel">the wheel</option><option value="against">the opposite spin</option><option value="twin">the diamond</option></select></label><output id="clock"></output></div>
+<svg viewBox="-124 -124 248 248" role="img" aria-label="The teal ring on its spoke and the coral diamond. The gold segment shows their separation.">
+<g transform="scale(1 -1)">
+<circle id="rim"/><path id="spoke"/><path id="axle" d="M-2 0H2M0 -2V2"/>
+<path id="beadPath" class="bead"/><path id="twinPath" class="twin"/>
+<path class="rate bead" id="beadArrow"/><path class="rate twin" id="twinArrow"/>
+<path id="thread"/><circle id="bead" class="bead" r="4.8"/><path id="twin" class="twin" d="M0 3.4L3.4 0L0 -3.4L-3.4 0Z"/>
+</g>
+</svg>
+<small>Arrows show ¼ s at the current velocity.</small>
+</div>
+<div id="scale"><input id="time" type="range" min="0" step="any" aria-label="Journey time in seconds"><span id="tick"></span></div>
+<div id="controls"><button id="play">Play</button><button id="jump">At the split</button><button id="half">Halve Δt</button><output id="elapsed"></output></div>
+</section>
+<section>
+<h2>Change one continuation</h2>
+<div id="change">
+<div class="row"><label for="course">Diamond</label><select id="course"><option value="leave">Take the tangent</option><option value="stay">Keep turning</option></select></div>
+<div class="row"><label for="angle">Split after</label><input id="angle" type="range" min="30" max="240" step="15" value="90"><output id="degrees" for="angle"></output></div>
+<div class="row"><label for="spin">Wheel speed</label><select id="spin"><option>30</option><option selected>45</option><option>60</option><option>90</option></select><small>degrees / second</small></div>
+</div>
+<div id="measure"><div><small>Gap</small><b id="gap"></b></div><div><small>Slip speed¹</small><b id="slip"></b></div></div>
+<p id="finding" class="hint"></p>
+<div class="row" id="zoom"><span>2 gap / Δt² &nbsp; <output id="bend"></output></span><span>Slip / Δt &nbsp; <output id="pull"></output></span></div>
+<table aria-label="Measurements at the chosen time"><thead><tr><th>At this instant</th><th class="bead">○ Ring</th><th class="twin">◇ Diamond</th></tr></thead>
+<tbody><tr><th>Speed in this view</th><td></td><td></td></tr><tr><th>Deck energy</th><td></td><td></td></tr><tr><th>Deck angular momentum</th><td></td><td></td></tr></tbody></table>
+<p class="hint">¹ The diamond’s speed relative to the rotating wheel at its location. Deck readings use unit mass, measure orbital motion about the axle and exclude body spin.</p>
+</section>
+</div>
+<details><summary>What does the split test?</summary>
+<p>Pause just after the split and halve the elapsed time. Does the gap halve? Compare it with the slip speed. Switch to the wheel’s view, then keep turning instead. Which quantities can tell the two journeys apart?</p>
+<p>Slip is the diamond’s speed in the wheel’s frame. Halve Δt repeatedly. The two ratios approach the same number: how fast the wheel bends the ring’s velocity away from the straight course. At the split itself neither ratio is defined.</p>
+<p>The ring rides a rotating spoke. The diamond rides a separate carrier that follows the same arc. At the split the carrier can go straight at the same speed, with the diamond taking over the turning of its own axes. The score prescribes both paths. It does not simulate a force or detect a physical detachment.</p>
+<p>The gold tick marks the split. At that instant the desk uses the outgoing limit, not a difference between screen frames. A dash means the motion record cannot support that rate. The sweep ends just before the actors stop.</p>
+</details>
+<details><summary>Current PaperLang program</summary><pre id="program"></pre></details>
+</main>
+<script type="module" src="./departure_desk.mjs"></script>
+</html>

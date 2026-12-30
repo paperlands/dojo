@@ -311,7 +311,6 @@ describe('Flow History — a flow composes with its own basis, never the parent 
         const host = scheduler.hotSwapChild('host', fork('host', 'let A\njmp 0'))
         const frame = scheduler.registry.get(host.children.get('A').id)
         frame.origin = { position: [x, 0, 0], rotation: Versor.raw(1, 0, 0, 0) }
-        frame._worldDirty = true
         return { scheduler, frame }
     }
 
@@ -354,7 +353,6 @@ describe('Flow History — moving ancestors and discontinuous runs', () => {
         const host = scheduler.hotSwapChild('host', fork('host', 'let A\njmp 0'))
         const frame = scheduler.registry.get(host.children.get('A').id)
         frame.origin = null
-        frame._worldDirty = true
         return { scheduler, host, frame }
     }
 
@@ -450,7 +448,6 @@ describe('Flow History — one basis contract across hold, capture, and archive'
         const host = scheduler.hotSwapChild('host', fork('host', 'let A\njmp 0'))
         const frame = scheduler.registry.get(host.children.get('A').id)
         frame.origin = null
-        frame._worldDirty = true
         return { scheduler, host, frame }
     }
 
@@ -480,7 +477,7 @@ describe('Flow History — one basis contract across hold, capture, and archive'
         }
     })
 
-    test('an archived parent feeds the child archive, and a dwell holds its last pose', () => {
+    test('an archived parent feeds the child archive', () => {
         const { scheduler, host, frame } = flying()
         host.inFlight = createCurveFlow({ t0: 0, t1: 1000, sample: (tMs) => ({ position: [tMs / 100, 0, 0] }) })
         scheduler.cutEpochAt(host, 1000)
@@ -492,11 +489,17 @@ describe('Flow History — one basis contract across hold, capture, and archive'
         near(epoch.sample(0).position[0], 0, 1e-6)
         near(epoch.sample(0.5).position[0], 5.5, 1e-6)
         near(epoch.sample(1).position[0], 11, 1e-6)
+    })
 
-        host._flowHistory = [
-            { t0: 0, t1: 500, flow: createLinearFlow({ t0: 0, t1: 500, q0: [0, 0, 0], q1: [5, 0, 0] }), parentWt: SE3.identity() },
-            { t0: 1000, t1: 1500, flow: createLinearFlow({ t0: 1000, t1: 1500, q0: [10, 0, 0], q1: [15, 0, 0] }), parentWt: SE3.identity() },
-        ]
+    test('a dwell holds the last landing until the next flight starts', () => {
+        const { scheduler, host, frame } = flying()
+        for (const t0 of [0, 1000]) {
+            scheduler.launchFlow(createLinearFlow({
+                t0, t1: t0 + 500, q0: [t0 / 100, 0, 0], q1: [t0 / 100 + 5, 0, 0],
+                target: host, owner: host,
+            }))
+            assert.ok(scheduler.cutEpochAt(host, t0 + 500))
+        }
         near(basisAt(frame, 750).position[0], 5, 1e-6, 'a dwell holds the pose it last had')
         near(basisAt(frame, 250).position[0], 2.5, 1e-6)
         near(basisAt(frame, 1250).position[0], 12.5, 1e-6)

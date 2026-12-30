@@ -1,0 +1,31 @@
+hide
+let twists = 1
+let dent = 0
+
+fn radius(t,w) 70+w*cos(t*twists/2)
+fn section(t,w) (radius(t,w)*cos(t),radius(t,w)*sin(t),w*sin(t*twists/2))
+fn rim(t) section(t,20-dent*sin(t/2)^2)
+fn hub(p) 70*[p.x,p.y,0]/sqrt(p.x^2+p.y^2)
+fn other(p) 2*hub(p)-p
+
+let turns = steps(0..360,96)
+fn lap path(rim,turns)
+
+as edge do
+  hide
+  bold 3
+  color teal
+  path lap
+  let seam
+  color coral
+  loop p in my.path do
+    when p.start do
+      when dot(seam.position-hub(p),p-hub(p)) > 0 do
+        jmpto other(p)
+      end
+    end
+    when p.start == 0 do
+      goto other(p)
+    end
+  end
+end

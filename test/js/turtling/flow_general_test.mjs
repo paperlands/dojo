@@ -232,15 +232,13 @@ describe("Seam A — Event-provenance revision clock", () => {
 })
 
 describe("Seam B — Committed-by-default reads vs explicit playhead observation", () => {
-    test("no-t reads return committed knots while explicit t interpolates open flow without polluting _worldCache", () => {
+    test("no-t reads return committed knots while explicit t interpolates open flow without polluting the committed basis", () => {
         const w = makeWorld({ trace: true })
         const walker = w.seat("Walker", "speed 100\nfw 100", { deferStart: true })
         const child = w.seat("Rider", "", { deferStart: true })
         child.parent = walker
         walker.children.set("Rider", child)
         child.origin = null
-        child._worldDirty = true
-        child._worldWatched = true
 
         w.compositor.beginPlay()
         w.compositor.advance(0)
@@ -256,7 +254,7 @@ describe("Seam B — Committed-by-default reads vs explicit playhead observation
         const committedChildWorld = worldTransform(child)
         nearVec(committedChildWorld.position, [0, 0, 0], 1e-9, "committed worldTransform(child)")
         nearVec(worldTransform(child, 500).position, [50, 0, 0], 1e-9, "playhead worldTransform(child, 500)")
-        assert.strictEqual(worldTransform(child), committedChildWorld, "playhead read never pollutes _worldCache")
+        assert.strictEqual(worldTransform(child), committedChildWorld, "playhead read never pollutes the committed basis")
 
         assert.equal(resolveBinding(w.scheduler.root, "Walker.x"), 0, "committed resolveBinding reads knot")
         assert.equal(resolveBinding(w.scheduler.root, "Walker.x", undefined, 500), 50, "explicit-t resolveBinding reads playhead")
@@ -269,7 +267,7 @@ describe("Seam B — Committed-by-default reads vs explicit playhead observation
         w.compositor.flush()
         const stationary1 = worldTransform(child, 1000)
         const stationary2 = worldTransform(child, 1000)
-        assert.strictEqual(stationary1, stationary2, "stationary worldTransform(ctx, t) hits _worldCache identity memo")
+        assert.strictEqual(stationary1, stationary2, "stationary samples share their committed basis")
         nearVec(localPoseAt(walker).position, [100, 0, 0], 1e-9, "post-knot committed pose")
         assert.strictEqual(w.scheduler.kinematicsOf(walker), null, "a settled frame does not carry velocity")
     })
@@ -313,7 +311,7 @@ describe("Seam B — Committed-by-default reads vs explicit playhead observation
         assert.equal(A.transform.deref(), pose)
         assert.equal(A.inFlight, a)
         assert.equal(s.motionRevision, revision)
-        assert.equal(s.root._obsTime, 400)
+        assert.equal(s.time.current, 400)
         phase.extra = A
         assert.equal(s.kinematicsOf(A, 400), null, 'an open payload is not a rotor reading')
     })
@@ -329,7 +327,7 @@ describe("Seam B — Committed-by-default reads vs explicit playhead observation
             assert.equal(split.state.t, 2000, 'report the landed time separately from request and observer')
             assert.deepEqual(A.transform.deref().position, [20, 0, 0])
             assert.equal(B.inFlight, b)
-            assert.equal(s.root._obsTime, 400)
+            assert.equal(s.time.current, 400)
             assert.equal(s.lastTickTime, 400)
             assert.equal(compositor.held, true)
             assert.deepEqual(readB(), before)
@@ -338,6 +336,19 @@ describe("Seam B — Committed-by-default reads vs explicit playhead observation
 })
 
 describe("Generalized Flow Algebra — ScrewFlow, CurveFlow, CoupledFlow", () => {
+    test("a gentle pitch with roll carries a sideways drift that pitch alone cannot make", () => {
+        for (const roll of [-1e-9, 0, 1e-9]) {
+            const flow = createScrewFlow({
+                q0: [0, 0, 0], r0: Versor.raw(1, 0, 0, 0), t0: 0, t1: 1000,
+                omegaRad: [roll, 1e-9, 0], vDisp: [1e10, 0, 0],
+            })
+            for (const u of [0.5, 1]) {
+                const [, y, z] = flowPositionAt(flow, 1000 * u)
+                near(z, -5 * u ** 2, 1e-12)
+                near(y, roll * 10 * u ** 3 / 6, 1e-20)
+            }
+        }
+    })
     test("ScrewFlow: exact body-twist SE(3) motion, analytic velocity, multi-rev winding, and exact algebraic splitFlow", () => {
         const q0 = [0, 0, 0]
         const omegaBody = [0, 0, 4 * Math.PI]

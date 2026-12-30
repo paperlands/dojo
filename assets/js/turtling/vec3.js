@@ -3,6 +3,11 @@ export const isVec3 = (v) => Array.isArray(v) && v.length === 3 &&
 
 export const cloneVec3 = (v) => Object.freeze([v[0], v[1], v[2]])
 
+export function snapshotVec3(v) {
+    const fixed = Object.isFrozen(v) && [0, 1, 2].every(i => Number.isFinite(Object.getOwnPropertyDescriptor(v, i)?.value))
+    return fixed ? v : cloneVec3(v)
+}
+
 export function distSq3(a, b) {
     const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2]
     return dx * dx + dy * dy + dz * dz

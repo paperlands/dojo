@@ -1,0 +1,65 @@
+hide
+jmpto 84 100
+let sun
+let sun.y = 100
+let sun.z = 0
+let sun.x >= -140
+let sun.x <= 140
+jmpto 0 0
+
+fn unit(v) v/sqrt(dot(v,v))
+fn turn(v,a) cos(a)*v+sin(a)*cross([0,0,1],v)
+fn toward(v,light) unit(v+0.45*light)
+fn away(v,light) unit(v-0.45*light)
+
+def leaf p v do
+  color gold
+  jmpto p
+  goto p+8*turn(v,27)
+  goto p+14*v
+  goto p+8*turn(v,-27)
+  goto p
+end
+
+def sprout p v size n do
+  color teal
+  bold n+1
+  jmpto p
+  goto p+size*v
+  when n > 0 do
+    grow p+size*v turn(v,35) 0.72*size n-1
+    grow p+size*v turn(v,-35) 0.72*size n-1
+  end
+  when n == 0 do
+    leaf p+size*v v
+  end
+end
+
+def grow p v size n do
+  sprout p toward(v,unit(light-p)) size n
+end
+
+def tree warmth do
+  hide
+  fn light warmth
+  grow [0,-105,0] [0,1,0] 50 4
+end
+
+def shine x y do
+  hide
+  loop 12 do
+    jmpto x+17*cos(count*30) y+17*sin(count*30)
+    goto x+23*cos(count*30) y+23*sin(count*30)
+  end
+end
+
+color silver
+let soil = path((-55,-105),(55,-105))
+let branches = tree sun.position
+color gold
+bold 3
+let rays = shine sun.x sun.y
+fn circle(t) (sun.x+11*cos(t),sun.y+11*sin(t))
+let glow = path(circle,steps(0..360,32))
+bold 7
+let grip = path((sun.x-3,sun.y),(sun.x+3,sun.y))

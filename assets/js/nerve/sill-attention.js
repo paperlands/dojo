@@ -4,7 +4,8 @@ export const canScrubNow = play =>
 
 export function projectAttention({ axis, play }) {
     const visits = axis && !axis.trace
-    const ruler = visits ? 'visits' : axis || play?.phase === 'paused' ? 'time' : 'hidden'
+    const time = play?.timed !== false && (axis || play?.phase === 'paused')
+    const ruler = visits ? 'visits' : time ? 'time' : 'hidden'
     const magnet = visits ? axis.origin : ruler === 'time' ? play?.originMs : null
     const seekOffer = visits && axis.canSeekVisit && canScrubNow(play) ? axis.selectedAtMs : null
     return {

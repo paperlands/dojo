@@ -1,8 +1,9 @@
-import { sightingsAtLine } from '../turtling/witness.js'
+import { expressionVisits, sightingsAtLine } from '../turtling/witness.js'
 import { finiteScalar } from '../turtling/mafs/number.js'
-import { readingsOf, resolveSample } from './witness-field.js'
+import { readingsOf, resolveSample } from './term-passage.js'
 import { functionTrial } from './function-trial.js'
 import { familyAt } from './parameter-passage.js'
+import { sameAddress, sameOwner, uniqueAddresses } from './trial-receipt.js'
 
 function mappedTerm(term, changes, source, watching = false) {
     let crossed = false
@@ -52,31 +53,6 @@ function correspondence(source, other, changes) {
     }
 }
 
-function sameAddress(before, after, map) {
-    if (before.frameName !== after.frameName || map(before.line) !== after.line ||
-        before.nodeType !== after.nodeType || before.nodeValue !== after.nodeValue) return false
-    let a = before.context, b = after.context
-    while (a && b) {
-        if (map(a.line) !== b.line || (a.index ?? a.name) !== (b.index ?? b.name)) return false
-        a = a.parent
-        b = b.parent
-    }
-    return !a && !b
-}
-
-function uniqueAddresses(rows) {
-    if (rows.every((row, i) => row.context?.index === i)) return true
-    const keys = new Set()
-    for (const row of rows) {
-        const path = []
-        for (let mark = row.context; mark; mark = mark.parent) path.push([mark.line, mark.index ?? mark.name])
-        const key = JSON.stringify([row.frameName, row.line, row.nodeType, row.nodeValue, path])
-        if (keys.has(key)) return false
-        keys.add(key)
-    }
-    return true
-}
-
 export function scrubWitness({ witness, readings }) {
     const evidence = witness ?? readings
     if (evidence?.experiment?.standalone || evidence?.experiment?.ambientIndependent) return evidence
@@ -91,9 +67,10 @@ function eligible(recording, source, term, candidate = false) {
         trial.extent === 'finished' && (!term || trial.terms)
 }
 
-export function alignedReadings(state, source, other, witness, changes = null, mapped = state.term) {
+export function alignedReadings(state, source, other, witness, changes = null, mapped = state.term, { allowChild = false } = {}) {
     const { line, visits, term } = state
     if (!eligible(witness, other, term, true) || !eligible(state.witness, source, term)) return null
+    if ((state.witness.experiment.choicesKey ?? '') !== (witness.experiment.choicesKey ?? '')) return null
     if (!state.values.length || !state.values.every(finiteScalar) || (term && !mapped)) return null
     const map = correspondence(source, other, changes)
     const target = map(line)
@@ -103,10 +80,14 @@ export function alignedReadings(state, source, other, witness, changes = null, m
     if (state.family && (!series || series.term.label !== term.label ||
         series.term.from !== mapped.from || series.term.to !== mapped.to ||
         map(state.family.site.line) !== series.family.site.line)) return null
-    const rows = series ? series.visits : sightingsAtLine(witness, target)
-    if (rows.length !== visits.length || !uniqueAddresses(rows)) return null
+    const rows = series ? series.visits : term ? expressionVisits(witness, target) : sightingsAtLine(witness, target)
+    if (rows.length !== visits.length || !uniqueAddresses(witness, rows) || !uniqueAddresses(state.witness, visits)) return null
+    const samples = !series && term ? [] : null
     for (let i = 0; i < rows.length; i++) {
-        if (rows[i].owner !== witness.experiment.root || visits[i].owner !== state.witness.experiment.root) return null
+        const sameActor = allowChild
+            ? sameOwner(state.witness, witness, visits[i].owner, rows[i].owner, map)
+            : rows[i].owner === witness.experiment.root && visits[i].owner === state.witness.experiment.root
+        if (!sameActor) return null
         if (term && (rows[i].termsTruncated || visits[i].termsTruncated)) return null
         if ((!series && rows[i].line !== target) || !sameAddress(visits[i], rows[i], map)) return null
         if (series) {
@@ -117,10 +98,11 @@ export function alignedReadings(state, source, other, witness, changes = null, m
             const a = resolveSample(visits[i], term)
             const b = resolveSample(rows[i], mapped)
             if (!a || !b || a.role !== b.role || a.slot !== b.slot || a.name !== b.name) return null
+            samples.push(b.value)
         }
     }
-    const values = series ? series.values : readingsOf(rows, target, mapped)
-    return values.every(finiteScalar) ? { rows, values, family: series?.family } : null
+    const values = series?.values ?? (samples ? Object.freeze(samples) : readingsOf(rows, target, mapped))
+    return values.every(finiteScalar) ? { rows, values, family: series?.family, map } : null
 }
 
 export function mapQuestion(state, source, other, changes, baseline) {
@@ -144,7 +126,7 @@ export function mapQuestion(state, source, other, changes, baseline) {
     }
 }
 
-export function answer(state, source, other, changes, record) {
+export function answer(state, source, other, changes, record, opts = undefined) {
     const base = state.question?.base ?? state
     const original = state.question?.source ?? source
     const term = changes && state.term ? mappedTerm(state.term, changes, other, state.watching) : state.term
@@ -153,6 +135,6 @@ export function answer(state, source, other, changes, record) {
     const map = state.question?.changes
     const combined = map && changes ? map.composeDesc(changes) : map ?? changes
     const witness = record()
-    const aligned = alignedReadings(base, original, other, witness, combined, term)
+    const aligned = alignedReadings(base, original, other, witness, combined, term, opts)
     return aligned && { ...aligned, witness, term }
 }

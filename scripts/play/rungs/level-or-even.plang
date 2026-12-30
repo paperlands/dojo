@@ -1,0 +1,96 @@
+hide
+fn pace(side) 0.125
+fn weight(g) g
+fn limitFor(b) 4
+fn width 5
+
+fn lead 0
+fn advantage 0
+fn debt 0
+
+color silver
+let equal = path((-120,25),(120,25))
+let fair = path((-120,-95),(120,-95))
+
+def walk side n do
+  loop n do
+    wait pace(side)
+    goto (my.x+10) my.y
+    shout "step" side
+  end
+end
+
+bold 3
+color coral
+jmpto -120 100
+let rose = when "rose" n do
+  when n>0 do
+    walk 1 n
+    shout "pine" n
+  end
+  when n<0 do
+    walk 1 (-n)
+  end
+end
+
+color teal
+jmpto -120 90
+let pine = when "pine" n do
+  when n<0 do
+    walk -1 (-n)
+    shout "rose" n
+  end
+  when n>0 do
+    walk -1 n
+  end
+end
+
+bold 2
+jmpto -120 25
+def ink d do
+  when d>0 do
+    color coral
+  end
+  when d<0 do
+    color teal
+  end
+end
+
+let reader = when "step" d do
+  ink d
+  fn lead lead+d
+  fn advantage advantage+weight(lead)
+  goto (my.x+10) (25+10*lead)
+  when lead==0 do
+    shout "together" advantage
+    fn advantage 0
+  end
+end
+
+def choose budget ceiling measure do
+  fn k 0
+  fn cost 0
+  loop ceiling do
+    fn cost cost+measure(count)+measure(count+1)
+    when cost<=budget do
+      fn k count+1
+    end
+  end
+end
+
+color goldenrod
+jmpto -120 -95
+let judge = when "together" letter do
+  fn debt debt+letter
+  shout "balance" debt
+  goto (my.x+60) (-95+2*debt)
+  when debt>0 do
+    choose debt limitFor(debt) weight
+    when k>0 do
+      shout "pine" -k
+    end
+  end
+end
+
+wait 0
+shout "rose" width

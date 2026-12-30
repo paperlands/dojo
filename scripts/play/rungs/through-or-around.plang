@@ -1,0 +1,42 @@
+hide
+let seed = (-10,0)
+jmpto 78 80 18
+let tip
+jmpto 0 -214
+let dial
+let dial.y = -214
+let dial.z = 0
+let dial.x >= -90
+let dial.x <= 90
+
+let k = dial.x/90
+let angle = 90*(1-k)
+fn mirror(a) [cos(a),0,-sin(a)]
+let g = mirror(angle/2)*mirror(0)
+
+fn home(p) (seed.x,p.y,seed.z)
+fn spoke(p) (p.x,p.y,p.z)-home(p)
+fn stretch(p) home(p)+k*spoke(p)
+fn turn(p) home(p)+act(g,spoke(p))
+
+fn above(p) [p.x,-86+p.z]
+color silver
+let thread = path((-10,-12),(-10,96))
+let rail = path((-90,-214),(90,-214))
+color steelblue
+bold 3
+let petal = path(seed.position,(3,32),(20,58),(46,74),tip.position,(61,45),(44,24),(20,11),seed.position,(33,35),tip.position)
+let source = path(above,petal)
+color teal
+bold 5
+let swung = path(turn,petal)
+let green = path(above,swung)
+let taut = path(above(home(tip)),above(turn(tip)))
+color coral
+bold 2
+let pulled = path(stretch,petal)
+let red = path(above,pulled)
+let loose = path(above(home(tip)),above(stretch(tip)))
+color gold
+bold 6
+let handle = path((dial.x,-220),(dial.x,-208))

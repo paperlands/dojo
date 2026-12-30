@@ -23,6 +23,38 @@ test('a pin beyond a finished walk anchors the walk, not the cursor', () => {
     assert.equal(clock.read().pinMs, 1400, 'the pin is intent and outlives the shorter walk')
 })
 
+test('a pin binds one observation, then falls back to its own frontier, not later time', () => {
+    const clock = pinned(500)
+    const held = clock.read()
+    const observation = { at: 200 }
+    clock.scrubbed(200, { play: { observation, ms: 500 } })
+    const earlier = clock.read(observation)
+    const live = clock.read(null)
+    assert.equal(earlier.pinMs, 200)
+    assert.equal(live.pinMs, 500)
+    assert.equal(live.originMs, 500)
+    assert.equal(live.baseline, held.baseline)
+    assert.equal(clock.read({ at: 200 }).pinMs, 500, 'an equal time cannot renew the sample')
+    assert.equal(clock.read(observation), earlier, 'projection is not a transition')
+    clock.restore(earlier)
+    assert.equal(clock.read(null).pinMs, 200, 'another walk inherits a destination, not a live binding')
+    clock.scrubbed(800)
+    assert.equal(clock.read(null).pinMs, 800)
+})
+
+test('a paused observation survives a cleared comparison but never another hold', () => {
+    const clock = createSessionClock()
+    const play = { ms: 450, observation: { at: 250 } }
+    clock.pinned({ tMs: 250, play })
+    assert.equal(clock.read(null).baseline.t1Ms, 250)
+    clock.cleared()
+    assert.equal(clock.read(null).pinMs, 450)
+    assert.equal(clock.read(null).originMs, 250)
+    clock.played()
+    clock.pinned({ tMs: 600 })
+    assert.equal(clock.read(null).pinMs, 600)
+    assert.equal(clock.read(), clock.read(), 'a stable clock has a stable reading')
+})
 test('a second pin adopts the standing reference instead of re-anchoring', () => {
     const clock = pinned(1400)
     clock.played({ dirty: true })

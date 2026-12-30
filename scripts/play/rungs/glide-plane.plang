@@ -1,0 +1,37 @@
+hide
+let slide = 1
+
+fn D(p) flip([1,1,0],p,(25*slide,25*slide,0))
+fn R(p) flip([1,1,0],flip([1,0,0],p))
+fn G(p) D(R(p))
+
+def flower ink do
+  hide
+  path ink
+  path R(ink)
+  path R(R(ink))
+  path R(R(R(ink)))
+end
+
+def pair ink do
+  hide
+  flower ink
+  flower G(ink)
+end
+
+fn shift(v) (v.x/2,v.y/2,v.z/2)*(0,0,0)
+
+def spread ink by do
+  hide
+  loop n in stops(-1,0,1) do
+    path act(shift(n*by),ink)
+  end
+end
+
+color transparent
+let sprig = path((5,2,6),(10,5,12),(14,12,28),(23,19,45),(22,8,23),(12,4,13),(18,10,24))
+let cell = pair sprig
+let stem = spread cell [0,0,80]
+let hedge = spread stem [0,100,0]
+color teal
+let patch = spread hedge [100,0,0]

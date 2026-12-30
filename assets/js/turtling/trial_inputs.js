@@ -24,7 +24,7 @@ export function hasOnlyDataProps(obj) {
     return true
 }
 
-function clonePureValue(value, depth = 8) {
+export function clonePureValue(value, depth = 8) {
     if (typeof value === "number") return Number.isFinite(value) ? canonicalNumber(value) : undefined
     if (typeof value === "bigint" && Number.isFinite(Number(value))) return value
     if (isRatio(value) && Number.isFinite(Number(value))) return value

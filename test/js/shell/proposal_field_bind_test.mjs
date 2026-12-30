@@ -225,7 +225,7 @@ test("proposeCandidate evaluates Slice B tail, publishes native proposal cue (tu
     const cue = b.proposalCue()
     assert.ok(cue)
     assert.equal(cue.kind, "proposal")
-    assert.equal(cue.tone, "continuation")
+    assert.equal(cue.tone, "wet")
     assert.equal(cue.stale, false)
     assert.equal(cue.turns.length, 1, "focused lt 90 turn is preserved alongside fw 15 stroke")
     assert.equal(cue.segments.length, 1)
@@ -273,13 +273,13 @@ test("Tab kindles when proposed, refuses when stale or idle, softens stale cue t
         },
     )
     assert.equal(res.ok, true)
-    assert.equal(b.proposalCue()?.tone, "continuation")
+    assert.equal(b.proposalCue()?.tone, "wet")
 
     assert.equal(b.field.onContextChange({ docRevision: 5 }), true)
     assert.equal(b.field.state.phase, "stale")
     assert.equal(b.field.state.computedDigest, res.result.basis.digest)
     assert.equal(b.proposalCue()?.stale, true)
-    assert.equal(b.proposalCue()?.tone, "ghost")
+    assert.equal(b.proposalCue()?.tone, "wet")
 
     const decos = b.view.decorations()
     const widgetEl = decos.items[0].widget.toDOM(b.view)

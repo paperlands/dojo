@@ -1,3 +1,4 @@
+import { worldFlow } from './profile/world_flow.js'
 import { Versor } from "./mafs/versors.js"
 import { SE3, SO3 } from "./se3.js"
 
@@ -61,9 +62,13 @@ export function formatAmbientSnapshot(name, descriptor, state) {
 }
 
 export function createAmbientStore({
+    command = fn => fn,
+    onPresence,
+    beforeSample,
+    observesName = () => false,
     root,
     registry,
-    channelOpts,
+    frameOpts,
     createFrame,
     metaRoot,
     bumpTree,
@@ -82,6 +87,8 @@ export function createAmbientStore({
     }
 
     const noted = (entry, from = null) => {
+        onPresence?.()
+        worldFlow(root)?.experience?.ambient(entry.frame, entry.observed)
         if (!entry.observed) return
         bumpTree(root)
         wake(entry.frame, from)
@@ -112,13 +119,13 @@ export function createAmbientStore({
         name: entry.name,
         frame: entry.frame,
         update(stateOrFalse, descriptor = null) {
-            return update(entry.name, stateOrFalse, descriptor)
+            return entries.get(entry.name) === entry && store.update(entry.name, stateOrFalse, descriptor)
         },
         read() {
-            return read(entry.name)
+            return entries.get(entry.name) === entry ? read(entry.name) : false
         },
         unmount() {
-            return unmount(entry.name)
+            return entries.get(entry.name) === entry && store.unmount(entry.name)
         },
     })
 
@@ -132,7 +139,7 @@ export function createAmbientStore({
             applyDescriptor(held.frame, held.descriptor)
             return handle(held)
         }
-        const frame = createFrame(name, metaRoot(), channelOpts)
+        const frame = createFrame(name, metaRoot(), frameOpts)
         frame.parent = root
         frame.origin = SE3.identity()
         frame.done = true
@@ -147,10 +154,11 @@ export function createAmbientStore({
             name,
             frame,
             descriptor: mergeDescriptor({}, descriptor ?? {}),
-            observed: false,
+            observed: observesName(name),
         }
         applyDescriptor(frame, entry.descriptor)
         entries.set(name, entry)
+        if (entry.observed) noted(entry)
         return handle(entry)
     }
 
@@ -166,12 +174,12 @@ export function createAmbientStore({
         const frame = entry.frame
         if (stateOrFalse === false || stateOrFalse == null || stateOrFalse.present === false) {
             if (!frame.present) return false
+            beforeSample?.(frame, false)
             frame.present = false
             frame.delegate = null
             frame.delegateName = null
             frame.extra = null
             registry.delete(frame.id)
-            frame._worldDirty = true
             noted(entry)
             return true
         }
@@ -190,13 +198,13 @@ export function createAmbientStore({
             sameShallow(frame.extra, nextExtra)) return false
         const from = frame.present && frame.delegate === delegate.frame && frame.delegateName === delegate.name
             ? frame.transform.deref().position : null
+        beforeSample?.(frame, true)
         frame.present = true
         frame.delegate = delegate.frame
         frame.delegateName = delegate.name
         frame.extra = nextExtra
         frame.transform.swap(() => nextPose)
         registry.set(frame.id, frame)
-        frame._worldDirty = true
         noted(entry, from)
         return true
     }
@@ -233,16 +241,17 @@ export function createAmbientStore({
         const entry = entries.get(name)
         if (!entry) return false
         const frame = entry.frame
-        if (frame.present) {
+        const present = frame.present
+        if (present) {
+            beforeSample?.(frame, false)
             frame.present = false
             frame.delegate = null
             frame.delegateName = null
             frame.extra = null
             registry.delete(frame.id)
-            frame._worldDirty = true
-            noted(entry)
         }
         entries.delete(name)
+        if (present || entry.observed) noted(entry)
         retire?.(frame)
         return true
     }
@@ -267,9 +276,9 @@ export function createAmbientStore({
 
     const store = Object.freeze({
         get consultations() { return consultations },
-        mount,
-        unmount,
-        update,
+        mount: command(mount, null),
+        unmount: command(unmount),
+        update: command(update),
         read,
         list,
         snapshot,

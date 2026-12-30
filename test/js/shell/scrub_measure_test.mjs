@@ -68,25 +68,45 @@ test('the variable handle names its use even when the edited binding changes len
     assert.equal(preview('let size = 8\nfw size', '8', '20').measure, undefined)
 })
 
-test('scrubbing a recurrence shows the whole candidate, not a guide at every turn', () => {
+test('scrubbing a recurrence draws the candidate only where it departs, never over shared ink', () => {
     const source = 'fn angle\nloop 500 do\n  fw 1\n  rt angle\n  fn angle angle+38\nend'
     const { cue } = preview(source, '38', '43')
     assert.equal(cue.turns.length, 500, 'the reading still knows every turn')
     assert.equal(cue.turns[1].axial.degrees, -43)
-    assert.deepEqual(cue.layers.map(l => l.tone), ['receding', 'continuation'])
+    assert.deepEqual(cue.layers.map(l => l.tone), ['receding', 'wet'])
     const [prior, candidate] = cue.layers
     assert.equal(prior.segments, cue.coverage.removed)
-    assert.equal(candidate.segments, cue.segments)
+    assert.equal(candidate.segments, cue.coverage.added)
+    assert.equal(cue.segments.length, 500)
+    assert.ok(candidate.segments.length < cue.segments.length)
     const ink = paint(candidate).strokes[0]
     assert.equal(ink.dash, undefined)
-    assert.equal(ink.lines.length, 500, 'one-pixel steps together make the visible form')
+    assert.equal(ink.lines.reduce((count, line) => count + line.length - 1, 0), cue.coverage.added.length, 'one-pixel steps together make the changed form')
     assert.ok(paint(prior).strokes.length)
     assert.equal(cue.snapshotForExhale(200).turns, undefined)
     const release = cue.yieldLight(300)
     assert.ok(cue.coversVisits && release.coversVisits)
-    assert.deepEqual(release.layers.map(l => l.tone), ['kindle'])
-    assert.equal(release.layers[0].segments, cue.coverage.added)
+    assert.deepEqual(release.layers.map(l => l.tone), ['wet'])
+    assert.equal(release.layers[0].segments, candidate.segments)
+    assert.ok(release.layers[0].envelope.intensity(340) < release.layers[0].envelope.intensity(300))
     assert.ok(paint(release.layers[0], 340).strokes.length)
+})
+
+test('a shared prefix stays one ink stroke while the changed legs carry the candidate', () => {
+    const source = 'loop 4 do\n  fw 100\n  rt 89\nend'
+    const { cue } = preview(source, '89', '90')
+    const [prior, candidate] = cue.layers
+    assert.equal(cue.segments.length, 4)
+    const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-4)
+    const same = (a, b) => (near(a.from, b.from) && near(a.to, b.to)) || (near(a.from, b.to) && near(a.to, b.from))
+    assert.equal(candidate.segments.length, cue.coverage.added.length)
+    assert.ok(candidate.segments.every(seg => cue.coverage.added.some(other => same(seg, other))))
+    assert.equal(prior.segments, cue.coverage.removed)
+    assert.equal(candidate.segments.length, 3)
+    assert.equal(prior.segments.length, 3)
+    const shared = cue.segments[0]
+    assert.ok(!cue.coverage.added.some(seg => same(seg, shared)), 'the unchanged leg is not painted a second time')
+    assert.ok(!cue.coverage.removed.some(seg => same(seg, shared)), 'the unchanged leg does not recede')
 })
 
 test('without a drawing to compare, a changed heading is still the subject', () => {
@@ -391,7 +411,7 @@ test('movement lends light to the same held passage without moving it or restart
     const moving = paint(layer, 360).strokes[0], resting = paint(layer, 1500).strokes[0]
     assert.deepEqual(moving.lines, resting.lines)
     assert.ok(moving.width > resting.width && moving.alpha > resting.alpha)
-    assert.equal(cue.focusLight(360), fast.intensity(360))
+    assert.equal(cue.envelope.intensity(360), fast.intensity(360))
     assert.equal(cue.animating(1500), false)
 })
 
@@ -405,21 +425,21 @@ test('the Tab pulse starts at the held light and answers with only the added ink
     assert.ok(cue.coverage.removed.length)
     assert.deepEqual(out.layers.map(l => l.kind), ['stroke-layer', 'measure-layer', 'head-layer'])
     const [ink, guide, head] = out.layers
-    assert.equal(ink.segments, cue.coverage.added)
-    assert.equal(ink.tone, 'kindle')
+    assert.equal(ink.segments, cue.passage.wet)
+    assert.equal(ink.tone, 'wet')
     assert.equal(head.tone, 'kindle')
     assert.deepEqual(head.heads, [layer.measure.head])
     assert.equal(guide.aim, null)
     assert.equal(ink.envelope, head.envelope)
-    assert.equal(out.focusLight, head.envelope.intensity)
-    assert.equal(out.focusLight(360), cue.focusLight(360))
+    const pulse = head.envelope.intensity
+    assert.equal(pulse(360), cue.envelope.intensity(360))
     assert.deepEqual(paint(guide, 360), paint(layer, 360))
-    assert.ok(out.focusLight(400) > out.focusLight(360))
-    assert.equal(out.focusLight(451), 1)
-    for (const t of [451, 640, 920, 1060]) assert.equal(out.focusLight(t), tab.layers[0].envelope.intensity(t))
+    assert.ok(pulse(400) > pulse(360))
+    assert.equal(pulse(451), 1)
+    for (const t of [451, 640, 920, 1060]) assert.equal(pulse(t), tab.layers[0].envelope.intensity(t))
     assert.equal(out.animating(1060), false)
     assert.equal(out.active(1060), false)
-    assert.equal(out.focusLight(1060), 0)
+    assert.equal(pulse(1060), 0)
     assert.deepEqual(paint(guide, 1060), { strokes: [], discs: [] })
 })
 
@@ -505,11 +525,11 @@ test('shortening, gliding and turning keep the measured movement alive without r
         const expected = code.startsWith('fw') ? ['retreat-layer', 'measure-layer', 'head-layer'] : ['measure-layer', 'head-layer']
         assert.deepEqual(out.layers.map(l => l.kind), expected)
         assert.equal(out.layers.at(-1).heads[0], measure.head)
-        assert.equal(out.focusLight(391), 1)
+        assert.equal(out.layers.at(-1).envelope.intensity(391), 1)
         if (code.startsWith('jmp')) assert.ok(paint(out.layers[0], 391).strokes[0].dash)
     }
     const still = preview('fw 10', '10', '100', { light, reducedMotion: true })
-    assert.equal(still.cue.focusLight(100), 1)
+    assert.equal(still.cue.envelope.intensity(100), 1)
     assert.equal(still.cue.animating(100), false)
     assert.equal(still.cue.yieldLight(360), null)
 })
@@ -533,7 +553,7 @@ test('pace and width answer on the passage itself without inventing a head or re
     const width = preview('bold 2\nfw 100', '2', '4', { light }).cue.yieldLight(1100)
     assert.deepEqual(width.layers.map(l => l.kind), ['measure-layer'])
     assert.equal(paint(width.layers[0], 1191).strokes[0].width, 8)
-    assert.equal(width.focusLight(1191), 1)
+    assert.equal(paint(width.layers[0], 1800).strokes.length, 0)
 })
 
 test('a new speed preserves phase in flight and the remaining rest at the far end', () => {

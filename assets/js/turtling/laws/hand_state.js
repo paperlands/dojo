@@ -1,8 +1,10 @@
 import { SE3, SO3 } from "../se3.js"
+import { add, sub } from './vec3.js'
 import { toLocalPose, toWorldPose, toLocalPoint, toWorldPoint } from "../localize.js"
 import { freePoint, hasBody } from "./batch.js"
 import { pointQuery } from "./authored.js"
-import { lawContext } from "./candidate.js"
+import { foldActions } from './fold_action.js'
+import { lawContext, handRoom, positionPose } from "./candidate.js"
 import { meetAll, nearest } from "./meet.js"
 import { actionBetween, interpretAction, copyAction } from "./action.js"
 
@@ -53,6 +55,89 @@ export function createHandState(registry, world) {
 
     const eligible = entry => bodyless(entry.frame) && !(entry.stated && entry.ref !== 'world')
 
+    function foldInputs(fold) {
+        const inputs = new Map()
+        for (const id of [fold.ring, fold.rail]) {
+            const slot = slotOf(registry.get(id))
+            if (slot === null) return null
+            const action = effective(slot)
+            if (!action) continue
+            if (action.kind !== (id === fold.ring ? 'circle' : 'translation')) return null
+            inputs.set(id, action)
+        }
+        return inputs
+    }
+
+    function acceptFold(fold, frame, verdict, reset) {
+        const before = foldInputs(fold)
+        if (!before) return null
+        const result = foldActions(fold, registry, world).change(frame, verdict, reset, before)
+        if (!result) return null
+        const { ring, rail } = fold
+        const id = frame.id, other = id === ring ? rail : ring
+        const { inputs } = result
+        const slot = slotOf(frame)
+        const partner = registry.get(other)
+        return {
+            slot,
+            install() {
+                actions.set(slot, inputs.get(id) ?? null)
+                frame.handBase = result.bases.get(id) ?? null
+                if (inputs.has(other)) {
+                    partner.handBase = result.bases.get(other)
+                    if (other === ring && before.get(ring)?.slide !== inputs.get(ring).slide)
+                        actions.set(slotOf(partner), inputs.get(ring))
+                }
+            },
+        }
+    }
+    function prepareJoint(poses, laws) {
+        const originals = new Map(poses.map(e => [e.frame, e.pose]))
+        const start = lawContext(registry, originals, world).worldOf
+        const shifted = new Map(poses.map(({ frame }) => [frame.id, start(frame.id)]))
+        const pins = new Set(laws.flatMap(l => l.endpoints).filter(id => !shifted.has(id)))
+        const inputs = poses.filter(e => eligible(e) && effective(slotOf(e.frame)))
+        const responses = new Map()
+        for (const { frame, pose } of inputs) {
+            const ctx = lawContext(registry, originals, world, { writerId: frame.id })
+            const room = handRoom(frame, { laws, pins }, ctx)
+            if (room?.fold) {
+                const { fold } = room
+                const actions = foldInputs(fold)
+                const result = actions && foldActions(fold, registry, world).picture(start(fold.ring), actions)
+                if (!result) return null
+                return poses.map(entry => {
+                    const { frame } = entry
+                    const at = result.both.get(frame.id)
+                    if (!at) return entry
+                    const pose = positionPose(world, frame, at)
+                    const handBase = result.bases.get(frame.id)
+                    return handBase ? { frame, pose, handBase } : { frame, pose }
+                })
+            }
+            const action = effective(slotOf(frame))
+            if (!room || inputs.length > 1 && (!room.linear || action.kind !== 'translation')) return null
+            const basis = toWorldPose(world.transform(frame), pose)
+            const wish = interpretAction(action, room.locus, basis.position, basis)
+            if (!wish.ok) return null
+            const response = room.project(wish.at)
+            if (!response) return null
+            for (const [id, at] of response) {
+                const delta = sub(at, start(id))
+                shifted.set(id, inputs.length === 1 ? at : add(shifted.get(id), delta))
+                if (id === frame.id) responses.set(id, { kind: action.kind, delta })
+            }
+        }
+        return poses.map(entry => {
+            const { frame } = entry, at = shifted.get(frame.id)
+            const pose = positionPose(world, frame, at)
+            const own = responses.get(frame.id)
+            if (!own) return { frame, pose }
+            const handBase = inputs.length === 1 ? entry.pose : positionPose(world, frame, sub(at, own.delta))
+            const handOutcome = { kind: own.kind, interpreted: true, projected: true, dormant: false, reason: null }
+            return { frame, pose, handBase, handOutcome }
+        })
+    }
     function prepare(poses, laws) {
         if (!actions.size && !offered.size) return poses
 
@@ -93,6 +178,7 @@ export function createHandState(registry, world) {
 
     return {
         get size() { return actions.size + offered.size },
+        prepareJoint,
         home,
         prepare,
 
@@ -117,15 +203,19 @@ export function createHandState(registry, world) {
             const slot = slotOf(frame)
             if (slot === null || effective(slot) == null) return
             const [entry] = prepare([{ frame, pose: frame.transform.deref() }], [])
-            frame.handBase = { ...entry.handBase, provisional: true }
+            frame.handBase = Object.freeze({ ...SE3.snapshot(entry.handBase), provisional: true })
             frame.transform.swap(() => ({ rotation: SO3.canonical(entry.pose.rotation), position: entry.pose.position }))
         },
 
-        acceptance(request, verdict, laws, domain = null) {
+        acceptance(request, verdict, laws, domain = null, joint = false, fold = null) {
             const { frame, reset = false } = request
             if (!freePoint(frame) || !frame.address) return null
             const current = frame.transform.deref(), base = home(frame)
             if (!reset && identicalPosition(current.position, verdict.pose.position)) return null
+            if (fold) {
+                const plan = acceptFold(fold, frame, verdict, reset)
+                if (plan) return plan
+            }
             const placement = world.transform(frame)
             const basis = toWorldPose(placement, base)
             const locus = domain ?? locusOf(frame, laws,
@@ -139,11 +229,18 @@ export function createHandState(registry, world) {
             if (slot === null) return action && !reset ? { retention: "unsupported-route" } : null
 
             if (!action && !reset && !identity && !frame.handBase) return null
+            const rebased = []
+            if (joint === 'linear') for (const { frame: other, pose } of verdict.component) {
+                if (!other.handBase || effective(slotOf(other))?.kind !== 'translation') continue
+                const position = add(other.handBase.position, sub(pose.position, other.transform.deref().position))
+                rebased.push([other, SE3.snapshot({ ...other.handBase, position })])
+            }
             return {
                 install: () => {
+                    for (const [other, home] of rebased) other.handBase = home
                     if (action) {
                         actions.set(slot, action)
-                        frame.handBase = SE3.clone(base)
+                        frame.handBase = SE3.snapshot(base)
                     } else if (reset || identity) {
                         actions.set(slot, null)
                         frame.handBase = null

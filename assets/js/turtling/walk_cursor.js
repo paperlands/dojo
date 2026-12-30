@@ -1,6 +1,7 @@
 import { expressionSites } from './parse.js'
 
 const BLOCK_TYPES = new Set(['Loop', 'When', 'Define', 'Ambient'])
+export const isWalkBlock = node => BLOCK_TYPES.has(node.type)
 const BINDING_TYPES = new Set(['Existence', 'Declaration', 'Law'])
 
 const lineInt = n => Number.isSafeInteger(n) && n > 0
@@ -31,7 +32,7 @@ export function indexWalkCursor(ast) {
             })
             byLine.set(span.line, entry)
 
-            if (BLOCK_TYPES.has(node.type)) {
+            if (isWalkBlock(node)) {
                 if (!visit(node.children ?? [])) return false
                 if (span.endLine > span.line) {
                     if (starts.has(span.endLine)) return false
@@ -102,10 +103,15 @@ export function resolveSelection(index, selection) {
     }
     if (!coveredLines.size) return null
 
-    let hasBindings = false
-    const runs = []
+    let hasBindings = false, through = 0
+    const runs = [], statements = new Set()
     for (const line of [...coveredLines].sort((a, b) => a - b)) {
-        if (!hasBindings && index.byLine.get(line)?.binding) hasBindings = true
+        const entry = index.byLine.get(line)
+        if (entry?.binding) hasBindings = true
+        if (entry && line > through) {
+            statements.add(line)
+            through = entry.endLine
+        }
         const last = runs[runs.length - 1]
         if (last && line <= last.to + 1) last.to = Math.max(last.to, line)
         else runs.push({ from: line, to: line })
@@ -123,6 +129,7 @@ export function resolveSelection(index, selection) {
 
     return Object.freeze({
         coveredLines,
+        statements,
         runs: frozenRuns,
         hasBindings,
         signature, terms,

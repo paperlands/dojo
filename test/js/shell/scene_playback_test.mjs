@@ -173,3 +173,36 @@ test("the slot a surface holds is addressed by document, not by what is selected
     assert.equal(control.slot("B"), "core/B")
     assert.equal(control.slot(null), null)
 })
+
+test("controls.choices merges live handLocalChoices over held choices and returns null when empty", () => {
+    const b = bench()
+    const control = b.stage.controls("core", () => "A")
+    assert.equal(control.choices(), null)
+    b.grant("core", "A")
+    const initial = { v: 1, inputs: [{ route: { root: "document", names: ["X"] }, action: { kind: "translation", by: [10, 0, 0] } }] }
+    b.perform("core", "A", { code: "let X", choices: null })
+    assert.equal(control.choices(), null)
+
+    const frames = new Map()
+    const grant = { place: "core", addr: "A" }
+    let local = []
+    const stage = createScenePlayback({
+        scheduler: { root: { children: frames } },
+        upsertAmbient(key) { frames.set(key, { id: 1, run: 1 }); return { success: true } },
+        removeAmbient() {}, light() {}, reflectGate() {},
+        handLocalChoices: () => local,
+    }, {
+        law: { seatOf: (addr, place) => `${place}/${addr}`, bindingsOf: (addr, place) => [{ root: "document", slot: `${place}/${addr}` }] },
+        grantOf: () => grant,
+    })
+    stage.perform({ gone: [], runs: [{ slot: "core/A", code: "let X", name: "A", choices: initial }] }, { addr: "A", witness: SELF })
+    const live = stage.controls("core", () => "A")
+    assert.deepEqual(live.choices(), initial)
+
+    local = [{ names: ["X"], action: { kind: "translation", by: [120, 0, 0] } }]
+    assert.deepEqual(live.choices(), {
+        v: 1,
+        inputs: [{ route: { root: "document", names: ["X"] }, action: { kind: "translation", by: [120, 0, 0] } }],
+    })
+    assert.equal(live.choices({ key: "stale-incarnation" }), null)
+})

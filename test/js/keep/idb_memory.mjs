@@ -297,6 +297,8 @@ function wrapStore(store, life) {
         put: (value, key) => request(life, () => store.put(value, key)),
         get: (key) => request(life, () => store.get(key)),
         delete: (key) => request(life, () => store.delete(key)),
+        count: () => request(life, () => store.rows.size),
+        getKey: key => request(life, () => store.rows.has(key) ? key : undefined),
         getAllKeys: () => request(life, () => store.getAllKeys()),
         getAll: () => request(life, () => store.getAll()),
         openCursor: (range = null, direction = "next") =>

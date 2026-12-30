@@ -6,9 +6,10 @@ import { accumulate, product, leading, rootsOf } from '../mafs/polynomial.js'
 import { finiteScalar } from '../mafs/number.js'
 import { projectionDomain } from '../mafs/projection.js'
 import { Restriction } from '../mafs/restriction.js'
-import { rationalOfValue, ratioAdd, ratioMul, ratioDiv, ratioNeg, ratioEqual } from '../mafs/rational.js'
+import { rationalOfValue, ratioAdd, ratioSub, ratioMul, ratioDiv, ratioNeg, ratioEqual } from '../mafs/rational.js'
 import { SE3, identicalPose } from '../se3.js'
 import { ACCEPT_TOL } from './relationships.js'
+import { affineChart } from './equality.js'
 import { add, cross, dot, finite3, scale, sub, unit as direction } from './vec3.js'
 import { EMPTY, SPACE, conic, meet, meetAll, nearest, plane, point, points, sphere } from './meet.js'
 
@@ -24,14 +25,9 @@ function support(terms, nonzero, frame) {
     }
     if (leading(terms).length > 2) throw new Error('Beyond quadratic in the free point')
     if (leading(terms).length === 2) return quadraticSupport(terms, frame)
-    if (terms.size === 1 && terms.has('')) return EMPTY
-    const coefficient = key => Number(terms.get(key) ?? 0)
-    const normal = axes.map(coefficient)
-    const size = Math.hypot(...normal)
-    const offset = -coefficient('') / size
-    if (!Number.isFinite(size) || !Number.isFinite(offset)) throw new Error('Unrepresentable plane')
-    const direction = normal.map(c => c / size)
-    return plane(SE3.apply(frame, direction.map(c => c * offset)), frame.rotation.rotateVec(...direction))
+    const { locus } = affineChart(terms)
+    if (locus === EMPTY) return EMPTY
+    return plane(SE3.apply(frame, locus.point), frame.rotation.rotateVec(...locus.normal))
 }
 
 const zero = rationalOfValue(0)
@@ -215,19 +211,24 @@ export function relationship(source) {
         const bound = bind(inputs, nonzero, frame)
         if (bound.kind !== 'bound') return bound
         const { free, frame: active, required, pair } = bound
+        let distances
         function check(at) {
             if (!finite3(at)) return false
             at = SE3.unapply(active, at)
             if (!finite3(at) || required.some(key => at[axes.indexOf(key)] === 0)) return false
             try {
-                return rows.every(row => {
+                return rows.every((row, i) => {
                     const [a, b] = pair(row, numeric, at)
-                    return finiteScalar(a) && finiteScalar(b) && Math.abs(Number(a) - Number(b)) <= ACCEPT_TOL
+                    if (!finiteScalar(a) || !finiteScalar(b)) return false
+                    const error = ratioSub(rationalOfValue(a), rationalOfValue(b))
+                    return Math.abs(distances[i](error)) <= ACCEPT_TOL
                 })
             } catch { return false }
         }
         try {
             const residuals = rows.map(row => formal.apply('-', ...pair(row, symbolic, variables)))
+            distances = residuals.map(r => !r.divisors.length && leading(r.n).length <= 1
+                ? affineChart(r.n).distance : Number)
             return equationSection(free, residuals, check, { nonzero: required, frame: active })
         } catch (error) { return unsupported(error.message) }
     }

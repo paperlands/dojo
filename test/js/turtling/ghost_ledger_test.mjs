@@ -174,14 +174,14 @@ describe('Pure ghost ledger and composition-based pause/debug workflow', () => {
 
         const scrubbed = scheduler.ghosts.sample(2000)
         assert.deepEqual(scrubbed[0].reading.position, [startPos[0], startPos[1] + 100, startPos[2]])
-        assert.equal(scheduler.root._obsTime, 1000)
+        assert.equal(scheduler.time.current, 1000)
         assert.equal(scheduler.validateReadingBasis(peek.basis).valid, true)
 
         assert.equal(releasePlay(turtle, lease), true)
         assert.equal(playOf(turtle, 'host').phase, 'running')
         compositor.advance(1000)
         drive(compositor, 1000, 2500, 20)
-        assert.equal(scheduler.root._obsTime, 2500)
+        assert.equal(scheduler.time.current, 2500)
 
         const livePose = scheduler.poseAt(host, 2500)
         const liveGhost = scheduler.ghosts.sample()
@@ -192,8 +192,10 @@ describe('Pure ghost ledger and composition-based pause/debug workflow', () => {
         assert.ok(Math.abs(liveGhost[0].reading.position[1] - 150) < 1e-6)
 
         drive(compositor, 2500, 3200, 20)
-        assert.equal(scheduler.ghosts.size, 0)
         assert.equal(scheduler.ghosts.sample().length, 0)
+        assert.equal(scheduler.ghosts.sample(2000, ghostId).length, 1, 'historical coverage survives visibility')
+        drive(compositor, 3200, 4000, 20)
+        assert.equal(scheduler.ghosts.size, 0, 'a committed landing retires unreachable coverage')
     })
 
     test('debug workflow on pause: preview a surprise counterfactual on ghosts, dismiss cleanly, then admit on resume', () => {
@@ -258,7 +260,7 @@ describe('Pure ghost ledger and composition-based pause/debug workflow', () => {
         assert.equal(releasePlay(turtle, lease), true)
         compositor.advance(370)
         drive(compositor, 370, 3500, 25)
-        assert.equal(scheduler.root._obsTime, 3500)
+        assert.equal(scheduler.time.current, 3500)
 
         const solidAlign = dot(scheduler.poseAt(A, 3500).rotation.rotateVec(0, 1, 0), worldAxis)
         const controlGhost = scheduler.ghosts.sample(3500)
@@ -407,22 +409,22 @@ describe('Pure ghost ledger and composition-based pause/debug workflow', () => {
         assert.equal(admitted.ok, true)
         assert.notEqual(admitted.ghostId, null)
 
-        const ghost = scheduler.ghosts.sample(scheduler.root._obsTime)[0]
+        const ghost = scheduler.ghosts.sample(scheduler.time.current)[0]
         assert.equal(ghost.id, admitted.ghostId)
         assert.equal(ghost.anchor, 'from-here')
         assert.equal(Object.isFrozen(ghost.pivot), true)
         assert.deepEqual([...ghost.pivot], accepted)
 
         const span = scheduler.ghosts.sampleSpan(
-            scheduler.root._obsTime,
-            scheduler.root._obsTime + 500,
+            scheduler.time.current,
+            scheduler.time.current + 500,
             { id: ghost.id, steps: 3 },
         )
         assert.equal(span.length, 1)
         assert.equal(span[0].anchor, 'from-here')
         assert.deepEqual([...span[0].pivot], accepted)
         assert.equal(span[0].samples.length, 4)
-        assert.ok(span[0].samples[3].tMs <= scheduler.root._obsTime + 500)
+        assert.ok(span[0].samples[3].tMs <= scheduler.time.current + 500)
     })
 
     test('declarative voices, groups, tints, pick intents, and atomic removeGroup', () => {

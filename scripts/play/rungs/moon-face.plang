@@ -1,0 +1,31 @@
+hide
+let moon = (0,0)
+jmpto 96 72
+let friend
+let friend.z = 0
+let distance(friend,moon) = 120
+jmpto 0 0
+
+let moon.facing = friend
+
+let angle = 90-moon.heading
+fn face(x,y) (x*cos(angle)-y*sin(angle),x*sin(angle)+y*cos(angle))
+fn rim(t) face(68*cos(t),68*sin(t))
+fn sky(t) (120*cos(t),120*sin(t))
+
+color silver
+let orbit = path(sky,steps(0..360,96))
+color goldenrod
+bold 3
+let crescent = path(rim,steps(60..300,60))
+let nose = path(rim(60),face(15,48),face(4,34),face(1,18),face(14,0),face(0,-4),face(2,-20),face(11,-40),rim(300))
+color steelblue
+let eye = path(face(-30,16),face(-25,21),face(-19,22),face(-13,19),face(-10,15))
+color coral
+let smile = path(face(-26,-8),face(-22,-14),face(-15,-17),face(-7,-17),face(2,-14))
+
+fn point(t) (friend.x+16*cos(t),friend.y+16*sin(t))
+color gold
+let star = path(point,steps(90..810,5))
+bold 6
+let spark = path((friend.x-2,friend.y),(friend.x+2,friend.y))

@@ -1,4 +1,4 @@
-import { isBeing } from './frame.js'
+import { isBeing, isReversed, referent } from './reference.js'
 import { polylineEpoch, staticPointEpoch } from './epoch.js'
 import { sameVec3 } from './vec3.js'
 import { forEachTracePoint } from './trace_builder.js'
@@ -44,6 +44,7 @@ function freezeValue(value, depth) {
         return Object.freeze(tagTuple(out, tupleKind(value)))
     }
     if (isBeing(value)) return Object.freeze({ kind: 'being', name: typeof value.name === 'string' ? value.name : null })
+    if (isReversed(value)) return Object.freeze({ kind: 'bearing', name: referent(value).name, away: true })
     return undefined
 }
 
@@ -132,6 +133,12 @@ export function createWitnessCollector({ basisDigest = null, lines = null, maxSi
         return lastRotation = freezeRotation(q)
     }
 
+    function retainApplications(row, raw) {
+        if (raw.generated) row.generated = true
+        if (raw.callsTruncated) row.callsTruncated = true
+        else if (raw.applications) row.applications = raw.applications
+    }
+
     function observe(raw) {
         if (raw == null || !Number.isInteger(raw.line)) return false
         if (allow !== null && !allow.has(raw.line)) {
@@ -153,7 +160,7 @@ export function createWitnessCollector({ basisDigest = null, lines = null, maxSi
             ? Object.freeze({ from: raw.nameRange.from, to: raw.nameRange.to, name: raw.nameRange.name })
             : null
         if (readingsOnly) {
-            sightings.push(Object.freeze({
+            const reading = {
                 seq: seq++, line: raw.line, endLine, nodeType, nodeValue, frameName,
                 owner: raw.owner ?? null, launch: raw.launch ?? null,
                 turn: scope.turn, context: scope.mark, invocation: raw.invocation ?? null,
@@ -162,7 +169,9 @@ export function createWitnessCollector({ basisDigest = null, lines = null, maxSi
                 termsTruncated: raw.termsTruncated === true,
                 previous: finiteScalar(raw.previous) ? represented(raw.previous) : null,
                 scalar: finiteScalar(raw.scalar) ? represented(raw.scalar) : null,
-            }))
+            }
+            retainApplications(reading, raw)
+            sightings.push(Object.freeze(reading))
             return true
         }
         const position = positionOf(raw.position)
@@ -172,7 +181,7 @@ export function createWitnessCollector({ basisDigest = null, lines = null, maxSi
         const endPosition = displaced ? null : positionOf(raw.endPosition)
         const ink = raw.draw ?? raw.penDown === true
         const drew = ink && endPosition !== null && !sameVec3(position, endPosition)
-        const { vars, omittedVars: omitted } = freezeVars(raw.scope)
+        const { vars, omittedVars: omitted } = freezeVars(raw.readScope ? raw.readScope() : raw.scope)
         omittedVars += omitted.length
         const row = {
             seq: seq++,
@@ -206,8 +215,7 @@ export function createWitnessCollector({ basisDigest = null, lines = null, maxSi
             vars,
             omittedVars: omitted,
         }
-        if (raw.applications && !raw.callsTruncated) row.applications = raw.applications
-        if (raw.callsTruncated) row.callsTruncated = true
+        retainApplications(row, raw)
         if (typeof raw.condition === 'boolean') row.condition = raw.condition
         if (Number.isFinite(raw.thickness)) row.thickness = raw.thickness
         if (raw.durationMs > 0) row.durationMs = raw.durationMs
@@ -253,12 +261,14 @@ export function createWitnessCollector({ basisDigest = null, lines = null, maxSi
         return true
     }
 
-    function complete(invocation, pose) {
+    function complete(invocation, pose, atMs = null) {
         const row = calls.get(invocation)
         if (!row) return
         calls.delete(invocation)
         const position = positionOf(pose.position), rotation = rotationOf(pose.rotation)
-        if (position && rotation) row.returnPose = Object.freeze({ position, rotation })
+        if (position && rotation) row.returnPose = Object.freeze({
+            position, rotation, seq: seq++, atMs: Number.isFinite(atMs) ? zeroed(atMs) : null,
+        })
         Object.freeze(row)
     }
 
@@ -292,6 +302,19 @@ export function createWitnessCollector({ basisDigest = null, lines = null, maxSi
     }
 
     return Object.freeze({ observe, complete, seal })
+}
+
+export function witnessUnfinished(witness) {
+    const extent = witness?.experiment?.extent
+    return extent != null && extent !== 'finished'
+}
+
+export function witnessClosed(witness) {
+    return Boolean(witness && !witness.truncated && !(witness.filtered > 0) && !witnessUnfinished(witness))
+}
+
+export function witnessCapped(witness) {
+    return Boolean(witness && (witness.truncated || witnessUnfinished(witness)))
 }
 
 const sighted = witness => witness?.sightings ?? []
@@ -425,10 +448,10 @@ export function frameChange(row) {
     }
 }
 
-export function unfold(witness, seeds) {
-    if (!seeds.length || witness.truncated || witness.filtered) return null
+export function unfold(witness, seeds, report = null) {
+    if (!seeds.length || !witnessClosed(witness)) return null
     const { origins, last } = sourcesOf(witness)
-    const writes = new Set(), moves = new Set(), returns = new Map()
+    const consumed = new Set(), moves = new Set(), returns = new Map()
     const pending = []
     const start = origins.get(seeds[0])
     if (!start) return null
@@ -446,7 +469,6 @@ export function unfold(witness, seeds) {
         const seen = trail.seen ??= new Set()
         if (seen.has(write)) return
         seen.add(write)
-        writes.add(write)
         const next = last.get(role) > row.seq ? { role, owner: row.owner, parent: trail } : trail
         pending.push({ write, trail: next })
     }
@@ -457,20 +479,26 @@ export function unfold(witness, seeds) {
         if (!row || (seed.site ?? row.nameRange?.from) !== focus) return null
         enter(row, seed, root)
     }
-    let budget = witness.sightings.length * 16
+    const limit = witness.sightings.length * 16
+    let budget = limit
     while (pending.length) {
         const { write, trail } = pending.pop()
         for (const row of readersOf(witness, write)) {
-            if (--budget < 0) return null
+            if (--budget < 0) {
+                report?.(witness, seeds.length, limit, null)
+                return null
+            }
             for (const read of operandsOf(row)) {
                 if (read.write !== write || read.discarded) continue
+                consumed.add(read)
                 moves.add(row)
                 const output = row.writes.find(t => t.slot === read.slot)
                 if (output) enter(row, output, trail)
             }
         }
     }
-    return { moves: [...moves].sort((a, b) => a.seq - b.seq), returns, writes }
+    report?.(witness, seeds.length, limit - budget, moves.size)
+    return { moves: [...moves].sort((a, b) => a.seq - b.seq), returns, consumed }
 }
 
 export function loopVisits(witness, line) {
@@ -527,6 +555,11 @@ export function sightingsAtLine(witness, line) {
     return Object.freeze(enclosing.filter(s => (s.endLine - s.line) === minSpan))
 }
 
+export function expressionVisits(witness, line) {
+    const rows = sightingsAtLine(witness, line)
+    return rows.some(row => row.generated) ? Object.freeze(rows.filter(row => !row.generated)) : rows
+}
+
 const keysEqual = (a, b) => a === b || JSON.stringify(a, valueKey) === JSON.stringify(b, valueKey)
 
 export function summarizeVisits(visits, line) {
@@ -573,8 +606,8 @@ export function summarizeLine(witness, line) {
 }
 
 function pointToSegment(point, from, to) {
-    const ax = from[0], ay = from[1], az = from[2]
-    const bx = to[0], by = to[1], bz = to[2]
+    const ax = from[0], ay = from[1], az = from[2] ?? 0
+    const bx = to[0], by = to[1], bz = to[2] ?? 0
     const dx = bx - ax, dy = by - ay, dz = bz - az
     const lengthSq = dx * dx + dy * dy + dz * dz
     let t = lengthSq > 0 ? ((point[0] - ax) * dx + (point[1] - ay) * dy + (point[2] - az) * dz) / lengthSq : 0
@@ -583,7 +616,7 @@ function pointToSegment(point, from, to) {
     return Math.hypot(point[0] - cx, point[1] - cy, point[2] - cz)
 }
 
-function nearest(witness, point, line, limit, eps, project, tipRadius = 0) {
+function nearest(witness, point, line, limit, eps, project, tipRadius = 0, projectSegment) {
     const pool = Number.isInteger(line) ? sightingsAtLine(witness, line) : sighted(witness)
     const scored = []
     const tips = []
@@ -592,9 +625,11 @@ function nearest(witness, point, line, limit, eps, project, tipRadius = 0) {
         let a = project(sighting.position)
         let distance = a ? pointToSegment(point, a, a) : Infinity
         const start = a
-        visitEdges(sighting, (_, to) => {
+        visitEdges(sighting, (from, to) => {
             const b = project(to)
-            if (b) distance = Math.min(distance, pointToSegment(point, a ?? b, b))
+            const clipped = projectSegment && (!a || !b) ? projectSegment(from, to) : null
+            if (clipped) distance = Math.min(distance, pointToSegment(point, clipped[0], clipped[1]))
+            else if (b) distance = Math.min(distance, pointToSegment(point, a ?? b, b))
             a = b
         })
         if (tipRadius && a && start) {
@@ -626,13 +661,13 @@ function readScreen2D(pt) {
     return Number.isFinite(x) && Number.isFinite(y) ? [x, y, 0] : null
 }
 
-export function nearestSightingProjected(witness, screenPt, project, { line = null, maxDistPx = 18, tieEpsPx = 0.75, tipRadius = 0 } = {}) {
+export function nearestSightingProjected(witness, screenPt, project, { line = null, maxDistPx = 18, tieEpsPx = 0.75, tipRadius = 0, projectSegment } = {}) {
     const target = readScreen2D(screenPt)
     if (!target || typeof project !== 'function') return null
     if (typeof witness?.basisDigest !== 'string' || witness.basisDigest.length === 0) return null
     const limit = Number.isFinite(maxDistPx) && maxDistPx >= 0 ? maxDistPx : 18
     const eps = Number.isFinite(tieEpsPx) && tieEpsPx >= 0 ? tieEpsPx : 0.75
-    return nearest(witness, target, line, limit, eps, p => readScreen2D(project(p)), tipRadius)
+    return nearest(witness, target, line, limit, eps, p => readScreen2D(project(p)), tipRadius, projectSegment)
 }
 
 export function sightingEpoch(sighting) {
@@ -842,8 +877,9 @@ export function matchesPlayback(witness, play) {
     if (play.caught === true || play.handGrabbing === true || play.moon?.comparing === true) return false
     if (play.incarnationPhase === 'fault') return false
     const trial = witness?.experiment
-    if (!witness || witness.truncated || witness.filtered > 0) return false
+    if (!witnessClosed(witness)) return false
     if (trial?.kind !== 'detached' || !trial.standalone || trial.ageMs !== null || trial.extent !== 'finished') return false
+    if ((trial.choicesKey ?? '') !== (play.choicesKey ?? '')) return false
     if (typeof play.admittedSource !== 'string' || play.admittedSource !== trial.source) return false
     return true
 }

@@ -1,5 +1,5 @@
-import { frameChange, operandsOf } from '../turtling/witness.js'
-import { bindingPassage, passageInk } from './binding-passage.js'
+import { frameChange, operandsOf, witnessClosed } from '../turtling/witness.js'
+import { bindingPassage, guardOf, passageOf } from './binding-passage.js'
 import { callPaths } from '../turtling/call_path.js'
 import { branchWalk } from './branch-walk.js'
 import { ruleAt, ruleInlet } from './rule-passage.js'
@@ -22,7 +22,7 @@ function subjectAt(witness, line, head) {
 }
 
 export function familyAt(witness, line, head, inspectFork = false) {
-    if (!witness || witness.truncated || witness.filtered) return null
+    if (!witnessClosed(witness)) return null
     const row = witness.sightings.find(r => r.line === line)
     const focus = ruleInlet(row, head)
     if (focus?.part || (row && !row.nameRange && (row.nodeValue === 'fn' || row.nodeValue === 'func')))
@@ -53,7 +53,7 @@ export function familyAt(witness, line, head, inspectFork = false) {
     }
     const graph = bindingPassage(witness, bindings, inlet ? anchor : null)
     if (!graph) return null
-    const { members, starts, owns } = graph
+    const { members, starts } = graph
     const visits = Object.freeze(members.map(m => m.row))
     for (const run of callPaths(witness, site, visits)) {
         const walk = branchWalk(witness, members, run)
@@ -62,13 +62,11 @@ export function familyAt(witness, line, head, inspectFork = false) {
             member.caller = call.parent
             member.tests = Object.freeze(call.tests)
             member.walk = walk
-            Object.freeze(member)
         }
     }
     const walk = members.every(m => m.walk === members[0].walk) ? members[0].walk : null
-    const family = Object.freeze({
-        site, endLine: declaration?.endLine, members: Object.freeze(members), walk, owns, witness,
-        ...passageInk(witness, members),
+    const family = passageOf(witness, members, {
+        site, endLine: declaration?.endLine, walk,
         starts: starts.size > 1 && members.length > starts.size ? [...starts.values()] : null,
     })
     const { from, to } = anchor
@@ -98,34 +96,37 @@ export function walkOf({ family, visitIndex }) {
     return family?.members[visitIndex]?.walk ?? family?.walk
 }
 
-export function projectFamily(state, back = null) {
-    const { family, visitIndex, selectedSighting, reached, term, line, basisDigest, following, walkIndex } = state
+export function projectFamily(state, trial = null) {
+    const { visitIndex, reached, term, line, basisDigest, following, walkIndex } = state
+    const family = trial?.family ?? state.family
+    const back = trial?.back
     const member = family.members[visitIndex]
     const starts = visitIndex === null ? family.starts : null
     const lens = { term, line, visitIndex, visitCount: family.members.length, basisDigest, reached, starts, site: family.site }
     const mapped = span => !span || !back ? span : { from: back.mapPos(span.from), to: back.mapPos(span.to, 1) }
     const spans = new Map([[family.site.from, family.site]])
-    function light(row) {
-        for (const read of row.terms ?? []) {
-            if (!read.write || row.termsTruncated || (row.condition == null && !member.row.writes.includes(read.write))) continue
-            const site = read.write.site
+    function light(reads) {
+        for (const read of reads) {
+            const site = read.write?.site
             if (site) spans.set(site.from, site)
             spans.set(read.from, read)
         }
     }
     if (following && !member) return { lens, highlight: null }
-    const walk = !following && !back ? walkOf(state) : null
+    const walk = !following && !trial ? walkOf(state) : null
     if (walk && (member || walk.retracing)) {
         lens.walk = walk
         lens.walkIndex = walkIndex
     }
     const view = member && walk?.at(visitIndex, walkIndex)
     if (!following && member) {
-        lens.tests = view?.action ? member.tests.filter(test => test.seq < view.move.seq) : member.tests
+        const tests = view?.action ? member.tests.filter(test => test.seq < view.move.seq) : member.tests
+        lens.tests = tests.map(test => guardOf(test, member))
         for (const read of member.reads ?? []) spans.set(read.from, read)
-        for (const test of lens.tests) light(test)
+        for (const test of lens.tests) light(test.reads)
         if (view) {
-            if (view.move) light(view.move)
+            if (view.move && !view.move.termsTruncated)
+                light(operandsOf(view.move).filter(read => !read.discarded && member.row.writes.includes(read.write)))
             if (view.action) {
                 lens.action = view.action
                 lens.endLine = family.endLine
@@ -156,15 +157,15 @@ export function projectFamily(state, back = null) {
             if (member && !following && row === walk?.retrace(m.index)) continue
             moves.add(row)
             for (const read of operandsOf(row))
-                if (!read.discarded && family.owns(read.write, m)) spans.set(read.from, read)
+                if (m.consumes(read)) spans.set(read.from, read)
         }
     }
     return {
         lens: { ...lens, callLine: member?.row.line, spans: [...spans.values()].map(mapped) },
         highlight: moves.size || view ? {
-            ...(member && !view?.move && !following && !back && singleMovement(family.witness, moves, member)),
+            ...(member && !view?.move && !following && !trial && singleMovement(family.witness, moves, member)),
             ...view?.cue,
-            moves: [...moves].sort((a, b) => a.seq - b.seq), sighting: selectedSighting, basisDigest,
+            moves: [...moves].sort((a, b) => a.seq - b.seq), sighting: member?.row ?? null, basisDigest,
             relatives: member && !following && !walk ? family.ink.sightings : null,
         } : null,
     }

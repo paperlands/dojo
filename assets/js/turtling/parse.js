@@ -279,7 +279,7 @@ export function argumentRange(ast, call, index) {
     const starts = document.starts ??= lineStarts(document.source);
     const from = starts[line - 1] + col, to = starts[line - 1] + endCol;
     const args = call.type === 'Define' ? call.meta.args : call.children;
-    const expression = call.type === 'When' ? call.value : args[index]?.value;
+    const expression = call.type === 'When' || call.type === 'Loop' ? call.value : args[index]?.value ?? call.meta?.expr;
     if (document.source.slice(from, to) !== expression) return null;
     return Object.freeze({ line, col, endCol, from, to });
 }
@@ -840,11 +840,28 @@ export function readArguments(source) {
     return argumentRuns(tokenizeLine(source), source).map((arg) => arg.text)
 }
 
+export function figureArguments(expr, offset) {
+    const tail = expr.slice(offset).trimStart()
+    const base = expr.length - tail.length
+    if (!tail.startsWith('[') || !tail.endsWith(']'))
+        return argumentRuns(tokenizeLine(tail), tail).map(arg => shiftToken(arg, base))
+    const inner = tail.slice(1, -1)
+    if (!inner.trim()) return []
+    return splitTopLevel(inner).map(part => {
+        const text = part.text.trim()
+        const start = base + 1 + part.start + part.text.length - part.text.trimStart().length
+        return { text, start, end: start + text.length }
+    })
+}
+
+const opensBlock = chunks => chunks.at(-1)?.text === DO && (
+    BLOCK_KW[chunks[0].text] || (chunks[0].text === 'let' && /=\s*when\b/.test(chunks.map(c => c.text).join(' ')))
+)
 const opensBlockLine = (text) => {
     const raw = tokenizeLine(text ?? '');
     if (raw.length === 0) return false;
     const chunks = openHead(raw);
-    return Boolean(BLOCK_KW[chunks[0].text] && chunks[chunks.length - 1].text === DO);
+    return opensBlock(chunks);
 };
 
 export const isBrokenOpen = (node) =>
@@ -868,7 +885,7 @@ function hasOuterEnd(state, depth) {
             continue;
         }
         const chunks = openHead(raw);
-        if (BLOCK_KW[chunks[0].text] && chunks[chunks.length - 1].text === DO) rem++;
+        if (opensBlock(chunks)) rem++;
     }
     if (!hitFence && state.truncated) state.uncertain = true;
     return false;
@@ -938,6 +955,13 @@ function linearSyntax(sides, sites) {
             for (const { from, to } of spans) sites.terms.push({ index, from: base + from, to: base + to })
         })
     } catch { return null }
+}
+function measurementSyntax(left, right) {
+    const measured = node => node.type === 'function' ||
+        node.type === 'operand' && /\.[xyz]$/.test(node.value) || node.children.some(measured)
+    try {
+        return [left, right].map(side => syntaxReader.parse(side, { skipValidation: true })).some(measured)
+    } catch { return false }
 }
 const parses = (expr) => {
     try { return syntaxReader.parse(expr, { skipValidation: true }) !== null } catch { return false }
@@ -1016,10 +1040,10 @@ function parseStatement(rawTokens, state, rec) {
     const kw = tokens[0];
     const len = tokens.length;
 
-    if (kw === 'let') {
+    function declaration() {
         if (len < 2) return errorNode(rec, "a name after 'let'", 'end of statement')
 
-        const source = tokens.slice(1).join(' ')
+        const source = rawTokens[0].text === kw ? rec.text.slice(chunks[1].start) : tokens.slice(1).join(' ')
         const opAt = declarationOperator(source)
         const lhs = (opAt < 0 ? source : source.slice(0, opAt)).trim()
         let expr = opAt < 0 ? null : source.slice(opAt + 1).trim()
@@ -1113,6 +1137,10 @@ function parseStatement(rawTokens, state, rec) {
             return law
         }
         const dot = lhs.startsWith('"') ? lhs.lastIndexOf('.') : lhs.indexOf('.')
+        const propertySlot = dot > 0 && names(lhs.slice(0, dot)) && /^\w+$/.test(lhs.slice(dot + 1))
+        if (!names(lhs) && !propertySlot && declarationOperator(expr) < 0 && measurementSyntax(lhs, expr)) {
+            return stamp(new ASTNode('Law', 'equation', [], { lhs, expr }), rec)
+        }
         if (dot > 0) {
             const target = lhs.slice(0, dot)
             const property = lhs.slice(dot + 1)
@@ -1136,6 +1164,17 @@ function parseStatement(rawTokens, state, rec) {
         if (!names(lhs)) {
             return errorNode(rec, "a name after 'let'", lhs)
         }
+        if (/^when\s/.test(expr)) {
+            const head = tokenizeLine(expr)
+            if (!QUOTED_WORD.test(head[1]?.text) || head.length > 4 ||
+                (head.length === 4 && !PARAM_NAME.test(head[2].text)))
+                return errorNode(rec, 'when "message" do or when "message" payload do', expr)
+            const event = parseStatement(head, state, rec)
+            if (event.type !== 'When') return event
+            event.assign_meta('standing', true)
+            const meta = event.meta.endComment == null ? {} : { endComment: event.meta.endComment }
+            return stamp(new ASTNode('Ambient', lhs, [event], meta), rec, event.span.endLine)
+        }
         if (listed(expr) && !parses(expr)) {
             return errorNode(rec, 'a quantity — (…) a coordinate or […] a vector', expr)
         }
@@ -1149,6 +1188,14 @@ function parseStatement(rawTokens, state, rec) {
         return node;
     }
 
+    if (kw === 'let') {
+        const node = declaration()
+        const expr = node.meta?.expr
+        if (!expr || (node.type !== 'Declaration' && (node.type !== 'Law' || node.value === 'affine')) ||
+            !rec.text.endsWith(expr)) return node
+        const end = rec.text.length
+        return located(node, [{ start: end - expr.length, end }])
+    }
     if (!BLOCK_KW[kw]) {
         const args = argumentRuns(chunks.slice(1), rec.text);
         const call = stamp(new ASTNode('Call', kw, args.map((arg) => new ASTNode('Argument', arg.text))), rec);
@@ -1183,7 +1230,8 @@ function parseStatement(rawTokens, state, rec) {
             if (!/^[A-Za-z_]\w*$/.test(head[0]) || head[0].startsWith('__') || !parses(path)) {
                 return errorNode(rec, 'a name and a path in loop p in ink do', head.join(' '))
             }
-            return blockNode((block) => new ASTNode('Loop', path, block, { visit: head[0] }))
+            const loop = blockNode(block => new ASTNode('Loop', path, block, { visit: head[0] }))
+            return loop.type === 'Loop' ? located(loop, [{ start: chunks[3].start, end: chunks.at(-2).end }]) : loop
         }
         if (kw === 'loop' && head[0] === 'until') {
             const expr = head.slice(1).join(' ')
@@ -1214,7 +1262,8 @@ function parseStatement(rawTokens, state, rec) {
                 : `one count after '${kw}'`
             return errorNode(rec, wanted, head.join(' ') || DO)
         }
-        return blockNode((block) => new ASTNode('Loop', head[0], block));
+        const loop = blockNode(block => new ASTNode('Loop', head[0], block))
+        return loop.type === 'Loop' ? located(loop, [chunks[1]]) : loop
     }
 
     if (kw === 'def' || kw === 'draw') {
@@ -1358,8 +1407,15 @@ export function printAST(ast) {
 
             case 'Ambient': {
                 const mod = node.meta?.frame ? ` ${node.meta.frame}` : ''
-                out.push(`${indent}as ${node.value}${mod} do${margin}`)
-                node.children.forEach(c => visit(c, depth + 1))
+                const event = node.children[0]
+                if (event?.meta?.standing) {
+                    const binding = event.meta.binding ? ` ${event.meta.binding}` : ''
+                    out.push(`${indent}let ${node.value} = when ${event.value}${binding} do${margin}`)
+                    event.children.forEach(c => visit(c, depth + 1))
+                } else {
+                    out.push(`${indent}as ${node.value}${mod} do${margin}`)
+                    node.children.forEach(c => visit(c, depth + 1))
+                }
                 out.push(indent + END + endMargin)
                 break
             }

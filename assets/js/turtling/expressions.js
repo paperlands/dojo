@@ -32,6 +32,7 @@ export function bindingReader(expr, scope, deps, domain, term = null) {
         const reading = readExpr(expr, scope, deps, domain, replay, null, term)
         const blockedFrame = reading.reads.waiting
         if (blockedFrame || reading.error?.blocked) {
+            deps.mathEvaluator.retryArgument?.()
             prior = reading.reads.samples
             if (blockedFrame) throw Object.assign(new Error('waiting for a position'), { blocked: true, blockedFrame })
         }

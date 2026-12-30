@@ -2,7 +2,7 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { PerspectiveCamera, Scene } from '../../../assets/js/utils/three-entry.js'
-import { SE3 } from '../../../assets/js/turtling/se3.js'
+import { AXIS_Z, SE3 } from '../../../assets/js/turtling/se3.js'
 import { Versor } from '../../../assets/js/turtling/mafs/versors.js'
 import { createScheduler, metaRoot, frameWorldTransform } from '../../../assets/js/turtling/scheduler.js'
 import { createCompositor } from '../../../assets/js/turtling/compositor.js'
@@ -79,6 +79,113 @@ function bootScore(source, { ambients = null } = {}) {
 }
 
 describe('Embodied eye as a true being', () => {
+    test('the hand rides a moving camera without writing back to the score', t => {
+        const world = bootScore(`let camera
+let eye = camera
+as camera do
+  speed 20
+  fw 20
+end`)
+        t.after(world.dispose)
+        const { stage, compositor, scheduler } = world
+        stage.controls = { enabled: true }
+        stage.viewSnapshot = ({ reframe } = {}) => createViewSnapshot({
+            status: 'ready', width: 400, height: 300,
+            worldToView: worldToViewOf(stage.camera, reframe),
+            projection: stage.camera.projectionMatrix,
+        })
+        stage.camera.position.set(20, 0, 470)
+        stage.camera.updateMatrixWorld()
+        stage.viewOffset = () => SE3.rotateLocal(SE3.identity(), AXIS_Z, 90)
+        const turtle = Object.assign(Object.create(Turtle.prototype), {
+            stage, compositor, scheduler, focus: createFocus(scheduler),
+        })
+        const centre = view => {
+            assert.equal(view.status, 'ready', JSON.stringify(view))
+            return unprojectRay(view, 200, 150).origin
+        }
+        for (const ms of [0, 500, 1000]) {
+            world.seek(ms)
+            turtle._syncEye()
+            assert.equal(stage.controls.enabled, true)
+            const x = ms / 50
+            assert.ok(near3(centre(turtle.viewSnapshot()), [x+30,0,20]))
+            assert.ok(near3(centre(turtle.observeView('camera')), [x,0,0]))
+        }
+        stage.camera.position.set(0,0,500)
+        stage.camera.updateMatrixWorld()
+        stage.viewOffset = () => SE3.identity()
+        assert.ok(near3(centre(turtle.viewSnapshot()), [20,0,0]))
+    })
+    test('the eye and anchor share the visible cut; old pins cannot be grabbed through it', t => {
+        const world = bootScore('let bird\nlet eye = bird\nas bird do\n speed 20\n fw 20\nend\nwait 2')
+        t.after(world.dispose)
+        const { scheduler, compositor, host } = world
+        const bird = host.children.get('bird')
+        const turtle = Object.assign(Object.create(Turtle.prototype), {
+            scheduler, compositor, focus: { ...createFocus(scheduler), subject: bird },
+            stage: { viewSnapshot: () => ({ status: 'ready', width: 400, height: 300, dpr: 1 }) },
+            _handle: { hoveredAt: () => true },
+            _pinCandidates: [{ frame: bird, at: { x: 10, y: 10 } }],
+        })
+        world.seek(800)
+        const token = { id: 1, witness: () => true }
+        assert.ok(compositor.hold(token))
+        assert.ok(turtle._handFocusAt(10, 10))
+        const check = x => {
+            assert.ok(near3(turtle.activeAnchorPose().position, [x, 0, 0]))
+            assert.ok(near3(unprojectRay(turtle.viewSnapshot(), 200, 150).origin, [x, 0, 0]))
+            assert.equal(scheduler.lastTickTime, 800)
+        }
+        check(16)
+        assert.ok(compositor.seekTo(300, { lease: token.id, quiet: true }))
+        check(6)
+        const frontier = createObservation(scheduler, 800, compositor)
+        assert.ok(near3(frontier.pose(bird).position, [16, 0, 0]))
+        assert.equal(turtle.observeView('eye', { time: 800 }).status, 'ready')
+        const view = createObservation(scheduler, 300, compositor)
+        assert.ok(near3(view.pose(bird).position, [6, 0, 0]))
+        assert.equal(createObservation(scheduler, 300).pose(bird), null)
+        assert.equal(createObservation(scheduler, 301, compositor).pose(bird), null)
+        const other = bootScore('wait 2')
+        t.after(other.dispose)
+        other.seek(800)
+        assert.equal(createObservation(other.scheduler, 300, compositor).pose(other.host), null)
+        assert.equal(turtle._handFocusAt(10, 10), null)
+        assert.ok(compositor.seekTo(800, { lease: token.id, quiet: true }))
+        check(16)
+        assert.ok(near3(frontier.pose(bird).position, [16, 0, 0]))
+        assert.equal(view.pose(bird), null, 'a retained eye cannot borrow an expired instant')
+        assert.ok(compositor.seekTo(300, { lease: token.id, quiet: true }))
+        assert.equal(view.pose(bird), null, 'returning to 300 does not re-authorize the old eye')
+        check(6)
+        assert.ok(compositor.seekTo(800, { lease: token.id, quiet: true }))
+        assert.ok(turtle._handFocusAt(10, 10))
+    })
+
+    test('a hand action cannot apply the displayed past to the causal frontier', t => {
+        const world = bootScore('let B\nwait 2')
+        t.after(world.dispose)
+        const { scheduler, compositor } = world
+        const turtle = Object.assign(Object.create(Turtle.prototype), { scheduler, compositor, requestRender() {} })
+        world.seek(800)
+        const token = { id: 10, witness: () => true }
+        compositor.hold(token)
+        const departure = compositor.handBasis
+        assert.ok(departure)
+        assert.ok(compositor.seekTo(200, { lease: 10, quiet: true }))
+        assert.equal(compositor.handBasis, null)
+        const before = scheduler.motionRevision
+        assert.equal(turtle.proposePlace(['host', 'B'], [3, 0, 0]).kind, 'busy')
+        assert.equal(scheduler.motionRevision, before)
+        assert.equal(compositor.observedAt, 200)
+        compositor.releaseHold(token)
+        assert.equal(compositor.handBasis, null)
+        compositor.advance(0)
+        for (let t = 40; t <= 600; t += 40) compositor.advance(t)
+        assert.notEqual(compositor.handBasis, departure)
+        assert.equal(turtle.proposePlace(['host', 'B'], [3, 0, 0]).kind, 'accept')
+    })
     test('let eye = bird inhabits the retained being, follows its flight and cuts at the reached declaration', () => {
         const score = `let bird
 let pilot = bird
@@ -278,6 +385,30 @@ end
         assert.equal(legacyEye.isLens, true, 'legacy as eye without let eye remains a workbench rig')
         assert.equal(legacyEye.isPlace, undefined)
         legacy.dispose()
+    })
+
+    test('sliding the mirror origin along its plane leaves the same picture as flipping the point', t => {
+        const world = bootScore(`let camera
+jmpto 0 0 1000000000000000
+as mirror do
+  roll 90
+end
+let image = flip([0,-1,0],(20,1,0),mirror)`)
+        t.after(world.dispose)
+        const { scheduler, compositor, host } = world
+        const turtle = Object.assign(Object.create(Turtle.prototype), { scheduler, compositor })
+        const camera = host.children.get('camera')
+        const see = mirror => turtle.observeView(camera, { mirror, width: 800, height: 600, dpr: 1, frame: 7 })
+        const image = frameWorldTransform(host.children.get('image')).position
+        assert.deepEqual(image, [20,-1,0])
+        const expected = projectPoint(see(), image)
+        assert.ok(expected)
+        for (const mirror of [{ origin: [0,0,0], normal: [0,1,0] }, { being: host.children.get('mirror') }]) {
+            assert.deepEqual(projectPoint(see(mirror), [20,1,0]), expected)
+        }
+        const missing = see({ being: null })
+        assert.equal(missing.reason, 'invalid-mirror-plane')
+        assert.equal(missing.frame, 7)
     })
 
     test('coincidence leaves a pinhole but no viewing direction or oriented glass', () => {

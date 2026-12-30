@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { PerspectiveCamera } from '../../../assets/js/utils/three-entry.js'
 import { createViewPlug } from '../../../assets/js/turtling/plugs/view_plug.js'
+import { beingView, reflectPoint, reflectView } from '../../../assets/js/turtling/optics.js'
+import { viewVectors } from '../../../assets/js/turtling/view.js'
+import { SE3 } from '../../../assets/js/turtling/se3.js'
 import { evaluateCandidate } from '../../../assets/js/turtling/detached_eval.js'
 import { captureConditions, createSourceSnapshot, runTrial } from '../../../assets/js/turtling/trial_reading.js'
 import { createViewSnapshot, projectedSpan, worldToViewOf } from '../../../assets/js/turtling/view_snapshot.js'
@@ -37,6 +40,29 @@ function scene(source, initial) {
         update(view) { fan.notify({ view }); settle() } }
 }
 
+test('the effective eye follows the reflected nose and up; the picture retains its reversed handedness', () => {
+    const original = beingView(SE3.identity(), { width: 800, height: 600 })
+    let sample
+    const fan = createViewFan()
+    createViewPlug()({
+        mountAmbient: () => ({ update: value => { sample = value } }),
+        viewSnapshot: () => original, onViewFrame: fan.watch, arena: { add() {} },
+    })
+    const origin = [2,3,4]
+    const near = (a,b) => assert.ok(Math.hypot(...a.map((n,i) => n-b[i])) < 1e-10, a+' vs '+b)
+    for (const normal of [[1,0,0], [0,1,0], [0,0,1], [1,1,0], [2,-3,5]]) {
+        const view = reflectView(original, origin, normal)
+        fan.notify({ view })
+        const { forward, up } = viewVectors(sample.rotation)
+        near(sample.position, reflectPoint([0,0,0],origin,normal))
+        near(forward, reflectPoint([1,0,0],[0,0,0],normal))
+        near(up, reflectPoint([0,0,1],[0,0,0],normal))
+        assert.deepEqual(sample.extra.worldToView, view.worldToView)
+        fan.notify({ view: reflectView(view,origin,normal) })
+        near(viewVectors(sample.rotation).forward, [1,0,0])
+        near(viewVectors(sample.rotation).up, [0,0,1])
+    }
+})
 test('span is an apparent length, even beyond the viewport, not a number of device pixels', () => {
     const a = [-200,0,0], b = [200,0,0]
     const span = z => projectedSpan(view(z), a, b)

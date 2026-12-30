@@ -644,6 +644,63 @@ test('readings past a minute format as m:ss.t and drop the seconds suffix', () =
 })
 
 
+test('a sideways pull on the playing dial takes one pause and scrubs either way; release never toggles play', () => {
+    const host = new Host(), seeks = []
+    let pauses = 0, resumes = 0
+    const current = {
+        key: 'A:1', authorized: true, alone: true, phase: 'running', ms: 2000, tMs: 2000,
+        can: { hold: true, replay: true }, canScrub: false,
+        pause() {
+            pauses++
+            Object.assign(current, { phase: 'paused', originMs: 2000, pinMs: 2000,
+                canScrub: true, can: { resume: true, replay: true } })
+            return true
+        },
+        resume() { resumes++; return true },
+        scrubTo(ms) { seeks.push(ms); current.ms = current.tMs = current.pinMs = ms; return true },
+    }
+    const sill = mountSill(host, { read: () => current })
+    sill.paint()
+    const dial = host.querySelector('.sill-dial')
+    const send = (event, clientX) => dial.dispatch(event, { clientX, pointerId: 7, pointerType: 'touch' })
+    send('pointerdown', 50)
+    send('pointermove', 53)
+    assert.equal(pauses, 0)
+    send('pointermove', 70)
+    assert.equal(pauses, 1)
+    assert.ok(seeks[0] < 2000)
+    send('pointermove', 30)
+    assert.ok(seeks[1] > 2000)
+    send('pointerup', 30)
+    dial.dispatch('click', { detail: 1 })
+    assert.equal(resumes, 0)
+    assert.equal(pauses, 1)
+    assert.equal(host.querySelector('.sill-rail-wrap').hidden, false)
+    send('pointerdown', 50)
+    send('pointerup', 50)
+    dial.dispatch('click', { detail: 1 })
+    assert.equal(resumes, 1)
+    sill.destroy()
+})
+
+test('a dial drag cannot take another play, a grabbed hand, a late frontier or a foreign lease', () => {
+    for (const patch of [{ key: 'other' }, { handGrabbing: true }, { caughtUp: false }, { can: {} }, { authorized: false }]) {
+        const host = new Host()
+        const current = {
+            key: 'A:1', authorized: true, alone: true, phase: 'running', ms: 2000, tMs: 2000,
+            can: { hold: true }, pause: () => assert.fail('stale drag took the play'),
+        }
+        const sill = mountSill(host, { read: () => current })
+        sill.paint()
+        const dial = host.querySelector('.sill-dial')
+        dial.dispatch('pointerdown', { pointerId: 1, clientX: 80 })
+        Object.assign(current, patch)
+        dial.dispatch('pointermove', { pointerId: 1, clientX: 60 })
+        dial.dispatch('pointerup', { pointerId: 1, clientX: 60 })
+        dial.dispatch('click', { detail: 1 })
+        sill.destroy()
+    }
+})
 test('the sundial rail unfurls only on paused and stays hidden on running and finished', () => {
     const host = new Host()
     let current = {
@@ -903,6 +960,29 @@ test('moving only the cursor patches the reading without indexing or writing ano
     assert.ok(step.railMs >= 0)
     assert.equal(step.svgChars, 0)
     assert.equal(step.indexed, 0)
+})
+test('an untimed stop has a step and no time ruler; a question still brings its visit graph', () => {
+    const host = new Host(), field = createWitnessField()
+    const visits = { read: () => field.state, stepVisit: field.stepVisit }
+    const play = { key: 'A', ms: 0, phase: 'paused', caught: true, can: {}, step: 2, timed: false }
+    const sill = mountSill(host, { read: () => play, visits })
+    const rail = host.querySelector('.sill-rail-wrap')
+    sill.paint()
+    assert.equal(host.querySelector('.sill-time span').textContent, 'Step 2')
+    assert.equal(host.querySelector('.sill-time small').textContent, '')
+    assert.equal(rail.hidden, true)
+    field.inspectSource('loop 3 do\n fw count\nend', 2, { evalOpts: termInspection })
+    sill.paint()
+    assert.equal(rail.hidden, false)
+    host.querySelector('.sill-rail').dispatch('keydown', { key: 'End' })
+    assert.equal(field.state.visitIndex, 2)
+    field.clear()
+    Object.assign(play, { timed: true, endMs: 100 })
+    sill.paint()
+    assert.equal(rail.hidden, false)
+    assert.equal(host.querySelector('.sill-time span').textContent, '0.00')
+    assert.equal(host.querySelector('.sill-time small').textContent, 's')
+    sill.destroy()
 })
 test('an instantaneous loop can use the ruler without fabricating a play or clock', () => {
     const host = new Host(), field = createWitnessField()

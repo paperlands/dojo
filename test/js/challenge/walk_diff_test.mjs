@@ -122,6 +122,32 @@ test('negated quaternion q and -q are identical; jmp moves terminal pose without
     assert.equal(same.turned, false)
 })
 
+test('a line key is not evidence of shared coverage across the whole extent', () => {
+    const zero = [0, 0, 0], long = [1e6, 0, 0], theta = 0.00004
+    for (const length of [1, 1e6]) {
+        const tilted = [length * Math.cos(theta), length * Math.sin(theta), 0]
+        for (const reverse of [true, false]) {
+            const ray = end => reverse ? { from: end, to: zero } : { from: zero, to: end }
+            for (const [from, to] of [[long, tilted], [tilted, long]]) {
+                const diff = diffWalkCoverage([ray(from)], [ray(to)])
+                assert.equal(diff.changed, true)
+                assert.equal(diff.added.length, 1)
+                assert.equal(diff.removed.length, 1)
+                assert.ok(near3(diff.added[0].to, to))
+                assert.ok(near3(diff.removed[0].to, from))
+            }
+        }
+    }
+})
+
+test('overflow in a difference, line coordinate or grid cannot stall the coverage sweep', () => {
+    for (const segment of [
+        { from: [-1e308, 0, 0], to: [1e308, 0, 0] },
+        { from: [0, 0, 0], to: [1.5e308, 1.5e308, 0] },
+        { from: [0, 1e307, 0], to: [1, 1e307, 0] },
+    ]) assert.deepEqual(diffWalkCoverage([], [segment]), { status: 'unavailable', reason: 'invalid-segment' })
+})
+
 test('invalid inputs, caps, and unsealed/wrong-owner frames fail closed', () => {
     assert.equal(diffWalkCoverage(null, []).reason, 'invalid-input')
     assert.equal(diffWalkCoverage([{ from: [NaN, 0, 0], to: [1, 0, 0] }], []).reason, 'invalid-segment')

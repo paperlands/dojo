@@ -1,0 +1,28 @@
+hide
+let rise = 1
+let beat = 1
+let step = 90*rise*beat
+
+fn arrow(n) 40*[cos(n*step),sin(n*step)]
+fn O [0,0]
+fn A O+arrow(0)
+fn B A+arrow(1)
+fn C B+arrow(2)
+fn D C+arrow(3)
+
+bold 2
+color slategray
+let chain = path(O,A,B,C,D)
+let strength = dot(D,D)/dot(A,A)
+
+fn wing(v) [-v.y,v.x]/2
+fn head(p,v) path(p-v+wing(v),p,p-v-wing(v))
+bold 3
+color steelblue
+let first = head(A,(A-O)/4)
+color teal
+let second = head(B,(B-A)/4)
+color gold
+let third = head(C,(C-B)/8)
+color coral
+let fourth = head(D,(D-C)/8)

@@ -52,8 +52,8 @@ export function createMoonlight(host) {
         pauseStage = null
         reverting = true
         try {
-            for (const [frame, prePose] of [...stage.frames].reverse()) {
-                if (scheduler.registry.get(frame.id) !== frame) continue
+            for (const [frame, { prePose, run }] of [...stage.frames].reverse()) {
+                if (scheduler.registry.get(frame.id) !== frame || frame.runIncarnation !== run) continue
                 scheduler.requestMotion(frame, prePose, scheduler.motionRevision)
             }
             for (const id of stage.ghostIds) scheduler.ghosts.dismiss(id, 'counterfactual')
@@ -146,7 +146,7 @@ export function createMoonlight(host) {
             }
             const stage = pauseStage
             if (!stage) return
-            const live = (frame) => scheduler?.registry.get(frame.id) === frame
+            const live = frame => scheduler?.registry.get(frame.id) === frame && frame.runIncarnation === stage.frames.get(frame).run
             for (const frame of stage.frames.keys()) if (!live(frame)) stage.frames.delete(frame)
             if (stage.frames.size === 0) {
                 pauseStage = null
@@ -154,7 +154,13 @@ export function createMoonlight(host) {
             }
             notify()
         },
-        recordHandRelease({ frame, prePose, promoted, pendingSeats, docked, armed, cancelling }) {
+        departureOriginOf(frame) {
+            const entry = pauseStage?.frames.get(frame)
+            if (!entry || entry.run !== frame.runIncarnation || host.scheduler?.()?.registry.get(frame.id) !== frame) return null
+            return entry.origin
+        },
+        recordHandRelease({ frame, run = frame.runIncarnation, prePose, origin = prePose?.position, promoted, pendingSeats, docked, armed, cancelling }) {
+            if (run !== frame.runIncarnation) return
             if (docked) {
                 const stage = pauseStage
                 if (stage?.frames.has(frame)) {
@@ -165,7 +171,9 @@ export function createMoonlight(host) {
                 if (!pauseStage) {
                     pauseStage = { frames: new Map(), ghostIds: new Set(), pendingSeats: new Set() }
                 }
-                if (!pauseStage.frames.has(frame)) pauseStage.frames.set(frame, prePose)
+                if (!pauseStage.frames.has(frame) || pauseStage.frames.get(frame).run !== run) {
+                    pauseStage.frames.set(frame, { prePose, run, origin: origin && Object.freeze([...origin]) })
+                }
                 for (const id of promoted) pauseStage.ghostIds.add(id)
                 for (const slot of pendingSeats) pauseStage.pendingSeats.add(slot)
             }
@@ -228,9 +236,7 @@ export function createMoonlight(host) {
             if (!scheduler) return 0
             if (!force && baselineRange() != null) return scheduler.ghosts.ungroupedSize
             const compositor = host.compositor?.()
-            const tMs = Number.isFinite(compositor?.playhead)
-                ? compositor.playhead
-                : (Number.isFinite(scheduler.lastTickTime) ? scheduler.lastTickTime : 0)
+            const tMs = scheduler.time?.current ?? compositor?.playhead ?? scheduler.lastTickTime ?? 0
             return freezeMoonlightForReplay(scheduler, {
                 tMs,
                 durationSec: durationSec ?? Math.max(1.5, tMs / 1000),

@@ -1,0 +1,34 @@
+* head — THE ARROWHEAD, THE ONE WHO WALKS
+:PROPERTIES:
+:ID: prim-head
+:TYPE: primitive
+:PRIMITIVE: member
+:OF: codex-prim-arrowhead
+:TOWARD: [[id:codex-vision-movement]]
+:PART_OF: [[id:codex-prim-arrowhead]]
+:LINEAGE: [[id:codex-prim-se3]] [[id:codex-prim-frame-target]]
+:GROUND: =stage.js= /(=const head = new Render.Head(scene)=)/ · =deck.ex= (=show=, =hide=) · [[id:gettingstarted]].
+:END:
+#+title: head — The Arrowhead
+#+FILETAGS: :codex:primitive:state:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*Meet the little arrow itself, the one who does the walking. It is never the drawing. It is the hand
+that makes the drawing, and carries everything else you hold, wherever it goes.*
+
+Here it is. Switch it on so you can see it. Take it for a walk, then tuck it away. Even unseen, it is
+still there, still carrying your position, your heading, the line so far:
+
+#+BEGIN_SRC paperlang
+show 10     # here is the one who walks — the arrowhead
+fw 100
+hide        # it walks on, unseen, still holding all you carry
+#+END_SRC
+
+You do not tell the head /what to draw/. You tell it /how to move/, and the drawing is the trail it
+leaves. Get to know it the way you would get to know a friend, by walking somewhere together.
+
+/shown by./ [[id:prim-show]] · /hidden by./ [[id:prim-hide]] · moved by every gesture.
+/will serve./ Many heads in one shared room, each carrying its own state, drawing into one world.
+/See also./ [[id:prim-state]] · [[id:gettingstarted]].

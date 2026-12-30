@@ -429,6 +429,45 @@ test('calculated supports keep the binary meet tolerance; authored limits stay e
     assert.equal(meetAll([axisBound(0, '<=', 0.3), axisBound(0, '>=', 0.1+0.2)]).kind, 'empty')
 })
 
+test('a nearly axial plane does not round away a common point on the cone', () => {
+    const origin = [0, 0, 0], witness = point(origin)
+    const tilted = plane(origin, [1e-10, 0, 1])
+    const surface = cone([1, 0, 1], [0, 0, 1], 45)
+    const sets = [tilted, surface, sphere([-1, 0, 0], 1), sphere([0, 1, 0], 1)]
+    for (const s of sets) assert.equal(meet(witness, s).kind, 'point')
+    for (const order of permutations(sets)) {
+        const answer = meetAll(order)
+        if (['uncertain', 'unresolved'].includes(answer.kind)) continue
+        assert.equal(meet(witness, answer).kind, 'point')
+    }
+    assert.equal(meet(witness, meet(tilted, surface)).kind, 'point')
+})
+
+test('a near-tangent cut cannot hide an independent exclusion or certify a surviving circle', () => {
+    const flat = plane([0, 0, 0], [0, 0, 1])
+    const near = sphere([0, 0, 5], 5 - 1e-12)
+    const far = sphere([100, 0, 100], 1)
+    const through = sphere([1, 0, 0], 1)
+    assert.equal(meet(flat, near).kind, 'uncertain')
+    for (const order of permutations([flat, near, far])) assert.equal(meetAll(order).kind, 'empty')
+    for (const order of permutations([flat, near, through])) assert.equal(meetAll(order).kind, 'uncertain')
+
+    const tilted = plane([0, 0, 0], [1, 1, 0])
+    const grazing = sphere([5/Math.SQRT2, 5/Math.SQRT2, 0], 5 - 1e-12)
+    const inside = sphere([2, 2, 0], 0.1)
+    for (const order of permutations([tilted, grazing, inside])) assert.equal(meetAll(order).kind, 'empty')
+})
+
+test('an unreadable restriction is not silently lost when the remaining sets can be named', () => {
+    const flat = plane([0, 0, 0], [0, 0, 1])
+    const bad = sphere([0, 0, 0], NaN)
+    const good = sphere([0, 0, 0], 1)
+    for (const order of permutations([flat, bad, good])) assert.equal(meetAll(order).kind, 'unresolved')
+    for (const order of permutations([flat, UNRESOLVED, good])) assert.equal(meetAll(order).kind, 'unresolved')
+    for (const order of permutations([flat, UNRESOLVED, sphere([0, 0, 10], 1)]))
+        assert.equal(meetAll(order).kind, 'empty')
+})
+
 test('a finite answer can be cut again without inventing another solver', () => {
     const roots = points([[5,0,0], [-5,0,0]])
     assert.equal(meet(roots, sphere([0,0,5], 1)).kind, 'empty')

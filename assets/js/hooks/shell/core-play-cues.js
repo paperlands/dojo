@@ -1,5 +1,5 @@
 import { createSeatCueObserver } from "../../turtling/cue_ledger.js"
-import { diffWalk } from "../../turtling/walk_diff.js"
+import { diffSeatWalk } from "../../turtling/walk_diff.js"
 import { makeLiveWalkLampCue, makeChangeFlashCue } from "../../turtling/play_cue_paint.js"
 import { indexWalkCursor, resolveSelection } from "./walk-cursor.js"
 
@@ -62,9 +62,11 @@ export function createPlayCues({
         return live != null && admitted?.source && admitted.addr === live.id && admitted.code === live.text ? admitted : null
     }
 
-    function clearLamp(gentle = false) {
+    function clearLamp(gentle = false, yieldTo = null) {
         if (!lamp && (!fading || gentle)) return
-        const at = now(), exhaling = gentle ? lamp.cue.snapshotForExhale(at) : null
+        const at = now()
+        const exhaling = gentle ? lamp.cue.snapshotForExhale(at, { includeSegments: !yieldTo || !turtle.hasGpuCue }) : null
+        if (exhaling && yieldTo) exhaling.yieldTo = yieldTo
         lamp = null
         fading = exhaling != null
         turtle.setCue?.(lampKey, exhaling ? makeLiveWalkLampCue({ startedAt: at, exhaling, tone: exhaling.tone ?? "hearth" }) : null)
@@ -83,7 +85,7 @@ export function createPlayCues({
         const { run } = frame
         return () => {
             if (turtle.scheduler !== scheduler || scheduler.root.children.get(slot) !== frame || frame.run !== run) return null
-            return (scheduler.end ?? scheduler.lastTickTime) - (frame.logicalBirth ?? 0)
+            return (scheduler.end ?? turtle.observedAt ?? scheduler.lastTickTime) - (frame.logicalBirth ?? 0)
         }
     }
     function endLanding(next = null) {
@@ -110,7 +112,9 @@ export function createPlayCues({
         const sig = JSON.stringify([admitted.slot, admitted.source.docId, admitted.source.sourceRev, intent.signature, voice])
         if (lamp?.sig === sig && lamp.scheduler === turtle.scheduler) return
         const observer = observe(admitted, intent)
-        const read = (includeSegments = !turtle.hasGpuCue) => observer.read({ includeSegments })
+        const read = (includeSegments = !turtle.hasGpuCue) => observer.read({
+            includeSegments, at: turtle.observedAt,
+        })
         const next = read()
         if (!next) return clearLamp()
         const at = now()
@@ -137,16 +141,11 @@ export function createPlayCues({
         const after = observer.snapshot(), before = ticket
         ticket = null
         if (!after || before.sourceRev === admitted.source.sourceRev) return
-        const { ink: coverage, pose } = diffWalk(
-            { segments: before.segments, terminalPose: before.pose },
-            { segments: after.segments, terminalPose: after.pose },
-        )
-        const covChanged = coverage?.status === "ready" && coverage.changed
-        const poseChanged = pose.status === "ready" && pose.changed
-        if (!covChanged && !poseChanged) return
+        const { coverage, poses } = diffSeatWalk(before, after)
+        if (!coverage && !poses.length) return
         clearFlash()
         const reduced = !!reducedMotion(), cue = makeChangeFlashCue({
-            coverage: covChanged ? coverage : null, pose: poseChanged ? pose : null,
+            coverage, poses,
             frameId: after.frameId, startedAt: now(), reducedMotion: reduced,
         })
         turtle.setCue?.(flashKey, cue)
@@ -170,6 +169,7 @@ export function createPlayCues({
             turtle.setCue?.(`${key}-landing`, cue)
         },
         onAttentionChange(event) {
+            if (event?.guideLight) return clearLamp(true, event.guideLight)
             if (event?.visible) endLanding()
             refreshLamp()
         },

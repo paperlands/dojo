@@ -2,6 +2,7 @@ import { allDone, frameWorldTransform } from './frame_tree.js'
 import { subtreeHealthy } from './frame.js'
 
 const MAX_SEGMENTS = 2048
+const MAX_LINE_CHECKS = 8 * MAX_SEGMENTS
 const LENGTH_EPS = 1e-6
 const DIFF_EPS = 1e-4
 const LINE_GRID = 1e4
@@ -49,9 +50,10 @@ function normalizePose(pose) {
     }
 }
 
-function canonicalLine(a, b) {
+function canonicalLine(a, b, side) {
     const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2]
     const len = Math.hypot(dx, dy, dz)
+    if (!Number.isFinite(len)) return false
     if (!(len > LENGTH_EPS)) return null
     let ux = dx / len, uy = dy / len, uz = dz / len
     if (Math.abs(ux) > LENGTH_EPS ? ux < 0 : Math.abs(uy) > LENGTH_EPS ? uy < 0 : uz < 0) {
@@ -60,14 +62,36 @@ function canonicalLine(a, b) {
     const ta = a[0] * ux + a[1] * uy + a[2] * uz
     const tb = b[0] * ux + b[1] * uy + b[2] * uz
     const fx = a[0] - ta * ux, fy = a[1] - ta * uy, fz = a[2] - ta * uz
+    if (!Number.isFinite(ta) || !Number.isFinite(tb) ||
+        !Number.isFinite(fx * LINE_GRID) || !Number.isFinite(fy * LINE_GRID) || !Number.isFinite(fz * LINE_GRID)) return false
     const key = `${snap(ux)},${snap(uy)},${snap(uz)}|${snap(fx)},${snap(fy)},${snap(fz)}`
-    return { key, u: [ux, uy, uz], foot: [fx, fy, fz], lo: Math.min(ta, tb), hi: Math.max(ta, tb) }
+    return { key, u: [ux, uy, uz], foot: [fx, fy, fz], lo: Math.min(ta, tb), hi: Math.max(ta, tb), side, events: null, next: null }
 }
 
-function sweepLine({ u, foot, events }) {
+function sameSupport(group, line) {
+    const lo = Math.min(group.lo, line.lo), hi = Math.max(group.hi, line.hi)
+    let left = 0, right = 0
+    for (let i = 0; i < 3; i++) {
+        const offset = group.foot[i] - line.foot[i], drift = group.u[i] - line.u[i]
+        left += (offset + lo * drift) ** 2
+        right += (offset + hi * drift) ** 2
+    }
+    return Math.max(left, right) <= DIFF_EPS ** 2
+}
+
+function segment({ u, foot }, a, b) {
+    const point = t => Object.freeze([foot[0] + u[0] * t, foot[1] + u[1] * t, foot[2] + u[2] * t])
+    return Object.freeze({ from: point(a), to: point(b) })
+}
+
+function sweepLine(line, result) {
+    const { events, side, lo, hi } = line
+    if (!events) {
+        if (hi - lo > DIFF_EPS) result[side].push(segment(line, lo, hi))
+        return
+    }
     events.sort((a, b) => a[0] - b[0])
     const counts = [0, 0]
-    const point = t => Object.freeze([foot[0] + u[0] * t, foot[1] + u[1] * t, foot[2] + u[2] * t])
     const added = [], removed = []
     let prev = null
     let i = 0
@@ -88,10 +112,8 @@ function sweepLine({ u, foot, events }) {
         }
         prev = t
     }
-    const materialize = spans => spans
-        .filter(([a, b]) => b - a > DIFF_EPS)
-        .map(([a, b]) => Object.freeze({ from: point(a), to: point(b) }))
-    return { added: materialize(added), removed: materialize(removed) }
+    for (const [a, b] of removed) if (b - a > DIFF_EPS) result[0].push(segment(line, a, b))
+    for (const [a, b] of added) if (b - a > DIFF_EPS) result[1].push(segment(line, a, b))
 }
 
 export function diffWalkCoverage(before, after, { maxSegments = MAX_SEGMENTS } = {}) {
@@ -101,25 +123,36 @@ export function diffWalkCoverage(before, after, { maxSegments = MAX_SEGMENTS } =
         return unavailable('segment-limit')
     }
     const lines = new Map()
+    let checks = 0
     for (const [side, list] of [[0, before], [1, after]]) {
         for (const seg of list) {
             if (!seg || !finite3(seg.from) || !finite3(seg.to)) return unavailable('invalid-segment')
-            const info = canonicalLine(seg.from, seg.to)
+            const info = canonicalLine(seg.from, seg.to, side)
+            if (info === false) return unavailable('invalid-segment')
             if (!info) continue
-            let group = lines.get(info.key)
-            if (!group) {
-                group = { u: info.u, foot: info.foot, events: [] }
-                lines.set(info.key, group)
+            const first = lines.get(info.key)
+            let group = first
+            while (group) {
+                if (++checks > MAX_LINE_CHECKS) return unavailable('line-comparison-limit')
+                if (sameSupport(group, info)) break
+                group = group.next
             }
+            if (!group) {
+                info.next = first ?? null
+                lines.set(info.key, info)
+                continue
+            }
+            group.events ??= [[group.lo, group.side, 1], [group.hi, group.side, -1]]
             group.events.push([info.lo, side, 1], [info.hi, side, -1])
+            group.lo = Math.min(group.lo, info.lo)
+            group.hi = Math.max(group.hi, info.hi)
         }
     }
-    const added = [], removed = []
-    for (const group of lines.values()) {
-        const diff = sweepLine(group)
-        added.push(...diff.added)
-        removed.push(...diff.removed)
+    const result = [[], []]
+    for (const first of lines.values()) {
+        for (let group = first; group; group = group.next) sweepLine(group, result)
     }
+    const [removed, added] = result
     return Object.freeze({
         status: 'ready',
         changed: added.length > 0 || removed.length > 0,
@@ -156,6 +189,24 @@ export function diffWalk(before, after) {
         : diffWalkCoverage(before.segments, after.segments)
     return { ink, pose: diffTerminalPose(before.terminalPose, after.terminalPose) }
 }
+
+export function diffSeatWalk(before, after) {
+    const ink = diffWalkCoverage(before.segments, after.segments)
+    const poses = []
+    for (const [address, next] of after.terminals) {
+        const prior = before.terminals.get(address)
+        if (!next.active && !prior?.active) continue
+        if (prior) {
+            const delta = diffTerminalPose(prior.pose, next.pose)
+            if (delta.changed) poses.push(delta)
+        } else {
+            const arrival = normalizePose(next.pose)
+            if (arrival) poses.push({ status: 'ready', changed: true, after: arrival.triad })
+        }
+    }
+    return { coverage: ink.changed ? ink : null, poses }
+}
+
 export function readTerminalPose(scheduler, path, owner) {
     if (!scheduler?.root || !Array.isArray(path) || !path.length) return null
     if (!Number.isSafeInteger(owner?.frameId) || !Number.isSafeInteger(owner?.runIncarnation)) return null

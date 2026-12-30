@@ -1,0 +1,37 @@
+hide
+fn shift(v) (v.x/2,v.y/2,v.z/2)*(0,0,0)
+
+fn spinX [0,1,0]*[0,0,1]
+fn spinY [0,0,1]*[1,0,0]
+fn stepX shift([30,35,0])
+fn stepY shift([0,35,40])
+
+fn X(p) act(stepX,act(spinX,p))
+fn Y(p) act(stepY,act(spinY,p))
+fn backX(p) act(spinX,act(inverse(stepX),p))
+fn backY(p) act(spinY,act(inverse(stepY),p))
+fn Z(p) backY(backX(p))
+fn backZ(p) X(Y(p))
+
+def bloom ink do
+  hide
+  path ink
+  path X(ink)
+  path Y(ink)
+  path Z(ink)
+end
+
+def spread ink out undo do
+  hide
+  path undo(undo(ink))
+  path ink
+  path out(out(ink))
+end
+
+color transparent
+let sprig = path((5,3,2),(10,6,4),(14,15,9),(23,17,16),(21,9,12),(11,5,5),(18,11,11))
+let cell = bloom sprig
+let stem = spread cell.path Z backZ
+let hedge = spread stem.path Y backY
+color teal
+let patch = spread hedge.path X backX

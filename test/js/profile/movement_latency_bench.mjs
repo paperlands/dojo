@@ -17,14 +17,13 @@ import { createHash } from "node:crypto"
 import { readFileSync, writeFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { performance } from "node:perf_hooks"
-import { createScheduler, metaRoot, frameWorldTransform, lawWorld } from "../../../assets/js/turtling/scheduler.js"
+import { frameWorldTransform, lawWorld } from "../../../assets/js/turtling/scheduler.js"
 import { continueLaws } from "../../../assets/js/turtling/laws/verdict.js"
 import { addressOf } from "../../../assets/js/turtling/laws/replacement.js"
 import { toLocalPose } from "../../../assets/js/turtling/localize.js"
 import { SE3 } from "../../../assets/js/turtling/se3.js"
 import { parseProgram } from "../../../assets/js/turtling/parse.js"
-import { Parser } from "../../../assets/js/turtling/mafs/parse.js"
-import { Evaluator } from "../../../assets/js/turtling/mafs/evaluate.js"
+import { buildScheduler, drainAll, find, tick, seat, expectFixture, chain, unrelated } from "./movement_fixture.mjs"
 
 const FRAME_MS = 1000 / 60
 const SAMPLES = Number(process.env.SAMPLES || 200)
@@ -37,7 +36,8 @@ const ROTATE = Number(process.env.ROTATE || 0)
 // warm rows are retained and tagged, cold rows are first operations in a FRESH WORLD.
 const SCHEMA = "movement-latency/2"
 const SOURCE_HASH = createHash("sha256")
-    .update(readFileSync(fileURLToPath(import.meta.url))).digest("hex")
+    .update(readFileSync(fileURLToPath(import.meta.url)))
+    .update(readFileSync(new URL("./movement_fixture.mjs", import.meta.url))).digest("hex")
 const row = (fields) => ({ op: null, phase: "measure", kind: null, outcome: null, ms: null,
     delta: 0, requested: null, before: null, after: null, displacement: null,
     command: null, path: null, settleMs: null, members: null, reads: null, transforms: null,
@@ -56,85 +56,6 @@ const ms3 = (v) => (Number.isFinite(v) ? v.toFixed(3) : "  -  ")
 const share = (v) => (Number.isFinite(v) ? ((100 * v) / FRAME_MS).toFixed(1) + "%" : "  -")
 const pad = (s, n) => String(s).padEnd(n)
 const dist = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]))
-
-function buildScheduler() {
-    return createScheduler(metaRoot(), {
-        rootName: "world",
-        createDeps: () => ({ mathParser: new Parser(), mathEvaluator: new Evaluator() }),
-        execOpts: { color: "#e77808" },   // PRODUCT defaults: breathEvery stays 512
-        onShout: () => {},
-    })
-}
-
-function drainAll(scheduler) {
-    let drained = 0
-    for (const ambient of scheduler.registry.values()) {
-        if (ambient === scheduler.root) continue
-        drained += ambient.channel.drain().length
-    }
-    return drained
-}
-
-const find = (frame, name) => {
-    if (frame.name === name) return frame
-    for (const child of frame.children.values()) {
-        const hit = find(child, name)
-        if (hit) return hit
-    }
-    return null
-}
-
-// One monotonic clock per world; never restarted, so a `wait` resumes exactly once.
-function tick(scheduler, state, count = 1) {
-    const times = []
-    for (let i = 0; i < count; i++) {
-        state.now += 1000
-        const t0 = performance.now()
-        scheduler.tick(state.now)
-        times.push(performance.now() - t0)
-        drainAll(scheduler)
-        scheduler.readouts.drain()
-    }
-    return times
-}
-
-function seat(source, { maxTicks = 8000 } = {}) {
-    const scheduler = buildScheduler()
-    scheduler.hotSwapChild("buf", {
-        name: "world", code: { ast: parseProgram(source), functions: null },
-        style: { color: "#e77808" }, env: null,
-    })
-    const state = { now: 0 }
-    for (let i = 0; i < maxTicks; i++) {
-        const [progress] = [scheduler.tick(state.now += 1000)]
-        drainAll(scheduler)
-        scheduler.readouts.drain()
-        if (scheduler.done || !progress) break
-    }
-    return { scheduler, host: scheduler.root.children.get("buf"), state }
-}
-
-// A fixture is a claim about the world. Check it before timing anything.
-function expectFixture({ scheduler, host }, { laws, settled, participants }) {
-    assert.deepEqual(scheduler.errors, [], "the fixture built without construction errors")
-    assert.equal(scheduler.laws.active().length, laws, "the fixture's active law count is what was asked for")
-    for (const name of participants) {
-        const frame = find(host, name)
-        assert.ok(frame, `the fixture seated ${name}`)
-        if (settled) assert.equal(frame.done, true, `${name} is settled before timing`)
-    }
-}
-
-const chain = (n) => {
-    const ids = Array.from({ length: n }, (_, i) => `P${i}`)
-    return [
-        ids.map((id, i) => `${i === 0 ? "" : "jmp 5\n"}let ${id}`).join("\n"),
-        ids.slice(1).map((id, i) => `let distance(${ids[i]},${id})=5`).join("\n"),
-    ].join("\n")
-}
-
-const unrelated = (k) => Array.from({ length: k },
-    (_, i) => `let U${i}a\njmp 3\nlet U${i}b\nlet distance(U${i}a,U${i}b)=3`).join("\n")
 
 // --- outcome accounting ---------------------------------------------------------------
 function tally(rows) {
@@ -541,6 +462,7 @@ function countingWorld() {
         counts,
         world: {
             read: (frame, overrides) => { counts.read++; return lawWorld.read(frame, overrides) },
+            position: (frame, overrides) => { counts.read++; return lawWorld.position(frame, overrides) },
             transform: (frame) => { counts.transform++; return lawWorld.transform(frame) },
         },
     }
@@ -549,12 +471,15 @@ function countingWorld() {
 // One whole-door count: wrap the scheduler's own world for the duration, restore in finally.
 function wholeDoorCount(run) {
     const read = lawWorld.read
+    const position = lawWorld.position
     const transform = lawWorld.transform
     const counts = { read: 0, transform: 0 }
     lawWorld.read = (frame, overrides) => { counts.read++; return read(frame, overrides) }
+    lawWorld.position = (frame, overrides) => { counts.read++; return position(frame, overrides) }
     lawWorld.transform = (frame) => { counts.transform++; return transform(frame) }
     try { run() } finally {
         lawWorld.read = read
+        lawWorld.position = position
         lawWorld.transform = transform
     }
     return counts

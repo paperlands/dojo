@@ -1,0 +1,53 @@
+* when — DO THIS, IF
+:PROPERTIES:
+:ID: prim-when
+:TYPE: primitive
+:PRIMITIVE: gesture
+:OF: codex-prim-communication
+:TOWARD: [[id:codex-vision-shared-room]]
+:PART_OF: [[id:codex-prim-communication]]
+:GROUND: =deck.ex:33= /(Do this if — =2>1=)/ · =communication_test.mjs:931= /(guards fire, first true one wins)/ · =communication_test.mjs:703= /(the binding ear)/ · =communication_test.mjs:1112= /(the duet above — leader and dancer, verified end to end)/ · =scheduler.js= /(the letterbox each walker keeps)/.
+:END:
+#+title: when — Do This If
+#+FILETAGS: :codex:primitive:control:communication:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*=when= guards a walk with a truth: /do this, if./ Name the truth — =when x > 100 do … end= — and
+the walk inside runs only if the answer, the moment your walk arrives, is /yes/.*
+
+The truth can be anything a name can tell. And since a name always tells the truth about /now/
+([[id:prim-state]]), the guard weaves with everything you carry, keep, or see: your own growing
+tally ([[id:prim-fn]]), the room's clock, how far off a friend stands — /do this if the fox is
+near/. That weave of truth, state, and friends is where the greater tapestry begins.
+
+The other face of the same word: a truth that /arrives/. A word shouted into the room is a
+condition too — /it has been called/ — and =when 'beat' tempo do … end= runs each time that word
+lands in your letterbox, carrying whatever rode along (=tempo=, your own name for the caller's
+number). Simon-says: you move only on the named word.
+
+#+BEGIN_SRC paperlang
+as leader do
+  shout 'beat' 15
+end
+
+as dancer do
+  loop 30 do
+    when 'beat' dist do
+      fw dist
+    end
+    wait 0.01
+  end
+end
+#+END_SRC
+
+The leader calls once; the dancer steps =15= to the beat. And notice where the dancer keeps its
+ear: a =when= listens only as your walk passes it — tuck it inside a loop, and it stays open.
+
+The leader may call all day; only the walkers who chose this ear will move. That is the room's
+whole law of playing together: /no one can make you dance — and you may dance to anything./ Which
+truth will you watch — and which call will you answer?
+
+/guards./ any truth a name can tell — the state you carry ([[id:prim-state]]), a tally you keep ([[id:prim-fn]]), the room and friends you see ([[id:prim-world]]) · /binds./ what rode on a call to a name of your own choosing.
+/will serve./ /Do this if the fox is near/ — the guard turned on the look, and the catch decided ([[id:frag-the-chase]], [[id:frag-spiral]]) · listening for /shapes/ of words — ='dancer.[action]'=, an ear with a blank in it — a walk for another day · following only /when/ the leader moves ([[id:frag-follow-the-leader]]).
+/See also./ [[id:prim-shout]].

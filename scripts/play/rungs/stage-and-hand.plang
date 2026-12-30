@@ -1,0 +1,35 @@
+hide
+beColour steelblue
+let floor = path((-60,-60,0),(60,-60,0),(60,60,0),(-60,60,0),(-60,-60,0))
+beColour gold
+let mast = path((0,0,0),(0,0,24),(0,8,18),(0,0,12))
+
+let mark = (pointer.x,pointer.y,pointer.z)
+as stage do
+  as dancer do
+    as camera do
+      dive -90
+      jmp 30
+    end
+    let camera.facing = mark
+    jmp 20
+    wait 1
+    speed 10
+    fw 30
+  end
+  wait 1
+  turnSpeed 30
+  lt 90
+end
+
+let eye = camera
+bold 3
+beColour coral
+let spiral = trace eye world
+beColour teal
+let steps = trace eye dancer
+
+let seat = (-90,-130,150)
+let seat.facing = (0,0,15)
+wait 4
+let eye = seat

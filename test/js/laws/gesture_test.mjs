@@ -27,13 +27,14 @@ const find = (frame, name) => {
 
 // A screen whose world-to-pixel scale is 100, and a ray that falls straight down
 // on the pixel it is given — so a witness can name a world point in pixels.
-const harness = (scheduler, frames, { controlsEnabled = true, requestMotion, onAccepted, canTouch, locusOf, facing = [0, 0, -1], slop = 0, view = null, detents = null, hoverCandidates = null } = {}) => {
+const harness = (scheduler, frames, { controlsEnabled = true, requestMotion, onAccepted, canTouch, locusOf, facing = [0, 0, -1], slop = 0, view = null, sampleView, detents = null, hoverCandidates = null } = {}) => {
     const requests = []
     const readouts = []
     const state = { captured: null, controls: { enabled: controlsEnabled }, woke: 0, now: 0 }
     const gesture = createGesture({
         candidates: () => frames.map((frame) => ({ name: frame.name, frame })),
         hoverCandidates: hoverCandidates ?? undefined,
+        view: sampleView,
         anchorOf: (frame) => frameWorldTransform(frame),
         birthOf: (frame) => worldTransform(frame),
         registered: (frame) => scheduler.registry.get(frame.id) === frame,
@@ -70,6 +71,29 @@ const harness = (scheduler, frames, { controlsEnabled = true, requestMotion, onA
 }
 
 
+test("a circle gets one view per sample, not one per projection or one per grab", () => {
+    const scheduler = buildWorld()
+    const host = scheduler.hotSwapChild("host", fork("host", "jmpto 0 1\nlet A\nlet A.z=0\nlet distance(A,[0,0,0])=1"))
+    drive(scheduler)
+    const counts = []
+    const h = harness(scheduler, [host.children.get("A")], {
+        locusOf: frame => pointStateOf(frame, scheduler).locus,
+        sampleView() {
+            const i = counts.push(0) - 1
+            return {
+                project([x,y]) { counts[i]++; return { x:x*100, y:y*100 } },
+                rayAt: (x,y) => ({ origin:[x/100,y/100,5], direction:[0,0,-1] }),
+                facing: () => [0,0,-1],
+            }
+        },
+    })
+    assert.ok(h.down({x:0,y:100}).claimed)
+    h.move({x:80,y:60})
+    h.move({x:100,y:0})
+    assert.equal(h.requests.length,2)
+    assert.equal(counts.length,3)
+    assert.ok(counts.every(n=>n>1))
+})
 test("only a free point can be touched; attaching as A cancels an ongoing grab", () => {
     const scheduler = buildWorld()
     const host = scheduler.hotSwapChild("host", fork("host", "let a"))

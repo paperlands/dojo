@@ -178,6 +178,37 @@ test("a waiting read that becomes a terminal fault leaves no dataflow debt", () 
     assert.equal(reader.suspension, null)
 })
 
+test("a thrown fault ends an admitted instant without erasing its last accepted step", () => {
+    for (const [pause, capacity, deferStart] of [["", 1, false], ["", 64, true], ["wait 0", 64, true]]) {
+        const s = buildWorld({ clock: () => 0, trace: true, capacity })
+        const host = s.hotSwapChild("host", fork("host", `as walker do
+  let A
+  let A.x = 3
+  fw 2
+  ${pause}
+  fw mystery(1)
+end
+as pupil do
+  wait 1
+  fw walker.x
+end`), { deferStart })
+        drive(s)
+        const walker = host.children.get("walker"), pupil = host.children.get("pupil")
+        assert.match(walker.error.message, /Unknown function: mystery/)
+        assert.equal(s.errors.length, 1)
+        assert.equal(walker.done, true)
+        const cut = s.readAcceptedPoseCut(["host", "walker"])
+        assert.equal(cut.scope.extent, "faulted")
+        assert.equal(cut.coverage, "settled")
+        const trace = s.readAcceptedTrace(["host", "walker"])
+        assert.equal(trace.extent, "faulted")
+        assert.equal(trace.pointCount, 2)
+        assert.equal(pupil.transform.deref().position[0], 2)
+        assert.equal(pupil.suspension, null)
+        assert.ok(s.done && s.atCut && s.isSettledThrough(1000))
+    }
+})
+
 test("input deferral keeps a ready coroutine waiting until its execution permission returns", () => {
     const scheduler = buildWorld()
     const reader = scheduler.hotSwapChild("reader", fork("reader", "fw b.x\nwait 1"))

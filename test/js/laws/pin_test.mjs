@@ -2,7 +2,7 @@
 // Run: node --test test/js/laws/pin_test.mjs
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { pinOf, drawPin, drawHeldSpokes } from "../../../assets/js/turtling/laws/pin.js"
+import { pinOf, pinLabelGeometry, nameBox, drawPin, drawHeldSpokes } from "../../../assets/js/turtling/laws/pin.js"
 import { buildWorld, fork } from "./harness.mjs"
 import { worldTransform, frameWorldTransform } from "../../../assets/js/turtling/scheduler.js"
 import { projectPoint } from "../../../assets/js/turtling/view_snapshot.js"
@@ -37,6 +37,18 @@ const strokeOps = calls => calls.filter(c => c[0] === 'stroke')
 const textOps = calls => calls.filter(c => c[0] === 'text')
 const paintedInks = calls => [...paintOps(calls).map(c => c[1]), ...textOps(calls).map(c => c[5])]
 
+test('a shifted label paints from the same horizontal measurement used for clearance', () => {
+    for (const kind of ['point','origin','head']) {
+        const opts = {kind, cx:97, cy:50, right:100, labelDy:-13, name:'left', touchable:true, held:true, accepted:[1,2,3]}
+        const ref = stub(), fresh = stub()
+        drawPin(ref.ctx,opts)
+        const label = pinLabelGeometry(opts)
+        const box = nameBox(fresh.ctx,{ ...opts, cy:label.cy, gap:label.gap, lines:label.lines })
+        fresh.ctx.measureText = () => assert.fail('label already measured')
+        drawPin(fresh.ctx,opts,label,box)
+        assert.deepEqual(fresh.calls,ref.calls)
+    }
+})
 test('a held pin draws either the declaring origin or its truth spokes in screen space', () => {
     const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
     const view = { status: 'ready', width: 200, height: 100, worldToView: identity, projection: identity }

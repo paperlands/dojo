@@ -71,6 +71,35 @@ test('one finished lance rides the live head while the oath stays at departure',
     assert.ok(scheduler.done)
     assert.deepEqual(scheduler.errors, [])
 })
+test('the wrist carries the tangent through three turns while the other arm reaches inward', t => {
+    const { scheduler, compositor } = fixture(t, { admit: undefined })
+    const score = readFileSync(new URL('../../../scripts/play/rungs/the-lancers-heart.plang', import.meta.url), 'utf8')
+    const host = scheduler.hotSwapChild('host', fork('host', score))
+    compositor.advance(0)
+    const rider = host.children.get('rider')
+    const spear = rider.children.get('wrist').children.get('spear')
+    const needle = rider.children.get('arm').children.get('needle')
+    const [tip] = needle.plots
+    const R = 200/Math.PI
+    for (const ms of [0,1250,2250,3000,3500,4000,5250,6500,7250,8500,10000]) {
+        compositor.seekTo(ms)
+        const p = frameWorldTransform(rider, ms).position
+        const reach = 15 + Math.max(0, Math.min(30, (ms-1000)/200))
+        const end = p.map(x => x*(1-reach/R))
+        near(frameWorldTransform(needle, ms).position, end)
+        const ink = compositor.visibleInkSegments()
+        const contains = (a,b) => ink.some(([x,y]) => distance(a,x)<1e-5 && distance(b,y)<1e-5)
+        assert.ok(contains([R,0,0],[R,0,-30]))
+        assert.ok(contains(p,p.map(x => x*(1-15/R))), 'first stroke at '+ms)
+        assert.ok(contains(p,frameWorldTransform(spear,ms).position))
+        if (ms > 1000 && ms < 7000) near(tip.previewOnPaper(ms).at(-1), end)
+    }
+    near(frameWorldTransform(spear).position,[R,-24,0])
+    const [line] = tip.read().runs
+    near(line[0],[R-15,0,0])
+    near(line.at(-1),[R-45,0,0])
+    assert.deepEqual(scheduler.errors, [])
+})
 test('one gold segment stands still through the linked corner, a hold, and its remaining sweep', t => {
     const { scheduler, compositor } = fixture(t, { admit: undefined })
     const source = readFileSync(new URL('../../../scripts/play/rungs/the-lancers-wrist.plang', import.meta.url), 'utf8')

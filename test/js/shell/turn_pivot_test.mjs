@@ -46,12 +46,11 @@ function arcSpanDeg(pts) {
     return total * 180 / Math.PI
 }
 
-function guidesOf(turns, arrivals = null) {
-    const layer = makeTurnLayer({ turns, envelope: kindleEnvelope(0), arrivals })
+function guidesOf(turns, arrivals = null, project = projectPoint, layer = makeTurnLayer({ turns, envelope: kindleEnvelope(0), arrivals })) {
     const guides = []
     let blooms = 0
     layer.paint({
-        projectPoint,
+        projectPoint: project,
         now: 300,
         sink: {
             strokePolyline() {},
@@ -98,6 +97,19 @@ test('turns the turtle composed at one vertex are one pivot carrying the sum, no
     assert.equal(guidesOf(spaced).guides.length, 2, 'contiguous directions at different vertices never merge')
 })
 
+test('one projection per exact vertex, but nearby pivots clip independently across views', () => {
+    const { turns } = cuesOf('rt 90\nrt 90')
+    let origins = 0
+    guidesOf(turns, null, () => { origins++; return null })
+    assert.equal(origins, 1)
+    const pair = [turns[0], { ...turns[1], position: [1e-8, 0, 0] }]
+    const layer = makeTurnLayer({ turns: pair, envelope: kindleEnvelope(0) })
+    for (const hidden of [null, pair[0].position, pair[1].position, null]) {
+        const { guides } = guidesOf(pair, null, p => p === hidden ? null : projectPoint(p), layer)
+        assert.equal(guides.length, 1)
+        assert.ok(Math.abs(guides[0].spanDeg - (hidden ? 90 : 180)) < 1)
+    }
+})
 test('a full turn composed at one vertex is one full-turn guide', () => {
     const { turns } = cuesOf(lines('loop 4 do', ' rt 90', 'end'))
     assert.equal(turns.length, 4)

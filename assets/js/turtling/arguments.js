@@ -1,4 +1,4 @@
-import { isBeing } from './frame.js'
+import { isBeing, isReversed, referent } from './reference.js'
 import { Drawing } from './bindings.js'
 import { projected, finiteScalar } from './mafs/number.js'
 import { conditionOf, FINITE, measure, spellingOf } from './numerics.js'
@@ -30,6 +30,19 @@ export function namedArgument(source, scope, state, domain) {
     return fn instanceof Drawing ? fn : new Drawing(source, fn.parameters, fn.body)
 }
 
+export function argumentRange(state, node, slot = 0, part = null) {
+    const range = state.sourceAdmission?.argumentSite(node, part ? 0 : slot)?.range
+    return part && range ? { from: range.from + part.start, to: range.from + part.end } : range
+}
+
+export function beginInput(state, node, entry, slot = 0, part = null) {
+    if (!entry) return null
+    const reader = state.deps.mathEvaluator
+    if (!reader.beginArgument) return null
+    const site = argumentRange(state, node, slot, part) ?? node.children?.[slot]?.site
+    reader.beginArgument(site, entry, slot)
+    return reader
+}
 export function acquireArgumentSync(child, scope, state, domain, target, read, reader) {
     const literal = child?.type === 'Value'
     const source = typeof child === 'string' ? child : child?.value
@@ -57,8 +70,8 @@ export function acquireArgumentSync(child, scope, state, domain, target, read, r
     return measure(value, { as: consumerOf(state), expr })
 }
 
-export function acquireArgument(child, scope, state, domain, target, read) {
-    return retryBlocked(() => acquireArgumentSync(child, scope, state, domain, target, read))
+export function acquireArgument(child, scope, state, domain, target, read, reader) {
+    return retryBlocked(() => acquireArgumentSync(child, scope, state, domain, target, read, reader))
 }
 
 function projectPosition(subject, deps) {
@@ -88,15 +101,25 @@ function completePoint(components, cursorHeight, state) {
     return refusePoint(bad ?? components, state)
 }
 
-export function* bindTarget(raw, state, readCursorHeight) {
+export function* bindTarget(raw, state, readCursorHeight, spec) {
     const parts = raw.map(unwrapSingleton)
-    if (parts.length === 1 && (isBeing(parts[0]) || typeof parts[0] === 'string')) {
-        return yield* projectPosition(parts[0], state.deps)
+    const only = parts.length === 1 ? parts[0] : null
+    const subject = referent(only)
+    if (subject || typeof only === 'string') {
+        state.reuseStroke = false
+        const away = isReversed(only)
+        if (away && !spec.bearing) throw new Error('a reversed bearing is not a destination')
+        const at = yield* projectPosition(subject ?? only, state.deps)
+        return away ? [at, true] : [at]
     }
+    return [pointFrom(parts, state, readCursorHeight)]
+}
+
+function pointFrom(parts, state, readCursorHeight) {
     if (parts.length === 1 && Array.isArray(parts[0])) {
         return completePoint(validateVector(parts[0], state), readCursorHeight(), state)
     }
-    if (parts.some(value => isBeing(value) || Array.isArray(value))) {
+    if (parts.some(value => referent(value) || Array.isArray(value))) {
         throw new Error('a coordinate target takes one point or its components, not both')
     }
     const height = readCursorHeight()

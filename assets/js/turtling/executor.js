@@ -12,7 +12,7 @@ import { notice } from "./report.js"
 import { isBeing } from "./frame.js"
 import { Drawing, LOCAL, bindParameter, bindUse, extend, project, isLocal } from "./bindings.js"
 import { evalOrBlock, readOrBlock, readsDeferred, readExpr } from "./expressions.js"
-import { acquireArgument, acquireArgumentSync, bindTarget, bindDisplay, readPointArgs, consumerOf, holeDomain, isTargetCall } from "./arguments.js"
+import { acquireArgument, acquireArgumentSync, beginInput, bindTarget, bindDisplay, readPointArgs, consumerOf, holeDomain, isTargetCall } from "./arguments.js"
 import { declareExistence, declareValue, declareLaw, declareTrace, spawnEvent } from "./declarations.js"
 import { makeUse, componentUse, useFrames } from "./laws/use.js"
 
@@ -22,7 +22,8 @@ import { TraceBuilder, retainTravel } from './trace_builder.js'
 import { recordTravel } from './standing_trace.js'
 import { createCueLedger, inkCue, recordCueTravel, recordCueTurn, recordFlightCue } from './cue_ledger.js'
 import { strokeSite, recordStrokeWalk, saveStroke, replayStroke } from './local_stroke.js'
-import { axialInterval, flowPoseAt, flowPassage, linearContinuation, paceMotion, screwPosition, turnRotation, screwVertices } from "./flow.js"
+import { axialInterval, flowPoseAt, flowPassage, linearContinuation, paceMotion, screwPosition, timedRunOf, turnRotation, screwVertices } from "./flow.js"
+import { grantJourney, offerTiming, stepDistance } from "./journey.js"
 import { isBrokenOpen, isStrayEnd } from "./parse.js"
 
 const envNum = (name) => {
@@ -154,6 +155,7 @@ export function createActorState(opts = {}, inheritedLimits = null) {
 
         beatLines: new Set(),
         breakLine: null,
+        walkSteps: 0,
         loopCounter: opts.loopCounter || 0,
         mailbox: opts.mailbox || null,
         motionProtocol: opts.motionProtocol === true,
@@ -252,7 +254,7 @@ export function* execute(ast, deps, opts = {}) {
     return { commandCount: state.commandCount, actorState: state }
 }
 
-export const timedRunOf = state => state ? (state.timedRun ??= Symbol()) : null
+export { timedRunOf }
 
 export function headEventOf(state, pose = state?.transform) {
     return {
@@ -326,8 +328,7 @@ function guardLoop(expr, reading, state, decision = null) {
 }
 
 function* conditionHolds(expr, scope, state, span, node = null, onLive = null, entry = null) {
-    const reader = entry && state.deps.mathEvaluator.beginArgument ? state.deps.mathEvaluator : null
-    if (reader) reader.beginArgument(state.sourceAdmission?.argumentSite(node, 0)?.range, entry, 0)
+    const reader = beginInput(state, node, entry)
     let value
     if (onLive && state.deps.inFigure) {
         const reading = yield* readOrBlock(expr, scope, state.deps, node)
@@ -381,26 +382,24 @@ function definitionScope(scope, evaluator) {
     return captured
 }
 
-function witnessScopeOf(scope, state) {
-    const locals = scope?.[LOCAL]
-    const evaluator = state.deps?.mathEvaluator
-    const resolve = evaluator?.resolveExternal
-    if (!locals?.size || typeof resolve !== 'function') return scope
-    const merged = { ...scope }
-    const prevReads = evaluator.reads
-    evaluator.reads = null
-    try {
-        for (const name of locals) {
+function witnessScopeOf(scope, { mathEvaluator, readouts }) {
+    const resolve = mathEvaluator?.resolveExternal
+    if (!resolve) return scope
+    const sample = () => {
+        const merged = { ...scope }
+        for (const name of scope[LOCAL]) {
             try {
                 const value = resolve(name)
                 if (value !== undefined) merged[name] = value
             } catch {
             }
         }
-    } finally {
-        evaluator.reads = prevReads
+        return merged
     }
-    return merged
+    const previous = mathEvaluator.reads
+    mathEvaluator.reads = null
+    try { return readouts && scope[LOCAL].size > 1 ? readouts.withSample(sample) : sample() }
+    finally { mathEvaluator.reads = previous }
 }
 
 function finishSighting(entry, state, scope, displaced) {
@@ -411,7 +410,8 @@ function finishSighting(entry, state, scope, displaced) {
     entry.color = state.pen.color
     if (entry.draw) entry.thickness = state.pen.thickness
     if (entry.draw != null) entry.durationMs = state.elapsedTime - entry.departureMs
-    entry.scope = witnessScopeOf(scope, state)
+    if (scope?.[LOCAL]?.size) entry.readScope = () => witnessScopeOf(scope, state.deps)
+    else entry.scope = scope
     const trace = state.traceBuilder
     if (entry.firstPoint === 0 && entry.draw) entry.firstPoint++
     if (trace && trace.pointCount > entry.firstPoint + 1 && !displaced) {
@@ -428,7 +428,24 @@ function* breathe(state, stroke) {
     yield { type: "breath" }
 }
 
+function enterCall(stack, next) {
+    while (stack.length) {
+        const caller = stack[stack.length - 1]
+        if (caller.kind !== 'block' || caller.i < caller.body.length || caller.returnTo) break
+        if ('prevCallTag' in caller) next.prevCallTag = caller.prevCallTag
+        stack.pop()
+    }
+    stack.push(next)
+}
+
+export function takeBreakpoint(owner, line) {
+    const selected = owner.breakLine
+    if (selected == null || (selected !== line && !selected.has?.(line))) return false
+    owner.breakLine = null
+    return true
+}
 function* walkBody(body, rootScope, state, stroke) {
+    const owner = state.breakOwner ?? state
     const stack = [{ kind: 'block', body, i: 0, scope: rootScope, matched: false }]
     try {
         while (stack.length > 0) {
@@ -540,9 +557,15 @@ function* walkBody(body, rootScope, state, stroke) {
 
             if (chargeReductions(state)) yield* breathe(state, stroke)
 
-            if (node.span?.line != null && state.breakLine === node.span.line) {
-                state.breakLine = null
-                const arm = state.breakRequest
+            if (node.span && !node.meta?.generated && node.type !== 'Empty' && node.type !== 'Error') {
+                state.walkSteps++
+                if (owner !== state) owner.walkSteps++
+            }
+            if (owner.breakLine != null && !node.meta?.generated && takeBreakpoint(owner, node.span?.line)) {
+                const arm = owner.breakRequest
+                const path = strokeFlush(stroke)
+                if (path) yield path
+                if (state.beatLines.size) yield headEventOf(state)
                 yield { type: 'breakpoint', line: node.span.line, arm, ...(arm?.path ? {
                     nodeType: node.type,
                     span: state.sourceAdmission?.spanTable.get(node) ?? null,
@@ -573,6 +596,7 @@ function* walkBody(body, rootScope, state, stroke) {
                     position: entryWorld?.position,
                     rotation: entryWorld?.rotation,
                 }
+                if (node.meta?.generated) witnessEntry.generated = true
             }
             state.activeWitness = witnessEntry
             try {
@@ -584,30 +608,26 @@ function* walkBody(body, rootScope, state, stroke) {
                 const liveAffects = state.deps.inFigure && mayAffectBindings(node.children, scope, state)
                 let times = rehearsal ? 1 : Infinity
                 let points
-                if (node.meta?.visit != null) {
-                    let ink
+                if (!unbounded) {
+                    const reader = beginInput(state, node, witnessEntry)
+                    const count = node.meta?.visit == null ? { as: 'count', expr: node.value, span: node.span ?? null } : null
+                    let input
                     if (liveAffects) {
                         const reading = yield* readOrBlock(node.value, scope, state.deps, node)
-                        guardLoop(node.value, reading, state)
-                        ink = reading.value
+                        guardLoop(node.value, reading, state, count)
+                        input = reading.value
                     } else {
-                        ink = yield* evalOrBlock(node.value, scope, state.deps)
+                        input = yield* evalOrBlock(node.value, scope, state.deps)
                     }
-                    points = finiteVisits(ink, `loop ${node.meta.visit} in ${node.value}`)
-                } else if (!unbounded) {
-                    let rawCount
-                    if (liveAffects) {
-                        const reading = yield* readOrBlock(node.value, scope, state.deps, node)
-                        guardLoop(node.value, reading, state, { as: 'count', expr: node.value, span: node.span ?? null })
-                        rawCount = reading.value
+                    reader?.endArgument(input)
+                    if (count) {
+                        const asked = demand(input, count)
+                        if (asked.notice) yield asked.notice
+                        if (asked.verdict !== "take") continue
+                        times = asked.value
                     } else {
-                        rawCount = yield* evalOrBlock(node.value, scope, state.deps)
+                        points = finiteVisits(input, `loop ${node.meta.visit} in ${node.value}`)
                     }
-                    const asked = demand(rawCount,
-                        { as: "count", expr: node.value, span: node.span ?? null })
-                    if (asked.notice) yield asked.notice
-                    if (asked.verdict !== "take") continue
-                    times = asked.value
                 }
                 const loop = { ambientAt: null }
                 const frame = {
@@ -624,7 +644,7 @@ function* walkBody(body, rootScope, state, stroke) {
                     prevCount: state.loopCounter,
                     prevTouch: state.touch,
                     i: 0,
-                    bodyFrame: { kind: 'block', body: node.children, i: 0, scope, matched: false },
+                    bodyFrame: { kind: 'block', body: node.children, i: 0, scope, matched: false, site: top.site },
                 }
                 state.loop = loop
                 if (state.witnessObserver) frame.context = top.context ?? null
@@ -660,43 +680,31 @@ function* walkBody(body, rootScope, state, stroke) {
                         throw new Error(`fn takes a signature and a body, but ${node.children.length} arguments were given`)
                     }
                     const signature = node.children[0]?.value
+                    const { mathParser: parser, mathEvaluator: evaluator } = state.deps
                     let expression = node.children[1]?.value || 0
-                    let writtenName
-                    const parser = state.deps.mathParser
-                    if (typeof parser.parseSignature === "function") {
-                        const { name, params } = parser.signatureOf?.(signature) ??
-                            parser.extractSignature(parser.parseSignature(signature))
-                        if (params.length === 0) {
-                            const tree = parseMemo(parser, String(expression), null, scope)
-                            if (!readsDeferred(tree, state.deps.mathEvaluator, scope)) {
-                                if (witnessEntry) state.deps.mathEvaluator.beginArgument?.(state.sourceAdmission?.argumentSite(node, 1)?.range, witnessEntry, 1)
-                                const value = yield* evalOrBlock(String(expression), scope, state.deps)
-                                if (finiteScalar(value)) {
-                                    if (witnessEntry) {
-                                        writtenName = name
-                                        witnessEntry.scalar = value
-                                        const site = state.sourceAdmission?.argumentSite(node, 0)?.range
-                                        if (site && signature.trim() === name) {
-                                            witnessEntry.nameRange = Object.freeze({ from: site.from, to: site.to, name })
-                                        }
-                                        if (parser.isConstant?.(name)) {
-                                            const [prior] = parser.getUserFunction(name, 0)
-                                            if (prior.type === "literal") witnessEntry.previous = prior.value
-                                        }
-                                    }
-                                    expression = value
-                                }
-                            }
+                    const head = parser.signatureOf?.(signature)
+                    if (head?.bare && !readsDeferred(parseMemo(parser, String(expression), null, scope), evaluator, scope)) {
+                        beginInput(state, node, witnessEntry, 1)
+                        const value = yield* evalOrBlock(String(expression), scope, state.deps)
+                        if (Array.isArray(value) ? value.every(finiteScalar) : finiteScalar(value)) expression = value
+                    }
+                    const scalar = witnessEntry && head?.bare && finiteScalar(expression)
+                    if (scalar) {
+                        const { name } = head
+                        witnessEntry.scalar = expression
+                        const site = state.sourceAdmission?.argumentSite(node, 0)?.range
+                        if (site) witnessEntry.nameRange = Object.freeze({ from: site.from, to: site.to, name })
+                        if (parser.isConstant?.(name)) {
+                            const [prior] = parser.getUserFunction(name, 0)
+                            if (prior.type === "literal" && finiteScalar(prior.value)) witnessEntry.previous = prior.value
                         }
                     }
-                    const capture = finiteScalar(expression) && parser.signatureOf
-                        ? undefined : definitionScope(scope, state.deps.mathEvaluator)
+                    const capture = typeof expression === 'string' ? definitionScope(scope, evaluator) : undefined
                     parser.defineFunction(signature, expression, capture)
-                    state.deps.bindingsChanged?.()
                     if (witnessEntry) {
-                        state.deps.mathEvaluator.endArgument?.(witnessEntry.scalar)
-                        if (writtenName) witnessEntry.writes = parser.recordDefinition?.(writtenName, witnessEntry.line)
-                        else parser.recordRule?.(signature, node, state.sourceAdmission, state.deps.mathEvaluator.parameters?.get(scope))
+                        evaluator.endArgument?.(witnessEntry.scalar)
+                        if (scalar) witnessEntry.writes = parser.recordDefinition?.(head.name, witnessEntry.line)
+                        else parser.recordRule?.(signature, node, state.sourceAdmission, evaluator.parameters?.get(scope))
                     }
                     break
                 }
@@ -749,13 +757,12 @@ function* walkBody(body, rootScope, state, stroke) {
                     throw new Error(`${node.value} takes ${maxArity} argument${maxArity === 1 ? "" : "s"}, but ${node.children.length} were given`)
                 }
 
-                const reader = witnessEntry && state.deps.mathEvaluator.beginArgument ? state.deps.mathEvaluator : null
                 const raw = []
                 const argUses = userFn && state.deps.inFigure ? [] : null
                 for (let i = 0; i < node.children.length; i++) {
                     const child = node.children[i]
                     const domain = target ? "measure" : holeDomain(holes, i)
-                    if (reader) reader.beginArgument(state.sourceAdmission?.argumentSite(node, i)?.range, witnessEntry, i)
+                    const reader = beginInput(state, node, witnessEntry, i)
                     while (true) {
                         try {
                             let read
@@ -839,7 +846,8 @@ function* walkBody(body, rootScope, state, stroke) {
                         prevCallTag = state.callTag
                         state.callTag = state.stmtTag
                     }
-                    const nextFrame = { kind: 'block', body: userFn.body, i: 0, scope: childScope, matched: false }
+                    const nextFrame = { kind: 'block', body: userFn.body, i: 0, scope: childScope, matched: false,
+                        site: { line: node.span?.line, parent: top.site } }
                     if (prevCallTag !== undefined) nextFrame.prevCallTag = prevCallTag
                     if (witnessEntry) {
                         witnessEntry.writes = state.deps.mathEvaluator.bindParameters?.(childScope, userFn.parameters, witnessEntry.line)
@@ -847,7 +855,7 @@ function* walkBody(body, rootScope, state, stroke) {
                         witnessEntry.invocation = nextFrame.context.mark
                         if (state.witnessReturn) nextFrame.returnTo = witnessEntry.invocation
                     }
-                    stack.push(nextFrame)
+                    enterCall(stack, nextFrame)
                 } else if (!target && !state.motionProtocol && !state.touch && instant(state.pace)) {
                     const emitted = runDirectCommand(node.value, spec, args, state, stroke,
                         state.fwOccurrences && node.value === 'fw' ? node : null, witnessEntry)
@@ -872,9 +880,18 @@ function* walkBody(body, rootScope, state, stroke) {
                     const mailbox = state.mailbox
                     if (mailbox) {
                         const pattern = node.value.slice(1, -1)
+                        if (node.meta.standing) {
+                            top.i--
+                            const path = strokeFlush(stroke)
+                            if (path) yield path
+                        }
                         let matchIdx = -1
                         let captures = null
                         for (let i = 0; i < mailbox.length; i++) {
+                            if (mailbox[i].response) {
+                                if (node.meta.standing) matchIdx = i
+                                break
+                            }
                             const result = matchPattern(pattern, mailbox[i].name)
                             if (result !== null) {
                                 matchIdx = i
@@ -882,7 +899,14 @@ function* walkBody(body, rootScope, state, stroke) {
                                 break
                             }
                         }
-                        if (matchIdx !== -1) {
+                        if (matchIdx === -1 && node.meta.standing) {
+                            yield { type: 'mail', pattern, position: [...state.transform.position], rotation: state.transform.rotation }
+                        } else if (mailbox[matchIdx]?.response) {
+                            const { response } = mailbox.splice(matchIdx, 1)[0]
+                            top.body = response.code.ast
+                            top.scope = response.env.scope
+                            yield { type: 'mail', response }
+                        } else if (matchIdx !== -1) {
                             const event = mailbox.splice(matchIdx, 1)[0]
                             const boundCaptures = node.meta.binding
                                 ? [...Object.keys(captures), node.meta.binding] : Object.keys(captures)
@@ -892,7 +916,7 @@ function* walkBody(body, rootScope, state, stroke) {
                             if (node.meta.binding) {
                                 childScope[node.meta.binding] = event.payload
                             }
-                            stack.push({ kind: 'block', body: node.children, i: 0, scope: childScope, matched: false })
+                            stack.push({ kind: 'block', body: node.children, i: 0, scope: childScope, matched: false, site: top.site })
                             if (state.witnessObserver) stack.at(-1).context = top.context
                         }
                     }
@@ -902,7 +926,7 @@ function* walkBody(body, rootScope, state, stroke) {
                             state.deps.inFigure ? guard => (top.guards ??= []).push(guard) : null, witnessEntry)
                         if (holds) {
                             top.matched = true
-                            stack.push({ kind: 'block', body: node.children, i: 0, scope, matched: false })
+                            stack.push({ kind: 'block', body: node.children, i: 0, scope, matched: false, site: top.site })
                             if (state.witnessObserver) stack.at(-1).context = top.context
                         }
                     }
@@ -915,7 +939,8 @@ function* walkBody(body, rootScope, state, stroke) {
 
             case 'Ambient': {
 
-                const selected = yield* evalOrBlock(node.value, scope, state.deps, "word")
+                const selected = node.children[0]?.meta?.standing && !/^['"]/.test(node.value)
+                    ? node.value : yield* evalOrBlock(node.value, scope, state.deps, "word")
                 if (selected === false) break
                 if (selected instanceof Drawing) throw new Error(`${selected.name} is a drawing, not a receiver`)
 
@@ -945,7 +970,7 @@ function* walkBody(body, rootScope, state, stroke) {
                 break
 
             case 'Law':
-                yield* declareLaw(node, scope, state, witnessEntry)
+                yield* declareLaw(node, scope, state, witnessEntry, top.site)
                 break
 
             case 'Declaration':
@@ -1055,16 +1080,6 @@ function* walkPlaces(places, scope, state, stroke) {
     }
 }
 
-function resolveScrewStep(result, pace, draw) {
-    const { turn } = result
-    const screw = turn ?? result.screw
-    if (!screw) return null
-    const { omegaRad, steeringDeg = screw.angleDeg, distance = 0, vDisp = [0, 0, 0], segments = 1 } = screw
-    const linear = distance > 0 && Number.isFinite(pace.speed) ? distance / pace.speed : 0
-    const angular = steeringDeg > 0 && Number.isFinite(pace.turnSpeed) ? steeringDeg / pace.turnSpeed : 0
-    const durationMs = Math.max(linear, angular) * 1000
-    return durationMs > 0 ? { omegaRad, vDisp, durationMs, draw, segments, isPureTurn: !!turn, axial: screw.axial } : null
-}
 
 function propose(cmd, state, transform, args, route) {
     const ctx = { transform, pen: state.pen, headSize: state.headSize, labelSize: state.labelSize,
@@ -1152,9 +1167,8 @@ function commitInstant(state, stroke, from, result, draw, basis, fromWorld, atom
     return out
 }
 
-const stepDistance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
 
-function* runPacedMotion(state, stroke, arm, pass, interval, walk, witness) {
+function* runPacedMotion(state, stroke, arm, pass, { interval, arrival } = {}, walk, witness) {
     const { name, guard, hit, draw } = arm
     const { pen: { color, thickness }, pace: { speed }, headSize } = state
     const flushed = draw || arm.turning ? strokeFlush(stroke) : lift(stroke)
@@ -1173,7 +1187,7 @@ function* runPacedMotion(state, stroke, arm, pass, interval, walk, witness) {
         const step = {
             type: "flow",
             ...prepared.flow,
-            interval, walk,
+            interval, arrival, walk,
             duration: durationMs,
             pass,
             draw,
@@ -1185,6 +1199,7 @@ function* runPacedMotion(state, stroke, arm, pass, interval, walk, witness) {
             tag: state.stmtTag,
         }
         const outcome = yield step
+        arrival = undefined
         adoptRebase(state)
         const { pose: landed, durationMs: actualMs, points } = outcome?.pose ? outcome
             : localLanding(state, step, outcome, arm.convert, state.transform !== departure)
@@ -1226,7 +1241,7 @@ function* runPacedMotion(state, stroke, arm, pass, interval, walk, witness) {
                 requested: request.requested,
                 baseRevision: undefined,
                 guarded: guard != null,
-                paced: true,
+                paced: true, timing: request.timing, segment: request.timing.kind === 'segment',
                 jump: !draw && !pass && !arm.turning,
                 ...(request.extras ?? {}),
             }
@@ -1237,8 +1252,8 @@ function* runPacedMotion(state, stroke, arm, pass, interval, walk, witness) {
                 }
                 break
             }
-            const changed = !identicalPose(admission.pose, request.requested)
-            if (admission.componentMoved || (changed && arm.depositOnSubstitute)) {
+            const journey = admission.journey ?? grantJourney(request.timing, state.transform, request.requested, admission.pose)
+            if (!journey.flight) {
                 const admitted = SE3.clone(admission.pose)
                 if (arm.turning) {
                     state.transform = admitted
@@ -1251,7 +1266,8 @@ function* runPacedMotion(state, stroke, arm, pass, interval, walk, witness) {
                 break
             }
             interval = admission.interval
-            cursor = arm.accept(cursor, admission)
+            arrival = admission.arrival
+            cursor = arm.accept(cursor, admission, journey)
         }
     }
     if (hit) state.close = { loop: guard.loop }
@@ -1276,7 +1292,7 @@ function retainedStart({ u0, from, cutRotation }, pose) {
 function screwPacedArm({ step, from, fromWorld, convert, coupledFlow, name, guard, hit }) {
     const { draw, isPureTurn } = step
     return {
-        name, guard, hit, draw, convert, turning: isPureTurn, depositOnSubstitute: true,
+        name, guard, hit, draw, convert, turning: isPureTurn,
         start: () => ({
             from: [...from.position], r0: from.rotation,
             omegaRad: step.omegaRad, vDisp: step.vDisp, segs: step.segments,
@@ -1303,6 +1319,7 @@ function screwPacedArm({ step, from, fromWorld, convert, coupledFlow, name, guar
             const { omegaRad, vDisp, axial } = c
             const position = screwPosition(c.from, c.r0, omegaRad, vDisp, 1)
             return {
+                timing: { kind: 'sweep' },
                 requested: { rotation: turnRotation(c.r0, omegaRad, 1, axial), position },
                 extras: isPureTurn ? { turn: omegaRad, axial } : {
                     screw: { omegaRad, vDisp },
@@ -1314,7 +1331,7 @@ function screwPacedArm({ step, from, fromWorld, convert, coupledFlow, name, guar
     }
 }
 
-function linearPacedArm({ from, to, advance, convert, fromWorld, coupledFlow, name, guard, hit, draw }) {
+function linearPacedArm({ from, to, distance, advance, convert, fromWorld, coupledFlow, name, guard, hit, draw }) {
     return {
         name, guard, hit, draw, convert,
         start: () => ({
@@ -1322,7 +1339,7 @@ function linearPacedArm({ from, to, advance, convert, fromWorld, coupledFlow, na
             to: [to.position[0], to.position[1], to.position[2]],
             rot: to.rotation,
             advance,
-            dist: stepDistance(from.position, to.position),
+            dist: distance,
             coupled: coupledFlow,
             fromWorld,
         }),
@@ -1350,15 +1367,14 @@ function linearPacedArm({ from, to, advance, convert, fromWorld, coupledFlow, na
                 dist: stepDistance(pose.position, next.position),
             }
         },
-        request: c => ({ requested: { rotation: c.rot, position: c.to } }),
-        accept: (c, admission) => {
-            const same = identicalPose(admission.pose, { position: c.to, rotation: c.rot })
+        request: c => ({ requested: { rotation: c.rot, position: c.to }, timing: { kind: 'segment' } }),
+        accept: (c, admission, journey) => {
             return {
                 ...c, coupled: admission.coupledFlow ?? null,
-                ...(!same && { advance: null, u0: 0, durMs: undefined }),
+                ...(journey.substituted && { advance: null, u0: 0, durMs: undefined }),
                 to: [...admission.pose.position],
                 rot: admission.pose.rotation,
-                dist: stepDistance(c.from, admission.pose.position),
+                dist: journey.flight.distance,
             }
         },
     }
@@ -1391,9 +1407,7 @@ function* runCommand(cmd, spec, name, args, state, stroke, baseRevision, witness
         return world.position[2]
     }
     if (target) {
-        if (state.reuseStroke && args.length === 1 && (typeof args[0] === 'string' || isBeing(args[0]))) state.reuseStroke = false
-
-        args = [yield* bindTarget(args, state, sampleCursor)]
+        args = yield* bindTarget(args, state, sampleCursor, spec)
         if (!sample) sampleCursor()
     } else adoptRebase(state)
     const from = spec.relative && state.motionProtocol && state.deps.departure
@@ -1451,26 +1465,20 @@ function* runCommand(cmd, spec, name, args, state, stroke, baseRevision, witness
         ? {
             ...result,
             transform: {
-                rotation: patch.rotation ? (convert?.toLocalRotation(patch.rotation) ?? patch.rotation) : from.rotation,
+                rotation: spec.relative && !route ? state.transform.rotation :
+                    patch.rotation ? (convert?.toLocalRotation(patch.rotation) ?? patch.rotation) : from.rotation,
                 position: position ? (convert?.toLocalPoint(position) ?? position) : from.position,
             },
         }
         : result
     const draw = draws(state, requested)
     const pass = Boolean(requested.travel && !requested.jump && state.lens)
-    const wantsPaced = requested.travel === "segment" && Number.isFinite(state.pace.speed)
-    const offeredStep = resolveScrewStep(requested, state.pace, draw)
-    const requestPaced = Boolean(requested.transform) &&
-        ((wantsPaced && stepDistance(from.position, requested.transform.position) > 0) || Boolean(offeredStep))
-    let atomicCouple = false
-    let coupledFlow = null
-    let interval
+    const timing = offerTiming(requested, state.pace, draw)
+    let admission
     let walk = spec.walk && !guard ? args[0] : null
 
-    let operation = requested
-    let substituted = false
     if (requested.transform && state.motionProtocol) {
-        const admission = yield {
+        admission = yield {
             type: "motion",
             command: name,
             from: state.transform,
@@ -1481,7 +1489,7 @@ function* runCommand(cmd, spec, name, args, state, stroke, baseRevision, witness
             jump: Boolean(requested.travel && !draw && !pass),
             segment: requested.travel === 'segment',
             points: requested.points,
-            paced: requestPaced,
+            timing, paced: !!grantJourney(timing, from, requested.transform).flight,
             turn: requested.turn?.omegaRad,
             axial: requested.turn?.axial ?? requested.screw?.axial,
             screw: requested.travel === 'screw' ? { omegaRad: requested.screw.omegaRad, vDisp: requested.screw.vDisp } : null,
@@ -1508,40 +1516,36 @@ function* runCommand(cmd, spec, name, args, state, stroke, baseRevision, witness
             }
             return
         }
-        if (admission.componentMoved) atomicCouple = true
-        if (admission.coupledFlow) coupledFlow = admission.coupledFlow
-        interval = admission.interval
-        const admittedPose = SE3.clone(admission.pose)
-        substituted = !identicalPose(admittedPose, requested.transform)
-        if (coupledFlow || substituted) walk = null
+    }
+    const { flight, substituted } = admission?.journey ??
+        grantJourney(timing, from, requested.transform, admission?.pose)
+    const coupledFlow = admission?.coupledFlow
+    if (coupledFlow || substituted) walk = null
+    let operation = requested
+    if (admission) {
+        const transform = SE3.clone(admission.pose)
         operation = substituted
-            ? requested.travel
-                ? { transform: admittedPose, travel: requested.travel, jump: requested.jump }
-                : { transform: admittedPose }
-            : { ...requested, transform: admittedPose }
+            ? { transform, travel: requested.travel, jump: requested.jump }
+            : { ...requested, transform }
     }
-    const screwStep = substituted ? null : offeredStep
-
     if (witness) witness.draw = draw
-    if (screwStep && !atomicCouple && operation.transform) {
+    if (flight?.kind === 'sweep') {
         return yield* runPacedMotion(state, stroke, screwPacedArm({
-            step: screwStep, from, fromWorld, convert: basis, coupledFlow, name, guard, hit,
-        }), pass, interval, walk, witness)
+            step: flight, from, fromWorld, convert: basis, coupledFlow, name, guard, hit,
+        }), pass, admission, walk, witness)
     }
 
-    const flowDist = wantsPaced && !atomicCouple && operation.transform
-        ? stepDistance(from.position, operation.transform.position) : 0
-    if (flowDist > 0) {
+    if (flight?.kind === 'segment') {
         return yield* runPacedMotion(state, stroke, linearPacedArm({
-            from, to: operation.transform, convert: basis, fromWorld, coupledFlow, name, guard, hit,
-            advance: walk != null ? null : hit && operation.advance != null ? Math.sign(operation.advance) * flowDist : operation.advance,
+            from, to: operation.transform, distance: flight.distance, convert: basis, fromWorld, coupledFlow, name, guard, hit,
+            advance: walk != null ? null : hit && operation.advance != null ? Math.sign(operation.advance) * flight.distance : operation.advance,
             draw,
-        }), pass, interval, walk)
+        }), pass, admission, walk)
     }
 
     if (operation.travel && hit) state.close = { loop: guard.loop }
     if (witness) witness.sweep = operation.turn
-    const out = commitInstant(state, stroke, from, operation, draw, basis, fromWorld, atomicCouple)
+    const out = commitInstant(state, stroke, from, operation, draw, basis, fromWorld, admission?.componentMoved)
     if (out) yield* out
 }
 

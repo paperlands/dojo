@@ -9,6 +9,9 @@ import { stepLine, witnessLines } from '../../../assets/js/editor/witness-lines.
 import { visitCue } from '../../../assets/js/turtling/visit_cue.js'
 import { evaluateCandidate } from '../../../assets/js/turtling/detached_eval.js'
 import { familyAt } from '../../../assets/js/editor/parameter-passage.js'
+import { scalarOverview, scalarPassage } from '../../../assets/js/editor/binding-passage.js'
+import { createVisitComparison } from '../../../assets/js/editor/visit-comparison.js'
+import { operandsOf } from '../../../assets/js/turtling/witness.js'
 
 function read(source, head) {
     const field = createWitnessField()
@@ -53,6 +56,47 @@ end`
         assert.equal(field.state.visitIndex, 3)
         assert.equal(view().cue.measure.value, 50)
         assert.deepEqual(view().lens.links, [])
+    }
+})
+
+test('one overview traversal agrees with the individual passages through guards, aliases and renewals', () => {
+    const source = `fn size 10
+loop 12 do
+  fn size size+1
+  fn width size*2
+  when size>12 do
+    fw width
+  end
+  rt size+width
+end`
+    for (const head of [source.indexOf('size size') + 1, source.indexOf('+1') + 2]) {
+        const { field, witness } = read(source, head)
+        const { passage, visits, term } = field.state
+        const overview = scalarOverview(witness, visits, term)
+        const rows = new Set(passage.members.flatMap(member => member.moves))
+        assert.deepEqual(overview.moves, [...rows].sort((a, b) => a.seq - b.seq))
+        assert.ok(rows.size > visits.length)
+        for (const row of witness.sightings) for (const input of operandsOf(row))
+            assert.equal(overview.consumes(input), passage.consumes(input))
+        assert.equal(scalarOverview({ ...witness, truncated: true }, visits, term), null)
+
+        const state = cm.EditorState.create({ doc: source })
+        const comparison = createVisitComparison()
+        comparison.select(field.state, state.doc, true)
+        const from = source.indexOf('+1') + 1
+        const change = { from, to: from + 1, insert: '123' }
+        const { changes, newDoc } = state.update({ changes: change })
+        const trial = evaluateCandidate(newDoc.toString(), termInspection)
+        assert.ok(comparison.preview(newDoc.toString(), trial.witness, changes, change))
+        const series = comparison.read(field.state), { scrub } = series
+        assert.ok(scrub.back)
+        const detail = scalarPassage(scrub.witness, scrub.visits, scrub.term)
+        assert.ok(detail)
+        const preview = projectWitnessView(field.state, series)
+        const control = projectWitnessView(field.state, { ...series, scrub: { ...scrub, passage: detail } })
+        assert.ok(preview.lens.effects.length > 0)
+        assert.deepEqual(preview.lens.effects, control.lens.effects)
+        field.dispose()
     }
 })
 
@@ -113,6 +157,21 @@ end`
     assert.deepEqual(kept.view(1).lens.effects[0].values, [17])
     assert.equal(kept.view(1).cue.segments.length, 1)
     assert.equal(dropped.view(1).cue, null)
+})
+
+test('a discarded use cannot borrow a live sibling of the same parameter', () => {
+    const source = 'fn twice[x] x*2\nfn first[a,b] a\ndef jump s do\n fw first(twice(s),twice(s))\nend\njump 5'
+    const live = read(source, source.indexOf('(s)') + 1)
+    const unused = read(source, source.lastIndexOf('(s)') + 1)
+    assert.equal(live.view(0).lines.get(4), '→ 10')
+    const { lens, cue, lines } = unused.view(0)
+    assert.equal(lens.observation.value, 5)
+    assert.equal(lens.term.from, source.lastIndexOf('(s)') + 1)
+    assert.equal(cue, null)
+    assert.equal(lines.size, 0)
+    assert.ok(!lens.spans.some(s => s.from === live.field.state.term.from))
+    const formal = familyAt(live.witness, 3, source.indexOf('s do'))
+    assert.equal(formal.family.ink.sightings.length, 1)
 })
 test('the written input identifies the specific application even when its sibling has the same value', () => {
     const source = 'fn square(x) x*x\nfw square(5)+square(5)'
@@ -195,8 +254,8 @@ test('a scalar canvas preview can be borrowed, cancelled, selected and dragged w
     t.after(() => shell.dispose())
     view.state = cm.EditorState.create({ doc: source, extensions: shell.extensions })
     view.dispatch({ selection: { anchor: source.indexOf('d ') } })
-    shell.onSelection(view.state.selection, false)
-    t.mock.timers.tick(200)
+    shell.onSelection(view.state.selection, false, "inspect")
+    t.mock.timers.tick(500)
     const field = shell.faces.witness
     const { term } = field.read()
     assert.ok(field.watch(term))

@@ -16,13 +16,22 @@ const rail = ray(O, Z), positiveDepth = { nonzero: ['z'] }
 const dancer = [81,36,60], mark = [90,0,0], p = [0,0,600]
 const close = (a,b) => assert.ok(Math.abs(a-b) < 1e-7, `${a} != ${b}`)
 
-test('studying equations does not offer them to the ordinary executor', () => {
-    assert.equal(parseProgram(source).at(-1).children[0].type, 'Error')
+test('the detached study retains both sides instead of dispatching a runtime law', () => {
+    const ordinary = parseProgram(source).at(-1).children[0]
+    assert.equal(ordinary.type, 'Law')
+    assert.equal(ordinary.value, 'equation')
     assert.equal(parseProgram(source, { equations: true }).at(-1).children[0].type, 'Equation')
     assert.throws(() => relationship('def bad a do\n fw 2\nend'), /measurement/)
     assert.throws(() => relationship('def bad a do\n let foo(a) = 0\nend'))
 })
 
+test('a change of scale cannot widen the accepted diagonal', () => {
+    for (const k of ['1', '1/1000000000', '-1000000']) {
+        const section = relationship(`def diagonal p do\n let ${k}*(p.y-p.x)=0\nend`).section([null])
+        assert.equal(section.check([0,1,0]), false)
+        assert.equal(section.check([0,1e-7,0]), true)
+    }
+})
 test('the same authored equality asks for a viewpoint, an actor or a mark', () => {
     const pin = beneath.section([null,dancer,mark], positiveDepth)
     const person = beneath.section([p,null,mark])

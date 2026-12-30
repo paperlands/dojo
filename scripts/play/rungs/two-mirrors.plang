@@ -1,0 +1,43 @@
+hide
+let O = (0,0)
+jmpto 60 60
+let hand
+let hand.z = 0
+let distance(hand,O) = 60*sqrt(2)
+jmpto 0 0
+
+def journey normals do
+  hide
+  fn g 1
+  loop n in normals do
+    fn g n*g
+  end
+  fn carry(ink) act(g,ink)
+end
+
+fn across (100,0)*(0,0)
+
+def orbit trip ink n do
+  hide
+  path act(across,ink)
+  when n > 1 do
+    orbit trip trip.carry(ink) n-1
+  end
+end
+
+color silver
+let still = path((-90,0),(90,0))
+let moving = path((-hand.x,-hand.y),(hand.x,hand.y))
+color steelblue
+let ab = journey path((0,1),(-hand.y,hand.x))
+let ba = journey path((-hand.y,hand.x),(0,1))
+let leaf = path((8,0),(55,7),(77,0),(32,-4),(8,0),(60,2))
+color teal
+let wheel = orbit ab leaf 12
+bold 2
+let forward = ab.carry(leaf)
+color coral
+let reverse = ba.carry(leaf)
+color gold
+bold 5
+let handle = path((hand.x-3,hand.y),(hand.x+3,hand.y))

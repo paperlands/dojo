@@ -25,8 +25,6 @@ function rig(source = "fw 10\nwait 1\nfw 5") {
     const scheduler = buildWorld()
     const compositor = createCompositor(scheduler, stage(), { focus: { kindled: null } })
     const turtle = { scheduler, compositor }
-    // Exactly what Turtle._ensureScheduler wires: a seat edge re-asks the lease.
-    scheduler.root._onSeatChange = () => compositor.verifyHold()
     scheduler.hotSwapChild("A", fork("A", source))
     // The meta root's own generator ends on the first tick; settle it so each test's
     // clock starts from a world with only the seat in it.
@@ -44,14 +42,14 @@ const pause = (turtle) => {
 
 describe("the reading is derived, not remembered", () => {
     test("a finished play keeps its elapsed time while the tick clock moves", () => {
-        const { turtle, scheduler } = rig("fw 10\nwait 0.2\nfw 5")
+        const { turtle, scheduler, compositor } = rig("fw 10\nwait 0.2\nfw 5")
         scheduler.tick(0)
         scheduler.tick(200)
         assert.equal(scheduler.done, true)
         const end = playOf(turtle, "A")
         assert.equal(end.phase, "finished")
 
-        scheduler.lastTickTime = 9000      // an idle/camera frame moved the tick clock
+        compositor.scrubTo(9000)      // an idle/camera frame moved the tick clock
         scheduler.tick(9000)
         assert.equal(playOf(turtle, "A").ms, end.ms, "the settled clock survives idle work")
     })
@@ -241,7 +239,6 @@ function dialRig(source, { admit = null, second = null } = {}) {
     const scheduler = buildWorld(admit ? { admit } : {})
     const compositor = createCompositor(scheduler, stage(), { focus: { kindled: null } })
     const turtle = { scheduler, compositor }
-    scheduler.root._onSeatChange = () => compositor.verifyHold()
     const code = source
     const dial = createDial(turtle, {
         seat: () => ({ slot: "A", name: "A", code }),

@@ -1,0 +1,97 @@
+hide
+let base = 3600
+let flow = 250
+let drift = 18
+let pitch = 180
+let shear = 1
+let twist = 120
+let carry = 0
+let scout = 1/2
+fn seat(bank,eye,boat) eye
+
+let clock
+let t = clock.x/20
+
+fn square(k,t) base+1000*k-flow*t
+fn phase(k,t) pitch*(shear*k-flow*t/1000)
+fn bend(k,t) (twist*180/(pi*pitch))*(sin(phase(k,0))-sin(phase(k,t)))
+fn angle(k,t) 90*t+bend(k,t)
+fn center(t) drift*(t-4)
+fn offset(x,r,a) (x+r*cos(a),r*sin(a))
+fn water(k,t) offset(center(t),sqrt(square(k,t)),angle(k,t))
+
+let stone = (0,74)
+let eddy = (center(t),0)
+let leaf = water(0,t)
+let reed = water(1,t)
+let seed = water(2,t)
+let foam = water(scout,t)
+
+fn squared(p) dot(p,p)
+fn parcel(s,t) (s+flow*t-base)/1000
+fn spin(s) (90+twist*(flow/1000)*cos(phase(parcel(s,t),t)))*pi/180
+fn current(p) [drift,0,0]-p*flow/(2*squared(p))+spin(squared(p))*[-p.y,p.x,0]
+let atStone = current(stone.position-eddy.position)
+let atLeaf = current(leaf.position-eddy.position)
+let radius = sqrt(base-carry*flow*t)
+let atGate = current([radius,0,0])
+let gateSpeed = drift-carry*flow/(2*radius)
+let crossing = 2*pi*radius*(atGate.x-gateSpeed)
+let material = squared(leaf.position-eddy.position)+flow*t
+
+let aboard = seat(stone.position,eddy.position,leaf.position)
+let moving = seat([0,0,0],[drift,0,0],atLeaf)
+fn here(p) (p.x-aboard.x,p.y-aboard.y)
+let gold = here(leaf.position)
+let blue = here(reed.position)
+let red = here(seed.position)
+let tealDot = here(foam.position)
+let hub = here(eddy.position)
+let bank = here(stone.position)
+
+let inner = base-500-carry*flow*t
+let outer = inner+1000
+fn inside(s) (s>=inner)*(s<outer)
+let visitor = inside(square(0,t))+2*inside(square(1,t))+3*inside(square(2,t))
+
+color silver
+fn ring(r,a) (hub.x+r*cos(a),hub.y+r*sin(a))
+fn low(a) ring(sqrt(inner),a)
+fn high(a) ring(sqrt(outer),a)
+let rim = path(high,steps(0..360,64))
+let lip = path(low,steps(0..360,64))
+let gate = path(low(0),high(0))
+let axis = path((hub.x-3,hub.y),(hub.x+3,hub.y))
+
+fn wing(v) [-v.y/10,v.x/10,0]
+fn head(p,q) q+(p-q)/5
+fn arrow(p,q) path(p,q,head(p,q)+wing(q-p),q,head(p,q)-wing(q-p))
+fn vane(p,v) arrow(p,p+(v-moving)/6)
+let station = (hub.x+radius,hub.y)
+color teal
+let vaneAtGate = vane(station.position,atGate)
+color slategray
+let vaneAtStone = vane(bank.position,atStone)
+bold 3
+let rock = path((bank.x-6,bank.y),(bank.x,bank.y+5),(bank.x+6,bank.y),(bank.x,bank.y-5),(bank.x-6,bank.y))
+bold 1
+color goldenrod
+let vaneAtLeaf = vane(gold.position,atLeaf)
+let trail = trace gold world
+bold 5
+let grain = path((gold.x-2,gold.y),(gold.x+2,gold.y))
+color steelblue
+let stalk = path((blue.x,blue.y-2),(blue.x,blue.y+2))
+color coral
+let pod = path((red.x-2,red.y-1),(red.x+2,red.y+1))
+color teal
+bold 2
+let bubble = path((tealDot.x-3,tealDot.y),(tealDot.x+3,tealDot.y))
+
+as clock do
+  hide
+  loop 64 do
+    wait 0.125
+    jmp 2.5
+  end
+end

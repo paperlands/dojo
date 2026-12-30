@@ -306,7 +306,58 @@ function paintGhostRibbon(sink, buckets, palette, intensity) {
     }
 }
 
-function paintRadiantSegments(sink, projected, palette, { intensity, halo, tone = 'hearth', progress = 0, continuous = false }) {
+function wetStrokes(segments, project) {
+    const strokes = []
+    let group
+    for (const { from, to, color, thickness } of segments) {
+        if (color === 'transparent' || color === '#00000000') continue
+        const line = project(from, to)
+        if (!line) continue
+        const [[x, y], [u, v]] = line
+        if (x === u && y === v) continue
+        if (!group || group.color !== color || group.thickness !== thickness) {
+            group = { color, thickness, runs: [], left: x, right: x, top: y, bottom: y }
+            strokes.push(group)
+        }
+        group.left = Math.min(group.left, x, u)
+        group.right = Math.max(group.right, x, u)
+        group.top = Math.min(group.top, y, v)
+        group.bottom = Math.max(group.bottom, y, v)
+        const tail = group.runs.at(-1)
+        const tip = tail?.at(-1)
+        if (tip && tip[0] === x && tip[1] === y) tail.push(line[1])
+        else group.runs.push([line[0], line[1]])
+    }
+    return strokes
+}
+
+function paintWet(strokes, { sink, palette, intensity }, fallback) {
+    for (const { runs, color, thickness, left, right, top, bottom } of strokes) {
+        const pigment = color ?? fallback ?? palette.ink
+        const rgb = resolveColorRgb(pigment, paletteRgb(palette, 'ink'))
+        const gleam = rgb.map(c => Math.round(c + (255 - c) * .78))
+        const space = Math.min(1, Math.sqrt(12 / runs.length))
+        const width = Math.min(48, Math.max(1.2, thickness ?? 2)) * (.65 + .35 * space)
+        const shine = linearPaint([left, top], [right, bottom], [
+            [0, gleam, .08], [.64, gleam, .64], [1, gleam, .12],
+        ], intensity * space, solidPaint(gleam, rgbStr(gleam), .22 * intensity * space))
+        sink.strokePolyline(runs, [
+            { width: width + .85, paint: solidPaint(rgb, pigment, .15 * intensity * space) },
+            { width, paint: solidPaint(rgb, pigment, (.49 + .25 * space) * intensity) },
+            { width: Math.min(.92, width * .35), paint: shine },
+        ])
+    }
+}
+
+function spreadGlow(bands, spread, count = bands.length - 1) {
+    if (spread === 1) return
+    for (let i = 0; i < count; i++) {
+        bands[i].width *= spread
+        bands[i].paint.alpha *= spread
+    }
+}
+
+function paintRadiantSegments(sink, projected, palette, { intensity, halo, tone = 'hearth', progress = 0, spread = 1, continuous = false }) {
     if (!projected.length || intensity <= 1e-3) return
     const isKindle = tone === 'kindle'
     const sunRgb = paletteRgb(palette, 'sun')
@@ -317,7 +368,7 @@ function paintRadiantSegments(sink, projected, palette, { intensity, halo, tone 
 
     if (tone === 'receding') {
         sink.strokePolyline(projected, [{
-            width: 3.2, paint: solidPaint(paletteRgb(palette, 'base'), palette.base, .68 * intensity),
+            width: 3.2, paint: solidPaint(paletteRgb(palette, 'base'), palette.base, .56 * intensity),
         }])
         return
     }
@@ -325,7 +376,7 @@ function paintRadiantSegments(sink, projected, palette, { intensity, halo, tone 
     if (tone === 'ash') {
         const bands = []
         if (!palette.light) {
-            bands.push({ width: 4.2, paint: solidPaint(sunRgb, palette.sun, 0.12 * intensity * (1 - 0.45 * progress)) })
+            bands.push({ width: 4.2 * spread, paint: solidPaint(sunRgb, palette.sun, 0.12 * intensity * (1 - 0.45 * progress)) })
         }
         bands.push({
             width: 1.35,
@@ -351,16 +402,11 @@ function paintRadiantSegments(sink, projected, palette, { intensity, halo, tone 
     }
 
     if (tone === 'continuation') {
-        const bands = palette.light
-            ? [
-                { width: 3.4, paint: solidPaint(haloRgb, halo, 0.14 * intensity) },
-                { width: 1.2, paint: solidPaint(haloRgb, halo, 0.72 * intensity) },
-            ]
-            : [
-                { width: 6.4, paint: solidPaint(haloRgb, halo, 0.09 * intensity) },
-                { width: 2.2, paint: solidPaint(haloRgb, halo, 0.16 * intensity) },
-                { width: 1.2, paint: solidPaint(haloRgb, halo, 0.66 * intensity) },
-            ]
+        const filament = haloRgb.map((c, i) => Math.round(.64 * c + .36 * inkRgb[i]))
+        const bands = [
+            { width: palette.light ? 3 : 5, paint: solidPaint(haloRgb, halo, .08 * intensity) },
+            { width: 1, paint: solidPaint(filament, rgbStr(filament), .74 * intensity) },
+        ]
         sink.strokePolyline(projected, bands, continuous ? undefined : { dash: CONTINUATION_DASH })
         return
     }
@@ -394,6 +440,7 @@ function paintRadiantSegments(sink, projected, palette, { intensity, halo, tone 
         })
         bands.push({ width: isKindle ? 1.95 : 1.75, paint: solidPaint(moonRgb, palette.moon, (isKindle ? 0.96 : 0.91) * intensity) })
     }
+    spreadGlow(bands, spread)
     sink.strokePolyline(projected, bands)
 }
 
@@ -500,7 +547,7 @@ export function projectHeadPose(pose, projectPoint, {
     return { origin, contour, keel, center, tailMid, span }
 }
 
-function paintProjectedHead(sink, geom, { palette, intensity, progress = 0, tone = 'hearth', compact = false, pool = true, halo = null }) {
+function paintProjectedHead(sink, geom, { palette, intensity, progress = 0, spread = 1, tone = 'hearth', compact = false, pool = true, halo = null }) {
     if (!geom || intensity <= 1e-3) return
     const { contour, keel, center, tailMid, span } = geom
     const nose = contour[0]
@@ -514,6 +561,17 @@ function paintProjectedHead(sink, geom, { palette, intensity, progress = 0, tone
     const ghostColor = palette.moon
     const calm = isGhost ? (compact ? 0.56 : 0.78) : (compact ? 0.72 : 1)
 
+    if (tone === 'wet') {
+        const tint = halo ?? palette.sun
+        const rgb = haloRgbOf(tint, palette)
+        sink.fillPoly(contour, {
+            closed: true,
+            fill: linearPaint(tailMid, nose, [[0, rgb, .08], [.72, rgb, .36], [1, rgb, .82]],
+                intensity, solidPaint(rgb, tint, .34 * intensity)),
+            afterStrokes: [{ width: 1, paint: solidPaint(rgb, tint, .76 * intensity) }],
+        })
+        return
+    }
     if (tone === 'continuation') {
         const tint = halo ?? palette.sun
         const rgb = haloRgbOf(tint, palette)
@@ -576,7 +634,7 @@ function paintProjectedHead(sink, geom, { palette, intensity, progress = 0, tone
 
     const poolRgb = sunRgb
     const bloom = isGhost ? 1 : HEAD_BLOOM
-    const poolR = Math.max(9, span * (isKindle ? 2.15 + 0.55 * progress : (isGhost ? 1.55 : 1.85)) * (compact ? 0.78 : 1))
+    const poolR = spread * Math.max(9, span * (isKindle ? 2.15 + 0.55 * progress : (isGhost ? 1.55 : 1.85)) * (compact ? 0.78 : 1))
     if (pool) sink.fillDisc(center, poolR, {
         paint: radialPaint(center, poolR, [
             [0, poolRgb, (isKindle ? (palette.light ? 0.19 : 0.34) : (isGhost ? (palette.light ? 0.10 : 0.22) : (palette.light ? 0.13 : 0.24))) * calm * bloom],
@@ -632,6 +690,7 @@ function paintProjectedHead(sink, geom, { palette, intensity, progress = 0, tone
     const beforeStrokes = []
     if (outer) beforeStrokes.push(outer)
     if (mid) beforeStrokes.push(mid)
+    spreadGlow(beforeStrokes, spread, beforeStrokes.length)
 
     sink.fillPoly(contour, {
         fanOrigin: notch,
@@ -856,7 +915,7 @@ function paintTurnBeam(sink, { origin, head, beamEnd, beamScale, coneL, coneR },
     }])
 }
 
-function paintProjectedTurnGuide(sink, geom, { palette, intensity, progress = 0, isFlash = false, compact = false, tone = null, color = null }) {
+function paintProjectedTurnGuide(sink, geom, { palette, intensity, progress = 0, spread = 1, isFlash = false, compact = false, tone = null, color = null }) {
     const { turn, origin, arcPts, head } = geom
     const sunRgb = paletteRgb(palette, 'sun')
     const moonRgb = paletteRgb(palette, 'moon')
@@ -869,7 +928,7 @@ function paintProjectedTurnGuide(sink, geom, { palette, intensity, progress = 0,
     let coreColor = palette.light ? palette.ack : palette.moon
     let arcAccentRgb = turn.rollOnly ? sunRgb : ackRgb
     let arcAccentColor = turn.rollOnly ? palette.sun : palette.ack
-    if (tone === 'continuation') {
+    if (tone === 'continuation' || tone === 'wet') {
         accentColor = color ?? palette.sun
         accentRgb = haloRgbOf(accentColor, palette)
         arcAccentRgb = accentRgb
@@ -937,6 +996,7 @@ function paintProjectedTurnGuide(sink, geom, { palette, intensity, progress = 0,
                 { width: 3.4, paint: solidPaint(arcAccentRgb, arcAccentColor, 0.48 * intensity) },
                 { width: 1.55, paint: solidPaint(coreRgb, coreColor, 0.92 * intensity) },
             ]
+        spreadGlow(arcBands, spread)
         sink.strokePolyline([arcPts], arcBands, { dash: [] })
 
         if (turn.rollOnly) {
@@ -968,6 +1028,7 @@ function paintProjectedTurnGuide(sink, geom, { palette, intensity, progress = 0,
             palette,
             intensity,
             progress,
+            spread,
             tone: tone ?? (isFlash ? 'kindle' : 'hearth'),
             compact,
             pool: tone ? false : geom.arrival === true,
@@ -988,6 +1049,7 @@ function paintCueLayer(env, { envelope, count, solve, unstable = null, build, dr
         palette: env.palette ?? readCuePalette(),
         sink: env.sink ?? canvas2dSink(env.drawCtx),
         progress: envelope.progress(env.now),
+        spread: envelope.spread?.(env.now) ?? 1,
     })
 }
 
@@ -1021,6 +1083,7 @@ export function makeStrokeLayer({ segments, tone = 'hearth', envelope, frameId =
                 count: list.length,
                 solve,
                 build: (e) => {
+                    if (tone === 'wet') return wetStrokes(list, e.project)
                     if (tone === 'ghost') return prepareGhostRibbon(list, e.project)
                     const projected = projectSegments(list, e.project)
                     return continuous ? projected : admitStrokes(projected)
@@ -1028,11 +1091,13 @@ export function makeStrokeLayer({ segments, tone = 'hearth', envelope, frameId =
                 draw: (items, parts) => {
                     if (tone === 'ghost') return paintGhostRibbon(parts.sink, items, parts.palette, parts.intensity)
                     const resolvedHalo = explicitTint ?? (tone === 'peer' ? null : resolveHalo(parts.palette, frameId, parts.env.inkOf))
+                    if (tone === 'wet') return paintWet(items, parts, explicitTint ?? (parts.palette.light ? parts.palette.ink : 'silver'))
                     paintRadiantSegments(parts.sink, items, parts.palette, {
                         intensity: parts.intensity,
                         halo: resolvedHalo,
                         tone, continuous,
                         progress: parts.progress,
+                        spread: parts.spread,
                     })
                 },
             })
@@ -1095,12 +1160,9 @@ export function makeRelationLayer({ spans, envelope, tone, trimPins = false }) {
                 },
                 draw(items, { sink, palette, intensity, env }) {
                     const lines = trimPins ? relationLines(items, env.clearance) : items
-                    if (!lines.length) return
-                    const rgb = tone === 'peer' ? peerCueRgb(palette) : paletteRgb(palette, 'sun')
-                    sink.strokePolyline(lines, [
-                        { width: 5, paint: solidPaint(rgb, rgbStr(rgb), 0.15 * intensity) },
-                        { width: 1.5, paint: solidPaint(rgb, rgbStr(rgb), intensity) },
-                    ])
+                    paintRadiantSegments(sink, lines, palette, {
+                        tone, intensity, halo: tone === 'peer' ? null : palette.sun,
+                    })
                 },
             })
         },
@@ -1153,6 +1215,7 @@ export function makeHeadLayer({
                             palette: parts.palette,
                             intensity: parts.intensity,
                             progress: parts.progress,
+                            spread: parts.spread,
                             tone,
                             compact,
                             pool,
@@ -1349,7 +1412,7 @@ function paintProjectedAnchor(sink, item, { palette, intensity, tone = 'ghost', 
     })
 }
 
-export function makeAnchorLayer({ anchors, tone = 'ghost', envelope, gapPx = 10, guard = null, color = null, halo = null }) {
+export function makeAnchorLayer({ anchors, tone = 'ghost', envelope, gapPx = 10, guard = null, color = null, halo = null, overInk = false }) {
     const list = anchors ?? []
     const solve = createSolve()
     const explicitTint = color ?? halo
@@ -1378,6 +1441,12 @@ export function makeAnchorLayer({ anchors, tone = 'ghost', envelope, gapPx = 10,
                 draw: (items, parts) => {
                     for (let i = 0; i < items.length; i++) {
                         if (guard && !guard(items[i], parts.env)) continue
+                        if (overInk && items[i].kind === 'bead') {
+                            const { sink, palette, intensity } = parts
+                            sink.strokePolyline([ringRun(items[i].center, 5, 18)], [{
+                                width: 2.5, paint: solidPaint(paletteRgb(palette, 'base'), palette.base, 0.96 * intensity),
+                            }], { closed: true })
+                        }
                         paintProjectedAnchor(parts.sink, items[i], {
                             palette: parts.palette,
                             intensity: parts.intensity,
@@ -1438,31 +1507,30 @@ const composedTurn = (a, b) => ({ ...a, end: b.end, angleRad: a.angleRad + b.ang
 
 const vertexKey = (p) => `${Math.round(p[0] / PIVOT_VERTEX_EPS)},${Math.round(p[1] / PIVOT_VERTEX_EPS)},${Math.round(p[2] / PIVOT_VERTEX_EPS)}`
 
-function pivotStacks(visible) {
-    const stacks = []
+function composePivots(turns) {
+    const pivots = []
+    for (const turn of turns.slice().sort((a, b) => a.seq - b.seq)) {
+        const last = pivots.at(-1)
+        if (last && continues(last.turn, turn)) last.turn = composedTurn(last.turn, turn)
+        else pivots.push({ turn })
+    }
+    return pivots
+}
+
+function pivotStacks(turns) {
     const byVertex = new Map()
-    for (let i = 0; i < visible.length; i++) {
-        const v = visible[i]
-        const key = vertexKey(v.turn.position)
-        let stack = byVertex.get(key)
-        if (!stack) {
-            stack = { origin: v.origin, pivots: [] }
-            byVertex.set(key, stack)
-            stacks.push(stack)
+    for (let i = 0; i < turns.length; i++) {
+        const turn = turns[i], key = vertexKey(turn.position)
+        let group = byVertex.get(key)
+        if (!group) {
+            group = { position: turn.position, turns: [], indices: [], exact: true }
+            byVertex.set(key, group)
         }
-        stack.pivots.push(v.turn)
+        group.turns.push(turn)
+        group.indices.push(i)
+        if (group.exact && turn.position.some((n, j) => n !== group.position[j])) group.exact = false
     }
-    for (let i = 0; i < stacks.length; i++) {
-        const turns = stacks[i].pivots.sort((a, b) => a.seq - b.seq)
-        const pivots = []
-        for (let j = 0; j < turns.length; j++) {
-            const last = pivots[pivots.length - 1]
-            if (last && continues(last.turn, turns[j])) last.turn = composedTurn(last.turn, turns[j])
-            else pivots.push({ turn: turns[j] })
-        }
-        stacks[i].pivots = pivots
-    }
-    return stacks
+    return Array.from(byVertex.values(), group => ({ ...group, pivots: composePivots(group.turns) }))
 }
 
 function pivotFans(stacks) {
@@ -1471,33 +1539,43 @@ function pivotFans(stacks) {
     return fans
 }
 
-function solveTurnGuides(turns, env, { frameId, arrivals, tone = null }) {
-    const stops = arrivals ?? []
-    const visible = []
-    for (let i = 0; i < turns.length; i++) {
-        const origin = env.projectPoint(turns[i].position)
-        if (!origin) continue
-        visible.push({ turn: turns[i], origin })
-    }
-    if (!visible.length) return []
-    const isGhostTone = tone != null
-    const radius = isGhostTone && visible.length <= 4 ? GHOST_TURN_RADIUS : radiusForTurnCount(visible.length)
-    const headScale = headScaleForCount(visible.length)
-    const beamScale = isGhostTone ? GHOST_BEAM_SCALE : BEAM_SCALE
-    const stacks = pivotStacks(visible)
-    // one head per stop: turns stack on a vertex, and each one blooming its own wears the wrong heading
-    const spokes = stopSpokes(pivotFans(stacks), stops)
-    const admitted = admitPoints(stacks, { at: (s) => s.origin, gapPx: radius * 2 })
-    const kept = new Set(admitted)
-    for (let i = 0; i < stacks.length; i++) {
-        const stack = stacks[i]
-        if (kept.has(stack)) continue
-        for (let k = 0; k < stack.pivots.length; k++) {
-            if (!spokes.has(stack.pivots[k])) continue
-            admitted.push(stack)
-            kept.add(stack)
-            break
+function solveTurnGuides(groups, env, { frameId, arrivals: stops, tone }) {
+    const stacks = []
+    let count = 0, reordered = false
+    for (const { position, turns, pivots, indices, exact } of groups) {
+        if (exact) {
+            const origin = env.projectPoint(position)
+            if (!origin) continue
+            count += turns.length
+            stacks.push({ origin, pivots, index: indices[0] })
+            continue
         }
+        const visible = []
+        let origin, index
+        for (let i = 0; i < turns.length; i++) {
+            const point = env.projectPoint(turns[i].position)
+            if (!point) continue
+            if (!origin) { origin = point; index = indices[i] }
+            visible.push(turns[i])
+        }
+        if (!origin) continue
+        count += visible.length
+        reordered ||= index !== indices[0]
+        stacks.push({ origin, pivots: visible.length === turns.length ? pivots : composePivots(visible), index })
+    }
+    if (!count) return []
+    if (reordered) stacks.sort((a, b) => a.index - b.index)
+    const isGhostTone = tone != null
+    const radius = isGhostTone && count <= 4 ? GHOST_TURN_RADIUS : radiusForTurnCount(count)
+    const headScale = headScaleForCount(count)
+    const beamScale = isGhostTone ? GHOST_BEAM_SCALE : BEAM_SCALE
+    // one head per stop: turns stack on a vertex, and each one blooming its own wears the wrong heading
+    const spokes = stops.length ? stopSpokes(pivotFans(stacks), stops) : null
+    const admitted = admitPoints(stacks, { at: (s) => s.origin, gapPx: radius * 2 })
+    if (spokes?.size) {
+        const kept = new Set(admitted)
+        for (const stack of stacks)
+            if (!kept.has(stack) && stack.pivots.some(pivot => spokes.has(pivot))) admitted.push(stack)
     }
     const items = []
     for (let i = 0; i < admitted.length; i++) {
@@ -1505,7 +1583,7 @@ function solveTurnGuides(turns, env, { frameId, arrivals, tone = null }) {
         const step = pivots.length > 1 ? Math.min(TURN_RING_PITCH, 1 / (pivots.length - 1)) : 0
         for (let k = 0; k < pivots.length; k++) {
             const { turn } = pivots[k]
-            const stop = spokes.get(pivots[k])
+            const stop = spokes?.get(pivots[k])
             const arrival = stop !== undefined
             const crowded = stops.some(s => samePos(s.position, turn.position))
             items.push(projectTurnGuide(turn, origin, radius * (1 + k * step), arrival ? 1 : headScale, env.projectPoint, {
@@ -1525,6 +1603,7 @@ function solveTurnGuides(turns, env, { frameId, arrivals, tone = null }) {
 export function makeTurnLayer({ turns, envelope, frameId = null, isFlash = false, arrivals = null, tone = null, color = null }) {
     const list = turns ?? []
     const stops = arrivals ?? []
+    let groups
     const solve = createSolve()
     return Object.freeze({
         kind: 'turn-layer',
@@ -1539,7 +1618,7 @@ export function makeTurnLayer({ turns, envelope, frameId = null, isFlash = false
                 count: list.length,
                 solve,
                 unstable: (items, e) => items.length <= 4 && e.headScaleOf != null,
-                build: (e) => solveTurnGuides(list, e, { frameId, arrivals: stops, tone }),
+                build: (e) => solveTurnGuides(groups ??= pivotStacks(list), e, { frameId, arrivals: stops, tone }),
                 draw: (items, parts) => {
                     for (let i = 0; i < items.length; i++) {
                         const item = items[i]
@@ -1548,6 +1627,7 @@ export function makeTurnLayer({ turns, envelope, frameId = null, isFlash = false
                             palette: parts.palette,
                             intensity: parts.intensity,
                             progress: parts.progress,
+                            spread: parts.spread,
                             isFlash,
                             compact: items.length > 12 && item.arrival !== true,
                             tone,
@@ -1560,17 +1640,30 @@ export function makeTurnLayer({ turns, envelope, frameId = null, isFlash = false
     })
 }
 
+function cueAccent(env, accent) {
+    const palette = env.palette ?? readCuePalette()
+    const { moon } = palette
+    const rgb = paletteRgb(palette, 'moon')
+    return {
+        ...env,
+        valueInk: accent === 'watch' ? palette.sun : moon,
+        palette: { ...palette, sun: moon, sunRgb: rgb, ack: moon, ackRgb: rgb },
+    }
+}
 export function composeCue(layers, meta = {}) {
     const activeLayers = layers.filter(Boolean)
+    const callout = meta.accent === 'watch' && activeLayers.find(layer => layer.kind === 'branch-measure')
     return Object.freeze({
         ...meta,
         layers: Object.freeze(activeLayers),
+        paintCallout: callout ? env => callout.paint(cueAccent(env, meta.accent)) : null,
         active: (now) => !!meta.labelTarget || activeLayers.some(l => l.active(now)),
         animating: (now) => activeLayers.some(l => l.animating(now)),
         paint(env) {
+            const frame = meta.accent ? cueAccent(env, meta.accent) : env
             for (let i = 0; i < activeLayers.length; i++) {
                 const layer = activeLayers[i]
-                if (layer.active(env.now)) layer.paint(env)
+                if (layer.active(env.now)) layer.paint(frame)
             }
         },
     })

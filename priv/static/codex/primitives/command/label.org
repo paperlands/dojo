@@ -1,0 +1,30 @@
+* label — WRITE IN SPACE
+:PROPERTIES:
+:ID: prim-label
+:TYPE: primitive
+:PRIMITIVE: state
+:OF: codex-prim-arrowhead
+:PART_OF: [[id:codex-prim-arrowhead]]
+:LINEAGE: [[id:turtle-prim-commands]]
+:GROUND: =deck.ex:15= · [[id:turtle-prim-commands]]
+:END:
+#+title: label — Write in Space
+#+FILETAGS: :codex:primitive:command:form:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*Write a word or a number, right where you stand. The plain joy of making letters appear in the world.*
+
+A drawing shows a shape. It cannot say one. =label= gives it a voice: name a corner, mark how long a
+side is, spell whatever you please. And a quieter gift hides here. The arrowhead carries numbers as it
+walks, unseen. =label step= writes one out where your eye can catch it. What the walk kept secret, you
+read at its feet.
+
+#+BEGIN_SRC paperlang
+fn step 40
+fw step
+label step       # write the carried number out, here at my feet — "40"
+#+END_SRC
+
+/reads./ [[id:prim-position]] (it writes right where you stand) · a name you /carry/, made visible — the walk's hidden state, gleaned ([[id:prim-fn]], [[id:prim-state]]).
+/will serve./ Putting numbers and names onto a figure — the measuring that begins on /the coordinate ground/.

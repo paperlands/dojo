@@ -1,15 +1,38 @@
 import { angular, coefficient, sum3 } from "../rigid_precision.js";
 
+const RAW = Symbol();
+
+function rotateQuat(w, x, y, z, vx, vy, vz, add, ox, oy, oz) {
+    if (w === 1 && x === 0 && y === 0 && z === 0) {
+        return add ? [ox + vx, oy + vy, oz + vz] : [vx, vy, vz];
+    }
+    if (add && vx === 0 && vy === 0 && vz === 0) {
+        return [ox + 0, oy + 0, oz + 0];
+    }
+    const xx = x * x, yy = y * y, zz = z * z;
+    const s = 2 / (w * w + xx + yy + zz);
+    const a = coefficient(1 - s * (yy + zz));
+    const b = coefficient(s * (x * y + w * z));
+    const c = coefficient(s * (x * z - w * y));
+    if (vy === 0 && vz === 0) {
+        return add ? [ox + a * vx, oy + b * vx, oz + c * vx] : [a * vx, b * vx, c * vx];
+    }
+    const rx = sum3(a * vx, coefficient(s * (x * y - w * z)) * vy, coefficient(s * (x * z + w * y)) * vz);
+    const ry = sum3(b * vx, coefficient(1 - s * (xx + zz)) * vy, coefficient(s * (y * z - w * x)) * vz);
+    const rz = sum3(c * vx, coefficient(s * (y * z + w * x)) * vy, coefficient(1 - s * (xx + yy)) * vz);
+    return add ? [ox + rx, oy + ry, oz + rz] : [rx, ry, rz];
+}
+
 export class Versor {
     static EPSILON = Number.EPSILON;
 
-    constructor(w, x, y, z) {
+    constructor(w, x, y, z, raw) {
         this.w = w;
         this.x = x;
         this.y = y;
         this.z = z;
 
-        this.normalize();
+        if (raw !== RAW) this.normalize();
     }
 
     add(other) {
@@ -24,12 +47,12 @@ export class Versor {
     canonical() {
         const { w, x, y, z } = this;
         if (w > 0) return this;
-        if (w < 0) return Versor.raw(-w, -x, -y, -z);
+        if (w < 0) return new Versor(-w, -x, -y, -z, RAW);
         if (x > 0) return this;
-        if (x < 0) return Versor.raw(0, -x, -y, -z);
+        if (x < 0) return new Versor(0, -x, -y, -z, RAW);
         if (y > 0) return this;
-        if (y < 0) return Versor.raw(0, 0, -y, -z);
-        return z >= 0 ? this : Versor.raw(0, 0, 0, -z);
+        if (y < 0) return new Versor(0, 0, -y, -z, RAW);
+        return z >= 0 ? this : new Versor(0, 0, 0, -z, RAW);
     }
 
     normalize() {
@@ -50,18 +73,14 @@ export class Versor {
     }
 
     static raw(w, x, y, z) {
-        const v = Object.create(Versor.prototype);
-        v.w = w; v.x = x; v.y = y; v.z = z;
-        return v;
+        return new Versor(w, x, y, z, RAW);
     }
 
     static fromAxisAngle(axis, angle) {
-
-
         const halfAngle = (angle * Math.PI) / 360;
 
         if (angle === 0) {
-            return Versor.raw(1, 0, 0, 0);
+            return new Versor(1, 0, 0, 0, RAW);
         }
 
         const sinHalfAngle = Math.sin(halfAngle);
@@ -69,42 +88,59 @@ export class Versor {
 
         const lengthSq = axis.x * axis.x + axis.y * axis.y + axis.z * axis.z;
         if (lengthSq === 1) {
-            return Versor.raw(
+            return new Versor(
                 cosHalfAngle,
                 axis.x * sinHalfAngle,
                 axis.y * sinHalfAngle,
-                axis.z * sinHalfAngle
+                axis.z * sinHalfAngle,
+                RAW
             );
         }
 
         const m = Math.max(Math.abs(axis.x), Math.abs(axis.y), Math.abs(axis.z));
         if (m === 0) {
-            return Versor.raw(1, 0, 0, 0);
+            return new Versor(1, 0, 0, 0, RAW);
         }
         const ux = axis.x / m, uy = axis.y / m, uz = axis.z / m;
         const length = Math.hypot(ux, uy, uz);
 
-        return Versor.raw(
+        return new Versor(
             cosHalfAngle,
             (ux / length) * sinHalfAngle,
             (uy / length) * sinHalfAngle,
-            (uz / length) * sinHalfAngle
+            (uz / length) * sinHalfAngle,
+            RAW
         );
     }
 
     multiply(q) {
-
-        const w = angular(this.w * q.w - this.x * q.x - this.y * q.y - this.z * q.z);
-        const x = angular(this.w * q.x + this.x * q.w + this.y * q.z - this.z * q.y);
-        const y = angular(this.w * q.y - this.x * q.z + this.y * q.w + this.z * q.x);
-        const z = angular(this.w * q.z + this.x * q.y - this.y * q.x + this.z * q.w);
+        let w, x, y, z;
+        const selfId = this.w === 1 && this.x === 0 && this.y === 0 && this.z === 0;
+        const qId = q.w === 1 && q.x === 0 && q.y === 0 && q.z === 0;
+        if (selfId && qId) return new Versor(1, 0, 0, 0, RAW);
+        if (selfId) {
+            w = angular(q.w);
+            x = angular(q.x);
+            y = angular(q.y);
+            z = angular(q.z);
+        } else if (qId) {
+            w = angular(this.w);
+            x = angular(this.x);
+            y = angular(this.y);
+            z = angular(this.z);
+        } else {
+            w = angular(this.w * q.w - this.x * q.x - this.y * q.y - this.z * q.z);
+            x = angular(this.w * q.x + this.x * q.w + this.y * q.z - this.z * q.y);
+            y = angular(this.w * q.y - this.x * q.z + this.y * q.w + this.z * q.x);
+            z = angular(this.w * q.z + this.x * q.y - this.y * q.x + this.z * q.w);
+        }
 
         const normSq = w * w + x * x + y * y + z * z;
         if (Math.abs(normSq - 1) > 8 * Number.EPSILON) {
             const norm = Math.sqrt(normSq);
-            return Versor.raw(w / norm, x / norm, y / norm, z / norm);
+            return new Versor(w / norm, x / norm, y / norm, z / norm, RAW);
         }
-        return Versor.raw(w, x, y, z);
+        return new Versor(w, x, y, z, RAW);
     }
 
     rotate(v) {
@@ -113,22 +149,15 @@ export class Versor {
     }
 
     rotateVec(vx, vy, vz) {
-        if (this.w === 1 && this.x === 0 && this.y === 0 && this.z === 0) {
-            return [vx, vy, vz];
-        }
+        return rotateQuat(this.w, this.x, this.y, this.z, vx, vy, vz, false, 0, 0, 0);
+    }
 
-        const w = this.w, x = this.x, y = this.y, z = this.z;
-        const xx = x * x, yy = y * y, zz = z * z;
-        const s = 2 / (w * w + xx + yy + zz);
-        const a = coefficient(1 - s * (yy + zz));
-        const b = coefficient(s * (x * y + w * z));
-        const c = coefficient(s * (x * z - w * y));
-        if (vy === 0 && vz === 0) return [a * vx, b * vx, c * vx];
-        return [
-            sum3(a * vx, coefficient(s * (x * y - w * z)) * vy, coefficient(s * (x * z + w * y)) * vz),
-            sum3(b * vx, coefficient(1 - s * (xx + zz)) * vy, coefficient(s * (y * z - w * x)) * vz),
-            sum3(c * vx, coefficient(s * (y * z + w * x)) * vy, coefficient(1 - s * (xx + yy)) * vz)
-        ];
+    rotateAdd(vx, vy, vz, ox, oy, oz) {
+        return rotateQuat(this.w, this.x, this.y, this.z, vx, vy, vz, true, ox, oy, oz);
+    }
+
+    unrotateVec(vx, vy, vz) {
+        return rotateQuat(this.w, -this.x, -this.y, -this.z, vx, vy, vz, false, 0, 0, 0);
     }
 
     getTransformValues() {

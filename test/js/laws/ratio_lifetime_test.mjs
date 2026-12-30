@@ -4,6 +4,7 @@ import { at, buildWorld, drive, fork, worldOf } from './harness.mjs'
 import { near } from './walk.mjs'
 import { constantUse, makeUse } from '../../../assets/js/turtling/laws/use.js'
 import { rational } from '../../../assets/js/turtling/laws/exact.js'
+import { AUTHORED } from '../../../assets/js/turtling/laws/authored.js'
 
 const ratio = 'let m.position-a.position = k*(b.position-a.position)'
 const divide = `def divide a m b k do
@@ -1711,5 +1712,52 @@ let E = (B.x, 0)`))
     near(worldOf(hDown.children.get('E')), [60, 0, 0])
 })
 
+test('live-affine trials verify untouched background distances once and still refuse pre-existing violations', () => {
+    const bgPairs = 20
+    const bgLines = Array.from({ length: bgPairs }, (_, i) =>
+        `let P${i} = (${100 + i * 10}, 0, 0)\nlet Q${i} = (${100 + i * 10}, 5, 0)\nlet distance(P${i}, Q${i}) = 5`
+    ).join('\n')
+    const code = `${divide}
+let A = (0, 0, 0)
+jmp 30
+let B
+jmpto 10 0
+let M
+let N
+let fig1 = divide A M B (B.x / 90)
+let fig2 = divide A N B (M.x / 90)
+${bgLines}`
+    const s = buildWorld({ trace: true, clock: () => 0 })
+    const h = s.hotSwapChild('host', fork('host', code))
+    drive(s)
+    assert.deepEqual(s.errors, [])
 
+    const B = h.children.get('B')
+    const M = h.children.get('M')
+    const Q0 = h.children.get('Q0')
+    const bgLawIds = new Set(s.laws.active().filter(l => l.feature === 'distance').map(l => l.address))
+    assert.equal(bgLawIds.size, bgPairs)
+
+    let bgMeasures = 0
+    const origMeasure = AUTHORED.distance.measure
+    AUTHORED.distance.measure = function (law, ctx) {
+        if (bgLawIds.has(law.address)) bgMeasures++
+        return origMeasure.call(this, law, ctx)
+    }
+    try {
+        const res = s.requestMotion(B, at(60, 0), s.motionRevision, 'world')
+        assert.equal(res.kind, 'accept')
+        near(worldOf(B), [60, 0, 0])
+        near(worldOf(M), [40, 0, 0])
+        assert.equal(bgMeasures, bgPairs * 3, 'one precheck in continueLaws across both retry passes, plus checkHand and publishAccepted')
+    } finally {
+        AUTHORED.distance.measure = origMeasure
+    }
+
+    Q0.transform.swap(pose => ({ ...pose, position: [100, 99, 0] }))
+    const broken = s.requestMotion(B, at(45, 0), s.motionRevision, 'world')
+    assert.equal(broken.kind, 'refuse')
+    near(worldOf(B), [60, 0, 0])
+    near(worldOf(M), [40, 0, 0])
+})
 

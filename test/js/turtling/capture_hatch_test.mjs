@@ -31,7 +31,7 @@ const snapFn = "function " + grab(turtleSrc, "snap() {", "reflectChanged()").rep
 const turtleHatchFn = "function " + grab(turtleSrc, "hatch() {", "snap() {")
 const disposeFn = "function " + grab(turtleSrc, "dispose() {", "_view() {")
 const keeperMintFn = grab(innerSrc, "const shot = await turtle.snap?.() ?? null", "if (!id) {")
-const owedFn = "function owed() { " + grab(turtleSrc, "if (this._snapOwed) {", "} else if (verdict.reason)") + " } }"
+const owedFn = "function owed(verdict = {}) { " + grab(turtleSrc, "if (this._snapOwed || verdict.reason)", "        try {") + " }"
 const warnings = []
 const dispose = runInContext(`(${disposeFn})`, createContext({
     document: { removeEventListener() {} },

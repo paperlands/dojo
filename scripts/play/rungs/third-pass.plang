@@ -1,0 +1,55 @@
+hide
+let O = (0,0)
+jmpto -80 0
+let hand
+let hand.z = 0
+let distance(hand,O) = 80
+jmpto 0 0
+
+fn quarter(v) cross([0,0,1],v)
+
+def wing v sense do
+  goto 0.5*(v-sense*quarter(v))
+  goto v
+  goto 0.5*(v+sense*quarter(v))
+  goto 0 0
+end
+
+def wings a b do
+  hide
+  jmpto 0 0
+  wing a 1
+  wing b 1
+  wing a (-1)
+  wing b (-1)
+end
+
+def lift a b do
+  goto [x,y,z]+(b-a)+cross(a,b)/160
+end
+
+def brush ink edge do
+  hide
+  loop b in ink do
+    when b.start do
+      jmpto b
+    end
+    when b.start == 0 do
+      edge a b
+    end
+    fn a b
+  end
+end
+
+color steelblue
+let ink = wings [80,0,0] hand.position
+color gold
+let once = brush ink.path lift
+color teal
+let twice = brush once.path lift
+color coral
+let thrice = brush twice.path lift
+bold 3
+let gap = path((0,0),thrice.position)
+bold 5
+let grip = path((hand.x-4,hand.y),(hand.x+4,hand.y))

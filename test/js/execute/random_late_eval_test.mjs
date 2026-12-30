@@ -68,6 +68,19 @@ fn step ${body}`), deps)
         }
     })
 
+    test("a tuple recipe and a deferred tuple spend nothing until use", () => {
+        const deps = realDeps()
+        let draws = 0, reads = 0
+        deps.mathEvaluator.constants.random = () => ++draws
+        deps.mathEvaluator.resolveExternal = name => name === "A.x" ? ++reads : undefined
+        drainEvents(parseProgram("fn later() [A.x,0,0]\nfn dice [random,0,0]"), deps)
+        assert.deepEqual([reads, draws], [0, 0])
+        for (const n of [1, 2]) {
+            assert.equal(draw(deps, "later")[0], n)
+            assert.equal(draw(deps, "dice")[0], n)
+        }
+    })
+
     test("a deferred body is not probed for either a live coordinate or a draw", () => {
         const deps = realDeps()
         let n = 0, reads = 0

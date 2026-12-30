@@ -1,0 +1,50 @@
+hide
+let pace = 1
+let height = 24
+let span = 96
+
+as swell do
+  jmpto -96 0
+  hide
+  as crest do
+    hide
+    color teal
+    bold 4
+    lt 90
+    jmp height
+    rt 90
+    jmp -4
+    fw 8
+    jmp -4
+  end
+  loop 64 do
+    wait 0.125
+    jmp 3
+  end
+end
+
+fn water(x) height*cos(360*(x-swell.x)/span)
+let boat = -96+pace*(swell.x+96)
+let here = water(0)
+let there = water(boat)
+let still = (swell.x,here-90)
+let moving = (swell.x,there-90)
+let wake = (boat,there)
+
+color silver
+let level = path((-150,0),(150,0))
+let timeLine = path((-96,-90),(96,-90))
+fn profile(x) (x,water(x))
+color steelblue
+bold 2
+let sea = path(profile,steps(-150..150,120))
+color coral
+let post = path((0,-32),(0,here))
+let fixed = trace still world
+bold 4
+let tip = path((-3,here),(3,here))
+color goldenrod
+bold 2
+let logbook = trace moving world
+bold 4
+let hull = path((boat-6,there+5),wake.position,(boat+6,there+5))

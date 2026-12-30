@@ -127,10 +127,41 @@ test('a referenced unsupported cyclic value is not silently dropped or partly in
     const { parser, evaluator } = algebra()
     parser.defineFunction('kept(v)', 'v+1')
     const epoch = parser.epoch, accepted = parser.userspace.get('kept:1')
-    assert.throws(() => parser.defineFunction('kept(v)', 'v+used', { used: cycle() }))
+    const loop = []
+    loop.push(loop)
+    for (const used of [cycle(), loop]) {
+        assert.throws(() => parser.defineFunction('kept(v)', 'v+used', { used }), /cannot capture a cyclic value/)
+    }
     assert.equal(parser.userspace.get('kept:1'), accepted)
     assert.equal(parser.epoch, epoch)
     assert.equal(evaluator.applyFunction('kept', [3]), 4)
+})
+
+test('two branches can hold the same source without making a cycle', () => {
+    const { parser, evaluator } = algebra()
+    const part = { x: 4 }
+    parser.defineFunction('kept(v)', 'pair', { pair: [part, part] })
+    part.x = 7
+    assert.deepEqual(evaluator.applyFunction('kept', [0]), [{ x: 4 }, { x: 4 }])
+})
+
+test('an alias is not a numeric snapshot of a participant or its world', () => {
+    for (const expression of ['p b', 'p(t) b', 'p [b]', 'p b.x\n  fw p', 'p(w) w.x\n  fw p(b)']) {
+        const scheduler = buildWorld()
+        const host = scheduler.hotSwapChild('host', fork('host', `let A=(7,0,0)
+def f b do
+  fn ${expression}
+end
+f A`))
+        drive(scheduler)
+        if (expression.includes('fw')) {
+            assert.deepEqual(scheduler.errors, [])
+            assert.equal(host.transform.deref().position[0], 7)
+        } else {
+            assert.deepEqual(scheduler.errors.map(e => e.span.line), [3])
+            assert.match(scheduler.errors[0].message, /cannot capture a being.*explicit inputs/)
+        }
+    }
 })
 
 test('a source recipe can define numeric functions beside an unused supplied being', () => {

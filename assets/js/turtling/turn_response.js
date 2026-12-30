@@ -7,7 +7,7 @@ import { argumentRange, parseProgram } from './parse.js'
 import { SE3 } from './se3.js'
 import { compileStroke } from './stroke_plan.js'
 import { findRootLoopNodeAtLine } from './trial_reading.js'
-import { sightingsAtLine } from './witness.js'
+import { sightingsAtLine, witnessClosed } from './witness.js'
 
 const isTurn = name => formOf(name)?.slots?.[0]?.kind === 'angle' && contractOf(name)?.strokeSpace === 'local'
 
@@ -24,7 +24,7 @@ function localTurn(source, line) {
 
 export function turnResponse(trial, line) {
     const { witness, terminalPose } = trial
-    if (!complete(trial) || !witness || witness.truncated || witness.filtered) return null
+    if (!complete(trial) || !witnessClosed(witness)) return null
     const turns = sightingsAtLine(witness, line).filter(s => s.nodeType === 'Call')
     if (!turns.length || turns.length > 16 || turns.some(s => !s.rotation || !s.endPosition || !s.endRotation ||
         s.frameName !== 'detached' || s.callDepth || !isTurn(s.nodeValue))) return null

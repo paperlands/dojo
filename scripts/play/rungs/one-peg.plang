@@ -8,8 +8,8 @@ def through step p a b c s do
   step p a q
   step q b r
   step r c s
-  fn afterA q.position
-  fn afterB r.position
+  fn afterA() q.position
+  fn afterB() r.position
 end
 
 fn dial(t) t
@@ -36,10 +36,10 @@ def listen step rule m start finish do
   let R.position = last
   let closed = through step m P Q R m
   let open = through step start P Q R finish
-  fn nearStop closed.afterA
-  fn farStop closed.afterB
-  fn front open.afterA
-  fn back open.afterB
+  fn nearStop() closed.afterA
+  fn farStop() closed.afterB
+  fn front() open.afterA
+  fn back() open.afterB
 end
 
 hide

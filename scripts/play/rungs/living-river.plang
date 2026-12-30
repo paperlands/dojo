@@ -1,0 +1,88 @@
+hide
+let spin = 1
+let shear = 1/2
+let stepsOut = 32
+let h = 4/stepsOut
+let returnSign = -1
+
+fn east(y) (shear-spin)*y
+fn north(x) spin*x
+fn current(p) [east(p.y),north(p.x),0]
+fn slide(p,t) p+[t*east(p.y),0,0]
+fn lift(p,t) p+[0,t*north(p.x),0]
+fn tide(p,t) slide(lift(slide(p,t/2),t),t/2)
+fn guess(p,t) p+t*current(p)
+
+jmpto 60 0
+let A
+let foam
+jmpto 0 60
+let B
+jmpto -60 0
+let C
+jmpto 0 -60
+let D
+jmpto 0 0
+
+fn areaOf(p,q) p.x*q.y-p.y*q.x
+let area = areaOf(B.position-D.position,C.position-A.position)/2
+let driftError = sqrt(dot(foam.position-A.position,foam.position-A.position))
+fn wing(v) [-v.y/6,v.x/6,0]
+fn vane(p,v) path(p,p+v,p+v*3/4+wing(v),p+v,p+v*3/4-wing(v))
+fn rim(a) (60*cos(a),60*sin(a))
+color silver
+let bank = path(rim,steps(0..360,96))
+let gate = vane((60,0,0),current((60,0,0))/2)
+let dial = path((-120,-100),(-120,-94),(0,-94),(0,-100))
+color steelblue
+let dye = trace A world
+color coral
+let wake = trace foam world
+bold 2
+let bubble = path((foam.x-3,foam.y),(foam.x+3,foam.y))
+color teal
+let raft = path(A.position,B.position,C.position,D.position,A.position)
+let gauge = path((-120,-97),(-120+area/60,-97))
+color goldenrod
+bold 3
+let flag = vane(A.position,current(A.position)/2)
+
+def floatOut do
+  hide
+  bold 1
+  color steelblue
+  loop stepsOut do
+    wait h
+    goto tide(my.position,h)
+  end
+  loop stepsOut do
+    wait h
+    goto tide(my.position,h*returnSign)
+  end
+end
+
+as A do
+  floatOut
+end
+as B do
+  floatOut
+end
+as C do
+  floatOut
+end
+as D do
+  floatOut
+end
+as foam do
+  hide
+  color coral
+  bold 1
+  loop stepsOut do
+    wait h
+    goto guess(my.position,h)
+  end
+  loop stepsOut do
+    wait h
+    goto guess(my.position,h*returnSign)
+  end
+end

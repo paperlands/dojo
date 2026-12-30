@@ -1,0 +1,6 @@
+speed 60
+loop 6 do
+  fw 30
+  rt 60
+  roll 20
+end

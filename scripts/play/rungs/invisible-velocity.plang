@@ -1,0 +1,68 @@
+hide
+let drift = -40
+let spread = 0
+let u = 20+drift-spread
+let v = 24+drift+spread
+
+jmpto -64 86
+let A
+jmpto -46 86
+let B
+jmpto -120 0
+let gap
+jmpto -120 -105
+let middle
+jmpto 0 0
+
+color silver
+let rail = path((-120,86),(120,86))
+let seam = path((0,-110),(0,60))
+let base = path((-120,0),(120,0))
+let floorLine = path((-120,-105),(120,-105))
+color coral
+bold 3
+let leftMark = path((A.x-4,94),A.position,(A.x+4,94))
+color steelblue
+let rightMark = path((B.x-4,78),B.position,(B.x+4,78))
+color goldenrod
+let link = path(A.position,B.position)
+color teal
+let centre = path(((A.x+B.x)/2,82),((A.x+B.x)/2,90))
+
+def walkOut first second do
+  hide
+  speed first
+  fw (2*first)
+  when abs(second)>0 do
+    speed abs(second)
+    fw (2*second)
+  end
+  when abs(second)<=0 do
+    wait 2
+  end
+end
+
+as A do
+  walkOut 20 u
+end
+as B do
+  walkOut 24 v
+end
+as gap do
+  hide
+  color goldenrod
+  bold 3
+  loop 40 do
+    wait 0.1
+    goto (my.x+6,abs(B.x-A.x)-18)
+  end
+end
+as middle do
+  hide
+  color teal
+  bold 3
+  loop 40 do
+    wait 0.1
+    goto (my.x+6,(A.x+B.x)/2-50)
+  end
+end

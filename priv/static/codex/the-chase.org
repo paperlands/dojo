@@ -1,0 +1,104 @@
+* THE CHASE
+:PROPERTIES:
+:ID: frag-the-chase
+:TYPE: pattern
+:INVARIANCE: tentative
+:THEME: Form Process
+:STATE: interwoven
+:TOWARD: [[id:codex-vision-shared-room]]
+:LINEAGE: [[id:codex-corpus-carroll]] [[id:codex-corpus-beast-fable]] [[id:codex-vision-shared-room]]
+:END:
+#+title: The Chase
+#+FILETAGS: :codex:fragment:form:process:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+"You will never catch me," said the hare. "You aim at where I am. By the time you arrive, I am somewhere else. You are wrong at every step."
+
+"Then I will aim at where you are," said the fox, "again."
+
+"And be wrong again."
+
+"And be /less/ wrong."
+
+The hare had no answer for that, so she ran. The fox followed, one rule in its whole head: /face her,
+take a step./ They have been arguing this way ever since, both far too busy to notice the strangest
+thing about their quarrel, the trail left in the wake.
+
+** Be the Referee
+
+If you read [[id:frag-follow-the-leader][Follow the Leader]], you might already guess at the fox's strategy, How would it play out let's make a wager.
+Would the fox ever catch up to the hare?
+
+#+BEGIN_SRC paperlang
+as hare do
+  beColour white
+  loop 100 do
+    fw 6
+    wait 1/10
+  end
+end
+
+as fox  do
+  jmp 200
+  lt 90
+  jmp 200
+  beColour orange
+  loop 100 do
+    faceto hare.x hare.y
+    fw 5
+    wait 1/10
+  end
+end
+#+END_SRC
+
+The white one is the hare, running straight as an arrow, taking six steps to the fox's 5 , and never once looking back.
+The orange one is the fox, whose only thought is to turn towards the rabbit and take a step for every step the hare takes.
+Watch the page while they argue.
+
+** The verdict
+
+The hare's trail is easy to judge: one straight line, left by a creature who was right at the start
+and saw no reason to change. The fox's trail asks more patience of you, because although he was wrong
+at every single step, each wrongness flowed into the correction of the next, and the corrections into
+corrections of their own, so smoothly and with so little seam that no eye on earth can say where one
+mending ends and the next begins. That is why his line bends and never breaks. A curve is a
+correction that never stops.
+
+And nowhere in his rule will you find a bend. Face her, take a step. Search those words as long as
+you like and you will find no roundness in them, for the roundness lives between the steps, in the
+turning that never rests, and it becomes visible only when the quarrel is over and lying whole upon
+the page.
+
+As for the catching, her stride is six and his is five, and arithmetic is a patient judge: once the
+chase straightens and the fox falls in line behind her, she pulls away by a step in every stride, and
+will go on pulling away until the page runs out. The hare is never caught, so she is right. The fox
+is never done becoming less wrong, so he is right too. That is why the argument has lasted three
+hundred years. Pierre Bouguer refereed it first, in 1732, with two ships for a fox and a hare, and he
+could not end it either; all he could do was give the fox's mark its name, the /curve of pursuit/,
+though the French, who had watched their dogs run down hares long before any geometer did, already called it the /dog's curve/.
+
+** The argument goes on
+
+- "Aim where I am /going/," the hare taunts, "if you dare." Give the fox her advice and referee the
+  new chase. Does his trail still bend, and does she stay uncaught?
+- Some rounds the hare runs in a ring to mock him, a trick she learned from
+  [[id:frag-roundness][Things Go Round and Round]]. What does the fox's mark become then?
+- Put a carrot before the hare and the fox behind her, three in a line, each aimed at the next, and
+  referee three arguments at once. What do three draw?
+- A troupe of dancing mice performs this argument nightly, four in a ring, each chasing the next.
+  The square they start on melts, and the trails swirl inward like water going down a drain. That
+  drain is a door: slip down it, into [[id:frag-the-whirlpool][The Dancers' Whirlpool]].
+
+** The Hare's Last Question
+
+When the run was over, the hare looked back from far ahead, just once, at the long bent trail the fox
+had left behind him.
+
+"You were wrong the whole way," she said. "Why is your line the beautiful one?"
+
+The fox has not answered yet.
+
+** Related
+The re-aiming is [[id:frag-follow-the-leader]]; the trail is [[id:frag-roundness]]; each runner needs
+[[id:frag-a-corner]]. · the summons and the glance, [[id:prim-as]] and [[id:prim-faceto]].

@@ -1,0 +1,30 @@
+* lt — TURN LEFT
+:PROPERTIES:
+:ID: prim-lt
+:TYPE: primitive
+:PRIMITIVE: gesture
+:OF: codex-prim-se3
+:PART_OF: [[id:codex-prim-se3]]
+:LINEAGE: [[id:turtle-prim-commands]]
+:GROUND: =deck.ex:12= · [[id:turtle-prim-commands]]
+:END:
+#+title: lt — Turn Left
+#+FILETAGS: :codex:primitive:command:movement:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*The very same turn, the other way. Swing your head to the left.*
+
+Try it beside =rt=. Walk, turn right, walk. Then walk, turn left, walk. One path bends one way; its
+mirror bends the other. Left and right are the two hands of every symmetry you will ever fold.
+
+#+BEGIN_SRC paperlang
+fw 50
+lt 90
+fw 50
+rt 90
+fw 50
+#+END_SRC
+
+/changes./ [[id:prim-heading]] (the same turn, the other way).
+/will serve./ Pairing a left with a right is how a walk makes a mirror — the seed of reflection and symmetry.

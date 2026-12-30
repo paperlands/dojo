@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>What remembers a journey? · Geometry Garden</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="garden.css">
+<style>
+main{max-width:880px;margin-top:20px}
+header{margin:6px 0}
+.bar#levels{margin:8px auto}
+#levels+.bar{margin-top:0}
+#trade[aria-pressed=true]{background:var(--plum)}
+.word button.chosen{color:white;background:var(--plum)}
+#tradeHint{font-size:14px;color:var(--plum);text-align:center}
+h1{font-size:clamp(31px,5vw,46px)}
+h2{font-size:22px}
+button,select{font:inherit;font-size:15px;padding:6px 12px}
+select{background:var(--paper);color:var(--ink);border:1px solid var(--rule);border-radius:6px;padding:5px}
+button:disabled{opacity:.4;cursor:default}
+.bar{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;margin:12px 0}
+input[type=range]{width:min(32vw,260px);accent-color:var(--blue)}
+#boards{gap:18px;margin-top:15px;flex-direction:row;align-items:flex-start}
+#buildHint{text-align:center;color:var(--blue)}
+#boards.many .beads{gap:2px}
+#boards.many .beads span{width:clamp(15px,4.3vw,35px);font:15px/clamp(18px,4.3vw,35px) system-ui;background:var(--faint);color:var(--ink)}
+#boards.many .beads .b1{background:var(--red);color:white}
+article{width:48%;text-align:center}
+article svg{display:block;width:100%;max-height:162px}
+svg text{font:600 16px system-ui;fill:var(--ink);stroke:none}
+.route{stroke:#8db7b3;stroke-width:4}
+.active{stroke:var(--plum);stroke-width:4}
+.cut{stroke:var(--gold);stroke-width:2;stroke-dasharray:4 6}
+.peg{fill:var(--gold)}
+.word,.beads{display:flex;gap:4px;justify-content:center;margin:8px 0}
+.word button{padding:4px;width:40px;border-radius:7px;font:17px Georgia,serif;color:var(--blue)}
+.word button.b{color:var(--plum)}
+.word button.now{outline:2px solid var(--gold)}
+.word button.future{opacity:.46}
+.beads span{color:white;font:18px/36px system-ui;width:36px;border-radius:50%}
+.b1{background:#10747b}.b2{background:#754887}.b3{background:#b6412e}.b4{background:#8e6500}
+.summary{font-size:15px}
+.thread{font:20px/1.5 Georgia,serif;color:var(--plum)}
+#verdict{font:21px/1.35 Georgia,serif;text-align:center;color:var(--plum);margin:12px auto}
+#clock,#rule,#sample{text-align:center;font-size:15px;margin:8px auto}
+#clock{color:var(--blue);font-weight:500}
+details{padding:11px 0;border-top:1px solid var(--rule)}
+details p{margin:.6em 0;max-width:75ch}
+#book pre{min-width:240px}
+@media(max-width:650px){#boards{gap:6px}article{width:49%}h2{font-size:18px}.word{gap:3px;max-width:166px;flex-wrap:wrap;margin:7px auto}.word button{width:21%;padding:4px 0;font-size:15px}.summary{font-size:13px}.beads span{width:29px;font:16px/29px system-ui}.thread{font-size:16px}.bar{gap:5px}button,select{font-size:14px;padding:5px 7px}#lap{order:-1;width:100%;text-align:center}}
+</style>
+<main>
+<div class="top"><a href="index.html">← Garden</a><a href="turn-watch.html?order">One instant →</a></div>
+<header><h1>What remembers a journey?</h1>
+<p>Two turtles lay thread around two pegs. Can you pull each thread home without lifting it over a peg? The last lap is purple.</p></header>
+<div class="bar" id="levels"><button data-n="4">Four laps</button><button data-n="6">Six laps</button><button data-n="8">Eight laps</button><button id="trade" aria-pressed="false">Reorder II</button></div>
+<p id="tradeHint" role="status" hidden></p>
+<div id="boards"></div>
+<div class="bar"><button id="prev" aria-label="Previous lap">←</button><input id="step" type="range" min="0" value="4" max="4" aria-label="Completed laps"><button id="next" aria-label="Next lap">→</button><span id="lap"></span></div>
+<p id="clock"></p>
+<div class="bar"><label>Beads <select id="reader"><option value="swap">Two swaps</option><option value="roll">Roll &amp; swap</option><option value="four">Four beads</option><option value="build">Build from II</option></select></label><button id="scan">Try all 36 three-bead rules</button></div>
+<p id="buildHint" hidden></p>
+<p id="rule"></p><p id="verdict" role="status"></p>
+<details><summary>How can the beads tell us anything about thread?</summary>
+<p>Follow the thread from its start. Each crossing of a dashed line changes the beads. A rightward crossing applies that gate’s rule. A leftward crossing undoes it. To read a rule like 231, take the second bead, then the third, then the first.</p>
+<p>Imagine tugging the thread across a gate and back. This creates two consecutive changes that undo one another. Tugging it away erases such a pair. The gates never meet, and the thread may cross itself but not a peg. So no such tug changes the final beads. If the beads are out of order, the thread cannot shrink to a point.</p>
+<p>What if they are in order? Try six laps, then eight. The thread row remembers more: erase only adjacent crossings of the same gate in opposite directions. In these walks each lap goes once around one peg. A cancelling pair really can retrace and disappear. An empty row means the thread comes free.</p>
+</details>
+<details><summary>Does a turtle have to stop at a gate to cross it?</summary>
+<p>Ask at the end of every forward command: “Am I clear of both gates?” Now split each long side, keeping the drawing fixed.</p>
+<label><input id="split" type="checkbox"> Replace each <code>fw 4</code> with two <code>fw 2</code> commands</label>
+<p id="sample"></p><p>The two whole walks are shown below. Only the horizontal top edges cross the dashed gates. The reader counts the arriving edge, never the departing edge, when a command ends exactly at a gate.</p>
+<div id="book"><pre id="left"></pre><pre id="right"></pre></div>
+</details>
+<details><summary>Can a journey build its own reader?</summary>
+<p>Choose “Build from II”. Cancel immediate reversals in the whole second walk. For each remaining crossing, reserve one more position for bead 1. Its first crossing should send it from position 1 to 2, its second from 2 to 3, and so on. A leftward crossing asks for the reverse wiring.</p>
+<p>Can one gate be asked to send the same position to two places? Only at neighbouring steps, and only if the same gate is crossed first one way, then the other. We already erased those pairs. For the same reason, no two positions have to go to the same place. Match up the unused positions to finish each rule.</p>
+<p>Now run the original walk, including the erased pairs. Each pair undoes itself. If any crossing survived, bead 1 must finish away from home. This finds a working reader, not necessarily the smallest one.</p>
+</details>
+<details><summary>Why 36? Is eight the first escape?</summary>
+<p>There are six rearrangements of three distinct beads. Gate A can use any one and B any one, including doing nothing. The scanner tries all 6 × 6 pairs, using the inverse rule for the opposite direction. It compares the two selected prefixes, not every possible kind of memory.</p>
+<p>In the original eight-lap challenge, the second walk goes twice around A, twice around B, then unwinds A before B. Every rearrangement of three beads, applied twice, is either the identity or a rotation. Rotations of three beads commute. What changes when you have four beads?</p>
+<p>Try finding a shorter walk with zero net laps around both pegs, no immediate retracing, and no rearrangement visible to any three-bead rule.</p>
+</details>
+</main>
+<script type="module" src="thread.js"></script>
+</html>

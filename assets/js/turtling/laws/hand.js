@@ -267,7 +267,13 @@ function sphereTravel(locus, from, to, { state, detents, start, end }) {
     }
 }
 
-export function handPassage({ locus, affine }, members, before, to, intent) {
+export function handPassage({ locus, affine, joint, fold }, members, before, to, intent, after) {
+    if (fold && members.length === 2 && after) {
+        const positions = points => new Map(members.map(({ frame }, i) => [frame.id, points[i]]))
+        const travel = fold.travel(members[0].frame.id, positions(before), positions(after), RING)
+        return travel ?? { kind: 'visits', before }
+    }
+    if (joint === 'curved') return { kind: 'visits', before }
     if (members.length > 1 && !affine) return null
     const [from] = before
     const visits = () => ({ kind: 'visits', before })

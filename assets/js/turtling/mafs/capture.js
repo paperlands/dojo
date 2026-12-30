@@ -1,6 +1,31 @@
 import { replay } from './calculation.js'
 import { Rule } from './rule.js'
 import { DomainRefusal } from './tower.js'
+import { tupleKind } from './value.js'
+
+function closedFormula(root, budget) {
+    const terms = []
+    function visit(node) {
+        if (!node || node.entry || node.construct || node.skipped || node.pointKind || terms.length >= budget) return false
+        const { type, value, source, children, body } = node
+        if (type === 'literal') {
+            if (typeof value === 'number') terms.push(type, value)
+            else if (Array.isArray(value) && value.length <= 3 && value.every(Number.isFinite))
+                terms.push('tuple', tupleKind(value), value.length, ...value)
+            else return false
+        } else if (source) {
+            if (source.kind !== 'local' || body) return false
+            terms.push('slot', source.index, source.property)
+        } else if (body) {
+            terms.push('call', children.length)
+        } else if (type === 'point' || type === 'vector') terms.push(type, children.length)
+        else if (type === 'primitive' || type === 'operator' || type === 'unary_operator')
+            terms.push(type, value, children.length)
+        else return false
+        return children.every(visit) && (!body || visit(body))
+    }
+    return visit(root) && terms.length <= budget ? terms : null
+}
 
 export function captureRule(evaluator, rule, place, context = {}) {
     const outer = evaluator.reads
@@ -26,7 +51,8 @@ export function captureRule(evaluator, rule, place, context = {}) {
             const slots = rule.bind([x], domain, lift)
             return replay(call.body, read, { evaluator, inputs: slots, domain, operation, convert: lift })
         }
-        return { inputs, apply }
+        const formula = evaluator.sweeps && !rule.operands ? budget => closedFormula(call.body, budget) : null
+        return { inputs, apply, formula }
     } finally {
         reads.node = node
         reads.captured = captured

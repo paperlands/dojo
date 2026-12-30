@@ -174,6 +174,34 @@ function firstAxisIndex(list, key, minVal) {
     return lo
 }
 
+export function uncoveredInk(segments, existing) {
+    if (!segments?.length || !existing?.length) return segments ?? []
+    const style = ({ color, thickness }) => `${thickness ?? 2}:${color ?? 'silver'}`
+    const groups = new Map()
+    for (const line of existing) {
+        const key = style(line)
+        if (!groups.has(key)) groups.set(key, [])
+        groups.get(key).push([line.from, line.to])
+    }
+    const coverage = new Map()
+    const visible = []
+    for (const segment of segments) {
+        const key = style(segment)
+        if (!coverage.has(key)) coverage.set(key, createInkCoverage(groups.get(key)))
+        const ink = coverage.get(key)
+        if (!ink) {
+            visible.push(segment)
+            continue
+        }
+        const { from, to } = segment
+        const at = t => t === 0 ? from : t === 1 ? to : from.map((v, i) => v + (to[i] - v) * t)
+        for (const [a, b] of ink.subtractSegment(from, to)) {
+            visible.push(a === 0 && b === 1 ? segment : { ...segment, from: at(a), to: at(b) })
+        }
+    }
+    return visible
+}
+
 export function createInkCoverage(segments) {
     if (!Array.isArray(segments) || segments.length === 0) return null
     const dirBuckets = new Map()

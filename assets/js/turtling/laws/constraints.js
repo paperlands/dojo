@@ -17,7 +17,7 @@ function rankOf(normals) {
 }
 
 export function stateOf({ at = null, headed = false, exposed = true, isPlace = true,
-    error = null, unresolved = null, unavailable = [], constraints = [] } = {}) {
+    error = null, unresolved = null, unavailable = [], constraints = [], domain = null } = {}) {
     const known = finite3(at)
 
     const role = headed ? 'headed' : 'point'
@@ -80,8 +80,8 @@ export function stateOf({ at = null, headed = false, exposed = true, isPlace = t
     const sets = constraints.filter(c => !(linked && c.feature === 'distance' && !c.otherHeld && c.set?.kind === 'sphere'))
         .map(c => c.set).filter(Boolean)
     let locus = pointLocus
-    if (status === 'accepted' && !pinned && sets.length > 0) {
-        const met = meetAll(sets)
+    if (status === 'accepted' && !pinned && (sets.length > 0 || domain && domain.kind !== 'space')) {
+        const met = domain ?? meetAll(sets)
         truth.locus = copyLocus(met)
         if (truth.locus?.kind === 'points') {
             const roots = finiteChoices(truth.locus.at)
@@ -154,6 +154,26 @@ export function coincidentPartners(frame, laws) {
     return partners
 }
 
+export function componentHolds(laws, registry) {
+    const known = new Map()
+    return id => {
+        if (known.has(id)) return known.get(id)
+        const component = new Set([id])
+        let fixed = false
+        for (const key of component) {
+            const frame = registry.get(key)
+            if (!frame) { fixed = true; continue }
+            if (frame.id !== key) return heldIdentity(registry.get(id), laws, registry)
+            fixed ||= directlyFixed(frame, laws)
+            for (const other of coincidentPartners(frame, laws)) {
+                if (other == null || typeof other === 'object') fixed = true
+                else component.add(other)
+            }
+        }
+        for (const key of component) known.set(key, fixed)
+        return fixed
+    }
+}
 export function heldIdentity(candidate, laws, registry, seen = new Set()) {
     if (!candidate) return true
     if (seen.has(candidate.id)) return false

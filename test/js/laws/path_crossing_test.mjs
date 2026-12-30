@@ -9,7 +9,8 @@ import { parseProgram } from '../../../assets/js/turtling/parse.js'
 import { SE3 } from '../../../assets/js/turtling/se3.js'
 import { readFileSync } from 'node:fs'
 import { collectErrors } from '../../../assets/js/turtling/parse.js'
-import { intersectPaths, isCrossing, isPath, makePath, snapshotPath, spanCrossing } from '../../../assets/js/turtling/geometry.js'
+import { intersectPaths, isCrossing, isPath, makePath, pathFromTrace, snapshotPath, spanCrossing } from '../../../assets/js/turtling/geometry.js'
+import { sameValue } from '../../../assets/js/turtling/mafs/value.js'
 
 const near = (actual, expected, label = '') => assert.ok(
     Math.hypot(...actual.map((x, i) => x - expected[i])) < 1e-9,
@@ -353,6 +354,20 @@ end`, { traceMax: 3 })
     assert.deepEqual(bounded.scheduler.errors.map((e) => e.message),
         ['No path: pen walked past its trace bound of 3 places'])
 })
+test('path equality keeps breaks, repeats and order without opening a trace', () => {
+    const a = [1,0,0], b = [2,0,0]
+    const path = makePath([[a,b,b]])
+    assert.ok(sameValue(path, snapshotPath([[a,b,b]])))
+    for (const runs of [[[a,b],[b]], [[a,b]], [[b,b,a]], [[a,a,b]]]) {
+        assert.equal(sameValue(path, makePath(runs)), false)
+    }
+    const lazy = () => pathFromTrace({ truncatedAtTail: true }, x => x)
+    const trace = lazy()
+    assert.ok(sameValue(trace, trace))
+    assert.equal(sameValue(trace, lazy()), false)
+    assert.equal(sameValue(path, trace), false)
+})
+
 test('a path shares sealed runs but not a frozen container around a mutable point', () => {
     const point = [1, 2, 3]
     const runs = Object.freeze([Object.freeze([point])])
@@ -367,10 +382,10 @@ test('a retained path is a snapshot: a later step cannot rewrite the read', () =
     const held = snapshotPath(runs)
     runs[0].push([2, 0, 0])
     assert.deepEqual(held.runs, [[[0, 0, 0], [1, 0, 0]]])
-    // The container cannot gain a run under the consumer that was handed it, and a
-    // place is that consumer's own copy.
+    assert.throws(() => { held.runs = [] }, TypeError)
     assert.throws(() => { held.runs.push([[9, 9, 9]]) }, TypeError)
-    held.runs[0][0][2] = 42
+    assert.throws(() => { held.runs[0].reverse() }, TypeError)
+    assert.throws(() => { held.runs[0][0][2] = 42 }, TypeError)
     assert.deepEqual(runs[0][0], [0, 0, 0])
     assert.ok(isPath(makePath([])))
 })

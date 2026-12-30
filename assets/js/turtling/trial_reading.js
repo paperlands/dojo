@@ -1,4 +1,4 @@
-import { evaluateCandidate, observeCandidate } from "./detached_eval.js"
+import { createCandidateSequence, observeCandidate } from "./detached_eval.js"
 import { canonicalNumber, captureAmbients, clonePose, cloneVars, hasOnlyDataProps, readOwnData } from "./trial_inputs.js"
 import { argumentRange, collectErrors, parseProgram } from "./parse.js"
 import { previewTails, diffTerminalPose, diffWalk } from "./walk_diff.js"
@@ -169,24 +169,109 @@ function trialRequest(snapshot, conditions, { witness = false, maxSightings = nu
     return { opts, read }
 }
 
+const UNSLICED = Object.freeze({ sliceMs: null, clock: () => 0 })
+
+function whole(run) {
+    const { value } = run.next()
+    return value.status === "partial"
+        ? Object.freeze({ ...value, status: "unavailable", extent: null, cue: null }) : value
+}
 export function runTrial(snapshot, conditions, options) {
-    const request = trialRequest(snapshot, conditions, options)
-    if (!request.read) return request
-    return request.read(evaluateCandidate(snapshot.source, request.opts))
+    return whole(observeTrial(snapshot, conditions, options, UNSLICED))
 }
 
 export function* observeTrial(snapshot, conditions, options, timing) {
     const request = trialRequest(snapshot, conditions, options)
     if (!request.read) return request
-    const run = observeCandidate(snapshot.source, request.opts, timing)
+    return yield* readTrial(observeCandidate(snapshot.source, request.opts, timing), request.read)
+}
+
+function* readTrial(run, read, complete, suspend) {
+    let building = false
     try {
         while (true) {
             const { value, done } = run.next()
-            if (done) return request.read(value)
-            yield value && request.read(value)
+            if (done) {
+                complete?.(value)
+                return read(value)
+            }
+            building = true
+            yield value && read(value)
+            building = false
         }
     } finally {
-        run.return()
+        if (!building || !suspend?.(run)) run.return()
+    }
+}
+
+const MAX_SAMPLES = 12
+const MAX_RECORDS = 24_000
+
+function sampleSize({ witness, readings, cue }) {
+    return ((witness ?? readings)?.sightings.length ?? 0) + (cue?.segments?.length ?? 0) +
+        (cue?.turns.length ?? 0) + (cue?.glides.length ?? 0) + (cue?.heads.length ?? 0)
+}
+
+export function createTrialFrontier(conditions) {
+    const samples = []
+    let records = 0
+    const reusable = OWNED_CONDITIONS.has(conditions) && conditions.comparable && !conditions.allowSideEffects
+    let observe = reusable ? createCandidateSequence(MAX_SAMPLES, MAX_RECORDS) : createCandidateSequence()
+    let parked = null, closed = false
+
+    function discard() {
+        parked?.run.return()
+        parked = null
+    }
+
+    function ask(snapshot, options) {
+        const request = trialRequest(snapshot, conditions, options)
+        if (!request.read) return { known: false, run: function* () { return request } }
+        const { opts, read } = request
+        const { source } = snapshot
+        const key = JSON.stringify([opts.witness, opts.epochs === true])
+        const matches = s => s.source === source && s.key === key
+        const sample = samples.find(matches)
+        function remember(result) {
+            if (closed || !reusable || result.status !== "ready" || !result.basis?.digest) return
+            const size = sampleSize(result)
+            if (size > MAX_RECORDS) return
+            records += size
+            samples.unshift({ source, key, result, size })
+            while (records > MAX_RECORDS || samples.length > MAX_SAMPLES) records -= samples.pop().size
+        }
+        return {
+            known: !!sample, basis: sample?.result.basis,
+            *run(timing) {
+                if (sample) {
+                    const at = samples.indexOf(sample)
+                    if (at > 0) samples.unshift(...samples.splice(at, 1))
+                    return read(sample.result)
+                }
+                const keep = reusable && !closed && timing?.prefixes === false
+                const resume = keep && parked && matches(parked) &&
+                    timing.clock === parked.clock && timing.sliceMs === parked.sliceMs && timing.onTick === parked.onTick
+                const run = resume ? parked.run : null
+                if (resume) parked = null
+                else discard()
+                return yield* readTrial(run ?? observe(source, opts, timing), read, remember, pending => {
+                    if (!keep || closed) return false
+                    discard()
+                    parked = { source, key, run: pending, clock: timing.clock, sliceMs: timing.sliceMs, onTick: timing.onTick }
+                    return true
+                })
+            },
+        }
+    }
+    return {
+        ask,
+        read: (snapshot, options) => whole(ask(snapshot, options).run(UNSLICED)),
+        close() {
+            closed = true
+            observe = observeCandidate
+            discard()
+            samples.length = 0
+        },
     }
 }
 
@@ -340,9 +425,12 @@ function mapProtectedAnchor(anchor, edit) {
     return { ok: false, reason: "anchor-overwritten" }
 }
 
+function missingOccurrenceEvidence(trial) {
+    return trial?.readings ? "readings-only" : "missing-witness"
+}
 export function createOccurrenceQuestion(trial, sighting) {
     if (!trial || trial.status !== "ready" || !trial.witness) {
-        return Object.freeze({ status: "unsupported", reason: "missing-witness" })
+        return Object.freeze({ status: "unsupported", reason: missingOccurrenceEvidence(trial) })
     }
     if (!trial.witness.sightings.includes(sighting)) {
         return Object.freeze({ status: "unsupported", reason: "sighting-not-owned-by-trial" })
@@ -580,7 +668,7 @@ export function readOccurrence(trial, question) {
         return Object.freeze({ status: "unavailable", kind: "occurrence", reason: trial.reason ?? "trial-not-ready", question, trial })
     }
     if (!trial.witness) {
-        return Object.freeze({ status: "unavailable", kind: "occurrence", reason: "missing-witness", question, trial })
+        return Object.freeze({ status: "unavailable", kind: "occurrence", reason: missingOccurrenceEvidence(trial), question, trial })
     }
     const matches = []
     for (const s of trial.witness.sightings) {
@@ -801,24 +889,13 @@ export function readRayCrossings(trial, question) {
         return Object.freeze({
             status: "incomplete",
             kind: "ray-crossing",
-            reason: "segments-overflow",
+            reason: trial.cue?.segmentsOverflow ? "segments-overflow" : "missing-segments",
             complete: false,
-            asOfCut: true,
+            asOfCut: trial.extent !== "finished",
             extent: trial.extent,
             question,
             trial,
-            crossings: EMPTY_LIST,
-            events: EMPTY_LIST,
-            radii: EMPTY_LIST,
-            alongs: EMPTY_LIST,
-            pathLengths: EMPTY_LIST,
-            differences: EMPTY_LIST,
-            ratios: EMPTY_LIST,
-            count: 0,
-            distinctPlaces: 0,
-            alongCount: 0,
-            touchCount: 0,
-            behindCount: 0,
+            count: null,
         })
     }
 
@@ -1145,14 +1222,12 @@ export function readNthRayCrossing(reading, index) {
     }
     if (reading.status === "incomplete") {
         return Object.freeze({
-            status: "not-observed-yet",
+            status: "incomplete",
             kind: "nth-ray-crossing",
             index,
-            observedCount: reading.count ?? 0,
-            alongCount: reading.alongCount ?? 0,
-            touchCount: reading.touchCount ?? 0,
-            asOfCut: true,
-            reason: reading.reason ?? "incomplete",
+            observedCount: null,
+            asOfCut: reading.asOfCut,
+            reason: reading.reason,
         })
     }
     if (reading.status !== "ready") {

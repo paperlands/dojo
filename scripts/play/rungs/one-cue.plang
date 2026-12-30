@@ -1,0 +1,39 @@
+hide
+let target = (0,0,0)
+beColour coral
+let post = path((0,0,-24),(0,0,24))
+beColour teal
+let horizon = path((90,-100,0),(90,100,0))
+
+let cue
+let t = cue.x
+let cart = (-200+10*t,-50,0)
+let crane = (-120,50,20*t)
+
+fn positive(x) (x+abs(x))/2
+fn clamp(x) positive(x)-positive(x-1)
+fn ease(x) x*x*(3-2*x)
+fn pass(a,b,x) a + (b-a)*ease(clamp(x))
+
+let camera = pass(cart,crane,(t-1)/2)
+let camera.facing = target
+let eye = camera
+beColour steelblue
+let track = trace cart world
+beColour teal
+let lift = trace crane world
+beColour gold
+bold 3
+let trail = trace eye world
+
+as cue do
+  speed 1
+  fw 1
+  fw 2
+  fw 2
+end
+
+let seat = (-80,-300,190)
+let seat.facing = (-60,0,30)
+wait 5
+let eye = seat

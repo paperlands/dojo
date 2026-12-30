@@ -312,6 +312,30 @@ test("a transient blocked error during keyed build leaves the node pending and r
     assert.equal(r.list().find((n) => n.id === id)?.failure, null)
 })
 
+test("one sample shares upstream answers but publishes neither them nor temporary connections", () => {
+    const r = createReadouts()
+    const first = {}, second = {}
+    let frame = first, x = 3, calls = 0
+    const a = r.register("s", "a", () => { calls++; r.readsink(frame); return x })
+    const b = r.register("s", "b", () => 2 * r.sample(a))
+    const c = r.register("s", "c", () => r.sample(b) + r.sample(a))
+    r.recompute({})
+    const changes = []
+    r.watch(change => changes.push(change))
+    x = 5
+    frame = second
+    calls = 0
+    assert.deepEqual(r.withSample(() => [r.sample(a), r.sample(c), r.withSample(() => r.sample(b))]), [5, 15, 10])
+    assert.equal(calls, 1)
+    assert.throws(() => r.withSample(() => { r.sample(a); throw Error("stop") }), /stop/)
+    x = 7
+    assert.equal(r.sample(c), 21)
+    assert.equal(calls, 3)
+    assert.equal(r.value(c), 9)
+    assert.deepEqual(r.framesOf(c), [first])
+    assert.deepEqual(changes, [])
+})
+
 test("sample: a throw or cycle drops the overlay and leaves the live graph untouched", () => {
     const r = createReadouts(), fB = { id: "B" }, fC = { id: "C" }
     let mode = "ok", a, b, c

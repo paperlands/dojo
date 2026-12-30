@@ -1,0 +1,62 @@
+hide
+jmpto -54 84
+let bird
+let bird.y = 84
+let bird.z = 0
+let bird.x >= -54
+let bird.x <= 54
+jmpto -72 66
+let river
+let river.x = -72
+let river.z = 0
+let river.y >= -42
+let river.y <= 66
+jmpto 0 0
+
+bold 1
+color silver
+let sky = path((-54,84),(54,84))
+let bank = path((-72,66),(-72,-42))
+let square = path((-54,66),(54,66),(54,-42),(-54,-42),(-54,66))
+let row = path((-54,-68),(54,-68))
+let scale = path((-54,-95),(54,-95))
+let zero = path((0,-89),(0,-101))
+
+let together = (bird.x,river.y)
+let close = path((-54,66),together.position)
+bold 3
+color goldenrod
+let chord = trace together
+
+def bend ink do
+  hide
+  fn twice 0
+  loop p in ink do
+    when p.start do
+      fn u p.x
+      fn v p.y
+    end
+    when p.start == 0 do
+      fn twice twice+(a-u)*(p.y-v)-(b-v)*(p.x-u)
+    end
+    fn a p.x
+    fn b p.y
+  end
+  fn area twice/2
+end
+let order = bend chord
+let turn = order.area
+
+color coral
+let wing = path((bird.x-7,87),(bird.x,81),(bird.x+7,87))
+let left = path((-54,-95),(-54,-90))
+color steelblue
+let wave = path((-77,river.y-3),(-72,river.y+3),(-67,river.y-3))
+let right = path((54,-95),(54,-90))
+
+fn diamond(x,y) path((x-4,y),(x,y+4),(x+4,y),(x,y-4),(x-4,y))
+color teal
+let fish = diamond((river.y-12-bird.x)/2,-68)
+color goldenrod
+let tilt = path((0,-95),(turn/108,-95))
+let needle = diamond(turn/108,-95)

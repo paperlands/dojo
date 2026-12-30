@@ -11,10 +11,11 @@ export function viewVectors(rotation) {
     }
 }
 
-export function eyeCameraPose(worldPose) {
+export function eyeCameraPose({rotation, position}) {
+    const q = rotation instanceof Versor ? rotation : Versor.raw(rotation.w, rotation.x, rotation.y, rotation.z)
     return {
-        rotation: worldPose.rotation.multiply(TURTLE_TO_CAMERA),
-        position: [worldPose.position[0], worldPose.position[1], worldPose.position[2]]
+        rotation: q.multiply(TURTLE_TO_CAMERA),
+        position: [...position]
     }
 }
 

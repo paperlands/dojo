@@ -61,8 +61,8 @@ function facts(scheduler, frame) {
     return {
         pos: [...pose.position],
         rotation: { w: pose.rotation.w, x: pose.rotation.x, y: pose.rotation.y, z: pose.rotation.z },
-        obs: scheduler.root._obsTime,
-        frontier: scheduler.root._frontier,
+        obs: scheduler.time.current,
+        frontier: scheduler.time.frontier,
         obsEpoch: scheduler.root._obsEpoch,
         revision: scheduler.motionRevision,
         laws: scheduler.laws.version,
@@ -171,7 +171,7 @@ describe('Pillar 2 — pure phase peek, certified basis, and ghost-free preview'
             const pose = scheduler.poseAt(A)
             const outcome = A._flowOutcome
             return {
-                landed: scheduler.root._frontier,
+                landed: scheduler.time.frontier,
                 inFlight: A.inFlight !== null,
                 w: pose.rotation.w, x: pose.rotation.x, y: pose.rotation.y, z: pose.rotation.z,
                 pos: [...pose.position],

@@ -304,7 +304,7 @@ describe('the composition order is load-bearing', () => {
         scheduler.hotSwapChild('host', fork('host', 'as eye do\n  jmp 10\nend'))
         const focus = createFocus(scheduler)
         const compositor = createCompositor(scheduler, {
-            scene: new Group(), camera: camera(), materials: { clear() {} },
+            scene: new Group(), camera: camera(), materials: createMaterialCache(),
             requestRender() {}, viewOffset: () => SE3.identity(),
         }, { focus, createText: () => ({}) })
         compositor.advance(0)
@@ -316,6 +316,9 @@ describe('the composition order is load-bearing', () => {
         compositor.scrubTo(500)
         const expected = SE3.invert(eyeCameraPose(frameWorldTransform(eye, 500)))
         const committed = SE3.invert(eyeCameraPose(frameWorldTransform(eye)))
+        assert.ok(near(compositor.viewReframe().position, committed.position))
+        assert.ok(near(compositor.viewReframe(500).position, expected.position))
+        compositor.flush()
         assert.ok(eye.inFlight)
         assert.ok(near(compositor.viewReframe().position, expected.position))
         assert.ok(!near(committed.position, expected.position))

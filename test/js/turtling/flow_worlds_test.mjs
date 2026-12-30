@@ -283,6 +283,16 @@ describe("World 3 — The Guillotine Split & Ink Honesty (R1: Append-Only Histor
             "label after",
         ].join("\n")
 
+        const deliveries = frame => {
+            const events = []
+            const put = frame.channel.put
+            frame.channel.put = event => {
+                if (!put(event)) return false
+                events.push(event)
+                return true
+            }
+            return events
+        }
         const w = makeWorld({ trace: true })
         const host = w.seat("Host", untilSource, { deferStart: true })
         const labels = []
@@ -297,9 +307,8 @@ describe("World 3 — The Guillotine Split & Ink Honesty (R1: Append-Only Histor
         assert.equal(midLayer.trails.length, 0, "Zero committed GrowLine ink ahead of H=200")
         assert.deepEqual(midLayer.tip.to, [20, 0, 0], "Live tip stops exactly at H=200")
 
-        // Peek committed path event by inspecting channel at t=400 before compositor drains.
+        const drained = deliveries(host)
         w.scheduler.tick(400)
-        const drained = host.channel.drain()
         const pathEvents = drained.filter((e) => e.type === "path")
         for (const e of drained) {
             if (e.type === "label") labels.push(e.text)
@@ -344,8 +353,9 @@ describe("World 3 — The Guillotine Split & Ink Honesty (R1: Append-Only Histor
         w3.compositor.beginPlay()
         w3.compositor.advance(0)
         assert.equal(raw.inFlight.t1, 1000)
+        const splitInk = deliveries(raw)
         const split = w3.scheduler.splitFlow(raw, 400)
-        const splitEvents = raw.channel.drain().filter((e) => e.type === "path")
+        const splitEvents = splitInk.filter(e => e.type === 'path')
         assert.equal(splitEvents.length, 1)
         assert.strictEqual(splitEvents[0].points[1], raw.transform.deref().position, "Exact same knot object in trail and pose")
         assert.strictEqual(splitEvents[0].points[1], split.knot)
@@ -431,7 +441,7 @@ describe("World 3 — The Guillotine Split & Ink Honesty (R1: Append-Only Histor
     })
 })
 
-describe("World 4 — The Moving Carriage (Frame-Hierarchy & _worldCache Identity)", () => {
+describe("World 4 — The Moving Carriage (Frame Hierarchy and Basis Identity)", () => {
     test("mid-flight carried Passenger equals Train(0.5) ∘ Passenger(0.5), refreshes reactive readout, and keeps storageSpace fresh", () => {
         const w = makeWorld()
         const train = w.seat("Train", [
@@ -454,9 +464,8 @@ describe("World 4 — The Moving Carriage (Frame-Hierarchy & _worldCache Identit
         assert.ok(passenger, "Passenger spawned inside Train")
         // Make Passenger a carried child (origin: null) riding on Train's live frame.
         passenger.origin = null
-        passenger._worldDirty = true
 
-        const space = storageSpace(() => worldTransform(passenger, w.scheduler.root._obsTime))
+        const space = storageSpace(() => worldTransform(passenger, w.scheduler.time.current))
         const sampleAt0 = space.sample()
         nearVec(sampleAt0.toWorldPoint([0, 0, 0]), [0, 0, 0], 1e-9, "Train basis at t=0")
 
@@ -485,7 +494,7 @@ describe("World 4 — The Moving Carriage (Frame-Hierarchy & _worldCache Identit
         assert.ok(passProbe, "Passenger has a compositor layer")
         nearVec(passProbe.group.pos, [50, 0, 0], 1e-9, "Passenger Three.js group tracks Train(0.5)")
 
-        // storageSpace sample mid-flight is fresh (not stale sampleAt0) and never mutates _worldCache.
+        // storageSpace sample mid-flight is fresh (not stale sampleAt0) and never mutates the committed basis.
         const sampleMid = space.sample()
         assert.notEqual(sampleMid, sampleAt0, "storageSpace does not serve stale basis mid-flight")
         nearVec(sampleMid.toWorldPoint([0, 0, 0]), [50, 0, 0], 1e-9, "storageSpace basis at t=0.5")
@@ -498,7 +507,7 @@ describe("World 4 — The Moving Carriage (Frame-Hierarchy & _worldCache Identit
         assert.notEqual(sampleAtKnot, sampleMid, "storageSpace invalidates cleanly at knot t=1000")
         nearVec(sampleAtKnot.toWorldPoint([0, 0, 0]), [100, 0, 0], 1e-9, "storageSpace basis at knot t=1000")
         // Once stationary again, identity memo hits!
-        assert.equal(space.sample(), sampleAtKnot, "Stationary reads hit _worldCache identity memo")
+        assert.equal(space.sample(), sampleAtKnot, "stationary samples share their committed basis")
 
         const finalPx = w.scheduler.readScalar("px", "Train")
         const finalPy = w.scheduler.readScalar("py", "Train")
@@ -532,10 +541,10 @@ describe("Audit Regressions — Installation routing, coupled laws, async admiss
 
         // Force installation before A in registry iteration order to stress close-loop ordering.
         const reordered = [...w.scheduler.registry.entries()]
-        w.scheduler.registry.clear()
-        w.scheduler.registry.set(inst.id, inst)
+        w.scheduler.root._registry.clear()
+        w.scheduler.root._registry.set(inst.id, inst)
         for (const [id, frame] of reordered) {
-            if (id !== inst.id) w.scheduler.registry.set(id, frame)
+            if (id !== inst.id) w.scheduler.root._registry.set(id, frame)
         }
 
         w.compositor.scrubTo(600)

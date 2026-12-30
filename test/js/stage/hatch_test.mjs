@@ -40,15 +40,16 @@ describe("hatch: first light", () => {
         // The old rule read the render loop's epoch clock, so a turtle seated
         // into a page that had been open for a minute hatched a blank frame.
         const drawing = { lastHatchAt: 0, firstDrawAt: 9_800, changedAt: 9_800, now: 10_000 }
-        assert.deepEqual(world(drawing), { owed: true, reason: null })
+        assert.deepEqual(world(drawing), { owed: true, dueAt: 10_300, reason: null })
         assert.deepEqual(world({ ...drawing, now: 9_800 + BEAT["first-light"] }),
-                         { owed: true, reason: "first-light" })
+                         { owed: true, dueAt: 10_300, reason: "first-light" })
     })
 
-    test("owed while the floor runs — the loop may not idle out before the hatch", () => {
+    test("debt carries a wake time even when no animation is running", () => {
         const v = world({ lastHatchAt: 0, firstDrawAt: 9_990, changedAt: 9_990 })
         assert.equal(v.owed, true)
         assert.equal(v.reason, null)
+        assert.equal(v.dueAt, 10_490)
     })
 })
 
@@ -81,10 +82,7 @@ describe("hatch: alive — one glimpse per run", () => {
     })
 
     test("a busy stage does not lose the glimpse — it stays owed", () => {
-        // hatch() joins the in-flight promise; lastHatchAt stamps only a
-        // start, so the reflect stays changed and the verdict says hatch
-        // every frame until one lands.
-        assert.deepEqual(world({ ...running, now: 10_700 }), { owed: true, reason: "alive" })
+        assert.deepEqual(world({ ...running, now: 10_700 }), { owed: true, dueAt: 10_500, reason: "alive" })
     })
 
     test("editing while it walks re-arms the glimpse, once", () => {

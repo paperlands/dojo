@@ -94,7 +94,7 @@ let C
 let distance(A,C)=5
 let C.position=(5,5,0)`)
     const A = host.children.get('A'), C = host.children.get('C')
-    scheduler.registry.delete(C.id)
+    scheduler.root._registry.delete(C.id)
     const offered = offeredFor(A, [10, 5, 0])
     assert.equal(programFollowing(offered, A, scheduler.registry, scheduler.laws, lawWorld), null)
     assert.deepEqual(offered.component, [])

@@ -263,16 +263,25 @@ test('a keyed figure consumes its new question before its reader can publish the
     assert.deepEqual(trace, [0, 6])
 })
 
-test('a sleeping figure owes no work at the current cut', () => {
-    const { host, D, request, s } = scene('def carrier w do\n jmpto w.x 20\n wait 1\nend',
-        'let A.x=U.x', 'let fig=carrier A', 'let D.x=(U.x+fig.x)/2')
-    request(12)
-    for (let i = 0; i < 5 && !s.isSettledThrough(0); i++) s.tick(0)
-    const fig = host.children.get('fig')
-    assert.equal(fig.done, false)
-    assert.equal(fig.resumeAt, 1000)
-    assert.equal(worldOf(D)[0], 12)
-    assert.ok(s.isSettledThrough(0))
+test('a sleeping figure owes no work at the current cut, even if an old tick arrives', () => {
+    for (const oldTick of [false, true]) {
+        const { host, D, request, s } = scene('def carrier w do\n jmpto w.x 20\n wait 1\nend',
+            'let A.x=U.x', 'let fig=carrier A', 'let D.x=(U.x+fig.x)/2')
+        const cut = s.time.current
+        assert.equal(cut, 1000)
+        request(12)
+        if (oldTick) s.tick(0)
+        for (let i = 0; i < 5 && !s.isSettledThrough(cut); i++) s.tick(cut)
+        const fig = host.children.get('fig')
+        assert.equal(fig.done, false)
+        assert.equal(fig.resumeAt, cut + 1000)
+        assert.equal(worldOf(D)[0], 12)
+        assert.ok(s.isSettledThrough(cut))
+        s.tick(cut + 999)
+        assert.equal(fig.done, false)
+        s.tick(cut + 1000)
+        assert.equal(fig.done, true)
+    }
 })
 
 test('sharing a pinned reference is not a reason to wait for an affine response', () => {

@@ -1113,6 +1113,21 @@ describe('createCompletionField', () => {
         assert.ok(selectionWrapEligibility(meadow, codeStart, codeEnd))
     })
 
+    test('wrap stops before a following statement when only its indentation is selected', () => {
+        const doc = 'loop 2 do\n  fw 100\n  rt 45\nend'
+        const from = doc.indexOf('fw')
+        const next = doc.indexOf('rt')
+        const h = makeHarness()
+        for (const to of [next - 2, next - 1, next]) {
+            assert.deepEqual(selectionWrapEligibility(doc, from, to), { from, to, fromLine: 1, toLine: 1 })
+            assert.ok(h.runSource(doc, { anchor: to, head: from }))
+            const wrap = applyControlWrap(doc, { from, to }, 'loop')
+            assert.equal(doc.slice(0, wrap.from) + wrap.insert + doc.slice(wrap.to),
+                'loop 2 do\n  loop 5 do\n    fw 100\n  end\n  rt 45\nend')
+        }
+        assert.equal(selectionWrapEligibility(doc, from, next + 1), null)
+    })
+
     test('the menu and the wrap transform both refuse a selection that crosses a block boundary', () => {
         const doc = 'loop 2 do # open\n  fw 50\nend loop 3 do\n  rt 90\nend'
         const body = doc.indexOf('  fw')
@@ -1176,30 +1191,31 @@ describe('createCompletionField', () => {
         assert.equal(yielding.runSource(doc, { anchor: 0, head: doc.length }), null)
     })
 
-    test('selection wrap waits for pointerup during drags and remembers Escape dismissal per selection', () => {
+    test('selection stays quiet until left arrow opens its wrap, which remembers Escape dismissal', () => {
         const doc = 'fw 50\nrt 90'
         const harness = makeHarness()
-        harness.domHandlers.pointerdown({ button: 0, target: null }, harness.view)
         harness.setSelection(doc, 0, 5)
         assert.equal(harness.starts, 0)
+        assert.equal(harness.field.isOpen(harness.view), false)
 
-        harness.win.emit('pointerup')
+        const result = harness.source({ state: harness.view.state, pos: 0, explicit: true })
+        harness.lastResult = result
+        harness.options = result.options
+        assert.equal(harness.key('ArrowLeft'), true)
         assert.equal(harness.starts, 1)
 
         harness.field.close(harness.view, { dismissWrap: true })
         assert.equal(harness.source({ state: harness.view.state, pos: 5 }), null)
-        harness.notify({ selectionSet: true })
+        assert.equal(harness.key('ArrowLeft'), false)
         assert.equal(harness.starts, 1)
 
         harness.setSelection(doc, 0, doc.length)
+        harness.status = null
+        const next = harness.source({ state: harness.view.state, pos: 0, explicit: true })
+        harness.lastResult = next
+        harness.options = next.options
+        assert.equal(harness.key('ArrowLeft'), true)
         assert.equal(harness.starts, 2)
-        assert.ok(harness.runSource(doc, { anchor: 0, head: doc.length }))
-
-        harness.domHandlers.pointerdown(
-            { button: 0, target: { closest: (sel) => sel === '.cm-tooltip-autocomplete' } },
-            harness.view,
-        )
-        assert.equal(harness.status, 'active')
     })
 
     test('redraws keep one pending preview and an obsolete frame cannot publish', () => {
@@ -1241,8 +1257,9 @@ describe('createCompletionField', () => {
         assert.deepEqual(harness.moved, { forward: true, by: 'option' })
         assert.equal(harness.key('ArrowLeft'), true)
         assert.deepEqual(harness.moved, { forward: false, by: 'option' })
-        assert.equal(harness.key('ArrowDown'), true)
-        assert.deepEqual(harness.moved, { forward: true, by: 'option' })
+        assert.equal(harness.key('ArrowDown'), false)
+        assert.equal(harness.key('ArrowUp'), false)
+        assert.deepEqual(harness.moved, { forward: false, by: 'option' })
         harness.select('when')
         assert.match(harness.previews.at(-1).candidateDoc, /^when 2>1 do/)
         assert.equal(harness.view.state.doc.toString(), doc)
@@ -1324,25 +1341,36 @@ describe('createCompletionField', () => {
         assert.equal(applied, false)
     })
 
-    test('closing a wrap releases its wake; a late callback cannot consume the next selection', () => {
-        const callbacks = []
-        const harness = makeHarness({ schedule: run => callbacks.push(run) })
+    test('selection wrap stays closed without left arrow, including after close', () => {
+        const harness = makeHarness()
         const doc = 'fw 50\nrt 90'
-        const select = () => {
-            harness.setSelection(doc, 0, doc.length)
-            harness.notify({ selectionSet: true })
-            assert.equal(callbacks.length, 1)
-            return callbacks.shift()
-        }
-        const old = select()
-        harness.field.close(harness.view)
-        const fresh = select()
-        old()
+        harness.setSelection(doc, 0, 5)
         assert.equal(harness.starts, 0)
-        fresh()
+        harness.field.close(harness.view)
+        harness.setSelection(doc, 0, doc.length)
+        assert.equal(harness.starts, 0)
+        const result = harness.source({ state: harness.view.state, pos: 0, explicit: true })
+        harness.lastResult = result
+        harness.options = result.options
+        assert.equal(harness.key('ArrowLeft'), true)
         assert.equal(harness.starts, 1)
     })
-    test('a wrap cannot outlive a buffer close, nor open a new buffer from a queued wake', () => {
+
+    test('moving the caret into an existing branch hole opens its strip without typing', async () => {
+        const harness = makeHarness()
+        const doc = 'loop  do\n  \nend'
+        harness.setDoc(doc, 0)
+        assert.equal(harness.starts, 0)
+        harness.setSelection(doc, 5, 5)
+        await Promise.resolve()
+        assert.equal(harness.starts, 1)
+
+        harness.field.close(harness.view, { dismissWrap: true })
+        harness.notify({ selectionSet: true })
+        await Promise.resolve()
+        assert.equal(harness.starts, 1)
+    })
+    test('a wrap cannot outlive a buffer close, nor open a new buffer from a queued preview', () => {
         const callbacks = []
         const harness = makeHarness({ schedule: run => { callbacks.push(run) } })
         const doc = 'fw 50\nrt 90'
@@ -1354,10 +1382,7 @@ describe('createCompletionField', () => {
         callbacks.shift()()
         assert.deepEqual(harness.previews, [])
         harness.notify({ selectionSet: true })
-        assert.equal(callbacks.length, 1)
-        harness.field.close(harness.view)
-        callbacks.shift()()
-        assert.equal(harness.starts, 0)
+        assert.equal(callbacks.length, 0)
 
         const { state } = harness.view
         const fresh = harness.source({ state, pos: state.selection.main.from, explicit: true })
@@ -1370,37 +1395,29 @@ describe('createCompletionField', () => {
         assert.deepEqual(changes, [{ from: 0, to: doc.length, insert: 'loop 5 do\n  fw 50\n  rt 90\nend' }])
     })
 
-    test('Tab and Enter do not edit code while its wrap menu is queued or pending', () => {
+    test('selection stays quiet for Tab and Enter until left arrow opens the wrap menu', () => {
         const doc = 'fw 50\nrt 90'
-        const callbacks = []
-        const harness = makeHarness({ schedule: run => { callbacks.push(run) } })
+        const harness = makeHarness({ schedule: run => run() })
         harness.setSelection(doc, 0, doc.length)
         let dispatched = false
         harness.view.dispatch = () => { dispatched = true }
 
-        assert.equal(harness.field.isOpen(harness.view), true)
-        assert.equal(harness.key('Enter'), true)
-        assert.equal(harness.key('Tab'), true)
+        assert.equal(harness.field.isOpen(harness.view), false)
+        assert.equal(harness.key('Enter'), false)
+        assert.equal(harness.key('Tab'), false)
+        assert.equal(harness.starts, 0)
         assert.equal(dispatched, false)
-        callbacks.shift()()
+
         harness.status = 'pending'
         assert.equal(harness.key('Enter'), true)
         assert.equal(harness.key('Tab'), true)
         assert.equal(dispatched, false)
         assert.equal(harness.view.state.doc.toString(), doc)
 
-        harness.status = 'pending'
         harness.field.close(harness.view, { dismissWrap: true })
         assert.equal(harness.field.isOpen(harness.view), false)
         assert.equal(harness.key('Enter'), false)
         assert.equal(harness.key('Tab'), false)
-        harness.status = null
-        harness.notify({ selectionSet: true })
-        const startsBeforeClose = harness.starts
-        harness.status = null
-        harness.notify({ selectionSet: true })
-        callbacks.pop()()
-        assert.equal(harness.starts, startsBeforeClose)
     })
 
     test('Tab and Enter keep a wrapped header seed; text input can still replace it', () => {

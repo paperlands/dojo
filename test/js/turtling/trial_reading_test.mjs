@@ -10,6 +10,7 @@ import {
     compareWholeWalks,
     createOccurrenceQuestion,
     createSourceSnapshot,
+    createTrialFrontier,
     readOccurrence,
     readWholeWalk,
     observeTrial,
@@ -41,6 +42,78 @@ test("trial_reading obeys strict turtling-only import allowlist with zero DOM/ed
     assert.equal(WHOLE_WALK_QUESTION.kind, "whole-walk")
 })
 
+test("a trial frontier reuses only completed evidence of the requested strength and source", () => {
+    const { conditions } = captureConditions()
+    const frontier = createTrialFrontier(conditions)
+    const snapshot = createSourceSnapshot("loop 4 do\n fw 10\nend")
+    const ask = (target = snapshot, options) => frontier.ask(target, options)
+    const first = ask().run({ sliceMs: null }).next().value
+    const next = createSourceSnapshot(snapshot.source, { revision: 17 })
+    const again = ask(next).run({ onTick: () => assert.fail("a return must not tick") }).next().value
+    assert.equal(again.snapshot, next)
+    assert.equal(again.conditions, conditions)
+    assert.equal(again.cue, first.cue)
+    assert.equal(ask({ ...next }).run().next().value.reason, "invalid-snapshot")
+    const options = { witness: true, terms: true, maxSightings: 2 }
+    assert.equal(ask(snapshot, options).known, false)
+    const short = ask(snapshot, options).run({ sliceMs: null }).next().value
+    assert.ok(short.witness.truncated)
+    assert.equal(ask(next, options).known, true)
+    assert.equal(ask(next, { ...options, maxSightings: 20 }).known, false)
+    assert.equal(ask(next, { ...options, readingsOnly: true }).known, false)
+    for (let n = 1; n <= 20; n++) ask(createSourceSnapshot('fw ' + n)).run({ sliceMs: null }).next()
+    assert.equal(ask().known, false)
+    frontier.close()
+    assert.equal(ask(createSourceSnapshot('fw 20')).known, false)
+})
+
+test("a held frontier keeps one suspended continuation across reversals, never its old receipt", () => {
+    const { conditions } = captureConditions()
+    const frontier = createTrialFrontier(conditions)
+    const source = 'loop 6 do\n fw 3\n wait 1\nend'
+    let ticks = 0, time = 0
+    const timing = { prefixes: false, clock: () => time += 10, onTick: () => ticks++ }
+    const finish = run => {
+        let step
+        do { step = run.next() } while (!step.done)
+        return step.value
+    }
+    const measure = snapshot => frontier.ask(snapshot, { witness: true }).run(timing)
+    const other = createSourceSnapshot("fw 8")
+    finish(measure(other))
+    ticks = 0
+    const first = measure(createSourceSnapshot(source))
+    assert.deepEqual(first.next(), { done: false, value: null })
+    assert.equal(ticks, 1)
+    first.return()
+    assert.equal(frontier.ask(createSourceSnapshot(source), { witness: true }).known, false)
+    finish(measure(other))
+    assert.equal(ticks, 1)
+    const snapshot = createSourceSnapshot(source)
+    const resumed = finish(measure(snapshot))
+    assert.equal(resumed.snapshot, snapshot)
+    const work = ticks
+    ticks = 0
+    const cold = finish(observeTrial(snapshot, conditions, { witness: true }, timing))
+    assert.equal(work, ticks)
+    assert.deepEqual(resumed.cue, cold.cue)
+    assert.deepEqual(resumed.terminalPose, cold.terminalPose)
+    assert.deepEqual(resumed.witness.sightings.map(s => s.atMs), cold.witness.sightings.map(s => s.atMs))
+    frontier.close()
+})
+
+test("failed, bounded, effectful and nondeterministic trials cannot become answers on reversal", () => {
+    for (const [source, opts] of [
+        ["fw 20", { allowRandom: true }], ["fw 20", { allowSideEffects: true }],
+        ["loop 200 do\n fw 2\nend", { caps: { maxCommands: 10 } }], ["fw (", {}],
+    ]) {
+        const frontier = createTrialFrontier(captureConditions(opts).conditions)
+        const snapshot = createSourceSnapshot(source)
+        frontier.ask(snapshot).run({ sliceMs: null }).next()
+        assert.equal(frontier.ask(snapshot).known, false)
+        frontier.close()
+    }
+})
 test("falsifier 1: loop 5 do / fw 100 / rt <slot> / end gives entry SE3 at (100,0,0) and counterfactual closed pentagon", () => {
     const cond = captureConditions({})
     assert.equal(cond.ok, true)
@@ -438,6 +511,32 @@ test("owned snapshot/edit/conditions checks reject forgery, revision overflow, a
     assert.equal(transportOccurrenceQuestion(qA, unrelated.edit).reason, "snapshot-mismatch")
 })
 
+test("the third step: no witness, a weaker record, a full notebook and an early look are not absence", () => {
+    const snapshot = createSourceSnapshot("loop 4 do\n  speed 10\n  fw 10\nend")
+    const conditions = captureConditions({}).conditions
+    const full = runTrial(snapshot, conditions, { witness: true })
+    const question = createOccurrenceQuestion(full, sightingsAtLine(full.witness, 3)[2])
+    assert.equal(readOccurrence(full, question).status, "matched")
+
+    const bare = runTrial(snapshot, conditions)
+    const weak = runTrial(snapshot, conditions, { witness: true, terms: true, readingsOnly: true })
+    const capped = runTrial(snapshot, conditions, { witness: true, maxSightings: 3 })
+    for (const trial of [bare, weak, capped]) assert.deepEqual(trial.terminalPose, full.terminalPose)
+    assert.equal(readOccurrence(bare, question).reason, "missing-witness")
+    const steps = sightingsAtLine(weak.readings, 3)
+    assert.equal(steps.length, 4)
+    assert.equal(createOccurrenceQuestion(weak, steps[2]).reason, "readings-only")
+    assert.equal(readOccurrence(weak, question).reason, "readings-only")
+
+    const early = runTrial(snapshot, captureConditions({ ageMs: 1500 }).conditions, { witness: true })
+    for (const [trial, reason] of [[capped, "witness-truncated"], [early, "trial-unfinished"]]) {
+        const answer = readOccurrence(trial, question)
+        assert.equal(answer.status, "incomplete")
+        assert.equal(answer.capturedCount, 0)
+        assert.equal(answer.reason, reason)
+    }
+})
+
 test("epistemic honesty: truncated witness with 1 match and unfinished ageMs both report incomplete", () => {
     const condFull = captureConditions({}).conditions
     const src = "loop 4 do\n  fw 10\nend"
@@ -555,6 +654,21 @@ test("a suspended observation cannot supply a whole-walk comparison after an edi
     assert.ok(done)
     assert.equal(value.conditions, conditions)
     assert.equal(compareWholeWalks(baseline, readWholeWalk(value)).status, "ready")
+})
+
+test('a crowded line key bounds work without publishing partial ink or losing the terminal pose', () => {
+    const { conditions } = captureConditions({})
+    const read = source => readWholeWalk(runTrial(createSourceSnapshot(source), conditions))
+    const before = read('fw 1'), after = read('fw 2')
+    const segments = Array.from({ length: 1024 }, (_, i) => ({
+        from: [0, 0, 0], to: [1e6, i / 32, 0],
+    }))
+    const fan = compareWholeWalks(before, { ...after, segments })
+    assert.deepEqual(fan.ink, { status: 'unavailable', reason: 'line-comparison-limit' })
+    assert.equal(fan.pose.changed, true)
+    const retraced = compareWholeWalks(before, { ...after, segments: segments.fill(segments[0]) })
+    assert.equal(retraced.ink.status, 'ready')
+    assert.equal(retraced.ink.added.length, 1)
 })
 
 test("whole-walk comparison surfaces segment-limit and segments-overflow while keeping pose diff ready", () => {

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { resolveBinding, takeSync } from '../../../assets/js/turtling/scheduler.js'
 import { createFreeRotorSystem, RIGID_ROTOR_MODEL } from '../../../assets/js/turtling/dynamics.js'
-import { createEpochFlow } from '../../../assets/js/turtling/flow.js'
+import { createCoupledFlow, createEpochFlow, createLinearFlow } from '../../../assets/js/turtling/flow.js'
 import { at, buildWorld, drive, fork, worldOf } from '../laws/harness.mjs'
 
 const ROTOR_MODEL = Object.freeze({ ...RIGID_ROTOR_MODEL, toFlow: createEpochFlow })
@@ -118,6 +118,41 @@ test('overwriting a static path binding with an external trace retracts the old 
     assert.ok(!sinks?.has(S1))
 })
 
+test('a registered installation can own motion without becoming the body that moves', () => {
+    const { s, A } = scene('let A\nlet B\nlet kept = A')
+    const src = s.hotSwapChild('src', fork('src', `def attach subject do
+  as subject do
+    wait 0.1
+  end
+end
+attach A`))
+    drive(s)
+    const [record] = s.installationsOf(src)
+    const writer = record.frame
+    assert.equal(record.receiver, A)
+    assert.equal(s.registry.get(writer.id), writer)
+    assert.equal(writer.done, true)
+    const rotor = { model: ROTOR_MODEL, system: createFreeRotorSystem({ inertia: [1, 1, 1] }), Lb: [0, 0, 1] }
+    assert.deepEqual(s.carriers.bind(writer, rotor), { ok: false, reason: 'not-being' })
+    assert.equal(s.carriers.has(writer), false)
+    const t0 = s.time.current, t1 = t0 + 1000
+    const segment = target => createLinearFlow({
+        target, owner: writer, t0, t1, q0: [0, 0, 0], q1: [5, 0, 0], rotation: target.transform.deref().rotation,
+    })
+    const original = s.launchFlow(segment(A))
+    const pair = createCoupledFlow({ t0, t1, members: [segment(A), segment(writer)] })
+    assert.throws(() => s.launchFlow(pair), /live target beings/)
+    assert.equal(A.inFlight, original)
+    assert.equal(writer.inFlight, null)
+    s.splitFlow(A, t0)
+    assert.ok(s.carriers.bind(A, { ...rotor, owner: writer }).ok)
+    s.removeChild('src')
+    assert.equal(s.carriers.has(A), false)
+    assert.equal(s.boundSubject('kept', 'host'), A)
+    assert.equal(s.carriers.bind(writer, rotor).reason, 'not-live')
+    assert.ok(s.carriers.bind(A, rotor).ok)
+})
+
 test('retiring a carrier owner unbinds and stops the live carrier without wedging its frame', () => {
     const s = buildWorld({ trace: true, clock: () => 0 })
     const main = s.hotSwapChild('main', fork('main', 'let P'))
@@ -138,7 +173,7 @@ test('retiring a carrier owner unbinds and stops the live carrier without wedgin
     const parentFlow = main.inFlight
     assert.throws(() => s.launchFlow(parentFlow), /unbind/)
     assert.equal(s.cutEpochAt(P, 250), null)
-    s.refreshReadoutsAt(250)
+    s.tick(250)
     const landed = s.poseAt(P, 250).rotation
     s.removeChild('ctl')
     assert.equal(s.carriers.has(P), false)

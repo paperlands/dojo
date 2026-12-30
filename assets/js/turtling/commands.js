@@ -104,13 +104,13 @@ function left(ctx, angle = 0) {
     return yaw(ctx, angle)
 }
 
-function faceto(ctx, target) {
+function faceto(ctx, target, away = false) {
 
     const pos = ctx.transform.position
 
     refuseBadPose(ctx, [target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]], "faceto direction")
 
-    const rotation = facingRotation(pos, target)
+    const rotation = facingRotation(pos, target, away)
     if (!rotation) return {}
 
     return { transform: { rotation }, turn: shortestArcTwist(ctx.transform.rotation, rotation) }
@@ -276,7 +276,7 @@ const SPECS = [
     def(bold, ["bold"], "finite", { appearance: true }),
     def(grid, ["grid"], "finite", "finite"),
     def(goTo, ["goto"], "target", { strokeSpace: 'world', walk: true }),
-    def(faceto, ["faceto"], "target", { strokeSpace: 'world' }),
+    def(faceto, ["faceto"], "target", { strokeSpace: 'world', bearing: true }),
     def(jmpto, ["jmpto", "jumpto"], "target"),
     def(label, ["label"], "word", "finite", { display: true }),
     def(erase, ["erase"]),

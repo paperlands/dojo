@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 930 540" width="930" height="540" fill="none" stroke-linecap="round" stroke-linejoin="round" font-family="DejaVu Sans,sans-serif" text-anchor="middle">
+<title>Through or around?</title>
+<desc>The petal passes through an upright thread in coral and turns around it in teal. Seen from above, the coral tip crosses the centre and the teal tip travels a semicircle.</desc>
+<rect width="930" height="540" fill="#fff9ed"/>
+<text x="465" y="44" fill="#173747" font-weight="700" font-size="31">Through or around?</text>
+<text x="322" y="76" fill="#de563c" font-weight="700" font-size="16">Coral pulls through.</text>
+<text x="609" y="76" fill="#007c72" font-weight="700" font-size="16">Teal swings around.</text>
+<path d="M42,94L888,94" stroke="#b6b3a4" stroke-width="1" />
+<text x="465" y="327" fill="#173747" font-weight="600" font-size="12">THE TIP FROM ABOVE</text>
+<path d="M42,323L365,323" stroke="#b6b3a4" stroke-width="1" />
+<path d="M565,323L888,323" stroke="#b6b3a4" stroke-width="1" />
+<g transform="translate(165 0)">
+<text x="0" y="123" fill="#173747" font-weight="600" font-size="18">1   Start together</text>
+<g transform="translate(0 281)">
+<path d="M0,-124L0,18" stroke="#b6b3a4" stroke-width="1.7" />
+<path d="M0,0L15.99,-39.36L36.9,-71.34L68.88,-91.02L97.8,-105.24L87.33,-55.35L66.42,-29.52L36.9,-13.53L0,0" stroke="#007c72" stroke-width="6" fill="#007c72" fill-opacity=".085"/>
+<path d="M0,0L52.89,-43.05L97.8,-105.24" stroke="#007c72" stroke-width="6" />
+<path d="M0,0L15.99,-39.36L36.9,-71.34L68.88,-91.02L97.8,-105.24L87.33,-55.35L66.42,-29.52L36.9,-13.53L0,0" stroke="#de563c" stroke-width="2.4" fill="#de563c" fill-opacity=".085"/>
+<path d="M0,0L52.89,-43.05L97.8,-105.24" stroke="#de563c" stroke-width="2.4" />
+<circle cx="0" cy="0" r="7" fill="#173747"/>
+<circle cx="0" cy="0" r="4" fill="#efb22f"/>
+</g>
+<g transform="translate(0 377)">
+<path d="M88,-18L89.23,-10.26L89.79,-2.45L89.66,5.39L88.85,13.18L87.36,20.88L85.21,28.41L82.41,35.73L78.98,42.78L74.95,49.5L70.35,55.84L65.22,61.76L59.59,67.21L53.5,72.15L47.01,76.54L40.16,80.34L33.01,83.54L25.6,86.1L18,88L10.26,89.23L2.45,89.79L-5.39,89.66L-13.18,88.85L-20.88,87.36L-28.41,85.21L-35.73,82.41L-42.78,78.98L-49.5,74.95L-55.84,70.35L-61.76,65.22L-67.21,59.59L-72.15,53.5L-76.54,47.01L-80.34,40.16L-83.54,33.01L-86.1,25.6L-88,18" stroke="#b6b3a4" stroke-width="1.4" stroke-dasharray="3 5"/>
+<path d="M88,-18L-88,18" stroke="#b6b3a4" stroke-width="1.4" stroke-dasharray="3 5"/>
+<path d="M0,0L88,-18" stroke="#007c72" stroke-width="5" />
+<circle cx="88" cy="-18" r="6" fill="#007c72"/>
+<path d="M0,0L88,-18" stroke="#de563c" stroke-width="2.5" />
+<circle cx="88" cy="-18" r="3.5" fill="#de563c"/>
+<circle cx="0" cy="0" r="7" fill="#173747"/>
+<circle cx="0" cy="0" r="4" fill="#efb22f"/>
+</g>
+<text x="0" y="510" fill="#173747" font-weight="500" font-size="15">Same tip, same thread.</text>
+</g>
+<g transform="translate(465 0)">
+<text x="0" y="123" fill="#173747" font-weight="600" font-size="18">2   Halfway</text>
+<g transform="translate(0 281)">
+<path d="M0,-124L0,18" stroke="#b6b3a4" stroke-width="1.7" />
+<path d="M0,0L7.54,-34.42L17.4,-59.94L32.48,-69.74L73.18,-64.96L41.18,-28.37L31.32,-9L17.4,-2.13L0,0" stroke="#007c72" stroke-width="6" fill="#007c72" fill-opacity=".085"/>
+<path d="M0,0L24.94,-26.71L73.18,-64.96" stroke="#007c72" stroke-width="6" />
+<path d="M0,0L0,-39.36L0,-71.34L0,-91.02L0,-98.4L0,-55.35L0,-29.52L0,-13.53L0,0" stroke="#de563c" stroke-width="2.4" fill="#de563c" fill-opacity=".085"/>
+<path d="M0,0L0,-43.05L0,-98.4" stroke="#de563c" stroke-width="2.4" />
+<circle cx="0" cy="0" r="7" fill="#173747"/>
+<circle cx="0" cy="0" r="4" fill="#efb22f"/>
+</g>
+<g transform="translate(0 377)">
+<path d="M88,-18L89.23,-10.26L89.79,-2.45L89.66,5.39L88.85,13.18L87.36,20.88L85.21,28.41L82.41,35.73L78.98,42.78L74.95,49.5L70.35,55.84L65.22,61.76L59.59,67.21L53.5,72.15L47.01,76.54L40.16,80.34L33.01,83.54L25.6,86.1L18,88L10.26,89.23L2.45,89.79L-5.39,89.66L-13.18,88.85L-20.88,87.36L-28.41,85.21L-35.73,82.41L-42.78,78.98L-49.5,74.95L-55.84,70.35L-61.76,65.22L-67.21,59.59L-72.15,53.5L-76.54,47.01L-80.34,40.16L-83.54,33.01L-86.1,25.6L-88,18" stroke="#b6b3a4" stroke-width="1.4" stroke-dasharray="3 5"/>
+<path d="M88,-18L-88,18" stroke="#b6b3a4" stroke-width="1.4" stroke-dasharray="3 5"/>
+<path d="M0,0L18,88" stroke="#007c72" stroke-width="5" />
+<circle cx="18" cy="88" r="6" fill="#007c72"/>
+<path d="M0,0L0,0" stroke="#de563c" stroke-width="2.5" />
+<circle cx="0" cy="0" r="3.5" fill="#de563c"/>
+<circle cx="0" cy="0" r="7" fill="#173747"/>
+<circle cx="0" cy="0" r="4" fill="#efb22f"/>
+<circle cx="0" cy="0" r="3" fill="#de563c"/>
+</g>
+<text x="0" y="510" fill="#173747" font-weight="500" font-size="15">Only teal stays taut.</text>
+</g>
+<g transform="translate(765 0)">
+<text x="0" y="123" fill="#173747" font-weight="600" font-size="18">3   Meet again</text>
+<g transform="translate(0 281)">
+<path d="M0,-124L0,18" stroke="#b6b3a4" stroke-width="1.7" />
+<path d="M0,0L-15.99,-39.36L-36.9,-71.34L-68.88,-91.02L-97.8,-91.56L-87.33,-55.35L-66.42,-29.52L-36.9,-13.53L0,0" stroke="#007c72" stroke-width="6" fill="#007c72" fill-opacity=".085"/>
+<path d="M0,0L-52.89,-43.05L-97.8,-91.56" stroke="#007c72" stroke-width="6" />
+<path d="M0,0L-15.99,-39.36L-36.9,-71.34L-68.88,-91.02L-97.8,-91.56L-87.33,-55.35L-66.42,-29.52L-36.9,-13.53L0,0" stroke="#de563c" stroke-width="2.4" fill="#de563c" fill-opacity=".085"/>
+<path d="M0,0L-52.89,-43.05L-97.8,-91.56" stroke="#de563c" stroke-width="2.4" />
+<circle cx="0" cy="0" r="7" fill="#173747"/>
+<circle cx="0" cy="0" r="4" fill="#efb22f"/>
+</g>
+<g transform="translate(0 377)">
+<path d="M88,-18L89.23,-10.26L89.79,-2.45L89.66,5.39L88.85,13.18L87.36,20.88L85.21,28.41L82.41,35.73L78.98,42.78L74.95,49.5L70.35,55.84L65.22,61.76L59.59,67.21L53.5,72.15L47.01,76.54L40.16,80.34L33.01,83.54L25.6,86.1L18,88L10.26,89.23L2.45,89.79L-5.39,89.66L-13.18,88.85L-20.88,87.36L-28.41,85.21L-35.73,82.41L-42.78,78.98L-49.5,74.95L-55.84,70.35L-61.76,65.22L-67.21,59.59L-72.15,53.5L-76.54,47.01L-80.34,40.16L-83.54,33.01L-86.1,25.6L-88,18" stroke="#b6b3a4" stroke-width="1.4" stroke-dasharray="3 5"/>
+<path d="M88,-18L-88,18" stroke="#b6b3a4" stroke-width="1.4" stroke-dasharray="3 5"/>
+<path d="M0,0L-88,18" stroke="#007c72" stroke-width="5" />
+<circle cx="-88" cy="18" r="6" fill="#007c72"/>
+<path d="M0,0L-88,18" stroke="#de563c" stroke-width="2.5" />
+<circle cx="-88" cy="18" r="3.5" fill="#de563c"/>
+<circle cx="0" cy="0" r="7" fill="#173747"/>
+<circle cx="0" cy="0" r="4" fill="#efb22f"/>
+</g>
+<text x="0" y="510" fill="#173747" font-weight="500" font-size="15">Two quarters make a half.</text>
+</g>
+</svg>

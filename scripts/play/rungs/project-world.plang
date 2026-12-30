@@ -1,0 +1,17 @@
+let E = (0,0,300)
+let W = (0,0,100)
+let N = (0,0,101)
+
+fn h(a) dot(a.position-W.position,N.position-W.position)
+fn project(a) (E.x,E.y,E.z)+(h(E)/(h(E)-h(a)))*(a.position-E.position)
+
+let Q = project(world)
+beColour coral
+bold 3
+let image = trace Q
+
+beColour steelblue
+bold 2
+speed 90
+dive 40
+arc 90 360

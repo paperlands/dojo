@@ -41,11 +41,9 @@ async function open(options, probe = true) {
 }
 
 async function edit(page, source) {
-    await page.locator('.cm-content:visible').evaluate((editor, text) => {
-        editor.focus()
-        document.execCommand('selectAll')
-        if (!document.execCommand('insertText', false, text)) throw Error('editor did not take the source')
-    }, source)
+    await page.locator('.cm-content:visible').focus()
+    await page.keyboard.press('Control+a')
+    await page.keyboard.insertText(source)
 }
 
 // The channels each lamp resolves to in the built theme: the acknowledgement gold, the
@@ -213,6 +211,11 @@ async function watchJourney(page, errors, mark) {
     await mark('Catch time')
     assert.ok(origin > at && pass > initial + 1 && pair.length === 2)
     await rail.press('ArrowLeft')
+    if (origin > pass / 24 + 1e-9) {
+        assert.ok(Math.abs(await pin() - pass / 24) < 1e-9, 'from between visits, first land on the visible visit')
+        assert.equal(await input(), pass)
+        await rail.press('ArrowLeft')
+    }
     assert.equal(await input(), pass - 1)
     await mark('One step back')
     await rail.press('ArrowRight')
@@ -232,11 +235,49 @@ const timed = 'fw 55\nwait 3\nrt 90\nfw 70'
 try {
     await verifyWatch()
     if (!options.watch && !options.flow) {
+        await verifyDialGrip()
         await verifyTabReturn()
         await verifySill()
     }
 } finally {
     await browser.close()
+}
+
+async function verifyDialGrip() {
+    const { page, errors } = await open({ viewport: { width: 1000, height: 750 } })
+    await edit(page, 'speed 10\nfw 180\nwait 1')
+    const dial = page.locator('#core-sill.is-running .sill-dial[data-time-grip]')
+    const mark = page.locator('#core-sill.is-paused .sill-rail')
+    const pin = async () => Number(await mark.getAttribute('aria-valuenow'))
+    await dial.waitFor()
+    await page.waitForFunction(() => Number(document.querySelector('#core-sill .sill-time span').textContent) >= 1.4)
+    const { x, y, width, height } = await dial.boundingBox()
+    const start = x + width / 2, at = y + height / 2
+    await page.mouse.move(start, at)
+    await page.mouse.down()
+    await page.mouse.move(start + 14, at, { steps: 3 })
+    const earlier = await pin()
+    const cut = () => page.evaluate(() => {
+        const { simMs, observedMs } = window.__probe.read()
+        return { simMs, observedMs }
+    })
+    const back = await cut()
+    assert.ok(back.observedMs < back.simMs, 'the dial can look behind the live frontier')
+    await page.mouse.move(start + 24, at)
+    const farther = await cut()
+    assert.equal(farther.simMs, back.simMs, 'inspection never rewinds the execution')
+    assert.ok(farther.observedMs < back.observedMs)
+    await page.mouse.move(start - 12, at, { steps: 4 })
+    const later = await pin()
+    assert.ok(later > earlier)
+    await page.mouse.up()
+    await page.waitForTimeout(120)
+    assert.equal(await pin(), later, 'the synthetic click must not release the pause')
+    await page.getByRole('button', { name: 'Play', exact: true }).click()
+    await dial.waitFor()
+    assert.deepEqual(errors, [])
+    await page.close()
+    console.log('A pull on the running clock caught, reversed and resumed a moving stroke.')
 }
 
 async function verifyTabReturn() {

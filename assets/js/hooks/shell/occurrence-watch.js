@@ -10,7 +10,7 @@ import {
     createSourceSnapshot,
     readOccurrence,
     readWholeWalk,
-    runTrial,
+    createTrialFrontier,
     transportOccurrenceQuestion,
 } from "../../turtling/trial_reading.js"
 import { nearestSighting } from "../../turtling/witness.js"
@@ -225,6 +225,7 @@ export function createOccurrenceWatch({
     const clear = () => {
         generation += 1
         leverGeneration += 1
+        session?.frontier.close()
         session = null
         clearCue()
     }
@@ -245,7 +246,8 @@ export function createOccurrenceWatch({
         const snapshot = createSourceSnapshot(docText, { revision: docRevision })
         if (!snapshot) return Object.freeze({ ok: false, reason: "invalid-snapshot" })
 
-        const trial = runTrial(snapshot, cond.conditions, { witness: true })
+        const frontier = createTrialFrontier(cond.conditions)
+        const trial = frontier.read(snapshot, { witness: true })
         if (trial.status !== "ready" || !trial.witness) {
             return Object.freeze({ ok: false, reason: trial.reason ?? "trial-unavailable" })
         }
@@ -280,7 +282,7 @@ export function createOccurrenceWatch({
             generation,
             bufferId,
             docRevision,
-            conditions: cond.conditions,
+            frontier,
             snapshot,
             trial,
             baselineWalk,
@@ -394,7 +396,7 @@ export function createOccurrenceWatch({
             return true
         }
 
-        const nextTrial = runTrial(session.snapshot, session.conditions, { witness: true })
+        const nextTrial = session.frontier.read(session.snapshot, { witness: true })
         const nextReading = readOccurrence(nextTrial, transported)
         const comparison = compareOccurrences(session.reference, nextReading)
         session.trial = nextTrial
@@ -480,7 +482,7 @@ export function createOccurrenceWatch({
         }
 
         const candQuestion = transportOccurrenceQuestion(session.question, spliced.edit)
-        const candTrial = runTrial(spliced.toSnapshot, session.conditions, { witness: true })
+        const candTrial = session.frontier.read(spliced.toSnapshot, { witness: true })
         const candReading = candQuestion.status === "active"
             ? readOccurrence(candTrial, candQuestion)
             : Object.freeze({ status: candQuestion.status, reason: candQuestion.reason ?? null })

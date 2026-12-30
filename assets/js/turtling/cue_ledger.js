@@ -1,12 +1,13 @@
 import { cloneQuat, SE3 } from './se3.js'
-import { AUTHORED, bindWorld, relationSpans } from './laws/authored.js'
-import { projection } from './reading_figure.js'
+import { servicedAt } from './play_time.js'
+import { relationCues, selectRelations } from './relation_cue.js'
 import { flowPassage, turnSweepAt, axialCue } from './flow.js'
 import { frameAt, liveIn, ownedFrames } from './frame.js'
-import { allDone, hasFlyingAncestor, inkBasisOf, inkWorldTransform, worldTransform } from './frame_tree.js'
+import { allDone, frameAddress, hasFlyingAncestor, inkBasisOf, inkWorldTransform, placementInputs, worldHeadAt, worldTransform } from './frame_tree.js'
 import { readTerminalPose } from './walk_diff.js'
 import { cross3, distSq3 as distSq, normalize3, rotateVec3ByQuatRaw as rotateByQuat } from './vec3.js'
 import { facingLinkOf } from './facing.js'
+import { projectionAt } from './sheet.js'
 export { MAX_PROVENANCE_TAGS, createProvenanceTable } from './provenance.js'
 
 const MAX_TURNS_PER_TAG = 24
@@ -128,6 +129,7 @@ export function createCueLedger(provenance, opts = {}) {
     let diffTags = null
     let diffCap = 0
     let diffCount = 0
+    const pigments = []
     let diffOverflow = false
 
     let glideFrom = null
@@ -287,7 +289,7 @@ export function createCueLedger(provenance, opts = {}) {
         get segmentCount() { return diffCount },
         get diffOverflow() { return diffOverflow },
         get tapeOverflow() { return tapeOverflow },
-        recordStroke(from, to, tag, rot, breakBefore = strokeActive ? null : 'lift', step = 0) {
+        recordStroke(from, to, tag, rot, breakBefore = strokeActive ? null : 'lift', step = 0, color, thickness) {
             const cont = !breakBefore
             const t = tag & TAG_MASK
             strokeTags.add(t)
@@ -298,6 +300,9 @@ export function createCueLedger(provenance, opts = {}) {
                     diffSegs[o] = from[0]; diffSegs[o + 1] = from[1]; diffSegs[o + 2] = from[2]
                     diffSegs[o + 3] = to[0]; diffSegs[o + 4] = to[1]; diffSegs[o + 5] = to[2]
                     diffTags[diffCount] = cont ? t | CONT_BIT : t
+                    const prior = pigments.at(-1)
+                    if (color !== prior?.color || thickness !== prior?.thickness)
+                        pigments.push({ start: diffCount, color, thickness })
                     diffCount++
                 } else {
                     diffOverflow = true
@@ -312,10 +317,10 @@ export function createCueLedger(provenance, opts = {}) {
             version++
         },
 
-        recordPolyline(points, tag, rot, draw = true, breakBefore, step = 0) {
+        recordPolyline(points, tag, rot, draw = true, breakBefore, step = 0, pen) {
             const before = seq
             for (let i = 1; i < points.length; i++) {
-                if (draw) this.recordStroke(points[i - 1], points[i], tag, rot, i === 1 ? breakBefore : null, step)
+                if (draw) this.recordStroke(points[i - 1], points[i], tag, rot, i === 1 ? breakBefore : null, step, pen?.color, pen?.thickness)
                 else this.recordGlide(points[i - 1], points[i], tag, i === points.length - 1 ? rot : null, step, seq !== before)
             }
         },
@@ -356,6 +361,7 @@ export function createCueLedger(provenance, opts = {}) {
             lastTurnByTag.clear()
             lastGlideByTag.clear()
             diffCount = 0
+            pigments.length = 0
             diffOverflow = false
             tapeLen = 0
             tapeOverflow = false
@@ -378,10 +384,11 @@ export function createCueLedger(provenance, opts = {}) {
             return this.collectSelectedSegments(null, wt, out, limit)
         },
 
-        collectSelectedSegments(mask, wt, out, limit = Infinity, topology = false) {
+        collectSelectedSegments(mask, wt, out, limit = Infinity, topology = false, pigment = false) {
             if (diffOverflow || (!mask && out.length + diffCount > limit)) return false
             const id = isIdentitySE3(wt)
             let next = -1
+            let ink = 0
             for (let i = 0; i < diffCount; i++) {
                 const meta = diffTags[i]
                 if (mask && !mask[meta & TAG_MASK]) continue
@@ -390,6 +397,11 @@ export function createCueLedger(provenance, opts = {}) {
                 const a = [diffSegs[o], diffSegs[o + 1], diffSegs[o + 2]]
                 const b = [diffSegs[o + 3], diffSegs[o + 4], diffSegs[o + 5]]
                 const piece = { from: applyPos(wt, id, a), to: applyPos(wt, id, b) }
+                if (pigment && pigments.length) {
+                    while (pigments[ink + 1]?.start <= i) ink++
+                    piece.color = pigments[ink].color
+                    piece.thickness = pigments[ink].thickness
+                }
                 if (topology) piece.breakBefore = next !== i || !(meta & CONT_BIT)
                 out.push(piece)
                 next = i + 1
@@ -516,7 +528,7 @@ export function recordCueTravel(state, points, draw, rot, tag = state.stmtTag,
         rot = projection.rotation.multiply(rot)
         points = points.map(p => SE3.apply(projection, p))
     }
-    ledger.recordPolyline(points, tag, rot, draw, state.cueBreak, cueWalkStep(state))
+    ledger.recordPolyline(points, tag, rot, draw, state.cueBreak, cueWalkStep(state), state.pen)
     state.cueBreak = draw ? null : 'lift'
 }
 
@@ -585,8 +597,8 @@ function liveCueAt(entry, mask, t, worldTransformOf, includeSegments, whole, top
 function* markedRuns(entry, mask, whole = false) {
     for (const mark of entry.marks?.values() ?? []) {
         if (!maskHit(mask, mark.tag, whole)) continue
-        if (mark.type === 'vector') yield [mark.from, mark.to]
-        else for (const run of mark.runs) if (run.length) yield run.length === 1 ? [run[0], run[0]] : run
+        if (mark.type === 'vector') yield { run: [mark.from, mark.to], mark }
+        else for (const run of mark.runs) if (run.length) yield { run: run.length === 1 ? [run[0], run[0]] : run, mark }
     }
 }
 function hasLiveStroke(entry, mask, whole = false) {
@@ -619,24 +631,25 @@ function runIndexByTag(provenance, runs, sharedMask = null) {
 export function materializeTurn({ turn, wt, identity = !wt }) {
     const { fromRot, nextRot, omegaRad, axial } = turn
     const [x, y, z] = omegaRad
-    const direction = (rot, v) => Object.freeze(applyDir(wt, identity, rot.rotateVec(...v)))
+    const direction = (rot, a, b, c) => {
+        const vector = rot.rotateVec(a, b, c)
+        return Object.freeze(identity ? vector : applyDir(wt, false, vector))
+    }
     const rollOnly = axial ? axial.axis === 0 : x !== 0 && y === 0 && z === 0
     const angleRad = axial
         ? Number(axial.degrees) * (axial.ratio ?? 1) * (axial.fraction ?? 1) * (Math.PI / 180)
         : Math.hypot(x, y, z) * Math.sign(z || y || x || 1)
-    const axisVec = axial
-        ? [axial.axis === 0 ? 1 : 0, axial.axis === 1 ? 1 : 0, axial.axis === 2 ? 1 : 0]
-        : angleRad ? omegaRad.map(v => v / angleRad) : [0, 0, 1]
-    const axis = direction(fromRot, axisVec)
-    const start = direction(fromRot, rollOnly ? [0, 0, 1] : [1, 0, 0])
-    const forward = direction(nextRot, [1, 0, 0])
-    const up = direction(nextRot, [0, 0, 1])
+    const axis = axial ? direction(fromRot, +(axial.axis === 0), +(axial.axis === 1), +(axial.axis === 2))
+        : angleRad ? direction(fromRot, x / angleRad, y / angleRad, z / angleRad) : direction(fromRot, 0, 0, 1)
+    const start = rollOnly ? direction(fromRot, 0, 0, 1) : direction(fromRot, 1, 0, 0)
+    const forward = direction(nextRot, 1, 0, 0)
+    const up = direction(nextRot, 0, 0, 1)
     return Object.freeze({
         seq: turn.seq,
         position: Object.freeze(applyPos(wt, identity, turn.position)),
         axis, angleRad, rollOnly, start, forward, up,
         ...(axial ? { axial: Object.freeze({ ...axial }) } : {}),
-        tangent: Object.freeze(normalize3(cross3(axis, start), 0) ?? direction(fromRot, [0, 1, 0])),
+        tangent: Object.freeze(normalize3(cross3(axis, start), 0) ?? direction(fromRot, 0, 1, 0)),
         end: rollOnly ? up : forward,
     })
 }
@@ -666,6 +679,7 @@ export function querySubtreeCues(frames, selection, worldTransformOf, opts = {})
     let segmentsOverflow = false
     const includeSegments = opts.includeSegments !== false
     const topology = selection.topology === true
+    const pigment = selection.pigment === true
     const maxSegments = Number.isSafeInteger(opts.maxSegments) && opts.maxSegments >= 0 ? opts.maxSegments : MAX_DIFF_SEGMENTS
     const rawTurns = []
     const glides = []
@@ -686,15 +700,21 @@ export function querySubtreeCues(frames, selection, worldTransformOf, opts = {})
         if (!includeSegments || segmentsOverflow) continue
         const tip = live?.draw ? live.segments : null
         const limit = maxSegments - (tip?.length ?? 0)
-        if (segments.length > limit || (ledger && !ledger.collectSelectedSegments(matchMask, wt, segments, limit, topology))) {
+        if (segments.length > limit || (ledger && !ledger.collectSelectedSegments(matchMask, wt, segments, limit, topology, pigment))) {
             segmentsOverflow = true
             segments.length = 0
             continue
         }
-        if (tip) segments.push(...tip)
+        if (tip) {
+            if (pigment) for (const piece of tip) {
+                piece.color = entry.flow?.color
+                piece.thickness = entry.flow?.thickness
+            }
+            segments.push(...tip)
+        }
         if (entry.marks?.size) {
             const markWorld = (opts.markWorldOf ?? worldTransformOf)?.(frame)
-            for (const run of markedRuns(entry, matchMask, whole)) {
+            for (const { run, mark } of markedRuns(entry, matchMask, whole)) {
                 if (segments.length + run.length - 1 > maxSegments) {
                     segmentsOverflow = true
                     segments.length = 0
@@ -704,7 +724,12 @@ export function querySubtreeCues(frames, selection, worldTransformOf, opts = {})
                 let from = applyPos(markWorld, id, run[0])
                 for (let j = 1; j < run.length; j++) {
                     const to = applyPos(markWorld, id, run[j])
-                    segments.push(topology ? { from, to, breakBefore: j === 1 } : { from, to })
+                    const piece = topology ? { from, to, breakBefore: j === 1 } : { from, to }
+                    if (pigment) {
+                        piece.color = mark.color
+                        piece.thickness = mark.thickness
+                    }
+                    segments.push(piece)
                     from = to
                 }
             }
@@ -745,15 +770,16 @@ export function seatSource(scheduler, slot, expectedSource) {
         source?.sourceRev === expectedSource.sourceRev ? { frame, sourceAdmission } : null
 }
 
-function seatCueEntries(scheduler, rootFrame, sourceAdmission, pins = null) {
+function seatCueEntries(scheduler, rootFrame, sourceAdmission, pins = null, projection = null) {
     const frames = []
     const seen = new Set()
     const marksOf = frame => {
-        if (!frame.cueMarks?.size || seen.has(frame)) return
+        const overlay = projection?.get(frame)
+        if (seen.has(frame) || (!frame.sheet?.marks.size && !overlay?.size)) return
         seen.add(frame)
         const marks = new Map()
-        for (const [key, mark] of frame.cueMarks) {
-            if (mark.tagSpace === sourceAdmission.provenance) marks.set(key, mark)
+        for (const [key, mark] of frame.sheet.at(overlay)) {
+            if (tagged(mark)) marks.set(key, mark)
         }
         return marks
     }
@@ -796,111 +822,103 @@ function seatCueEntries(scheduler, rootFrame, sourceAdmission, pins = null) {
     return frames
 }
 
+export function figureInk(scheduler, frame) {
+    const admission = (frame.batch ?? frame.actorState)?.sourceAdmission
+    if (!admission?.provenance) return null
+    const entries = seatCueEntries(scheduler, frame, admission)
+    const read = querySubtreeCues(entries, { whole: true, pigment: true }, f => inkWorldTransform(f),
+        { markWorldOf: f => worldTransform(f) })
+    return read.segmentsOverflow ? null : read.segments
+}
 
-function relationCues(relations, scheduler, time) {
-    if (!relations.length) return { spans: [] }
-    const poses = new Map()
-    const ctx = bindWorld(id => {
-        const point = scheduler.registry.get(id)
-        return point && !point.error && !point.unresolved ? point : null
-    }, {
-        live(point) {
-            if (!poses.has(point)) poses.set(point, scheduler.poseAt(point, time))
-            return poses.get(point)
-        },
-        placement: point => worldTransform(point, time),
-    })
-    const spans = [], guides = []
-    for (const [law, vectors] of relations) {
-        if (law.feature === 'coordinate') {
-            if (law.expression?.op && law.expression.op !== '=') continue
-            if (AUTHORED.coordinate.measure(law, ctx).status !== 'valid') continue
-            const drop = projection(ctx.worldOf(law.endpoints[0]), law.axis)
-            guides.push(drop)
-            spans.push({ from: [0, 0, 0], to: drop.to, directed: true })
-            continue
-        }
-        const lines = relationSpans(law, ctx, vectors)
-        spans.push(...lines)
-        if (vectors?.length === 1 && lines.length === 1) {
-            const { factor, index } = vectors[0]
-            if (factor > 0 && factor < 1)
-                guides.push({ from: lines[0].to, to: ctx.worldOf(law.expression.references[index]) })
-        }
+function seatTerminals(root, seat, pose, entries) {
+    const walkers = new Map([[seat, true]])
+    for (const { frame, marksOnly } of entries) {
+        if (marksOnly) continue
+        const actor = frame.installation ? frame.receiver : frame
+        const state = frame.batch ?? frame.actorState
+        walkers.set(actor, walkers.get(actor) || state.cueStep > 0)
     }
-    return { spans, guides }
+    const terminals = new Map()
+    for (const [actor, active] of walkers) {
+        terminals.set(frameAddress(root, actor), {
+            active, pose: actor === seat ? pose : worldHeadAt(actor),
+        })
+    }
+    return terminals
 }
 
 export function createSeatCueObserver(scheduler, slot, expectedSource, intent) {
     const cache = [null, null]
-    const flows = new WeakMap()
-    let nextFlow = 0
-    let maskProvenance = null, maskSize = -1, maskValue = null
+    const identities = new WeakMap()
+    let sequence = 0
+    let selection = null
 
-    function selectionMask(provenance) {
-        if (provenance !== maskProvenance || provenance.size !== maskSize) {
-            maskProvenance = provenance
-            maskSize = provenance.size
-            maskValue = intent?.coveredLines?.size ? provenance.resolveMask(intent.coveredLines) : null
+    function resolveSeat(provenance, frames) {
+        const sameTags = selection?.provenance === provenance && selection.size === provenance.size
+        const callerMask = sameTags ? selection.callerMask
+            : intent?.coveredLines?.size ? provenance.resolveMask(intent.coveredLines) : null
+        const laws = scheduler.laws
+        const scopes = frames.filter(entry => !entry.marksOnly).map(entry => entry.frame.id)
+        if (sameTags && selection.version === laws.version && selection.scopes.length === scopes.length &&
+            scopes.every((id, i) => selection.scopes[i] === id)) return selection
+        selection = {
+            provenance, size: provenance.size, scopes, version: laws.version, callerMask,
+            ...selectRelations(laws, scopes, provenance, callerMask, intent),
         }
-        return maskValue
+        return selection
     }
 
-    function flowKey(flow) {
-        if (!flow) return ''
-        if (!flows.has(flow)) flows.set(flow, ++nextFlow)
-        return `${flows.get(flow)}:${flow.tag ?? 0}:${Number(flow.draw)}`
+    function identity(value) {
+        if (!identities.has(value)) identities.set(value, ++sequence)
+        return identities.get(value)
+    }
+
+    function placement(frame) {
+        return Array.from(placementInputs(frame), identity).join('.')
+    }
+
+    function entryKey({ frame, basis, ledger, flow, marks }, mask) {
+        const stroke = flow ? `${identity(flow)}:${flow.tag ?? 0}:${Number(flow.draw)}` : ''
+        const selected = []
+        if (marks) for (const mark of marks.values()) {
+            if (maskHit(mask, mark.tag, intent?.whole)) selected.push(identity(mark))
+        }
+        const drawing = selected.length ? `${placement(frame)}:${selected.join('.')}` : ''
+        return `${frame.id}:${frame.runIncarnation}:${basis.id}:${ledger?.version ?? '-'}:${placement(inkBasisOf(basis))}:${stroke}:${drawing}`
     }
 
     return {
-        read({ includeSegments = true } = {}) {
+        read({ includeSegments = true, at = servicedAt(scheduler) } = {}) {
             const seat = seatSource(scheduler, slot, expectedSource)
-            if (!seat) return null
+            if (!seat) {
+                selection = null
+                return null
+            }
             const { frame, sourceAdmission } = seat
             const pinTags = []
-            const frames = seatCueEntries(scheduler, frame, sourceAdmission, pinTags)
+            const { marks: projection } = projectionAt(scheduler, at)
+            const frames = seatCueEntries(scheduler, frame, sourceAdmission, pinTags, projection)
             const provenance = sourceAdmission.provenance
-            const callerMask = selectionMask(provenance)
-            const pins = new Set(), relations = []
-            if (callerMask || intent?.hasBindings) {
-                const owned = new Set(frames.filter(entry => !entry.marksOnly).map(entry => entry.frame.id))
-                for (const law of scheduler.laws.active()) {
-                    if (!owned.has(law.scope)) continue
-                    const line = law.owner?.line
-                    const direct = Boolean(intent?.hasBindings && intent.coveredLines.has(line))
-                    if (law.feature === 'affine') {
-                        const cue = law.cue
-                        if (cue) {
-                            if (cue.tagSpace !== provenance || !(cue.tag > 0) || callerMask?.[cue.tag] !== 1) continue
-                        } else if (!direct) continue
-                    } else if (!direct) continue
-                    const { sections, references } = law.expression ?? {}
-                    const selected = intent.terms?.get(line)
-                    const parts = sections && (selected ? selected.map(i => sections[i]).filter(Boolean) : [sections.at(-1)])
-                    const ids = parts?.flatMap(({ first, end }) => references.slice(first, end)) ?? law.endpoints
-                    for (const id of ids) pins.add(id)
-                    const vectors = parts?.flatMap(part => part.vectors)
-                    if (vectors?.length || law.kind === 'length' || law.feature === 'coordinate') relations.push([law, vectors])
-                }
-            }
-            const moving = relations.some(([law]) => law.sourceIds.some(id => {
+            const { callerMask, pins: selectedPins, relations } = resolveSeat(provenance, frames)
+            const moving = relations.some(({ law }) => law.sourceIds.some(id => {
                 const point = scheduler.registry.get(id)
                 return point && (point.inFlight || hasFlyingAncestor(point))
             })) || frames.some(entry => entry.flow || hasFlyingAncestor(inkBasisOf(entry.basis)) ||
                 entry.marks?.size && hasFlyingAncestor(entry.frame))
-            const time = moving ? scheduler.lastTickTime : undefined
-            const contentStamp = frames.map(({ frame, basis, ledger, flow }) =>
-                `${frame.id}:${frame.runIncarnation}:${basis.id}:${ledger?.version ?? '-'}:${frame.cueMarkRevision ?? 0}:${flowKey(flow)}`).join(',')
-            const lawStamp = relations.length ? scheduler.laws.version : ''
-            const key = `${Number(includeSegments)}:${sourceAdmission.provenance.size}:${contentStamp}:${[...pinTags].join(';')}:${[...pins].join(',')}:${lawStamp}|${scheduler.spatialRevision}:${time ?? ''}`
+            const time = moving ? at : undefined
+            const contentStamp = frames.map(entry => entryKey(entry, callerMask)).join(',')
+            const lawStamp = relations.length ? `${scheduler.laws.version}:${scheduler.spatialRevision}:${Number(provenance.overflowed)}` : ''
+            const key = `${Number(includeSegments)}:${provenance.size}:${contentStamp}:${pinTags.join(';')}:${[...selectedPins].join(',')}:${lawStamp}|${time ?? ''}`
             const bucket = includeSegments ? 1 : 0
-            if (key === cache[bucket]?.version) return cache[bucket]
+            if (sourceAdmission === cache[bucket]?.sourceAdmission && key === cache[bucket].version) return cache[bucket]
+            const pins = new Set(selectedPins)
             const result = querySubtreeCues(frames, intent, f => inkWorldTransform(f, time), { includeSegments, time, matchMask: callerMask, markWorldOf: f => worldTransform(f, time) })
             for (const [id, tag] of pinTags) if (result.matchMask?.[tag]) pins.add(id)
             return cache[bucket] = {
                 ...result,
                 pins,
-                ...relationCues(relations, scheduler, time),
+                ...relationCues(relations, scheduler, time, intent?.statements),
                 frameId: frame.id,
                 sourceAdmission,
                 provenance: sourceAdmission.provenance,
@@ -917,10 +935,11 @@ export function createSeatCueObserver(scheduler, slot, expectedSource, intent) {
             const { frame, sourceAdmission } = seat
             const pose = readTerminalPose(scheduler, [slot], { frameId: frame.id, runIncarnation: frame.runIncarnation })
             if (!pose) return null
+            const entries = seatCueEntries(scheduler, frame, sourceAdmission)
             return {
                 frameId: frame.id,
-                segments: collectSubtreeSegments(seatCueEntries(scheduler, frame, sourceAdmission), inkWorldTransform),
-                pose,
+                segments: collectSubtreeSegments(entries, inkWorldTransform),
+                terminals: seatTerminals(scheduler.root, frame, pose, entries),
             }
         },
     }

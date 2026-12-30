@@ -33,6 +33,7 @@
   --helios-glow-12: color-mix(in oklch, var(--helios-sun) 12%, transparent);
   --helios-glow-8: color-mix(in oklch, var(--helios-sun) 8%, transparent);
   --helios-rest-light: 0 0 6px var(--helios-glow-28);
+  --helios-ember-glow: 0 0 3px var(--helios-glow-55), 0 0 10px var(--helios-glow-38);
   /* A MARKED GLYPH IS THE LIGHT, never a chip behind it. Composed once so the
      caught line number, the held command and the caught instant cannot drift
      into three glows; `-live` adds the tight core ring the caught state earns. */
@@ -45,12 +46,7 @@
     0 0 3px var(--helios-glow-85),
     0 0 9px var(--helios-glow-55),
     0 0 19px var(--helios-glow-28);
-  /* THE ACKNOWLEDGEMENT — the pale gold an action wears when the hand's work
-     lands: a pressed rewind, a catch number taking a new day. A catch is a beat
-     and nothing rests in it; a rewind is the one state a hand gets to choose
-     (the sun is weather, the moon is a hold), so it may settle here and stay
-     until the next thing it says. Premixed because color-mix inside keyframes is
-     dropped by the build. */
+  /* Premix the rewind glow: the build drops color-mix inside keyframes. */
   --ack-core: var(--color-amber-200);
   --ack-ink: var(--ack-core);
   --ack-70: color-mix(in oklch, var(--color-amber-200) 70%, transparent);

@@ -5,6 +5,7 @@ import { near, walk } from './walk.mjs'
 import { collectErrors, parseProgram, printAST } from '../../../assets/js/turtling/parse.js'
 import { facingOf } from '../../../assets/js/turtling/facing.js'
 import { frameWorldTransform, headPoseAt } from '../../../assets/js/turtling/frame_tree.js'
+import { capturePreviousWalkSpecs } from '../../../assets/js/turtling/hand_ghost.js'
 import { forwardOf } from '../../../assets/js/turtling/laws/relations.js'
 
 const nose = (frame, t) => forwardOf(frameWorldTransform(frame, t).rotation)
@@ -147,6 +148,19 @@ let k = B.x`)
     near(nose(eye),[-0.6,0.8,0],'now asks B')
 })
 
+test('a standing direction notices the first nearer binding of an inherited coefficient', () => {
+    const w = walk(`let k = 1
+as G do
+  let needle
+  let needle.facing = (k, 4)
+  wait 1
+  let k = -3
+end`)
+    const eye = w.point('G').children.get('needle')
+    near(nose(eye), [1 / Math.sqrt(17), 4 / Math.sqrt(17), 0], 'inherited')
+    w.advance(1000)
+    near(nose(eye), [-0.6, 0.8, 0], 'nearer binding')
+})
 test('a replaced function refreshes its point reading without another declaration of facing', () => {
     const w = walk(`fn aim(x) (x,4)
 let A
@@ -429,6 +443,41 @@ test('coincidence has no direction, a pole has elevation but no compass bearing'
     assert.equal(read(w.s,'A'), 180)
 })
 
+for (const lost of [false, true]) test(`a flying tip remembers a pointer that ${lost ? 'vanishes' : 'turns'} mid-flight`, () => {
+    const s = buildWorld({ clock: () => 0 })
+    const star = s.ambients.mount('star', { spatial: true })
+    star.update(at(0, 10))
+    const host = s.hotSwapChild('host', fork('host', `let owl
+let owl.facing = star
+as owl do
+  as tip do
+    speed 10
+    fw 10
+  end
+end
+wait 2`))
+    const advance = t => {
+        for (let i = 0; i < 16; i++) {
+            s.tick(t)
+            if (s.isSettledThrough(t)) return
+        }
+        assert.fail('did not settle at ' + t)
+    }
+    advance(500)
+    const tip = host.children.get('owl').children.get('tip')
+    const before = s.poseAt(tip, 250).position
+    near(before, [0, 2.5, 0])
+    star.update(lost ? false : at(10, 0))
+    advance(1000)
+    const past = capturePreviousWalkSpecs(s).find(spec => spec.meta.frameId === tip.id)
+    if (lost) {
+        assert.equal(past.anchor, null)
+        assert.equal(past.epoch.sample(0.25), null)
+    } else {
+        near(past.epoch.sample(0.25).position, before)
+    }
+    near(past.epoch.sample(0.75).position, [7.5, 0, 0])
+})
 test('loss of a pointer sample suspends its expression; unmount releases the relation', () => {
     const s = buildWorld({clock:()=>0})
     const p = s.ambients.mount('pointer',{spatial:true})
@@ -541,15 +590,53 @@ test('a scalar or an unprojectable live expression is not silently frozen into a
     }
 })
 
-test('competing writers and unsupported carriage refuse, never silently take over', () => {
+test('a standing aim carries a child whether the direction or the child comes first', () => {
+    const body = 'as A do\n  as child do\n    fw 5\n  end\nend'
+    for (const order of [[body, 'let A.facing=B'], ['let A.facing=B', body]]) {
+        const w = walk(['let A', 'let B=(0,30)', ...order].join('\n'))
+        const child = w.point('A').children.get('child')
+        near(frameWorldTransform(child).position,[0,5,0])
+        near(nose(child),[0,1,0])
+    }
+})
+
+test('a named sheet takes the same departure as a carried sister, not its later directions', () => {
+    for (const sheet of ['world','parent','me']) {
+        const w = walk(`let stage
+jmpto 0 50
+let star
+home
+let stage.facing = star
+as stage do
+  as oath ${sheet} do
+    fw 20
+  end
+  as tip do
+    fw 20
+  end
+end
+as star do
+  wait 1
+  speed 25
+  fw 50
+end`)
+        const p = (name,t) => frameWorldTransform(w.point('stage').children.get(name),t).position
+        near(p('oath',0),[0,20,0])
+        near(p('tip',0),[0,20,0])
+        w.advance(3000)
+        near(p('oath',3000),[0,20,0])
+        near(p('tip',3000),[10*Math.SQRT2,10*Math.SQRT2,0])
+    }
+})
+test('competing turns, circular carriage and laws on carried ink refuse', () => {
     for (const [score, message] of [
         ['let A.facing=A', /itself/],
         ['let A.facing=lost', /reachable/],
         ['let A.facing=B\nas A do\n  rt 90\nend', /standing direction/],
         ['as A do\nend\nas B do\nend\nlet A.turn = B.turn\nlet A.facing=B', /linked turn/],
         ['as A do\nend\nas B do\nend\nlet A.facing=B\nlet A.turn = B.turn', /linked turn/],
-        ['let A.facing=B\nas A do\n  as child do\n    fw 5\n  end\nend', /carry/],
-        ['as A do\n  as child do\n    fw 5\n  end\nend\nlet A.facing=B', /carry/],
+        ['as A do\n  as child do\n    fw 5\n  end\nend\nlet A.facing=child', /carries/],
+        ['let A.facing=B\nas A do\n  as child do\n    fw 5\n  end\nend\nlet child.distance=5', /carried drawing/],
     ]) {
         const s = buildWorld({clock: () => 0})
         s.hotSwapChild('host', fork('host', 'let A\nlet B=(0,30)\n' + score))

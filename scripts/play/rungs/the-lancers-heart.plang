@@ -1,0 +1,52 @@
+hide
+let rider
+let rider.distance = 200/pi
+let heart = (0,0,0)
+color coral
+let pulse = path((-5,0,0),(0,0,5),(5,0,0),(0,0,-5),(-5,0,0))
+
+let owl = (200,0,100)
+let owl.facing = rider
+
+as rider do
+  dive 90
+  as oath world do
+    color coral
+    fw 30
+  end
+  as wrist do
+    as spear do
+      color gold
+      fw 24
+    end
+  end
+  let wrist.turn = -my.turn
+
+  as arm do
+    as needle do
+      color teal
+      fw 15
+      wait 1
+      speed 5
+      fw 30
+    end
+  end
+  let arm.facing = heart
+
+  wait 1
+  color silver
+  show 10
+  speed 50
+  turnSpeed 90
+  loop 3 do
+    fw 100
+    rt 90
+  end
+end
+
+let eye = owl
+color goldenrod
+let memory = trace spear world
+color teal
+let reach = trace needle world
+

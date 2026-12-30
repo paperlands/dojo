@@ -1,0 +1,28 @@
+* jmp — JUMP (move without drawing)
+:PROPERTIES:
+:ID: prim-jmp
+:TYPE: primitive
+:PRIMITIVE: gesture
+:OF: codex-prim-se3
+:PART_OF: [[id:codex-prim-se3]]
+:LINEAGE: [[id:turtle-prim-commands]]
+:GROUND: =deck.ex:13= · [[id:turtle-prim-commands]] · =commands.js:49= /(=jmp= is =fw='s own hop — the same stride along the way you face — with the stroke always broken: pen up, move, pen down.)/
+:END:
+#+title: jmp — Jump
+#+FILETAGS: :codex:primitive:command:movement:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*You move, but you leave no line behind you.*
+
+=fw= and =jmp= are the same hop. The difference is the gap =jmp= leaves behind: two marks with empty
+space between them, the beginning of dots and dashes, and of lines that do not quite touch.
+
+#+BEGIN_SRC paperlang
+fw 50      # a line
+jmp 30     # move but nothing is drawn here
+fw 50      # a line again with a clear gap between the two
+#+END_SRC
+
+/changes./ [[id:prim-position]] (it still carries you) · leaves [[id:prim-path]] untouched (pen up).
+/will serve./ Lifting the pen belongs to the family of /the pen and the head/ — changing the trace while leaving the walk untouched.

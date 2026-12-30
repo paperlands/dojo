@@ -115,6 +115,7 @@ function mountInner(hook, { term, cm6 }) {
         viewOf: () => term.shell,
         bufferIdOf: () => term.currentBufferId?.() ?? null,
         readPlay: () => dial?.read?.() ?? null,
+        readChoices: () => core.choices(),
         admitted: live => core.admitted(live),
         onVisitChange: () => sill?.paint(),
         visitComparison,
@@ -124,20 +125,6 @@ function mountInner(hook, { term, cm6 }) {
         },
     })
     arena.add(clearing.dispose)
-    const desk = document.getElementById("shell-desk")
-    if (desk) {
-        let light = 0
-        const reflectLight = ({ focusLight = 0 }) => {
-            const next = Math.round(focusLight * 255)
-            if (next === light) return
-            light = next
-            desk.toggleAttribute("data-walk-focus", light > 0)
-            if (light) desk.style.setProperty("--walk-light", String(light / 255))
-            else desk.style.removeProperty("--walk-light")
-        }
-        arena.add(turtle.onViewFrame(reflectLight))
-        arena.add(() => reflectLight({}))
-    }
     term.inner({
         onLineNumber: catchFromEditor,
         gutterMark: catchMark.extension,
@@ -153,9 +140,11 @@ function mountInner(hook, { term, cm6 }) {
         }) ?? []],
 
         onDoc: (content, meta) => {
-            const moved = mapCatchLine(dial.catchReading(), meta?.before, term.shell?.state.doc, meta?.changes)
-            if (moved) dial.docMoved(moved)
-            else dial.docChanged()
+            const marks = dial.catchReadings()
+            const after = term.shell?.state.doc
+            if (marks.length && meta?.before && after && meta.changes) {
+                dial.docMoved({ lines: marks.map(mark => mapCatchLine(mark, meta.before, after, meta.changes)) })
+            } else dial.docChanged()
             playCues?.onDocChange(meta)
             clearing.onDoc({ ...meta, text: content })
         },
@@ -180,13 +169,16 @@ function mountInner(hook, { term, cm6 }) {
 
     const perf = link.read('perf')
     if (perf != null) {
-        if (perf !== 'trace') {
+        const observe = perf === 'observatory' || perf === 'observer'
+        if (perf !== 'trace' && !observe) {
             import('../../turtling/profile/overlay.js')
                 .then(m => { if (arena.alive) arena.add(m.attachProfilerOverlay(turtle)); })
                 .catch(err => console.warn('profiler overlay failed to load:', err));
         }
         import('../../turtling/probe.js')
-            .then(m => { if (arena.alive) arena.add(m.attachProbe(turtle, law, { authoredOf: () => authored?.addr ?? null })); })
+            .then(m => { if (arena.alive) arena.add(m.attachProbe(turtle, law, {
+                authoredOf: () => authored?.addr ?? null, observe,
+            })); })
             .catch(err => console.warn('probe failed to load:', err));
     }
 
@@ -250,9 +242,14 @@ function mountInner(hook, { term, cm6 }) {
     arena.add(playCues.dispose)
     arena.add(term.selectionBridge.sub(sample => {
         const { selection, reader } = sample
-        if (reader && coreAttended()) coreReader.select(sample)
+        if (reader && !coreAttended() && term.shell.hasFocus) claimCore()
+        if (reader && coreAttended()) {
+            coreReader.select(sample)
+            if (sample.lineChanged && authored?.place === CORESHELL &&
+                authored.claim === owner && authored.addr === term.currentBufferId()) turtle.attentionMoved()
+        }
         playCues.onCursorChange()
-        clearing.onSelection(selection, sample.docChanged)
+        clearing.onSelection(selection, sample.docChanged, sample.intent)
     }))
     const outerPlayback = createOuterPlayback(turtle, {
         terminals: termSeatOf(OUTERSHELL),
@@ -304,9 +301,9 @@ function mountInner(hook, { term, cm6 }) {
             markQueued = false
             if (!arena.alive) return
             clearing.onPlay()
-            const mark = dial.catchReading()
-            const state = !mark ? null : mark.hit ? 'hit' : mark.available ? 'armed' : 'unavailable'
-            catchMark.paint(term.shell, mark?.line, state)
+            const marks = dial.catchReadings()
+            catchMark.paint(term.shell, marks)
+            const mark = marks.find(mark => mark.hit) ?? marks.at(-1)
             const message = !mark ? '' : mark.hit ? `Caught line ${mark.line}`
                 : mark.available ? `Breakpoint on line ${mark.line}`
                 : `No catchable command on line ${mark.line}`
@@ -1014,12 +1011,11 @@ async function reclaimWork(door, term) {
 }
 
 function mapCatchLine(reading, before, after, changes) {
-    if (!reading || !before || !after || !changes) return null
     const line = before.line(Math.min(Math.max(1, reading.line), before.lines))
     const token = line.from + Math.max(0, line.text.search(/\S/))
     let deleted = false
     changes.iterChangedRanges((from, to) => {
         if (from <= line.from && to >= line.to && to - from > line.length) deleted = true
     })
-    return { line: after.lineAt(changes.mapPos(token, 1)).number, deleted }
+    return deleted ? null : after.lineAt(changes.mapPos(token, 1)).number
 }

@@ -1,3 +1,4 @@
+import { experience } from "../profile/world_flow.js"
 import { ambientFacets } from "../ambient_facets.js"
 import { resolvePointerPose } from "../pointer_field.js"
 import { hitTest } from "../laws/handle.js"
@@ -92,13 +93,19 @@ export function createPointerPlug({ name = "pointer", detail = "ambient pointer"
             },
         })
 
-        const publish = () => {
+        const deliver = () => {
             ambient.update(phase === "live" && pose ? {
                 position: pose.position,
                 rotation: pose.rotation,
                 delegate: pose.engaged?.frame ?? pose.engaged?.name ?? null,
                 extra: { zone, source },
             } : false)
+        }
+
+        const publish = () => {
+            const input = experience(host.scheduler)
+            if (input) input.pointer(phase, zone, source, deliver)
+            else deliver()
             state = snapshot()
         }
 
@@ -174,6 +181,7 @@ export function createPointerPlug({ name = "pointer", detail = "ambient pointer"
                 zone = zoneOf(host.canvas, event.target)
                 source = event.pointerType || "mouse"
                 dirty = true
+                experience(host.scheduler)?.move(deliver, zone, source)
                 if (ambient.isObserved() || host.hasAmbientWatchers?.()) schedule()
             }, { passive: true })
             host.arena.on(surface, "blur", () => {

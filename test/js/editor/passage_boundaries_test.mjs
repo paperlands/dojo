@@ -2,6 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createWitnessField } from '../../../assets/js/hooks/shell/witness-field-bind.js'
 import { projectWitnessView } from '../../../assets/js/editor/witness-field.js'
+import { witnessLines } from '../../../assets/js/editor/witness-lines.js'
+import { createVisitComparison } from '../../../assets/js/editor/visit-comparison.js'
+import { visitAxis } from '../../../assets/js/nerve/visit-rail.js'
+import { EditorState } from '../../../priv/static/vendor/cm6.js'
 import { familyAt } from '../../../assets/js/editor/parameter-passage.js'
 import { recordTerms } from '../../../assets/js/editor/term-focus.js'
 import { visitCue } from '../../../assets/js/turtling/visit_cue.js'
@@ -183,6 +187,48 @@ test('reading is not consumption, even through another rule or a recursive call'
     assert.deepEqual(familyAt(witness, 8, source.lastIndexOf('7')).values, [7])
 })
 
+test('the selected dependency names a guard, not the first operand or a discarded argument', () => {
+    const first = 'fn first[a,b] a\n'
+    for (const [declarations, body, line] of [
+        ['fn limit 5\nfn size 10', '', 3],
+        ['def hop limit size do', '\nend\nhop 5 10', 2],
+    ]) {
+        for (const guard of ['limit<size', 'first(1,limit)<size', 'size+size>limit']) {
+            const src = first + declarations + '\nwhen ' + guard + ' do\n fw size\nend' + body
+            const { lens } = inspect(src, line, 'size').view(0)
+            assert.equal(witnessLines(lens).effects.get(line + 1), 'size = 10 · true', src)
+            assert.ok(!lens.spans?.some(s => src.slice(s.from, s.to) === 'limit'))
+        }
+    }
+})
+
+test('a guard with no unique supplying binding shows its truth without guessing a name', () => {
+    const src = 'fn x 5\nfn a x+1\nfn b x-1\nwhen a>b do\n fw x\nend'
+    const { lens } = inspect(src, 1, 'x').view(0)
+    assert.equal(witnessLines(lens).effects.get(4), 'true')
+    assert.deepEqual(lens.effects.find(e => e.line === 4).reads.map(t => t.write.name), ['a', 'b'])
+})
+
+test('the same binding can appear twice in a rule but feed its answer only once', () => {
+    const src = 'fn first[a,b] a\nfn add[x] first(x,x)\nfw add(7)'
+    const { lens } = inspect(src, 2, 'x').view(0)
+    const uses = lens.spans.filter(s => src.slice(s.from, s.to) === 'x')
+    assert.deepEqual(uses.map(s => s.from), [src.indexOf('x'), src.indexOf('(x') + 1])
+    assert.equal(witnessLines(lens).effects.get(3), '→ 7')
+})
+test('the same guard admits whole, decimal and exact fractional suppliers', () => {
+    for (const value of ['2', '0.5', '1/3']) {
+        const src = 'fn x ' + value + '\nwhen x>0 do\n fw x\nend'
+        const { lens } = inspect(src, 1, 'x').view()
+        assert.equal(witnessLines(lens).effects.get(2), 'x = ' + value + ' · true')
+    }
+})
+test('one captured read feeds two guards without merging the receiving expressions', () => {
+    const src = 'fn x 7\nfn check[a] a+x\nwhen check(8)>14 do\n when check(0)>14 do\n  fw 20\n end\nend'
+    const { lens } = inspect(src, 1, 'x').view(0)
+    assert.deepEqual(lens.effects.map(e => [e.line, ...e.values]), [[3, true], [4, false]])
+    assert.deepEqual(lens.effects.map(e => e.reads[0].from), [src.indexOf('+x') + 1, src.indexOf('+x') + 1])
+})
 test('a captured operand belongs to the write at definition, never the value at the call', () => {
     const source = 'fn size 7\nfn add[x] x+size\nfw add(4)\nfn size 20\nfw add(4)'
     const first = inspect(source, 1, 'size').view()
@@ -208,4 +254,72 @@ test('switching the question preserves application identity, not just the enclos
         assert.ok(field.switchParameter(code.indexOf('x')))
         assert.equal(view().lens.observation.value, input)
     }
+})
+
+test('a direct sighting keeps its occurrence; a stroke pick cycles shared ink', () => {
+    for (const expr of ['scale(3)+scale(4)', 'scale(scale(3))', 'scale(3)+scale(3)']) {
+        const { field, view, witness, visits } = inspect('fn scale[x] x*2\nfw ' + expr, 1, 'x')
+        assert.equal(visits[0], visits[1])
+        view(1)
+        assert.ok(field.selectVisit(visits[1].seq, { direct: true, witness }))
+        assert.equal(field.state.visitIndex, 1)
+        assert.ok(field.selectVisit(visits[1].seq))
+        assert.equal(field.state.visitIndex, 0)
+    }
+})
+
+function previewAt(source, name, before, insert) {
+    const s = EditorState.create({ doc: source })
+    const comparison = createVisitComparison()
+    const field = createWitnessField({ comparison, viewOf: () => ({ state: s }) })
+    assert.ok(field.attend(recordTerms(source), 1, source.indexOf(name), 1))
+    const from = source.lastIndexOf(before)
+    const change = { from, to: from + before.length, insert }
+    const tr = s.update({ changes: change })
+    const show = scrub => {
+        comparison.preview(tr.newDoc.toString(), undefined, tr.changes, scrub ? change : null)
+        return projectWitnessView(field.state, comparison.read(field.state))
+    }
+    return { field, comparison, show }
+}
+
+test('an unmatched application is not an observation of the unchanged document', () => {
+    const { field, comparison, show } = previewAt('fn scale[x] x*2\nfw scale(35)+scale(40)', 'x', '40', '55')
+    field.focusVisit(field.state.term, 1)
+    const held = field.state
+    assert.equal(field.observe().value, 40)
+    assert.equal(show(true).lens, null)
+    assert.equal(visitAxis({ read: () => field.state, comparison: comparison.read }), null)
+    assert.equal(field.observe(), null)
+    comparison.preview(null)
+    assert.equal(field.state, held)
+    assert.equal(field.observe().value, 40)
+})
+
+test('an aligned number alone cannot borrow the old branch or its return address', () => {
+    const { field, comparison, show } = previewAt(tree + '\ntwig 1 90', 'len', '90', '120')
+    const { term, visits, family: { walk } } = field.state
+    field.focusVisit(term, 0)
+    field.stepVisit(3, { term, walk, visitIndex: 0, visitCount: visits.length, origin: 0 })
+    const held = field.state
+    assert.equal(projectWitnessView(held).lens.action.value, -45)
+    for (const scrub of [false, true]) {
+        const { lens, highlight } = show(scrub)
+        assert.equal(lens.observation.value, 60)
+        assert.equal(lens.observation.sighting, null)
+        assert.equal(highlight, null)
+        assert.equal(lens.action, undefined)
+        assert.equal(lens.value, lens.observation.value)
+        assert.equal(held.values[held.visitIndex], 45)
+        assert.equal(lens.callerHook, undefined)
+        assert.equal(lens.walk, undefined)
+        assert.equal(lens.watchSource, null)
+        if (!scrub) assert.equal(lens.spans, undefined)
+    }
+    comparison.preview(null)
+    assert.equal(projectWitnessView(held).lens.action.value, -45)
+    field.selectVisit(visits[0].seq, { direct: true })
+    assert.equal(field.state.visitIndex, 0)
+    assert.equal(field.state.walkIndex, null)
+    assert.equal(field.state.selectedSighting, visits[0])
 })

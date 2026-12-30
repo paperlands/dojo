@@ -1,0 +1,33 @@
+def bisect a m b do
+  let m.position-a.position = b.position-m.position
+end
+
+def cross a b c d do
+  hide
+  let p
+  let q
+  bisect a p b
+  bisect c q d
+end
+
+hide
+jmpto -100 -55
+let A
+jmpto 100 55
+let B
+jmpto -100 55
+let C
+jmpto 100 -55
+let D
+jmpto 0 0
+let A.z = 0
+let B.z = 0
+let C.z = 0
+let D.z = 0
+
+let threads = cross A B C D
+bold 3
+color teal
+let first = path(A.position,B.position)
+color gold
+let second = path(C.position,D.position)

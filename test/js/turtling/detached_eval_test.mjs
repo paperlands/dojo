@@ -26,6 +26,7 @@ const ALLOWED_IMPORTS = new Set([
     "./epoch.js",
     "./walk_cursor.js",
     "./witness.js",
+    "./laws/hand_choices.js",
 ])
 
 test("detached_eval obeys strict turtling-only import allowlist, uses no wall clock, and never touches live worlds or Math.random", () => {
@@ -381,6 +382,58 @@ test("pull-only witness captures recursion depth, callStack, live vars, and 3D w
     assert.ok(near3(twigHit.matches[0].endPosition, [30, 20, 0]))
 })
 
+test("a changed helper can withdraw a path without losing the new scalar from the witness", () => {
+    const source = `fn f(t) path((0,0),(t,0))
+let rail=f(7)
+fn f(t) t+5
+fw 1`
+    for (const witness of [false, true, { terms: true }]) {
+        const result = evaluateCandidate(source, { witness })
+        assert.equal(result.status, "ready")
+        assert.equal(result.cue.segments.length, 1)
+        if (!witness) continue
+        const rows = result.witness.sightings
+        assert.deepEqual(rows[1].omittedVars, ["rail"])
+        assert.equal(rows.at(-1).vars.rail, 12)
+        assert.deepEqual(rows.at(-1).omittedVars, [])
+    }
+    const revived = evaluateCandidate(source + "\nfn f(t) path((2,0),(t,0))\nfw 1", { witness: true })
+    assert.equal(revived.status, "ready")
+    assert.equal(revived.cue.segments.length, 3)
+    assert.deepEqual(revived.witness.sightings.at(-1).omittedVars, ["rail"])
+})
+
+test("a figure capturing a path before the first commit cannot consume its mark", () => {
+    const score = `fn line(t) path((0,0),(t,0))
+let rail=line(7)
+def draw n do
+  fw n
+end
+let a=draw 1`
+    for (const witness of [false, true]) {
+        const result = evaluateCandidate(score, { witness })
+        assert.equal(result.status, "ready")
+        assert.deepEqual(result.cue.segments.map(s => s.to[0]).sort(), [1, 7])
+    }
+})
+
+test("a name entering the world can take a forwarded rule's place before the first commit", () => {
+    const page = `fn edge(t) (t,t*t)
+fn plot(f) path(f,steps(0..1,2))
+let rail=plot(edge)
+fw 2`
+    for (const witness of [false, true]) {
+        const trial = tail => evaluateCandidate(page + "\n" + tail + "\nfw 3", { witness })
+        for (const newName of ["let edge", "let edge=14"]) {
+            const result = trial(newName)
+            assert.equal(result.status, "ready")
+            assert.equal(result.cue.segments.length, 2, newName)
+            if (witness) assert.deepEqual(result.witness.sightings.at(-1).omittedVars, [])
+        }
+        assert.deepEqual(trial("fn edge(t) (t+10,t)").cue.segments.at(-1).to, [11, 1, 0])
+    }
+})
+
 test("witness respects line filtering, per-frame loopPath tuples, and nested as frame world coordinates", () => {
     const code = [
         "fw 10",
@@ -732,3 +785,68 @@ test("witness sightings carry scheduler-owned logical atMs for timed loops, chil
     assert.equal(untimed.status, "ready")
     assert.deepEqual(untimed.witness.sightings.filter(s => s.line === 2).map(s => s.atMs), [0, 0, 0])
 })
+
+test("document choices enter the detached basis, replay free points deterministically, and reject invalid routes", () => {
+    const src = "let X\nlet Y\nlet spid = X.x\nspeed spid\nfw 100"
+    const move = (name, x) => ({ route: { root: "document", names: [name] }, action: { kind: "translation", by: [x, -0, 0] } })
+
+    const plain = evaluateCandidate(src, { witnessOnly: true, witness: { terms: true } })
+    assert.equal(plain.status, "refused")
+
+    const empty = evaluateCandidate("let X\nfw 10", { choices: { v: 1, inputs: [] } })
+    const omitted = evaluateCandidate("let X\nfw 10")
+    assert.equal(empty.basis.digest, omitted.basis.digest)
+
+    const a = evaluateCandidate(src, {
+        witnessOnly: true, witness: { terms: true },
+        choices: { v: 1, inputs: [move("X", 50), move("Y", 10)] },
+    })
+    const b = evaluateCandidate(src, {
+        witnessOnly: true, witness: { terms: true },
+        choices: { v: 1, inputs: [move("Y", 10), { route: { root: "document", names: ["X"] }, action: { kind: "translation", by: [50, 0, 0] } }] },
+    })
+    const c = evaluateCandidate(src, {
+        witnessOnly: true, witness: { terms: true },
+        choices: { v: 1, inputs: [move("X", 100), move("Y", 10)] },
+    })
+    assert.equal(a.status, "ready")
+    assert.equal(a.basis.digest, b.basis.digest)
+    assert.notEqual(a.basis.digest, c.basis.digest)
+    assert.equal(a.witness.experiment.standalone, true)
+    assert.equal(a.witness.experiment.choicesKey, b.witness.experiment.choicesKey)
+    assert.notEqual(a.witness.experiment.choicesKey, c.witness.experiment.choicesKey)
+    assert.equal(a.witness.sightings.find(s => s.line === 4).scalar, 50)
+    assert.equal(c.witness.sightings.find(s => s.line === 4).scalar, 100)
+
+    const badShape = evaluateCandidate(src, { choices: { v: 2, inputs: [] } })
+    assert.equal(badShape.status, "unavailable")
+    assert.equal(badShape.reason, "invalid-choices")
+
+    const cellRoute = evaluateCandidate(src, {
+        choices: { v: 1, inputs: [{ route: { root: { cell: "c1" }, names: ["X"] }, action: { kind: "translation", by: [10, 0, 0] } }] },
+    })
+    assert.equal(cellRoute.status, "unavailable")
+    assert.equal(cellRoute.reason, "invalid-choices")
+})
+
+test("bounded partial witness is strictly opt-in, separates execution boundary from capture truncation, and keeps evaluateCandidate fail-closed", () => {
+    const src = "def tree len do\n  fw len\n  rt 90\n  tree len+10\nend\ntree 10"
+    const strict = evaluateCandidate(src, { witnessOnly: true, witness: { maxSightings: 4096, terms: true, partial: true } })
+    assert.equal(strict.status, "unavailable")
+    assert.equal(strict.reason, "execution-truncated")
+
+    const defaultObs = observeCandidate(src, { witnessOnly: true, witness: { maxSightings: 4096, terms: true } }, { sliceMs: null, clock: () => 0 }).next().value
+    assert.equal(defaultObs.status, "partial")
+    assert.equal(defaultObs.extent, "bounded")
+    assert.equal(defaultObs.witness, undefined)
+
+    const optIn = observeCandidate(src, { witnessOnly: true, witness: { maxSightings: 4096, terms: true, partial: true } }, { sliceMs: null, clock: () => 0 }).next().value
+    assert.equal(optIn.status, "partial")
+    assert.equal(optIn.extent, "bounded")
+    assert.equal(optIn.witness.truncated, false)
+    assert.equal(optIn.witness.dropped, 0)
+    assert.equal(optIn.witness.experiment.extent, "bounded")
+    assert.equal(optIn.witness.experiment.reason, "execution-truncated")
+    assert.equal(optIn.witness.sightings.filter(s => s.line === 2).length, 360)
+})
+

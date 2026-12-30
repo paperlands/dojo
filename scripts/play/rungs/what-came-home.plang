@@ -1,0 +1,80 @@
+hide
+fn high 70
+
+color silver
+let bank = path((-120,high),(55,high))
+let home = path((-50,-10),(-10,-10),(-30,20),(-50,-10))
+
+color teal
+jmpto -50 -10
+let A = when "visit" f do
+  jmpto my.position+f(my.position)
+end
+jmpto -10 -10
+let B = when "visit" f do
+  jmpto my.position+f(my.position)
+end
+jmpto -30 20
+wait 0
+fn first my.y
+let C = when "visit" f do
+  jmpto my.position+f(my.position)
+  wait 0
+  shout "travel" (my.y-first)
+  shout "tip" my.position
+end
+jmpto 0 0
+bold 3
+let raft = path(A.position,B.position,C.position,A.position)
+fn wedge(p,q) p.x*q.y-p.y*q.x
+let area = wedge(B.position-A.position,C.position-A.position)/2
+let centre = (A.y+B.y+C.y)/3
+
+color goldenrod
+jmpto 68 -30
+let account = when "visit" f do
+  goto my.position+f([60,0,0])
+end
+bold 6
+let coin = path((account.x-2,account.y),(account.x+2,account.y))
+jmpto 0 0
+
+fn launch(p) [-90,0,0]
+fn empty 1
+let garden = when "tip" p do
+  when empty*(p.y>=high) do
+    fn empty 0
+    color coral
+    bold 3
+    jmpto launch(p)
+    wait 0
+    fn first my.y
+    let seed = when "visit" f do
+      goto my.position+f(my.position)
+      wait 0
+      shout "travel" (my.y-first)
+    end
+    let bud = path((seed.x-8,seed.y-5),(seed.x+8,seed.y-5),(seed.x,seed.y+7),(seed.x-8,seed.y-5))
+    shout "born" p
+  end
+end
+
+as visitors do
+  fn wind(p) [60,0,0]
+  fn tide(p) [0,p.x,0]
+
+  def give rule do
+    wait 0.5
+    shout "visit" rule
+  end
+
+  def voyage one two do
+    give one
+    give two
+    give -one
+    give -two
+  end
+
+  voyage wind tide
+  voyage tide wind
+end

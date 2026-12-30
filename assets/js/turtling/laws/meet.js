@@ -2,6 +2,7 @@ import { meetPlaneSphere, REL_TOL, ACCEPT_TOL } from "./relationships.js"
 import { selectAngle } from "./angle.js"
 import { sub, add, scale, dot, cross, len, finite3, unit as unitKernel, directionBetween, INVALID } from "./vec3.js"
 import { openAngle, coneLateral } from "./cone.js"
+import { dyadicUnits } from '../mafs/dyadic.js'
 
 const unit = (v) => unitKernel(v, REL_TOL)
 
@@ -189,7 +190,15 @@ const intersectBoxes = (a, b) => ({ kind: "box",
     min: axes.map(i => Math.max(a.min[i], b.min[i])),
     max: axes.map(i => Math.min(a.max[i], b.max[i])) })
 
+const finiteSet = s => s?.kind === 'point' || s?.kind === 'points'
+const rootsOf = s => s.kind === 'point' ? [s.at] : s.at
 const finiteLocus = roots => !roots.length ? EMPTY : roots.length === 1 ? point(roots[0]) : points(roots)
+
+function filterRoots(set, accepts) {
+    if (set.kind === 'point') return accepts(set.at) ? set : EMPTY
+    if (set.kind === 'points') return finiteLocus(set.at.filter(accepts))
+    return set
+}
 
 function radialExtent(box, center) {
     const foot = boxFoot(center, box)
@@ -585,6 +594,59 @@ function clipSphere(box, set) {
     }
     return boundary.length ? intersection(set, box, boundary) : set
 }
+function clipTrack(box, track) {
+    const { point: origin, dir } = track
+    let lo = track.kind === 'ray' ? 0 : -Infinity, hi = Infinity
+    for (const i of axes) {
+        const a = box.min[i], b = box.max[i]
+        if (dir[i] === 0) {
+            if (origin[i] < a - ACCEPT_TOL || origin[i] > b + ACCEPT_TOL) return EMPTY
+            continue
+        }
+        const t = (a - origin[i]) / dir[i], u = (b - origin[i]) / dir[i]
+        if (Number.isFinite(a) && !Number.isFinite(t) || Number.isFinite(b) && !Number.isFinite(u)) return UNRESOLVED
+        lo = Math.max(lo, Math.min(t, u))
+        hi = Math.min(hi, Math.max(t, u))
+    }
+    if (lo > hi) return lo - hi <= ACCEPT_TOL ? UNCERTAIN : EMPTY
+    if (lo === -Infinity && hi === Infinity) return track
+    const at = t => add(origin, scale(dir, t))
+    if (lo === -Infinity) return finite3(at(hi)) ? ray(at(hi), scale(dir, -1)) : UNRESOLVED
+    const from = at(lo)
+    if (!finite3(from)) return UNRESOLVED
+    if (hi === Infinity) return ray(from, dir)
+    if (lo === hi) return point(from)
+    const to = at(hi)
+    return finite3(to) && len(sub(to, from)) > 0 ? { kind: 'segment', from, to } : UNRESOLVED
+}
+
+function clipPlane(box, set) {
+    const active = axes.filter(i => set.normal[i] !== 0)
+    for (const sign of [-1, 1]) {
+        const limit = i => sign * set.normal[i] > 0 ? box.min[i] : box.max[i]
+        if (!active.every(i => Number.isFinite(limit(i)))) continue
+        let gap = 0n
+        for (const i of active)
+            gap += dyadicUnits(sign * set.normal[i]) * (dyadicUnits(limit(i)) - dyadicUnits(set.point[i]))
+        if (gap > 0n) return gap > dyadicUnits(ACCEPT_TOL) * dyadicUnits(1) ? EMPTY : UNCERTAIN
+        if (!gap) {
+            const face = { min: [...box.min], max: [...box.max] }
+            for (const i of active) face.min[i] = face.max[i] = limit(i)
+            return boxLocus(face)
+        }
+    }
+    const boundary = []
+    for (const i of axes) for (const limit of [box.min[i], box.max[i]]) {
+        if (!Number.isFinite(limit)) continue
+        const face = plane([0,0,0].with(i, limit), axes.map(j => Number(i === j)))
+        const edge = meetPlanePlane(set, face)
+        if (edge.kind !== 'line') return edge.kind === 'empty' ? UNCERTAIN : UNRESOLVED
+        boundary.push(clipTrack(box, edge))
+    }
+    if (!boundary.length) return set
+    const cut = intersection(set, box, boundary)
+    return cut.boundary?.length === 0 ? EMPTY : cut
+}
 function meetBox(box, set) {
     const region = boxLocus(box)
     if (set.kind === "space" || region === EMPTY || region === UNRESOLVED) return region
@@ -609,13 +671,13 @@ function meetBox(box, set) {
         }
         return cut
     }
-    if (set.kind === "point" || set.kind === "points") {
-        const roots = set.kind === "point" ? [set.at] : set.at
-        if (!roots.every(finite3)) return UNRESOLVED
-        const keep = roots.filter(p => admits(box, p))
-        return finiteLocus(keep)
+    if (finiteSet(set)) {
+        const roots = rootsOf(set)
+        return roots.every(finite3) ? finiteLocus(roots.filter(p => admits(box, p))) : UNRESOLVED
     }
     const other = boxOf(set)
+    if (!other && (set.kind === 'line' || set.kind === 'ray')) return clipTrack(box, set)
+    if (!other && set.kind === 'plane' && freeAxes(box).length === 3) return clipPlane(box, set)
     if (!other) return region.kind === "box" ? UNRESOLVED : meet(set, region)
     const clipped = intersectBoxes(box, other)
     if (set.kind !== "box") {
@@ -641,9 +703,7 @@ const onSegment = (p, s) => samePoint(p, segmentFoot(p, s))
 function cutSegment(s, other) {
     const cut = meet(line(s.from, sub(s.to, s.from)), other)
     if (cut.kind === 'line') return s
-    if (cut.kind === 'point') return onSegment(cut.at, s) ? cut : EMPTY
-    if (cut.kind === 'points') return finiteLocus(cut.at.filter((p) => onSegment(p, s)))
-    return cut
+    return filterRoots(cut, at => onSegment(at, s))
 }
 
 function meetPlanePlane(a, b) {
@@ -677,9 +737,7 @@ function meetArc(arc, other) {
     const cut = meet(circle(arc.center, arc.normal, arc.radius), other)
     if (cut.parts) return arcUnion(arc, cut.parts.map(part => meetArc(arc, part)))
     if (cut.kind === 'circle') return cut.keep ? commonArcs(arc, cut) : arc
-    if (cut.kind === 'point') return memberOfArc(arc, cut.at) ? cut : EMPTY
-    if (cut.kind === 'points') return finiteLocus(cut.at.filter(p => memberOfArc(arc, p)))
-    return cut
+    return filterRoots(cut, at => memberOfArc(arc, at))
 }
 
 export function memberOfArc(arc, p) {
@@ -729,11 +787,7 @@ function clipToHalf(set, hp) {
     if (!set || set.kind === "empty") return EMPTY
     if (set.kind === "uncertain" || set.kind === "unresolved") return set
     if (set.parts) return arcUnion(set, set.parts.map(part => clipToHalf(part, hp)))
-    if (set.kind === "point") return onHalf(hp, set.at) ? set : EMPTY
-    if (set.kind === "points") {
-        const keep = set.at.filter((p) => onHalf(hp, p))
-        return finiteLocus(keep)
-    }
+    if (finiteSet(set)) return filterRoots(set, at => onHalf(hp, at))
     if (set.kind === "plane") {
         if (Math.abs(Math.abs(dot(set.normal, hp.normal)) - 1) <= 1e-9) return hp
         return clipToHalf(meetPlanePlane(set, supporting(hp)), hp)
@@ -843,25 +897,49 @@ function meetSphereSphere(a, b) {
     return meetsPoint(q, a) && meetsPoint(q, b) ? q : UNRESOLVED
 }
 
-function meetsPoint(pt, set) {
+function meetsPoint(pt, set, tolerance = ACCEPT_TOL) {
+    if (!finite3(pt.at)) return null
+    if (set.kind === 'sphere' || set.kind === 'circle') {
+        if (!finite3(set.center) || !Number.isFinite(set.radius) || set.radius < 0) return null
+        if (set.kind === 'circle' && !unit(set.normal)) return null
+    } else if (set.kind === 'cone') {
+        if (!finite3(set.apex) || !unit(set.axis) || !Number.isFinite(set.halfAngle) || openAngle(set.halfAngle) < 0) return null
+    } else if (!finite3(set.point) || !unit(set.normal ?? set.dir)) return null
+    const delta = sub(pt.at, set.center ?? set.apex ?? set.point)
+    if (!finite3(delta)) return null
+    if (set.kind === 'cone') return meetsCone(pt, set)
+    let distance
     switch (set.kind) {
-        case "plane": return Math.abs(dot(set.normal, sub(pt.at, set.point))) <= ACCEPT_TOL
-        case "line": return len(cross(sub(pt.at, set.point), set.dir)) <= ACCEPT_TOL
-        case "circle": return Math.abs(dot(set.normal, sub(pt.at, set.center))) <= ACCEPT_TOL
-            && Math.abs(len(sub(pt.at, set.center)) - set.radius) <= ACCEPT_TOL
-        case "sphere": return Math.abs(len(sub(pt.at, set.center)) - set.radius) <= ACCEPT_TOL
-        case "cone": return meetsCone(pt, set)
+        case 'plane': distance = Math.abs(dot(set.normal, delta)); break
+        case 'line': distance = len(cross(delta, set.dir)); break
+        case 'sphere': distance = Math.abs(len(delta) - set.radius); break
+        case 'circle': distance = Math.max(Math.abs(dot(set.normal, delta)), Math.abs(len(delta) - set.radius)); break
         default: return false
     }
+    return Number.isFinite(distance) ? distance <= tolerance : null
 }
 
 const ORDER = ["space", "empty", "uncertain", "unresolved", "point", "points", "ray", "line", "segment", "circle", "halfplane", "plane", "sphere", "angle", "cone", "conic", "sections", "ellipsoid", "box", "intersection", "radial"]
+const VALID_LOCUS = new Set(ORDER.slice(4))
 const rank = (k) => ORDER.indexOf(k)
 
+function cloneValue(v) {
+    if (v === null || typeof v !== "object") return v
+    if (Array.isArray(v)) {
+        const out = new Array(v.length)
+        for (let i = 0; i < v.length; i++) out[i] = cloneValue(v[i])
+        return out
+    }
+    const out = {}
+    for (const k in v) {
+        if (Object.hasOwn(v, k)) out[k] = cloneValue(v[k])
+    }
+    return out
+}
+
 export function copyLocus(set) {
-    if (!set || rank(set.kind) < 0 ||
-        [SPACE, EMPTY, UNCERTAIN, UNRESOLVED].some((result) => result.kind === set.kind)) return null
-    return structuredClone(set)
+    if (!set || !VALID_LOCUS.has(set.kind)) return null
+    return cloneValue(set)
 }
 
 export function meet(a, b) {
@@ -883,28 +961,20 @@ export function meet(a, b) {
     if (b.kind === "box") return meetBox(b, a)
     if (a.kind === "halfplane") return meetHalfplane(a, b)
     if (b.kind === "halfplane") return meetHalfplane(b, a)
-    if (a.kind === 'points' || b.kind === 'points') {
-        const [roots, other] = a.kind === 'points' ? [a, b] : [b, a]
-        const keep = []
-        for (const p of roots.at) {
-            const cut = other.kind === 'points'
-                ? (other.at.some(q => samePoint(p, q)) ? point(p) : EMPTY)
-                : meet(point(p), other)
-            if (cut.kind === 'point') keep.push(p)
-            else if (cut.kind !== 'empty') return cut
-        }
-        return finiteLocus(keep)
-    }
+    if (a.kind === 'points' || b.kind === 'points') return meetSupports([a, b])
     if (a.kind === 'ray') return clipToHalf(meet(line(a.point, a.dir), b), a)
     if (b.kind === 'ray') return clipToHalf(meet(a, line(b.point, b.dir)), b)
     const [x, y] = rank(a.kind) <= rank(b.kind) ? [a, b] : [b, a]
     switch (`${x.kind}∩${y.kind}`) {
         case "point∩point": return samePoint(x.at, y.at) ? x : EMPTY
-        case "point∩line": return meetsPoint(x, y) ? x : EMPTY
-        case "point∩circle": return meetsPoint(x, y) ? x : EMPTY
-        case "point∩plane": return meetsPoint(x, y) ? x : EMPTY
-        case "point∩sphere": return meetsPoint(x, y) ? x : EMPTY
-        case "point∩cone": return meetsPoint(x, y) ? x : EMPTY
+        case "point∩line":
+        case "point∩circle":
+        case "point∩plane":
+        case "point∩sphere":
+        case "point∩cone": {
+            const hit = meetsPoint(x, y)
+            return hit == null ? UNRESOLVED : hit ? x : EMPTY
+        }
         case "line∩line": return meetLineLine(x, y)
         case "line∩circle": return meetLineCircle(x, y)
         case "line∩plane": return meetPlaneLine(y, x)
@@ -913,20 +983,14 @@ export function meet(a, b) {
         case "circle∩plane": return meetCirclePlane(x, y)
         case "circle∩sphere": return meetCircleSphere(x, y)
         case "plane∩plane": return meetPlanePlane(x, y)
-        case "plane∩sphere": return meetPlaneSphere(x, y.center, y.radius)
+        case "plane∩sphere": return meetPlaneSphere(x, y.center, y.radius) ?? UNRESOLVED
         case "sphere∩sphere": return meetSphereSphere(x, y)
         case "line∩cone": return meetLineCone(x, y)
-        case "circle∩cone": return UNRESOLVED
         case "plane∩cone": return meetPlaneCone(x, y)
         case "sphere∩cone": return meetSphereCone(x, y)
-        case "cone∩cone": return UNRESOLVED
         case "point∩conic": return meetsConic(x, y) ? x : EMPTY
         case "line∩conic": return meetLineConic(x, y)
         case "plane∩conic": return meetConicPlane(y, x)
-        case "circle∩conic": return UNRESOLVED
-        case "sphere∩conic": return UNRESOLVED
-        case "cone∩conic": return UNRESOLVED
-        case "conic∩conic": return UNRESOLVED
         case "point∩ellipsoid": return Math.abs(ellipsoidDistance(y, x.at) - 2 * y.a) <= ACCEPT_TOL ? x : EMPTY
         case "plane∩ellipsoid": return centralSection(y, x)
         case "point∩segment": return onSegment(x.at, y) ? x : EMPTY
@@ -988,6 +1052,7 @@ function meetCirclePlane(ci, pl) {
 
 function meetCircleSphere(ci, sp) {
     const inPlane = meetPlaneSphere(plane(ci.center, ci.normal), sp.center, sp.radius)
+    if (!inPlane) return UNRESOLVED
     if (inPlane.kind === "empty") return EMPTY
     if (inPlane.kind === "uncertain") return UNCERTAIN
     if (inPlane.kind === "point") {
@@ -1005,8 +1070,7 @@ function sections(cuts) {
     const live = cuts.filter(s => s.kind !== 'empty')
     if (!live.length) return EMPTY
     if (live.length === 1) return live[0]
-    if (live.every(s => s.kind === 'point' || s.kind === 'points'))
-        return finiteLocus(finiteChoices(live.flatMap(s => s.kind === 'point' ? [s.at] : s.at)))
+    if (live.every(finiteSet)) return finiteLocus(finiteChoices(live.flatMap(rootsOf)))
     return { kind: 'sections', cuts: live }
 }
 
@@ -1035,6 +1099,7 @@ function meetSphereCone(sp, c) {
 function meetsCone(pt, c) {
     const d = sub(pt.at, c.apex)
     const r = len(d)
+    if (!Number.isFinite(r)) return null
     if (r <= REL_TOL) return true
     const angle = Math.acos(Math.max(-1, Math.min(1, dot(d, c.axis) / r))) * DEG
     return Math.abs(angle - c.halfAngle) <= ACCEPT_TOL || Math.abs(angle - (180 - c.halfAngle)) <= ACCEPT_TOL
@@ -1080,8 +1145,8 @@ function meetPlaneCone(pl, c) {
     const height = Math.abs(offset) <= roundoffAt(len(delta)) ? 0 : offset
     const foot = add(c.apex, scale(n, height))
     const sine = len(across), cosine = dot(n, c.axis)
-    if (sine <= REL_TOL) return height ? circle(foot, n, coneLateral(height, open)) : point(c.apex)
-    const v = unit(cross(n, across))
+    if (sine <= roundoffAt(1)) return height ? circle(foot, n, coneLateral(height, open)) : point(c.apex)
+    const v = unitKernel(cross(n, across), 0)
     if (!v) return UNRESOLVED
     const u = cross(v, n)
     const A = coneCos(c) ** 2
@@ -1182,7 +1247,7 @@ function admits(guard, at) {
     if (!finite3(at)) return false
     if (guard.kind === 'box') return axes.every(i => at[i] >= guard.min[i] - ACCEPT_TOL && at[i] <= guard.max[i] + ACCEPT_TOL)
     const d = len(sub(at, guard.center))
-    return Number.isFinite(d) && d >= guard.min - ACCEPT_TOL && d <= guard.max + ACCEPT_TOL
+    return Number.isFinite(d) ? d >= guard.min - ACCEPT_TOL && d <= guard.max + ACCEPT_TOL : null
 }
 
 export function admitsSegment({ support, guard }, from, to) {
@@ -1207,7 +1272,8 @@ function clipRound(surface, guard) {
     const gap = len(along)
     const lo = Math.hypot(gap - radius, height), hi = Math.hypot(gap + radius, height)
     if (!Number.isFinite(hi)) return UNRESOLVED
-    if (guard.max < lo || guard.min > hi) return EMPTY
+    if (guard.max < lo) return lo - guard.max > roundoffAt(lo) ? EMPTY : UNCERTAIN
+    if (guard.min > hi) return guard.min - hi > roundoffAt(hi) ? EMPTY : UNCERTAIN
     if (guard.min <= lo && guard.max >= hi) return surface
     const axis = scale(along, 1 / gap)
     if (guard.max <= lo || guard.min >= hi) {
@@ -1226,34 +1292,105 @@ function clipRound(surface, guard) {
     }
     return circle ? cut : intersection(surface, guard, edges)
 }
+
+
+
+function separatedSupports(tests, roots) {
+    const supports = tests.filter(s => s.kind === 'plane' || s.kind === 'line' || s.kind === 'sphere')
+    if (supports.length < 2) return false
+    for (const s of supports) {
+        if (roots.every(at => meetsPoint({ at }, s, ACCEPT_TOL / 2))) continue
+        if (supports.some(other => other !== s && meet(s, other).kind === 'empty')) return true
+    }
+    return false
+}
+
+function narrow(current, terms, guards) {
+    let pending
+    for (const s of terms) {
+        if (s.kind === 'radial') {
+            const hit = admits(s, current.at)
+            if (hit === false) return EMPTY
+            if (hit == null) pending ??= UNRESOLVED
+            continue
+        }
+        const cut = meet(current, s)
+        if (cut.kind === 'empty') return EMPTY
+        if (cut.kind === 'uncertain') pending = UNCERTAIN
+        else if (cut.kind === 'unresolved') pending ??= UNRESOLVED
+        else current = cut
+    }
+    const result = guards ? clipToRadii(current, guards) : current
+    return result.kind === 'empty' ? EMPTY : pending ?? result
+}
+
+function meetFinite(sources, tests) {
+    if (!sources.every(roots => roots.every(finite3))) return UNRESOLVED
+    const keep = []
+    let pending
+    for (const roots of sources) for (const at of roots) {
+        if (sources.some(other => other !== roots && !other.some(q => samePoint(at, q)))) continue
+        const cut = narrow(point(at), tests)
+        if (cut.kind === 'point') keep.push(at)
+        else if (cut.kind === 'uncertain') pending = UNCERTAIN
+        else if (cut.kind !== 'empty') pending ??= UNRESOLVED
+    }
+    if (pending) return pending
+    if (keep.length && sources.length > 1) {
+        const passed = new Set(keep)
+        for (const at of keep) {
+            if (sources.some(roots => !roots.some(q => passed.has(q) && samePoint(at, q)))) return UNCERTAIN
+        }
+    }
+    if (keep.length && tests.length > 1 && separatedSupports(tests, keep)) return EMPTY
+    return finiteLocus(keep.length > 1 ? finiteChoices(keep) : keep)
+}
+
 export function meetAll(sets) {
     if (!sets.some(composed)) return meetSupports(sets)
-    const supports = []
-    let guard
+    const supports = [], bounds = new Map()
     function gather(s) {
-        if (!s) return true
-        if (s.kind === 'intersection') return gather(s.support) && gather(s.guard)
-        if (s.kind !== 'radial') supports.push(s)
-        else if (!guard) guard = { ...s }
-        else {
-            if (!s.center.every((x,i) => x === guard.center[i])) return false
-            guard.min = Math.max(guard.min, s.min)
-            guard.max = Math.min(guard.max, s.max)
-        }
-        return true
+        if (!s) return
+        if (s.kind === 'intersection') {
+            gather(s.support)
+            gather(s.guard)
+        } else if (s.kind === 'radial') {
+            const key = s.center.join(',')
+            const other = bounds.get(key)
+            if (!other) bounds.set(key, { ...s })
+            else {
+                other.min = Math.max(other.min, s.min)
+                other.max = Math.min(other.max, s.max)
+            }
+        } else supports.push(s)
     }
-    if (!sets.every(gather)) return UNRESOLVED
-    if (!guard) return meetSupports(supports)
+    sets.forEach(gather)
+    const covered = new Set()
+    for (const s of supports) {
+        if (s.kind !== 'sphere' || !finite3(s.center) || !Number.isFinite(s.radius) || s.radius < 0) continue
+        const bound = bounds.get(s.center.join(','))
+        if (!bound) continue
+        if (s.radius < bound.min || s.radius > bound.max) return EMPTY
+        covered.add(bound)
+    }
+    const guards = []
+    for (const bound of bounds.values()) {
+        const { center, min, max } = bound
+        if (min > max) return EMPTY
+        if (max === 0) supports.push(point(center))
+        else if (covered.has(bound) || (min === 0 && max === Infinity)) continue
+        else if (min === max) supports.push(sphere(center, min))
+        else guards.push(bound)
+    }
+    return meetSupports(supports, guards)
+}
+
+function clipToRadii(support, guards) {
+    if (!guards.length) return support
+    if (finiteSet(support)) return meetFinite([rootsOf(support)], guards)
+    if (guards.length > 1) return UNRESOLVED
+    const [guard] = guards
     const { center, min, max } = guard
-    if (min > max) return EMPTY
-    if (min === 0 && max === Infinity) return meetSupports(supports)
-    const concentric = supports.find(s => s.kind === 'sphere' && s.center.every((x,i) => x === center[i]))
-    if (concentric) return concentric.radius < min || concentric.radius > max ? EMPTY : meetSupports(supports)
-    if (min === max) return meetSupports([...supports, min === 0 ? point(center) : sphere(center, min)])
-    const support = meetSupports(supports)
-    if (support.kind === 'point') return admits(guard, support.at) ? support : EMPTY
-    if (support.kind === 'points') return finiteLocus(support.at.filter(p => admits(guard, p)))
-    if (['empty', 'unresolved', 'uncertain'].includes(support.kind)) return support
     if (support.kind === 'circle' || support.kind === 'sphere') return clipRound(support, guard)
     const box = support.kind === 'space' ? unbounded() : boxOf(support)
     if (!box) return UNRESOLVED
@@ -1265,45 +1402,47 @@ export function meetAll(sets) {
     const edges = []
     for (const radius of [min, max]) {
         if (radius > range.min && radius < range.max)
-            edges.push(meetSupports([...supports, sphere(center, radius)]))
+            edges.push(meet(support, sphere(center, radius)))
     }
     return intersection(support, guard, edges)
 }
 
-function meetSupports(sets) {
-    let limits = null, cur = SPACE
-    const rest = [], halves = []
+function meetSupports(sets, guards = []) {
+    const sources = [], terms = [], rest = [], halves = []
+    let limits
     for (const s of sets) {
         if (!s) continue
-        if (s.kind === 'plane' || s.kind === 'line') {
-            cur = meet(cur, s)
-            continue
-        }
-        const box = boxOf(s)
-        if (box) limits = limits ? intersectBoxes(limits, box) : box
+        if (finiteSet(s)) sources.push(rootsOf(s))
+        else if (s.kind === 'plane' || s.kind === 'line') terms.push(s)
         else if (s.kind === 'halfplane') halves.push(s)
-        else rest.push(s)
+        else {
+            const box = boxOf(s)
+            if (box) limits = limits ? intersectBoxes(limits, box) : box
+            else rest.push(s)
+        }
     }
-    rest.push(...halves)
+    if (sources.length) {
+        if (sets.length === 1 && !guards.length) return sets[0]
+        const tests = sets.filter(s => s && !finiteSet(s) && s.kind !== 'box')
+        if (limits) tests.push(limits)
+        return meetFinite(sources, tests.concat(guards))
+    }
     if (limits) {
         const region = boxLocus(limits)
-        if ((!rest.length && cur === SPACE) || region === EMPTY || region === UNRESOLVED) return region
+        if (region === EMPTY || region === UNRESOLVED) return region
+        if (!terms.length && !rest.length && !halves.length) return clipToRadii(region, guards)
         const free = freeAxes(limits)
         if (free.length < 3) {
-            const support = { min: [...limits.min], max: [...limits.max] }
-            for (const i of free) {
-                support.min[i] = -Infinity
-                support.max[i] = Infinity
-            }
-            cur = meet(cur, boxLocus(support))
+            const support = unbounded()
+            for (const i of axes) if (limits.min[i] === limits.max[i]) support.min[i] = support.max[i] = limits.min[i]
+            terms.push(boxLocus(support))
         }
         if (!free.some(i => Number.isFinite(limits.min[i]) || Number.isFinite(limits.max[i]))) limits = null
     }
-    for (const s of rest) {
-        cur = meet(cur, s)
-        if (cur.kind === "empty" || cur.kind === "uncertain" || cur.kind === "unresolved") return cur
-    }
-    return limits ? meet({ ...limits, kind: 'box' }, cur) : cur
+    for (const s of rest) terms.push(s)
+    for (const s of halves) terms.push(s)
+    if (limits) terms.push(limits)
+    return narrow(SPACE, terms, guards)
 }
 
 export function dofOf(set) {

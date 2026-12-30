@@ -1,0 +1,332 @@
+#+title: What changed when nothing moved?
+
+* Compare journeys, not scores
+:PROPERTIES:
+:ID: observer-experiments
+:MODULE: test/js/profile/observatory_experiment.mjs test/js/profile/scrub_gesture.mjs test/js/profile/pressure.mjs
+:LENS: experiment
+:END:
+
+#+begin_src sh
+node test/js/profile/observatory_experiment.mjs
+node test/js/profile/observatory_experiment.mjs --json
+node --expose-gc test/js/profile/observatory_experiment.mjs --pressure
+#+end_src
+
+At 500 ms let =k= be the square of A.x and put B at (k,3,0). Move A
+to 2, then −2, then move an unrelated U to 8. Restore A, then U.
+The expected B.x values are 4, 4, 4, 0, 0. Check the admitted movement,
+committed position and motion answer before looking at the trace. A
+broken connection could otherwise look like perfect economy.
+
+Compare three runs: no recorder, [[id:world-information-flow][world alone]], then [[id:dojo-observer-live][Observatory]].
+The entire returned motion must agree. The two recorders must agree on
+the order of work, changes, movements and outcomes, not on ID numbers.
+Only the first edit and the return of A moved B here. Negating A made
+k evaluate to its previous answer. Originally U bypassed k but B still
+checked its captured question. Now U bypasses both: see
+[[id:pressure-placement-fanout][what allows a placement to sleep]] and
+[[id:propagation-change-discovery][the difference between finding consumers and knowing who can write]].
+
+Now scrub 39 → 40 → 41 → 40 in the [[id:hand-information-flow][eight-turn gesture]]. In the replay
+control the editor must find its own witness. Both returns took zero
+preview ticks. The offered witness reappeared in /both/ traces. Only
+when passed through to comparison did the earlier series and lens also
+reappear. Replay recorded 26 sightings and inspected 14 reader rows.
+Seeing an offer again does not establish that anyone used it.
+
+Use =--json= to compare revisions. Compare roles and work per edit,
+not object numbers across sessions. The figures above are observations,
+not required counts. Verification can be the right response.
+
+** What does an arrow claim?
+:PROPERTIES:
+:ID: observer-local-roles
+:MODULE: assets/js/turtling/profile/information_flow.js assets/js/turtling/profile/world_flow.js assets/js/turtling/profile/observatory.js assets/js/turtling/profile/observatory_model.js
+:LENS: evidence
+:END:
+
+A withheld motion answer names a frame. Drawing request → frame would
+make the failure look like a produced pose. The instrument that sees
+the failure can say more precisely: =from.request= and =about.frame=,
+no destination. Likewise a previous paint is context, not an ingredient
+of its replacement. A queue names its intended target, not a write.
+
+A producer may name =from=, =to= and =about= under =event.roles=, each mapping its own role
+names to session IDs, null or a bounded frozen list of IDs. Keep the
+original measurements. Do not walk the world again to fill a role.
+An event without roles is still evidence. Older JSON without roles has
+no navigable path; do not infer one from a familiar stage name.
+
+- =references(event)= finds all named identities, including context.
+  =route(event)= reads only the two directed sides. Neither converts
+  similar clocks, counts or field names into links. The raw role maps
+  preserve aliases even when an ID appears only once in the display.
+- =recurrences(capture, before, after)= takes two disjoint event filters.
+  For each returning ID it gives the last earlier and first later
+  /retained/ sequence and the later role. This join is a lens, not an
+  observed transfer or a proof of continuous lifetime. A slot can even
+  keep its name while changing definition. Keep =gaps= with the matches.
+- Try another crossing first in =observatory_test.mjs=. Its export should
+  still be navigable with no new branch in either lens.
+
+** What may we follow?
+:PROPERTIES:
+:ID: observer-relations
+:MODULE: assets/js/turtling/profile/capture.js assets/js/turtling/profile/relations.js test/js/profile/observatory_relations_test.mjs
+:LENS: composition
+:END:
+
+Two import-free pieces. =createCapture()= accepts detached facts and
+named identities; the relation functions take retained events and pure
+predicates. Neither needs a stage vocabulary, an ID alphabet or a running
+world. The shell attachment in =observatory.js= supplies those conventions.
+
+#+begin_src js
+const log = createCapture()
+log.emit({ stage: 'pick' }, { to: { crate: 'pear' } })
+log.emit({ stage: 'grind' }, { from: { fruit: 'pear' }, to: { mash: 'lot:1' } })
+log.emit({ stage: 'press' }, { from: { batch: 'lot:1' }, state: { machine: 'west' } })
+const { events, gaps } = log.read()
+between(events, matching('#1'), matching('#3'))
+#+end_src
+
+- =from= consumes and =to= supplies an occurrence. Port names need not
+  agree. Use distinct IDs for distinct occurrences within a capture.
+- =state= writes a continuing identity. It appears on the output side
+  in Flow, but does not connect this action to every use of the machine.
+- =about= merely mentions. =scope= names an enclosing execution, also
+  enterable with =log.within(scope, act, completion)= for a synchronous
+  call. The optional completion adds =returns= ports on the enclosed
+  events. Use a distinct ID for the return; receive it as a scope on
+  the answer. Reusing the entry ID would join siblings to each other.
+  Nested calls inherit distinct completion keys and shadow matching ones
+  until they return or throw. A scoped path shows work inside the call,
+  not which values were used. A failed batch may include work for a
+  healthy subject; check the answer's frame for the failed subject.
+  A motion request is different: its reply reports the admission, not
+  work triggered by the move. The latter has no return edge to the reply.
+- Exports keep =to= and =about= intact and annotate their keys with
+  =states= and =scopes=. Unannotated directed sides are ordinary links;
+  old records lack those distinctions. Recapture before making claims
+  about shared scopes or separating persistent state in an old trace.
+- =upstream= and =downstream= include seeds and follow links strictly
+  in retained order, not wall time. =between= intersects descendants
+  and ancestors; =common= intersects two ancestries, including either
+  seed if it is also reached by the other. Journey deliberately follows
+  structural links even backwards: a receipt may be logged after the
+  view it describes. An identity seeds /every mention/;
+  use =#seq= for a single occurrence. A missing route is not proof of
+  independence. Carry the original gaps through the investigation.
+- In the panel select an event, then Upstream or Downstream. In World
+  try =between #20 #53= using numbers from your own cut. See
+  [[id:observer-inquiry-returns][the matched return experiment]]. For simultaneous isolated experiments
+  use =startObservatory(turtle, { local: true })= and the returned =hand=.
+  Each attaches to a distinct root. Only the default shell recorder
+  receives the editor's global hand callbacks.
+
+** Give the same record another reading
+:PROPERTIES:
+:ID: observer-path-readings
+:MODULE: assets/js/turtling/profile/paths.js assets/js/turtling/profile/observatory_panel.js scripts/verify/observatory_panel_browser.mjs
+:LENS: interpretation
+:END:
+
+Select a #sequence in a report to inspect it in place. Escape closes
+the detail; Timeline follows just that event. Pin one event, then select
+another in a report, Timeline or Flow. Ask for the path between them or
+their common ancestry. Switch readings above the report.
+
+Mark starts a window /after/ the marked event. Diff opens All so you can
+pin a deletion and follow an addition across the mark. Switch to Since
+and back to All on the same question: an endpoint can disappear from
+the window without being evicted. Neither switch moves the mark.
+=__probe.inspect= and =__probe.path= use the selected window. Diff and
+Memory always read the whole retained capture, as does =__probe.observatory()=.
+
+Export now; =node test/js/profile/observe.mjs --load=cut.json= replays
+the saved question and window. An explicit CLI query instead reads the
+whole retained capture. Only built-in readings are saved.
+
+| Query                   | What is allowed to travel?                  |
+|-------------------------+---------------------------------------------|
+| upstream #70 direct     | Handoffs only                               |
+| between #35 #70 scoped  | Also the execution enclosing a step (default) |
+| common #64 #70 writes   | Also all earlier writes to a consumed ID    |
+
+Try =node test/js/profile/observe.mjs timeline=. Find the motion ask and
+its answer. For example, if they are #35 and #43, compare:
+
+#+begin_src sh
+node test/js/profile/observe.mjs 'between #35 #43 direct' 'between #35 #43 scoped'
+#+end_src
+
+Direct follows the request =w35= to the answer. Scoped also follows
+the work of this call out to its completion =u35=, including a denied
+projection if one occurred. Look upstream from one projection: siblings
+do not become its ancestors. These numbers come from the world recorder;
+a hand event can make the joint #sequence different.
+
+These are candidates. In particular, writes does not choose a last
+writer. The report distinguishes an unretained endpoint, a present event
+without a relevant port and an empty intersection. A surviving path in a
+damaged window does not establish uniqueness.
+
+For an improvised reading, pass an ordinary function to =__probe.path=.
+For example, follow *only* mark deliveries, ignoring everything else.
+Use a sequence from your own cut. This neither edits nor reruns it.
+
+#+begin_src js
+const marks = e => {
+    if (e.stage === 'mark') return e.mark ? [[], [e.mark]] : null
+    if (e.stage === 'reconcile') return e.mark ? [[e.mark], []] : null
+    return [[], []]
+}
+const answer = __probe.path('upstream #70', marks)
+console.table(answer.rows)
+console.log(answer.gaps, answer.unknown, answer.missing, answer.unlinked)
+#+end_src
+
+Return =[inputs, outputs]=, empty sides for intentional silence or
+=null= for missing evidence. =tracePath(cut, query, marks)= does the same
+offline. The returned =unknown= lists event numbers the projection could
+not interpret. A custom projection replaces the built-in reading; it
+doesn't run inside the recorder. See [[id:observer-inquiry-origins][withholding a witness]].
+** The instrument is part of the treatment
+:PROPERTIES:
+:ID: observer-recording-cost
+:LENS: measurement
+:END:
+
+=--pressure= rotates the three modes. Each row warms 50 cycles, then
+measures 200. One step is all five edits, reads and checks. V8 allocated
+bytes are per step, not live bytes. Event counts cover the measured
+cycles; eviction counts include warmup. Overflow is deliberate here,
+never in the comparison above. The timer excludes starting, inspecting
+and stopping the recorder. It includes neither the panel nor rendering
+nor a scrub. Compare repeated passes, not just the first JIT warmup.
+Agreement on these answers cannot rule out scheduling effects elsewhere.
+
+* Which change reached the line?
+:PROPERTIES:
+:ID: observer-force-centres
+:MODULE: test/js/profile/force_journey.mjs test/js/profile/observatory_forces.mjs test/js/profile/observatory_forces_test.mjs assets/js/turtling/profile/world_flow.js assets/js/turtling/scheduler.js assets/js/turtling/compositor.js
+:LENS: architect empiricist
+:END:
+
+[[file:observatory-forces.svg][Three force diagrams · What survives a return?]]
+
+#+begin_src sh
+node test/js/profile/observatory_forces.mjs > /tmp/return.svg
+node test/js/profile/observatory_forces.mjs --json
+node --test test/js/profile/observatory_forces_test.mjs
+#+end_src
+
+#+begin_src text
+let A
+let B=(A.x+1,3,0)
+let V=[80,B.x,0]
+wait 2
+#+end_src
+
+At 500 ms move A.x through 2, 3, 2. Keep the score, admissions, time and
+final flush the same. Vary /when B gets a turn/. Check the committed B,
+the vector held by the sheet and the end of the actual line in the scene.
+The three readings have different owners. No pixels are measured here.
+
+** The forces are questions about what may be forgotten
+:PROPERTIES:
+:ID: observer-force-boundaries
+:LENS: architect
+:END:
+
+#+begin_example
+   honour the original turn      answer the question as it stands now
+                           ↘    ↙
+                   [ applicable obligation ]
+                             │
+              publish what is true at this turn
+                             │
+   preserve the latest mark  ↓   let delivery wait
+                       → [ sheet ] ←
+                             │
+               reconcile only when demanded
+                             │
+   keep the line alive       ↓   withdraw an obsolete drawing
+                    → [ scene entry ] ←
+#+end_example
+
+Read these as centres in the [[file:../../../specs/_meta/lenses/architect.md][architect's sense]]: relationships that
+strengthen their neighbours. Each makes a different kind of waiting safe.
+The test for a centre is to perturb one side and ask what the other side
+can still rely on. These are not proposed files.
+
+1. *A turn keeps its place, not its authority.* With 2, 3 and one tick,
+   the first move has no current revision; the second publishes. Add the
+   return to 2 before that tick. Now the /first/ move matches the current
+   driver again. The other two encounter an already handled node. The
+   queue did not pick the newest value, nor did the oldest always win.
+   Remove the source before the tick and all three are retired.
+2. *The sheet gives the drawing somewhere to wait.* Tick after /each/
+   move instead. B and the sheet go through 3, 4, 3. The line still ends
+   at 1. At the flush only the last mark is applied. The sheet can forget
+   intervening values of this replaceable vector; that says nothing about
+   lossless ink deposits. One universal rule for collapsing pending work
+   would confuse two different promises.
+3. *A line can change without being replaced.* The same line object now
+   ends at 3. Another flush passes the sheet-version check without walking
+   its marks. Release the source's readouts. The mark is absent from the
+   sheet while the line is still present. A flush removes the line.
+   Retaining the old entry was right before withdrawal and wrong afterwards.
+
+The empty space between publication and reconciliation is part of the
+structure. It lets the scheduler finish a turn without making the drawing
+keep pace. Forcing immediate agreement everywhere would destroy the very
+interval in which we can see this.
+
+** A lens can close the interval it means to measure
+:PROPERTIES:
+:ID: observer-force-reflexivity
+:LENS: evidence
+:END:
+
+At the gap (sheet 3, line 1), =observatory.read()= and =inventory()= leave
+the scene alone. =compositor.vectorNames()= goes through =sceneTime()= →
+=present()= and updates the line. It answers a legitimate question about
+what should be visible /now/. It cannot witness what was there /before/.
+The experiment inspects the existing line's =instanceEnd= attribute and
+checks object equality independently of the Observatory. The same interventions
+without recording must give the same sequence of physical readings.
+
+- =q= names the actual queued object; =defer= keeps it. =skip= records
+  the branch taken, not a guess about why a revision was unavailable.
+  A successful proposal is not a publication. An interrupted subscriber
+  does not establish rollback. A =publish= event reports the return from
+  publication; writes and mark updates can precede that event.
+- =m= names a mark event, not its value or sheet slot. =mark= observes
+  driven publications including withdrawal notices. =about.obligation=
+  is dynamic scope only (dotted). The diagram joins the /same mark/
+  to a reconciliation (solid). This one-vector experiment is not a
+  general one-to-one mapping of obligations to marks.
+- =e= names a compositor entry, not its line, GPU storage or lifetime.
+  =retain-sheet= reports the version shortcut, not a census of entries.
+  Reconciliation observes the mark pass, not all teardown, erasures or
+  sampled projections. Missing events outside this experiment are unknown.
+  The diagram refuses a cut with recorded gaps. IDs are local to each run.
+
+** The neighbour test
+:PROPERTIES:
+:ID: observer-force-neighbour
+:LENS: locality
+:END:
+
+Put V and W on the same sheet, one reading A.x, the other U.x. Move A,
+flush, then replace V with a number and flush again. The sheet changes
+twice. V's entry reports create → update → remove; W's reports create →
+retain → retain. Check the latter against actual mark, line and geometry
+objects. They survived. W was /visited/ twice, not /rebuilt/ twice.
+
+This exposes two distinct scales of quiet: an unchanged sheet can avoid
+asking about W; a changed sheet can ask about W without replacing it.
+Before introducing a finer index, measure how often that question costs
+more than maintaining the index. See =observatory_forces_test.mjs=.

@@ -45,6 +45,14 @@ test('the pointer can revisit a known argument but cannot create a new passage f
     assert.equal(path.read(view.state), null)
 })
 
+test('collapsing a selection at an argument edge retires the passage', () => {
+    const { view, path } = arc()
+    const { from, to } = view.state.selection.main
+    assert.equal(view.state.sliceDoc(from, to), '50')
+    view.dispatch({ selection: { anchor: to } })
+    assert.equal(path.read(view.state), null)
+})
+
 test('undo, redo and edits across arguments retire the path rather than selecting unrelated text', () => {
     const { view, path } = arc()
     view.dispatch({ changes: { from: 4, to: 6, insert: '100' } })

@@ -67,8 +67,10 @@ test('an accepted reach decision holds numeric pose data, id stays id, live obje
         'rotation is plain data, not a runtime Versor')
     assert.equal(entry.pose.rotation.normalize, undefined, 'runtime methods do not cross')
     assert.ok(frozen(entry.pose.position) && frozen(entry.pose.rotation) && frozen(entry.pose))
-    assert.ok(!frozen(live) && !frozen(live.position) && !frozen(live.rotation),
-        'live geometry is not frozen')
+    assert.ok(!frozen(A) && frozen(live) && frozen(live.position) && frozen(live.rotation),
+        'the frame can move; its published pose is a value')
+    assert.notEqual(live.position, entry.pose.position)
+    assert.notEqual(live.rotation, entry.pose.rotation)
     assert.throws(() => { entry.pose.position[0] = 9 })
     assert.throws(() => { entry.pose.rotation.w = 0.5 })
     assert.deepEqual(world(A), [5, 0, 0])
@@ -202,12 +204,11 @@ test('distance facts expose observed world inputs: live, absolute and relative',
         const relative = facts.find((f) => f.radius === 3)
         assert.ok(live && absolute && relative, 'every distance row is captured')
 
-        // Frozen observation; live geometry stays live.
         for (const fact of facts) {
             assert.ok(frozen(fact) && frozen(fact.observedInputs), 'the fact and its input list are frozen')
             assert.throws(() => { fact.observedInputs[0] = [9, 9, 9] })
         }
-        assert.ok(!frozen(A) && !frozen(A.transform.deref().position), 'live frames are not frozen')
+        assert.ok(!frozen(A) && frozen(A.transform.deref().position), 'only the coordinates are immutable')
 
         const w = (f) => frameWorldTransform(f).position.map((n) => +n.toFixed(9))
         const at = (p) => p.map((n) => +n.toFixed(9))

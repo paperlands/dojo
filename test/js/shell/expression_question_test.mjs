@@ -42,7 +42,7 @@ function editor(t, doc, play = null, comparison = createVisitComparison(), { pas
     const source = () => view.state.doc.toString()
     function select(from, to = from) {
         view.dispatch({ selection: { anchor: from, head: to } })
-        clearing.onSelection(view.state.selection)
+        clearing.onSelection(view.state.selection, false, "inspect")
     }
     function edit(changes, caret) {
         const before = view.state.doc
@@ -81,6 +81,49 @@ const paused = (source = walk, tMs = 1251) => ({
 
 const looks = readFileSync(new URL('../../../scripts/play/rungs/two-hundred-looks.plang', import.meta.url), 'utf8')
 
+test('typing and navigation both wait for 500 ms of caret rest before sampling play', t => {
+    const e = editor(t, 'fw 2+')
+    e.view.hasFocus = true
+    const move = (anchor, head = anchor) => {
+        e.view.dispatch({ selection: { anchor, head } })
+        e.clearing.onSelection(e.view.state.selection)
+    }
+    e.edit({ from: 5, insert: '3' }, 6)
+    t.mock.timers.tick(130)
+    e.edit({ from: 6, insert: '4' }, 7)
+    t.mock.timers.tick(499)
+    assert.equal(e.field.read().phase, 'idle')
+    t.mock.timers.tick(1)
+    assert.equal(e.field.observe().value, 36)
+    move(3)
+    assert.equal(e.field.read().phase, 'idle')
+    e.edit({ from: 7, insert: '5' }, 8)
+    t.mock.timers.tick(100)
+    e.resetReads()
+    move(3, 8)
+    t.mock.timers.tick(500)
+    assert.equal(e.field.read().phase, 'idle')
+    move(6)
+    t.mock.timers.tick(130)
+    move(8)
+    t.mock.timers.tick(499)
+    assert.equal(e.field.read().phase, 'idle')
+    assert.equal(e.reads(), 0)
+    t.mock.timers.tick(1)
+    assert.equal(e.field.observe().value, 347)
+    assert.equal(e.reads(), 1)
+})
+
+test('caret rest checks playback once and leaves a paused performance alone', t => {
+    const e = editor(t, walk, paused())
+    e.view.hasFocus = true
+    const anchor = walk.indexOf('sin')
+    e.view.dispatch({ selection: { anchor } })
+    e.clearing.onSelection(e.view.state.selection)
+    t.mock.timers.tick(500)
+    assert.equal(e.field.read().phase, 'idle')
+    assert.equal(e.reads(), 1)
+})
 test('a mixed-axis calculation follows the visit without pretending it is a span', t => {
     const source = looks.replace('label beacon.x', 'label beacon.x-seeker.y')
     const clock = { ...paused(source, 200), phase: 'running', canScrub: false }
@@ -137,7 +180,7 @@ test('a running watch receives all 200 looks without revealing a future label or
     e.view.hasFocus = true
     const head = looks.indexOf('beacon.x') + 3
     e.select(head)
-    t.mock.timers.tick(300)
+    t.mock.timers.tick(500)
     assert.equal(read().term.text, 'beacon.x')
     assert.equal(read().following, true)
     assert.equal(read().visits.length, 200)
@@ -202,7 +245,7 @@ test('resting on a timed expression follows confirmed visits without pinning or 
     const head = source.indexOf(')') + 1
     e.view.hasFocus = true
     e.select(head)
-    t.mock.timers.tick(300)
+    t.mock.timers.tick(500)
     const reading = () => projectWitnessView(e.field.read()).lens?.reading.number
     assert.equal(reading(), '0')
     assert.equal(e.field.read().watching, false)
@@ -305,6 +348,61 @@ function decorations(view) {
     return rows
 }
 
+test('a figure borrows its line for drawing, not a second reading of its input', t => {
+    const source = 'let A\nlet A.distance = 50\nlet line = fw A.x'
+    const e = editor(t, source)
+    e.view.hasFocus = true
+    e.select(source.length)
+    t.mock.timers.tick(500)
+    const state = e.field.read()
+    assert.equal(state.term?.text, 'A.x')
+    assert.deepEqual(state.values, [50])
+    assert.equal(state.selectedSighting.nodeType, 'Declaration')
+    assert.equal(state.selectedSighting.terms[0].facet, 'x')
+    assert.ok(sightingsAtLine(state.witness, 3).some(row => row.drew && row.scalar === 50))
+    assert.equal(decorations(e.view).find(r => r.widget?.reading)?.widget.reading.number, '50')
+    assert.ok(e.field.watch(state.term))
+    e.replace('50', '65')
+    e.settle()
+    assert.equal(e.field.read().watching, true)
+    assert.deepEqual(e.field.read().values, [65])
+})
+
+test('a declaration input preserves its own value and its enclosing result', t => {
+    for (const statement of ['let line = fw A.x +  10', 'let d = A.x +  10', 'let B.distance = A.x +  10']) {
+        const e = editor(t, `let A\nlet A.distance = 50\nlet B\n  ${statement} # input`)
+        e.focus('A.x')
+        const state = e.field.read()
+        assert.deepEqual(state.values, [50], statement)
+        const lens = decorations(e.view).find(r => r.widget?.reading)?.widget
+        assert.equal(lens?.step?.text, 'A.x +  10', statement)
+        assert.equal(lens.step.label, '→ 60')
+    }
+})
+
+test('two identical inputs keep separate slots and repeated declarations count only authored reads', t => {
+    const src = 'let A\nlet A.distance = 50\n  let line = goto[ A.x,  A.x ]'
+    const e = editor(t, src)
+    const at = src.lastIndexOf('A.x')
+    e.select(at, at + 3)
+    assert.deepEqual(e.field.read().selectedSighting.terms.map(r => [r.slot, r.from, r.to, r.value]), [
+        [0, src.indexOf('A.x'), src.indexOf('A.x') + 3, 50], [1, at, at + 3, 50],
+    ])
+    const loop = editor(t, 'loop 3 do\n  let line = fw count+1\nend')
+    loop.focus('count')
+    assert.deepEqual(loop.field.read().values, [0, 1, 2])
+})
+
+test('retrying a blocked input discards only the unfinished slot', () => {
+    const src = 'as stem do\n let line = goto[4,1+beacon.heading]\nend\nas beacon do\n rt 45\nend'
+    const rows = sightingsAtLine(recordTerms(src), 2)
+    const terms = rows.find(r => r.nodeType === 'Declaration').terms
+    assert.deepEqual(terms.map(term => [term.slot, src.slice(term.from, term.to)]), [
+        [0, '4'], [1, '1'], [1, 'beacon.heading'], [1, '1+beacon.heading'],
+    ])
+    assert.equal(terms[3].value, terms[2].value + 1)
+})
+
 test('editing a sine keeps its place, never its old answer or watch target', t => {
     const e = editor(t, 'fw sin(30)')
     e.view.hasFocus = true
@@ -335,20 +433,162 @@ test('editing a sine keeps its place, never its old answer or watch target', t =
     e.select(0)
     assert.equal(lens(), undefined)
     e.clearing.clear()
-    t.mock.timers.tick(300)
+    t.mock.timers.tick(500)
     assert.equal(lens(), undefined)
 })
 
+test('a watched scrub updates just the callout, then hands it back without a second entrance', t => {
+    const e = editor(t, 'fw 192')
+    let now = 100
+    t.mock.method(performance, 'now', () => now)
+    e.focus('192')
+    e.field.watch(e.field.read().term)
+    const cue = () => e.cues.get('witness')
+    assert.equal(cue().measure.value, 192)
+    assert.ok(cue().animating(now))
+    const preview = insert => {
+        const change = { from: 3, to: 6, insert }
+        const changes = e.view.state.changes(change)
+        e.comparison.preview(changes.apply(e.view.state.doc).toString(), undefined, changes, change)
+        e.field.refresh()
+        assert.deepEqual(cue().layers.map(l => l.kind), ['branch-measure'])
+        assert.equal(cue().measure.value, Number(insert))
+        assert.equal(cue().measure.to[0], Number(insert))
+        assert.equal(cue().animating(280), false)
+    }
+    now = 150
+    preview('193')
+    now = 300
+    preview('0')
+    preview('99')
+    e.comparison.preview(null)
+    e.field.refresh()
+    assert.equal(cue().measure.value, 192)
+    preview('205')
+    e.replace('192', '205')
+    assert.equal(cue().measure.value, 205)
+    assert.equal(cue().animating(now), false)
+    assert.equal(cue().segments.length, 1)
+    e.replace('205', '206')
+    assert.equal(cue().measure.value, null)
+    assert.equal(cue().measure.lastValue, 205)
+    t.mock.timers.tick(50)
+    e.replace('206', '207')
+    t.mock.timers.tick(50)
+    assert.equal(cue().measure.lastValue, 205)
+    assert.equal(cue().segments.length, 0)
+    e.settle()
+    assert.equal(cue().measure.value, 207)
+    e.replace('207', '207+')
+    assert.equal(cue().measure.lastValue, 207)
+    e.settle()
+    assert.equal(cue().measure.value, null)
+    assert.equal(cue().measure.lastValue, null)
+    assert.equal(cue().animating(now), false)
+})
+
+test('an equal watched overview follows the scrubbed turn without lighting a second arc', t => {
+    const source = 'loop 4 do\n  rt 90\nend'
+    const e = editor(t, source)
+    const from = source.indexOf('90')
+    e.view.hasFocus = true
+    e.view.dispatch({ selection: { anchor: from + 2 } })
+    e.clearing.onSelection(e.view.state.selection)
+    t.mock.timers.tick(500)
+    e.field.watch(e.field.read().term)
+    const change = { from, to: from + 2, insert: '45' }
+    const changes = e.view.state.changes(change)
+    e.comparison.preview(changes.apply(e.view.state.doc).toString(), undefined, changes, change)
+    e.field.refresh()
+    const cue = e.cues.get('witness')
+    assert.equal(cue.turns.length, 0)
+    assert.equal(cue.measure.value, 45)
+    assert.equal(cue.measure.turn.axial.degrees, -45)
+    e.replace('90', '45')
+    assert.equal(e.field.read().visitIndex, null)
+    assert.equal(e.cues.get('witness').measure.value, 45)
+})
+
+test('Watch labels a repeated movement once, without choosing a visit', t => {
+    const source = 'loop 4 do\n  fw 100\n  rt 360/4\nend'
+    const e = editor(t, source)
+    e.view.hasFocus = true
+    for (const [operand, value] of [['100', 100], ['360/4', 90]]) {
+        const anchor = source.indexOf(operand) + operand.length
+        e.view.dispatch({ selection: { anchor } })
+        e.clearing.onSelection(e.view.state.selection)
+        t.mock.timers.tick(500)
+        const { term } = e.field.read()
+        assert.equal(e.cues.get('witness').measure, null)
+        assert.ok(e.field.watch(term))
+        const cue = e.cues.get('witness')
+        assert.equal(cue.measure.value, value)
+        assert.equal(cue.layers.filter(layer => layer.kind === 'branch-measure').length, 1)
+        assert.equal(e.field.read().visitIndex, null)
+        assert.ok(e.field.watch(term))
+        assert.equal(e.cues.get('witness').measure, null)
+    }
+})
+test('direct inspection does not borrow the elastic entrance from a rested caret', t => {
+    const e = editor(t, 'fw 192')
+    e.view.hasFocus = true
+    assert.ok(e.field.inspectAt(5))
+    assert.equal(e.cues.get('witness').envelope.spread, undefined)
+})
+test('Watch keeps the ivory guide and restores the glance only if the caret is still there', t => {
+    t.mock.method(performance, 'now', () => 1000)
+    const e = editor(t, 'fw 100')
+    e.view.hasFocus = true
+    const move = anchor => {
+        e.view.dispatch({ selection: { anchor } })
+        e.clearing.onSelection(e.view.state.selection)
+    }
+    const lens = () => decorations(e.view).find(row => row.widget?.reading)?.widget
+    const palette = Object.freeze({ sun: '#ff9900', moon: '#ffeedd' })
+    function ink() {
+        const strokes = []
+        e.cues.get('witness').paint({
+            now: guide.startedAt + 200, palette, project: (a, b) => [a, b], projectPoint: () => null,
+            sink: { strokePolyline(lines, bands) { strokes.push({ lines, paint: bands.at(-1).paint }) } },
+        })
+        return strokes[0]
+    }
+    move(5)
+    t.mock.timers.tick(500)
+    const { term, witness } = e.field.read()
+    const guide = e.cues.get('witness').envelope
+    assert.deepEqual([0, 100, 200, 300, 400].map(ms => guide.intensity(guide.startedAt + ms)),
+        [0, .15625, .5, .84375, 1])
+    assert.equal(guide.animating(guide.startedAt + 400), false)
+    assert.ok(guide.spread(guide.startedAt + 210) > 1)
+    const glance = ink()
+    assert.equal(glance.paint.color, palette.moon)
+    assert.deepEqual(glance.paint.rgb, [255, 238, 221])
+    assert.ok(e.field.watch(term))
+    assert.equal(lens().watching, true)
+    assert.equal(e.cues.get('witness').measure.value, 100)
+    assert.deepEqual(ink(), glance)
+    assert.ok(e.field.watch(term))
+    assert.equal(lens().watching, false)
+    assert.equal(lens().continuing, true)
+    assert.equal(e.field.read().witness, witness)
+    assert.deepEqual(ink(), glance)
+    assert.ok(e.field.watch(term))
+    move(0)
+    assert.ok(e.field.watch(term))
+    assert.equal(lens(), undefined)
+    assert.equal(e.cues.get('witness'), null)
+})
 test('a fresh line cannot inherit a result from the previous line', t => {
     const e = editor(t, 'fw sin(30)\nfw sin(30)')
     e.view.hasFocus = true
     const lens = () => decorations(e.view).find(row => row.widget?.reading)?.widget
     e.select(9)
-    t.mock.timers.tick(200)
+    t.mock.timers.tick(500)
     assert.equal(lens().reading.number, '0.5')
     e.select(20)
     assert.equal(lens(), undefined)
-    t.mock.timers.tick(200)
+    t.mock.timers.tick(500)
     assert.equal(lens().continuing, false)
 })
 
@@ -603,7 +843,7 @@ test('the first different reading is about the selected expression, not the fina
 })
 test('a loop without elapsed time remains explorable from its written keyword', t => {
     const e = editor(t, 'loop 3 do\n fw 2\nend')
-    e.focus('loop')
+    assert.equal(e.field.inspectAt(e.source().indexOf('loop') + 1), true)
     assert.equal(e.axis().count, '1/3')
     e.axis().seek(2)
     assert.equal(e.axis().count, '3/3')
@@ -995,7 +1235,7 @@ test('paused pre-look selections reject invalid timed cross-actor reads but keep
     const held = editor(t, looks, { key: 'a', phase: 'paused', tMs: 100, authorized: true, alone: true,
         caughtUp: true, canScrub: false, admittedSource: looks })
     held.view.hasFocus = true
-    held.focus('loop')
+    assert.equal(held.field.inspectAt(looks.indexOf('loop') + 1), true)
     assert.equal(held.field.read().phase, 'active')
     held.focus('beacon.x')
     assert.equal(held.field.read().phase, 'idle')
@@ -1016,7 +1256,7 @@ test('pass delivery owns a read-only cut and receiver paint never reads play', t
     e.view.hasFocus = true
     const head = looks.indexOf('beacon.x') + 3
     e.select(head)
-    t.mock.timers.tick(200)
+    t.mock.timers.tick(500)
     assert.equal(e.pass.size, 1, 'running following uses onPass')
     assert.equal(e.frames.size, 0, 'onViewFrame is not also subscribed')
     assert.equal(e.field.read().following, true)
@@ -1074,7 +1314,7 @@ test('play signal releases on loss or clear and falls back to view frames', t =>
     e.view.hasFocus = true
     const head = looks.indexOf('beacon.x') + 3
     e.select(head)
-    t.mock.timers.tick(200)
+    t.mock.timers.tick(500)
     assert.equal(e.pass.size, 1)
     e.setPlay(null)
     for (const fn of [...e.pass]) fn()
@@ -1082,7 +1322,7 @@ test('play signal releases on loss or clear and falls back to view frames', t =>
     assert.equal(e.field.read().phase, 'idle')
     e.setPlay({ ...clock })
     e.select(head)
-    t.mock.timers.tick(200)
+    t.mock.timers.tick(500)
     assert.equal(e.pass.size, 1, 'a new selection re-subscribes after loss')
     e.clearing.clear()
     assert.equal(e.pass.size, 0, 'clearing releases the signal')
@@ -1092,7 +1332,7 @@ test('play signal releases on loss or clear and falls back to view frames', t =>
     const f = editor(t, looks, play2)
     f.view.hasFocus = true
     f.select(head)
-    t.mock.timers.tick(200)
+    t.mock.timers.tick(500)
     assert.equal(f.frames.size, 0, 'paused following needs no frame subscription')
     assert.equal(f.field.watch(f.field.read().term), true)
     assert.equal(f.frames.size, 1, 'pinned watch falls back to view frames without onPass')
@@ -1107,7 +1347,7 @@ test('a fresh question during valid running lag waits pending for confirmation',
     e.view.hasFocus = true
     const head = looks.indexOf('beacon.x') + 3
     e.select(head)
-    t.mock.timers.tick(200)
+    t.mock.timers.tick(500)
     const pending = e.field.read()
     assert.deepEqual([pending.phase, pending.glance, pending.following, pending.visitIndex, pending.selectedSighting],
         ['active', true, true, -1, null])
@@ -1140,13 +1380,13 @@ test('a fresh question during valid running lag waits pending for confirmation',
         undefined, { pass: true })
     foreign.view.hasFocus = true
     foreign.select(head)
-    t.mock.timers.tick(200)
+    t.mock.timers.tick(500)
     assert.equal(foreign.field.read().phase, 'idle')
     const pausedLag = editor(t, looks, { key: 'a', phase: 'paused', tMs: 1550, authorized: true, alone: true,
         canScrub: false, caughtUp: false, admittedSource: looks }, undefined, { pass: true })
     pausedLag.view.hasFocus = true
     pausedLag.select(head)
-    t.mock.timers.tick(200)
+    t.mock.timers.tick(500)
     assert.equal(pausedLag.field.read().phase, 'idle')
     pausedLag.focus('beacon.x')
     assert.equal(pausedLag.field.read().phase, 'idle')
@@ -1162,7 +1402,7 @@ test('a pending lag question is released on move-away or Escape before confirmat
         e.view.hasFocus = true
         const head = looks.indexOf('beacon.x') + 3
         e.select(head)
-        t.mock.timers.tick(200)
+        t.mock.timers.tick(500)
         assert.equal(e.field.read().visitIndex, -1)
         assert.equal(e.pass.size, 1)
         return { e, clock, head }
@@ -1192,7 +1432,7 @@ test('receipts and subscriptions belong to their visit rather than a timestamp',
     e.view.hasFocus = true
     const head = looks.indexOf('beacon.x') + 3
     e.select(head)
-    t.mock.timers.tick(200)
+    t.mock.timers.tick(500)
     const watcher = [...e.pass][0]
     assert.equal(e.field.read().selectedSighting.atMs, 1500)
     const cue30 = e.cues.get('witness')
@@ -1315,7 +1555,7 @@ test('receipt warmth follows the confirmed cut age and freezes on lag and pin', 
     e.view.hasFocus = true
     const head = looks.indexOf('beacon.x') + 3
     e.select(head)
-    t.mock.timers.tick(200)
+    t.mock.timers.tick(500)
     assert.equal(e.field.read().selectedSighting.atMs, 500)
     const age = () => e.view.dom.style.getPropertyValue('--witness-receipt-age')
     assert.equal(age(), '0')

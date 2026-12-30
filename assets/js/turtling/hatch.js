@@ -18,5 +18,6 @@ export function hatchVerdict({ now, present, mine, walking, changedAt, lastHatch
     const since = beat === "settled"
         ? Math.max(firstDrawAt, changedAt)
         : Math.max(lastHatchAt, firstDrawAt, walking ? changedAt : 0)
-    return { owed: true, reason: now - since >= BEAT[beat] ? beat : null }
+    const dueAt = since + BEAT[beat]
+    return { owed: true, dueAt, reason: now >= dueAt ? beat : null }
 }

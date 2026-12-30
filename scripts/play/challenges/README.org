@@ -2,13 +2,59 @@
 :ID: play-varignon-challenge
 :MODULE: scripts/play/challenges/varignon.mjs
 :END:
-#+title: One of these parallelograms is lying
+#+title: The geometry garden
 
-For a younger player: serve the repository root with
-=python3 -m http.server 8147 --bind 127.0.0.1= and open
+Run =node scripts/play/challenges/serve.mjs= from the project root and open
+[[http://127.0.0.1:8147/][the garden]] on this machine. The server binds only to loopback and serves
+only the drawings, challenge pages and their JavaScript. An optional final
+argument chooses another port. Stop with Ctrl-C.
+
+Open [[http://127.0.0.1:8147/scripts/play/challenges/fables.html][Little laws of the wild]] for eleven stories. [[id:play-fables][Where to begin and how to play together]].
+Try [[http://127.0.0.1:8147/scripts/play/challenges/play.html?bed=threads][Crossed threads]] with a partner. One of you moves B; the other watches
+C and D. Exchange roles. Continue through the holds, the two machines,
+the length trail, the missing stitch and the jump. [[id:journey-garden][Why these contrasts?]]
+=Look under the drawing= shows the actual source used to build each paper.
+
+[[http://127.0.0.1:8147/scripts/play/challenges/turn-watch.html][Ask after the walk]]. Catch the first no. Reverse while paused. Was
+there an occasion to ask the new question yet? Finish that run.
+[[id:ask-a-walk][One line and eight visits]] · =node --test test/js/laws/turn_watch_test.mjs=.
+
+[[http://127.0.0.1:8147/scripts/play/challenges/turn-watch.html?order][How much can happen in one instant?]] Step through the return and the next call.
+Compare =Event= with =Next instant=. Try a wait of zero, then remove the wait.
+[[id:ask-a-walk-occasion][Same time, different answers]] · =node --test test/js/turtling/return_time_test.mjs test/js/laws/occasions_test.mjs=.
+
+[[http://127.0.0.1:8147/scripts/play/challenges/thread.html][What remembers a journey?]] Exchange two laps in Walk II. Try to fool all
+36 three-bead readers without freeing the thread. Then build a reader from
+the journey itself. [[id:ask-a-walk-thread][How the gates work]] · =node --test test/js/laws/thread_test.mjs=.
+
+[[http://127.0.0.1:8147/scripts/play/challenges/spirals.html][Which one will still close?]] Add one to each step of the two spirolaterals on
+p. 39. Walk only the extras. In the workshop, change the last turn of a
+four-step spiral, then change the occasions on which you look. [[id:spiral-instrument][Chapter study]]
+· =node --test test/js/laws/spirals_test.mjs=.
+
+[[http://127.0.0.1:8147/scripts/play/challenges/two-homes.html][One drawing, two instructions]]. A PaperLang line predicts the whole walk.
+Ask someone to find an experiment that tells the walks apart, then to
+make them agree again without changing either line. Under the page:
+make the start for a heading you have never tried. [[id:program-as-prediction][Study and limits]].
+Run =node --test test/js/laws/two_homes_test.mjs=.
+
+[[http://127.0.0.1:8147/scripts/play/challenges/question.html][Turn a rule into a question]]. Can you keep B halfway from A to C and D
+halfway from C to E, but move C off the middle of AE? Try two shelves,
+then add one. Ask a different line, or compose your own pair of jumps.
+=Copy this question= includes your attempt. The receiver needs the same
+version of the garden; a loopback address only reaches their own machine.
+[[id:question-paper][The experiment, precedents and limits]] · =node --test test/js/laws/question_test.mjs=.
+
+For a younger player, open
 [[http://127.0.0.1:8147/scripts/play/challenges/firefly-ferry.html][Firefly Ferry]]. Try dragging a bead or using its arrow keys. One pull is
 a challenge, not a limit. Open the drawer below the river to change a
 knot. The [[file:../rungs/firefly-ferry.plang][drawing]] also plays directly in Dojo. [[id:firefly-knots][Why does it work?]]
+
+[[http://127.0.0.1:8147/scripts/play/challenges/carry.html][Carry a jump]] starts with the [[file:../rungs/crossed-threads.plang][threads]] tied. Slide the arrow to D. Can you
+pull B off the tip? Untie, keeping B where you put it. How many little
+steps fit in the gap? Try =See the middles=. The slider also works by
+keyboard; focus B to move it with arrow keys, lift with Enter, or return
+with Home. [[id:journey-carry-a-jump][What is measured, and what has to hold?]]
 
 [[http://127.0.0.1:8147/scripts/play/challenges/which-turn.html][Three pegs, one peg]] runs the [[file:../rungs/one-peg.plang][One Peg drawing]]. Touch 2. Move either red
 bead until the two gold arrows point straight up. Now touch 1, then 3,
@@ -29,6 +75,186 @@ node scripts/play/challenges/varignon.mjs --figure translated --move B 8 -95
 A frozen midpoint passes both checks at rest, then gives itself away when B
 moves. The translated impostor keeps closing even after that move. It fools
 the checker that asks only about closure, not the one that asks about the sides.
+
+* Little laws of the wild
+:PROPERTIES:
+:ID: play-fables
+:MODULE: fables.html fables.js fables.mjs fables_test.mjs garden_partner_test.mjs
+:LENS: author child
+:END:
+
+[[file:fables.svg]]
+
+Want to make one yourself? [[id:play-wild-seeds][Start with a seed or a blank sheet]].
+
+Take turns. One person moves a dotted ring, the other changes a rule.
+Try to make a picture you both like. No answer is required.
+
+- [[http://127.0.0.1:8147/scripts/play/challenges/fables.html#borrow-a-wing][Meadow]]. Pull a wingtip. Can your moth lend its markings to a kite?
+- [[http://127.0.0.1:8147/scripts/play/challenges/fables.html#river-stories][River]]. The bird taught a fish to fly. Take it on a journey, then let
+  it rain. The teal line remembers the fish. The coral line shows the
+  reflection of the whole flight in today's water.
+- [[http://127.0.0.1:8147/scripts/play/challenges/fables.html#pond-words][Pond]]. Write MOM. The pond answers WOW. Invent a secret word.
+- [[http://127.0.0.1:8147/scripts/play/challenges/fables.html#sun-tree][Forest]]. Lend someone the sun. Ask the branches to seek shade.
+- [[http://127.0.0.1:8147/scripts/play/challenges/fables.html#look-again][Clearing]]. Fox looked. Owl kept looking. You are the firefly.
+- [[http://127.0.0.1:8147/scripts/play/challenges/fables.html#pass-it-on][Village]]. Move the first mouth. Let every neighbour twist the message.
+  Can you tell which custom the street follows when the mouth is flat?
+- [[http://127.0.0.1:8147/scripts/play/challenges/fables.html#loose-ends][The pact]]. Start at the middle house instead. Tug any mouth. Change
+  just the last neighbour's promise and follow the two strings below.
+- [[http://127.0.0.1:8147/scripts/play/challenges/fables.html#tag-you][Playground]]. Pick up Cat or Mouse. Move close enough to trade the crown.
+  Separate before another tag. Changing reach starts a new round.
+- [[http://127.0.0.1:8147/scripts/play/challenges/fables.html#kings-gifts][Kingdom]]. Take five coins in two gifts. Offer the same gifts in reverse.
+  Change the king's law, not the gifts.
+- [[http://127.0.0.1:8147/scripts/play/challenges/fables.html#second-hand][Desk]]. Sign a letter with four hands. Change the fold after writing.
+- [[http://127.0.0.1:8147/scripts/play/challenges/fables.html#moon-face][Night sky]]. Lead the star around a friendly moon. Try a shy moon.
+
+Tab to a ring and use arrow keys (Shift moves farther). At the pond
+and desk the first stroke replaces the example. Draw with the pointer
+down, or focus the sheet and use Space to lower or lift the pen and
+arrows to move. Start again clears the sheet. Turning a page starts
+a fresh story. Open the Paperlang drawing to copy the current rule
+into Dojo. The examples and your gestures are inputs, not saved code.
+
+[[id:laws-wild-fables][What is in the score, what the page supplies, and what the tests defend]].
+
+** From a blank page
+:PROPERTIES:
+:ID: play-wild-seeds
+:MODULE: seeds.html seeds.js seeds.mjs seed-worker.js wild-little.mjs wild-neighbours.mjs
+:LENS: author learner
+:END:
+
+Open [[http://127.0.0.1:8147/scripts/play/challenges/seeds.html][From a blank page]]. Choose a place. The first drawing uses two to
+five lines. Try typing it yourself on /Blank/. You can also invent a
+different one. Run with Ctrl+Enter or ⌘+Enter. A bare =let pip= gives
+you a point to move. A dotted ring is a handle; a nose shows a heading.
+The pond and desk wait for your hand. Draw with the pointer down or
+use Space to lift and lower the pen and arrow keys to move it.
+
+Try the same hand under different rules. Steps replay your attempts,
+including a move that was refused. Forget moves starts a fresh take.
+Your blank draft stays separate. Changes to a numbered drawing pass
+forward when the lines needed by the next step are still there. A
+later draft you edited yourself takes priority. Restore example only
+changes this step. Leaving the world clears the moves, not the drafts.
+Copy any words you want to keep before reloading.
+
+- [[http://127.0.0.1:8147/scripts/play/challenges/seeds.html#second-hand][Desk]]. Draw an L. Change which mirror sees the other one's image.
+- [[http://127.0.0.1:8147/scripts/play/challenges/seeds.html#moon-face][Night sky]]. Take the star overhead. Rub =.position= out of =-friend.position=. In the last step, move Owl without moving the Moon.
+- [[http://127.0.0.1:8147/scripts/play/challenges/seeds.html#loose-ends][The pact]]. Pull the middle point up. Close the triangle of promises
+  in step 4. Turn one difference around in step 5.
+- [[http://127.0.0.1:8147/scripts/play/challenges/seeds.html#tag-you][Playground]]. Move both friends. Give the hat to the other one.
+  When did it change heads?
+
+This is a small, flat sketchbook, not the full Dojo renderer. It
+shows settled root marks and named points, directions and walks. It
+is not a clock, camera or animation preview. [[id:laws-wild-seeds][What the seeds do not solve]].
+
+* The vine and the missing stars
+:PROPERTIES:
+:ID: play-spiral-vine
+:MODULE: vine.html vine.js vine.mjs ../rungs/spiral-vine.plang ../rungs/invisible-floors.plang
+:LENS: learner author
+:END:
+
+Open [[http://127.0.0.1:8147/scripts/play/challenges/vine.html][the vine]]. Drag sideways to turn it. The first four leaves are
+numbered. The dotted fifth asks whether we are home.
+
+1. Reverse just the walk. The last leaf agrees. Look at 2 and 4.
+2. Compare +¾ and −¼. The walks end four storeys apart. Fold into
+   one storey. Which leaf can still tell the journeys apart?
+3. Compare +¼ and −¼ at beat 1. Move the arrows slider one step at
+   a time. Does the sky know which way the square was drawn?
+4. Try +½. Two turns bring a root to the same layer. Does the leaf
+   point the same way? What happens to the second light?
+
+Open the scores below the drawings. Change =rise= in quarter-storeys,
+not screen pixels. Each is also standalone Paperlang. The page uses
+the two real walks and checks all leaf vertices before projecting.
+[[id:spiral-vine-screw][What the measurement forgets]] · [[id:play-petal][Through or around?]].
+
+* A garden without edges
+:PROPERTIES:
+:ID: play-crystal-garden
+:MODULE: crystal.html crystal.js crystal.mjs turntable.mjs ../rungs/crystal-garden.plang
+:LENS: learner author
+:END:
+
+From [[id:play-spiral-vine][the vine]], open [[http://127.0.0.1:8147/scripts/play/challenges/crystal.html][the garden]]. One sprig is enough. Try =27 cells=,
+then hide the neighbours. Is moving to another cell still possible?
+
+- Play A then S. Swap them. Now play S then B. Which two trips
+  reach the same sprig? The axis is fixed; it does not follow you.
+- Play S four times. Change only the rise. How far are you from home?
+- At +½, play S twice and step down one storey. A pure half-turn
+  hides inside a screw. Can you find a pure quarter-turn?
+- At +¼, mirror the whole garden. Then flip only the sprig. What
+  changed about the neighbours? Which change renames the group?
+
+The [[file:../rungs/crystal-garden.plang][Paperlang score]] draws 108 strokes. The page checks every
+vertex before showing them. Coral, gold, the box and the dotted trail
+are tracking marks, not decorations of the crystal. [[id:crystal-garden-group][Why four groups?]]
+
+* The third staircase
+:PROPERTIES:
+:ID: play-three-screws
+:MODULE: screws.html screws.js screws.mjs ../rungs/three-screws.plang
+:LENS: learner author
+:END:
+
+After [[id:play-crystal-garden][the fourfold garden]], try [[http://127.0.0.1:8147/scripts/play/challenges/screws.html][three stairs]]. Read buttons from left to
+right. Z → Y → X comes home. Reverse the order. Fold into one cell.
+Does the garden know where you went? Unfold before walking back.
+
+Compare X⁻¹ → Y⁻¹ with Z. In [[file:../rungs/three-screws.plang][the score]] there is no third spin.
+Cover =fn Z= and reconstruct it. Now cover =spread=. How could you
+move a whole drawing one cell without knowing any of the side lengths?
+
+The opening four sprigs are a cluster, not clipped to the box. Each
+growth step adds two translated copies. Gold, coral, guide lines and
+the violet trail are measuring marks. [[id:three-screws-group][The turn hidden in an address]].
+
+* The mirror that walks
+:PROPERTIES:
+:ID: play-glide-plane
+:MODULE: glide.html glide.js glide.mjs ../rungs/glide-plane.plang
+:LENS: learner author
+:END:
+
+After [[id:play-three-screws][the third staircase]], open [[http://127.0.0.1:8147/scripts/play/challenges/glide.html][the walking mirror]]. Take G once.
+Drag the gold bead or use the slider. Make the distance from start
+to finish as small as possible. What keeps it from falling to zero?
+
+1. Put the bead on the plane. Compare D alone and G once. The bead
+   starts on the intersection. Which plane fixes it point by point?
+2. Look from above. R then D and G land together. G twice is a whole
+   step. Move the diagonal mirror through the centre. Try again.
+3. Grow the crystal. In the [[file:../rungs/glide-plane.plang][score]] change only =slide=, 0 or 1.
+   Does a fourfold centre still lie on a mirror?
+
+The movable sprig tests the action. The garden uses the original
+Paperlang ink. The [[id:glide-plane-group][space-group check]] compares every vertex; the
+wallpaper reader sees only the projected marks, not the recipe.
+
+* One word, half a twist
+:PROPERTIES:
+:ID: play-one-edge
+:MODULE: one-edge.html one-edge.js one-edge.mjs ../rungs/one-edge.plang
+:LENS: learner author
+:END:
+
+Open [[http://127.0.0.1:8147/scripts/play/challenges/one-edge.html][one edge]]. Try every pair of labels /without changing the two
+sentences/. Now change just one word in a sentence. Which changes:
+the number of edges, the number of fits, the time to come back?
+
+- Walk the purple bead. Give the two labels a beat. Does one lap
+  correspond to one beat? Follow one label through /both/ sentences.
+- Pinch the first lap without moving the seam. Let coral use the
+  plan instead. Which piece of ink can tell you where teal has been?
+- Copy [[file:../rungs/one-edge.plang][one-edge.plang]]. Try =twists = 2=, or a small =dent= between
+  0 and 14. Why does the pen lift only on some returns?
+
+[[id:one-edge-self-reference][The limits of the analogy]] · [[id:meadow-echo][A promise now or on the next beat?]]
 
 * Change the rule rather than the answer
 :PROPERTIES:

@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Will the gap grow? · Geometry Garden</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="garden.css">
+<style>
+main{max-width:890px;margin-top:20px}
+header{margin:14px 0}
+h1{font-size:clamp(31px,5vw,47px)}
+h2{text-align:center;font-size:clamp(24px,4vw,32px)}
+h3{font-size:21px}
+p{max-width:70ch;margin:.5em auto}
+button,select{font:15px system-ui;padding:6px 12px}
+select{color:var(--ink);background:var(--paper);border:1px solid var(--rule);border-radius:6px}
+button:disabled{opacity:.4}
+input{accent-color:var(--blue)}
+.bar{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0}
+.bar label{display:inline-flex;align-items:center;gap:6px}
+.center{text-align:center}
+#pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+article{text-align:center;min-width:0}
+article>p{margin:.25em auto}
+article svg,#big{display:block;width:100%;background:radial-gradient(#dbdace .8px,transparent 1px) center/18px 18px;border-radius:8px;touch-action:manipulation}
+article svg{max-height:264px}
+#big{height:clamp(255px,42vh,410px)}
+.paired{display:flex;align-items:center;justify-content:center;gap:10px;text-align:left}
+.paired svg{max-width:43%;height:123px;flex-shrink:0}
+.paired p,.caption{font-size:15px}
+.paired strong{color:var(--plum)}
+.verdict{font:21px Georgia,serif;color:var(--plum);min-height:1.35em}
+.small{font-size:14px;color:var(--blue)}
+#add{width:min(26vw,245px)}
+#pair .formula{letter-spacing:.13em;font:15px monospace}
+#pair .formula b{color:var(--plum)}
+svg text{font:14px system-ui;stroke:var(--paper);fill:var(--ink);stroke-width:4px;paint-order:stroke}
+.ghost{stroke:#abafaa;stroke-width:2;stroke-dasharray:4 5}
+.main{stroke-width:3}
+.unit{stroke:var(--plum);stroke-width:3}
+.gap{stroke:var(--red);stroke-width:2.7}
+.home{fill:#ffefb6;stroke:var(--gold);stroke-width:2}
+.seam{stroke:var(--plum);stroke-width:2.6;stroke-dasharray:6 6}
+.rule{border-top:1px solid var(--rule);margin:1.5em 0;padding-top:1.4em}
+details{max-width:740px;margin:14px auto}
+summary{font-size:17px}
+details p{margin:.75em auto}
+#keys{display:flex;flex-wrap:wrap;justify-content:center;gap:4px;margin:14px 0}
+#keys button{padding:5px 10px;border-radius:8px;font:17px/1.3 Georgia,serif}
+#keys small{display:block;font:12px system-ui}
+#keys button.left{color:var(--plum);background:#f3eaf4}
+#keys button.right{color:var(--blue);background:#e3f0ec}
+#work{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:18px;align-items:center}
+#why{padding-left:14px;border-left:2px solid var(--rule)}
+#lagBoards{display:grid;grid-template-columns:1fr 1fr;gap:12px;text-align:center}
+#lagBoards svg{display:block;width:100%;margin:auto}
+#lag{width:min(60vw,265px)}
+#why p{font-size:15px;line-height:1.45;text-wrap:pretty}
+#why strong{color:var(--plum)}
+#blocks{width:145px}
+#ledger{display:flex;justify-content:center;gap:22px;flex-wrap:wrap}
+table{border-collapse:collapse;text-align:right;font:15px/1.5 monospace}
+th{font:14px system-ui;color:var(--blue)}
+td,th{padding:4px 8px;border-bottom:1px solid var(--rule)}
+caption{font:19px Georgia,serif;margin:.5em}
+pre{max-height:25em;max-width:100%}
+#hunt{max-width:640px;margin:auto}
+#hunt button{font:14px monospace}
+[hidden]{display:none!important}
+@media(max-width:660px){
+#work{grid-template-columns:1fr}
+#pair{gap:6px}
+h3{font-size:18px}
+.paired{display:block;text-align:center}
+.paired svg{max-width:100%;height:97px}
+.paired p{font-size:14px}
+article>p.verdict{font-size:17px;min-height:2.4em}
+#pair .formula{font-size:12px;letter-spacing:.05em}
+.bar{gap:6px}
+button,select{font-size:14px;padding:6px 10px}
+#keys button{padding:4px 8px}
+#ledger{gap:5px}
+td,th{padding:3px 5px}
+#why{margin:0 8px}
+}
+</style>
+<main>
+<div class="top"><a href="index.html">← Garden</a><a href="home.html">Is facing home enough?</a></div>
+<header><h1>Which one will still close?</h1>
+<p>Walk 1, 2, 3, … units. Turn after each step. Both turtles finish at home facing east.<br>Now give <em>every</em> step one extra unit. Predict before you move the slider.</p></header>
+<div class="bar"><label>Add <strong id="amount">0</strong> to each step <input type="range" id="add" min="0" max="6" value="0"></label>
+<button id="one">+1</button><button id="zero">Reset</button></div>
+<div id="pair"></div>
+<div class="bar"><button id="reveal" aria-pressed="false">Walk just the extra pieces</button><a href="#workshop">Make another →</a></div>
+<p class="small center" id="legend">Gold ring: home. The triangle shows the final heading. Grey dashes keep the original walk.</p>
+<div id="proof" hidden>
+<div class="bar"><label>Stop after step <output id="tickLabel">11</output><input type="range" id="tick" min="0" max="11" value="11"></label><button id="end">Finish both</button></div>
+<p class="center">Each small turtle takes the same turns as its partner but walks just one unit. Carry its arrow to the old tip, once for each extra unit. Where does the new tip land?</p>
+<details><summary>Why does this work at every step?</summary>
+<p>Stretching a step leaves its direction alone. The new edge is the old edge plus a little piece in the same direction. Gather just those pieces, tip to tail, in their original order. That is the small turtle’s path, scaled by the slider.</p>
+<p><strong>New tip = old tip + extra × small turtle’s tip</strong>, measured from home. This holds after the very first step. Taking one more step adds the corresponding old edge and its extra pieces, so the rule stays true.</p>
+<p>The first walk spends 8 units east and 8 west, 10 south and 10 north. Count its steps instead of their lengths: two in each direction. Both balances survive. The second walk spends 22 units in each of three directions, but the counts are 4, 4 and 3. Three sets of three unit steps cancel. Two steps remain, 120° apart, giving a gap of exactly one unit.</p>
+<div id="ledger"></div>
+</details>
+</div>
+<section id="workshop" class="rule">
+<h2>What if we do it again?</h2>
+<p class="center">Does the next piece start short again, or do the lengths keep growing? Try both, then flip only the last turn. Why does it change the future without changing the first drawing?</p>
+<div class="bar"><select id="example" aria-label="Choose a walk"></select>
+<label id="angleLabel">Turn <select id="angle"></select></label>
+<label id="sizeLabel">Steps <select id="size"></select></label></div>
+<div id="keys"></div>
+<p id="hint" class="small center"></p>
+<div class="bar"><button id="restart">Restart lengths</button><button id="carry">Keep growing</button>
+<label>Join <select id="join"><option value="return">procedure returns</option><option value="none">nothing</option><option value="skip">selected steps</option></select></label></div>
+<div class="bar" id="sampling" hidden><label>Every <select id="skip"></select> steps</label><label>start at <select id="phase"></select></label>
+<label><input type="checkbox" id="dots"> Hide the ink</label></div>
+<div id="work">
+<svg id="big" viewBox="0 0 500 360" role="img" aria-label="The repeated walk and the skeleton joining the ends of the pieces"></svg>
+<div id="why" aria-live="polite"></div>
+</div>
+<div class="bar"><label>Pieces <output id="count"></output><input type="range" id="blocks" min="1" max="24" value="1"></label>
+<button id="first">One piece</button><button id="cycle">First heading return</button></div>
+<p class="small center" id="stamp"></p>
+<details><summary>Where do a spiral’s arms come from?</summary>
+<p><button id="arms">Try the square spiral</button> Look only at the dots. Join every fourth step. Now change the starting step, not the walk. Can you find four straight arms? What changes if you join every fifth step?</p>
+<p>Four right turns restore the heading. Four unit steps balance. So adding four to each length makes no difference to the next four-step jump. The same jump, repeated, draws a line. Shift the start by one step and the jump turns a quarter turn. The same argument works for any fixed turn that divides a whole number of revolutions into equal parts.</p>
+</details>
+<details id="search"><summary>Find another unexpectedly closed walk</summary>
+<p>Keep the angle and number of steps. Change only the left and right turns. Which patterns finish one piece at home facing east? Of those, which will still close if every length grows by the same amount?</p>
+<div id="hunt"></div>
+</details>
+<details><summary>When can the turtle know it is done?</summary>
+<p>Join the end of each piece to the end of the next. If the turtle repeats the same local instructions, its next jump is a rotated copy of the last one. The jump need not point the way the turtle faces.</p>
+<p>Suppose the heading repeats after <em>q</em> pieces. Rotate the sum of those jumps by one piece’s turn. It is the same sum, just starting one jump later. Only the zero arrow stays fixed under a nontrivial rotation. So the jumps must close.</p>
+<p>If the piece turns by a whole number of revolutions, this argument says nothing. The same jump repeats along a line, unless it is zero. The two walks at the top of the page both have a zero jump before stretching.</p>
+<p>When lengths keep growing the piece changes. A straight row of returns can even conceal a spiral. Try “Square spiral”, then “Half a turn”. In both cases the unit turtle returns to its starting <em>position</em>, so growth changes the drawing but not the jumps. In the second, it ends facing backwards!</p>
+</details>
+<details><summary>Why can’t an ordinary rising spiral come home facing east?</summary>
+<p>Turn right by the same nonzero angle each time. Suppose the heading returns after <em>m</em> steps. Compare the walk of lengths 1 through <em>m</em> with a copy turned one step ahead. In the original directions, the copy has lengths <em>m</em>, 1, 2, …, <em>m</em>−1.</p>
+<p>So the copy differs by taking away one unit in every direction visited and putting <em>m</em> units back in the first direction. The removed units form an ordinary closed polygon. The added units do not. The two tips differ by exactly <em>m</em> units. They cannot both be home, yet rotating a closed walk about home would keep it closed.</p>
+<p>This also explains why restarting lengths after a whole number of turns marches along a line. With no turn at all, the turtle simply walks straight.</p>
+</details>
+<details id="relative"><summary>Growing angle: why does the 10° walk miss by exactly √18?</summary>
+<p>Give the turtle 18 unit steps with turns 10°, 30°, …, 350°. It finishes facing east. Call its final arrow from home <i>S</i>. Can we measure its length using only the turns?</p>
+<div class="bar"><label>Pair each step with the one <output id="offset">1</output> ahead <input id="lag" type="range" min="0" max="17" value="1"></label></div>
+<div id="lagBoards"><div>Original walk<svg id="original" viewBox="0 0 320 217" aria-label="Two matching edges of the original walk"></svg></div>
+<div>Relative directions<svg id="differences" viewBox="0 0 320 217" aria-label="Unit steps in the relative directions"></svg></div></div>
+<p id="sum" class="center" role="status"></p>
+<p>Look along each edge as if it pointed east. In that frame, draw one unit in the direction of its partner. Wrap the pairing around the 18 steps. The first pair and its answer are highlighted.</p>
+<p>With a gap of <i>h</i> steps, these relative arrows turn by 20° × <i>h</i> each time: the two original turns differ by just that much. For every gap from 1 to 17, they make an ordinary polygon, perhaps retraced. The arrows cancel. Only when each step is paired with itself do we walk straight east, 18 units.</p>
+<p>Why measure that? The eastward part of each relative arrow is the dot product of the two unit steps. Across all 18 settings we visit every ordered pair once. Their sum is <i>S</i> · <i>S</i>, the squared distance from home. Only the self-pairs contribute. So the squared gap is 18.</p>
+<p>Replace 18 by the shortest turn period of any constant-step, steadily increasing-angle walk. Whenever that whole period restores the heading, the same proof leaves one unit of squared distance per step, never zero.</p>
+</details>
+<details><summary>Read the PaperLang under this walk</summary>
+<p>Each piece is one procedure call. The drawing and the dots use the moves and returns of this program. To walk the first piece in unit steps, keep the definition and replace the rest with the call at the bottom. In the growing-angle examples every step is already one unit.</p>
+<pre id="program"></pre><pre id="meter"></pre>
+</details>
+</section>
+<footer>After Harold Abelson &amp; Andrea diSessa, <i>Turtle Geometry</i>, chapter 1, especially figures 1.19–1.23. <a href="turn-watch.html?order">What is a return?</a></footer>
+</main>
+<script type="module" src="spirals.js"></script>
+</html>

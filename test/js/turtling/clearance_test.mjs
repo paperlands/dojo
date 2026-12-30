@@ -39,6 +39,38 @@ test('a crowded name steps clear by whole rows, and never flees forever', () => 
         'a name stays put rather than leave its pin')
 })
 
+test('tiles agree with a complete scan across seams, huge guides, kind filters and resets', () => {
+    const c = createClearance()
+    let seed = 341
+    const int = n => (seed = seed * 16807 % 2147483647) % n
+    for (let round = 0; round < 3; round++) {
+        c.reset()
+        const occupied = []
+        for (let i = 0; i < 350; i++) {
+            const x = int(1100)-550, y = int(900)-450, r = int(20)
+            const b = box(x,y,int(80),int(30))
+            const kinds = [null,['pin'],['label'],['hidden']][int(4)]
+            const overlaps = dy => occupied.some(o => (!kinds || kinds.includes(o.kind)) &&
+                o.x0 < b.x1 && b.x0 < o.x1 && o.y0 < b.y1+dy && b.y0+dy < o.y1)
+            assert.equal(c.overlaps(b,kinds),overlaps(0))
+            assert.equal(c.freeSlot(b,{kinds}),[0,13,-13,26,-26].find(dy => !overlaps(dy)) ?? 0)
+            if (int(2)) {
+                c.reserveCircle({x,y,r})
+                occupied.push({...box(x-r,y-r,2*r,2*r),kind:'pin'})
+            } else {
+                c.reserveBox(b)
+                occupied.push({...b,kind:'label'})
+            }
+        }
+        assert.ok(c.reserveCircle({x:0,y:0,r:Number.MAX_VALUE,kind:'large'}))
+        assert.equal(c.overlaps(box(1e16,0,20),['large']),true)
+        assert.equal(c.overlaps(box(0,0),['large']),true)
+        c.reset()
+        c.reserveBox(box(-32,-32,32,32))
+        assert.equal(c.overlaps(box(0,-10)),false)
+        assert.equal(c.overlaps(box(-1,-10)),true)
+    }
+})
 test('a new frame begins with nothing spoken', () => {
     const clearance = createClearance()
     clearance.reserveCircle({ x: 1, y: 2, r: 3 })

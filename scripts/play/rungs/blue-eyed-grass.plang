@@ -1,0 +1,46 @@
+hide
+let share = 1/2
+let earth = (0,-90)
+jmpto 0 90
+let sun
+let sun.y = 90
+let sun.z = 0
+jmpto 0 0
+let grass
+let sky
+
+def lean p home other k do
+  let p.position-home.position = k*(other.position-home.position)
+  let p.facing = other
+end
+
+lean grass earth sky share
+lean sky sun grass share
+
+color silver
+let horizon = path((-105,90),(105,90))
+let glance = path(grass.position,sky.position)
+
+bold 2
+color seagreen
+let stalk = path(earth.position,grass.position)
+color goldenrod
+let ray = path(sun.position,sky.position)
+
+fn spoke(t) [cos(t),sin(t),0]
+fn iris(t) grass+(12+6*cos(6*t))*spoke(t)
+fn light(t) sky+(12+3*cos(8*t))*spoke(t)
+
+color steelblue
+let petals = path(iris,steps(0..360,96))
+color coral
+let halo = path(light,steps(0..360,96))
+
+as grass do
+  color steelblue
+  show 11
+end
+as sky do
+  color coral
+  show 11
+end

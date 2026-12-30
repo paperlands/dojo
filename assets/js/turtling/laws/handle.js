@@ -3,7 +3,7 @@ import { finite3 } from "./vec3.js"
 import { exposed } from "./batch.js"
 import { OUTCOME } from "./outcome.js"
 import { HIT_RADIUS } from "./feel.js"
-import { pointProjector, unprojectRay } from "../view_snapshot.js"
+import { pointProjector, segmentProjector, unprojectRay } from "../view_snapshot.js"
 
 export function facingPlane(point, facing) {
     return { origin: [...point], normal: [...facing] }
@@ -83,7 +83,7 @@ export function viewMapping(reframe, stage) {
 }
 
 export function snapshotViewMapping(view, stage) {
-    let project
+    let project, segment
     let cachedRect
     const readRect = () => {
         if (cachedRect === undefined && stage?.contentRect) cachedRect = stage.contentRect()
@@ -107,6 +107,10 @@ export function snapshotViewMapping(view, stage) {
             if (!pt) return null
             const { left, top } = offset()
             return { x: pt.x + left, y: pt.y + top }
+        },
+        projectSegment: (from, to) => {
+            segment ??= segmentProjector(view, offset())
+            return segment(from, to)
         },
         rayAt: (x, y) => {
             if (view?.status !== 'ready') return null

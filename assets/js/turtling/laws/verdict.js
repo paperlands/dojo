@@ -1,19 +1,23 @@
+import { liveIn, ownedFrames } from "../frame.js"
 import { measure } from "./relations.js"
 import { meetAll, nearest as meetNearest, radialContact, reachSupport, nearestReach } from "./meet.js"
 import { ACCEPT_TOL } from "./realize.js"
-import { AUTHORED, bindWorld, boundTerm, hasTwoLiveInputs, indexByIdentities, isLiveInput, inputPosition, placementPoint, placementTerm, pointQuery, pointSubjects, payloadOf, withPayload, affinePlan, clipAffineDrag, makeAffineTerm } from "./authored.js"
-import { componentLookup, componentOf, motionScope, realizeDistanceTree } from "./component.js"
+import { methodEpoch } from './authority.js'
+import { isBoundEquality } from './equality.js'
+import { freedom, sharedEquation } from './freedom.js'
+import { AUTHORED, measureBound, bindWorld, boundTerm, hasTwoLiveInputs, indexByIdentities, isLiveInput, inputPosition, nativePin, nativePointReadings, placementPoint, placementTerm, pointCut, pointQuery, pointSubjects, payloadOf, affinePlan, clipAffineDrag, makeAffineTerm } from "./authored.js"
+import { componentLookup, componentOf, endpointIndex, motionScope, realizeDistanceTree } from "./component.js"
 import { finite3, len, sub } from "./vec3.js"
 import { balancedWeights } from "./affine.js"
 import { closeLinkage } from "./linkage.js"
 import { linearForm } from "./linear.js"
 import { sameFactorValues } from "./reactive.js"
 import { finiteScalar } from "../mafs/number.js"
-import { addressOf, bindLaw, installedDriver, placementGroups } from "./replacement.js"
+import { addressOf, bindLaw, bindDeclaration, reviseLaw, fixedPosition, positionSample, ownedPlacement, installedDriver, placementGroups } from "./replacement.js"
 import { predicateOk } from "./expression.js"
 import { exposed, freePoint, hasBody } from "./batch.js"
-import { availableToMove, canMove, lawContext as lawCtx, pinnedLaw, positionPose } from "./candidate.js"
-import { affineHandWitness } from '../participation.js'
+import { availableToMove, handRoom, canMove, lawContext as lawCtx, pinnedLaw, positionPose } from "./candidate.js"
+import { affineHandWitness, affineWitness } from '../participation.js'
 import { nearestChild } from "./following.js"
 import { heldIdentity, coincidentPartners, heldFrame } from "./constraints.js"
 
@@ -26,17 +30,171 @@ import { same } from "./readout.js"
 
 const LAWFUL = Object.freeze({ status: 'valid' })
 const cannotMeasure = (law, reason) => ({ status: 'cannot-measure', law, reason })
+const lawMetaCache = new WeakMap()
 
-export function lawViolation(activeLaws, overrides, registry, world) {
-    if (!activeLaws || activeLaws.length === 0) return LAWFUL
-    return measureLaws(activeLaws, lawCtx(registry, overrides, world))
+function addDep(map, id, index) {
+    if (id == null) return
+    let list = map.get(id)
+    if (!list) {
+        list = []
+        map.set(id, list)
+    }
+    if (list[list.length - 1] !== index) list.push(index)
 }
 
-function measureLaws(activeLaws, ctx) {
-    for (const law of activeLaws) {
-        const row = AUTHORED[law.feature]
-        if (!row?.measure) return cannotMeasure(law, `the whole-law gate does not recognize '${law.feature}'`)
-        const check = row.measure(law, ctx)
+const frozenField = (row, key) => row && Object.isFrozen(row) && Object.getOwnPropertyDescriptor(row, key)?.value
+
+function fixedPointSpan(law) {
+    if (frozenField(law, 'feature') !== 'distance') return false
+    const term = frozenField(law, 'expression')
+    const refs = frozenField(term, 'references')
+    return frozenField(term, 'type') === 'distance' && Number.isFinite(frozenField(term, 'radius')) &&
+        Array.isArray(refs) && refs.length === 2 && isLiveInput(frozenField(refs, 0)) && isLiveInput(frozenField(refs, 1))
+}
+
+function fixedPointReading(law) {
+    if (ownedPlacement(law)) return true
+    if (frozenField(law, 'feature') !== 'equation') return false
+    const term = frozenField(law, 'expression')
+    const refs = frozenField(term, 'references')
+    const value = frozenField(term, 'value')
+    if (frozenField(term, 'type') !== 'equation' || !isBoundEquality(value) ||
+        !Array.isArray(refs) || refs.length !== value.blocks.length) return false
+    for (let i = 0; i < refs.length; i++) if (!isLiveInput(frozenField(refs, i))) return false
+    return true
+}
+function indexLawDeps(activeLaws) {
+    const byDep = new Map()
+    const recheck = [], handRecheck = []
+    const unknown = []
+    const affineLaws = [], witnessLaws = []
+    for (let i = 0; i < activeLaws.length; i++) {
+        const law = activeLaws[i]
+        if (!fixedPointSpan(law)) {
+            recheck.push(i)
+            if (!fixedPointReading(law)) handRecheck.push(i)
+        }
+        if (law.feature === 'affine') affineLaws.push(law)
+        if (!Object.isFrozen(law) || 'witnesses' in law) witnessLaws.push(law)
+        if (!AUTHORED[law.feature]?.measure) {
+            unknown.push(i)
+            continue
+        }
+        const add = id => addDep(byDep, id, i)
+        const eps = law.endpoints
+        if (eps) for (let j = 0; j < eps.length; j++) add(eps[j])
+        const refs = law.expression?.references
+        if (refs) {
+            for (let j = 0; j < refs.length; j++) {
+                const r = refs[j]
+                add(isLiveInput(r) ? r : (r != null && typeof r === 'object' ? r.frame : null))
+            }
+        }
+        if (law.expression?.frame != null) add(law.expression.frame)
+        if (law.frame != null) add(law.frame)
+        if (law.scope != null) add(law.scope)
+        const src = law.sourceIds
+        if (src) for (let j = 0; j < src.length; j++) add(src[j])
+    }
+    return { byDep, unknown, affineLaws, witnessLaws, recheck, handRecheck }
+}
+
+export function handWitness(frame, active) {
+    return affineWitness(frame, lawMetaCache.get(active)?.witnessLaws ?? active)
+}
+
+function storeMeta(laws) {
+    const active = laws?.active() ?? []
+    if (!Object.isFrozen(active) || typeof laws?.version !== 'number') return { active, ...indexLawDeps(active) }
+    let entry = lawMetaCache.get(active)
+    if (!entry || entry.version !== laws.version) {
+        entry = { version: laws.version, active, ...indexLawDeps(active) }
+        lawMetaCache.set(active, entry)
+    }
+    return entry
+}
+
+function oncePerFrame(read, byDep) {
+    let cache
+    return frame => {
+        if (byDep?.get(frame.id)?.length === 1) return read(frame)
+        cache ??= new Map()
+        if (!cache.has(frame)) cache.set(frame, read(frame))
+        return cache.get(frame)
+    }
+}
+
+
+
+function independentPins(active, root, { registry, poses }) {
+    const targets = new Set()
+    for (const law of active) {
+        const id = fixedPosition(law)
+        const frame = id != null && registry.get(id)
+        if (!frame || frame.id !== id || frame === root || targets.has(frame) || frame._cycleEpoch === root._obsEpoch)
+            return false
+        targets.add(frame)
+        for (let edge = frame; edge !== root; edge = edge.parent) {
+            if (!edge?.origin || !poses.has(edge) || edge._root !== root || !edge._basis) return false
+        }
+    }
+    return true
+}
+
+function pinProposal(spec, candidate, pump, run, methods) {
+    const { target, drivers } = spec
+    const { laws, registry, frameOpts: { geometry } } = pump
+    const { root } = run
+    const prior = drivers[0].law
+    if (candidate.feature !== 'position' || pump.hands.hasInput(target) ||
+        candidate.address !== prior.address || laws.lawAt(prior.address) !== prior ||
+        registry.get(target.id) !== target || candidate.endpoints[0] !== target.id) return null
+
+    const epoch = root._obsEpoch
+    const last = geometry.pins
+    let background = null
+    if (last?.target && last.epoch === epoch && last.methods === methods) {
+        const installed = laws.lawAt(last.address)
+        if (fixedPosition(installed) === last.target.id)
+            background = last.address === candidate.address ? [] : [installed]
+    }
+    const ticket = geometry.pins = {}
+    const current = () => geometry.pins === ticket && root._obsEpoch === epoch && !root._facings?.size &&
+        methodEpoch === methods && run.native() && nativePin()
+    if (!current() || (!background && !independentPins(laws.active(), root, pump))) {
+        run.mixed = true
+        return null
+    }
+    return {
+        background,
+        current,
+        accept() {
+            if (current()) geometry.pins = { epoch, methods, target, address: candidate.address }
+        },
+    }
+}
+
+function measureActive(activeLaws, overrides, registry, world, byDep = null, except = null) {
+    if (!activeLaws?.length) return LAWFUL
+    const sample = read => activeLaws.length === 1 ? read : oncePerFrame(read, byDep)
+    const ctx = bindWorld(id => registry.get(id), {
+        live: sample(f => world.read(f, overrides)),
+        position: world.position && sample(f => world.position(f, overrides)),
+        placement: sample(f => world.transform(f, overrides)),
+    })
+    return measureLaws(activeLaws, ctx, except)
+}
+
+export function lawViolation(activeLaws, overrides, registry, world) {
+    return measureActive(activeLaws, overrides, registry, world, lawMetaCache.get(activeLaws)?.byDep)
+}
+
+function measureLaws(activeLaws, ctx, except) {
+    for (let i = 0; i < activeLaws.length; i++) {
+        if (except?.has(i)) continue
+        const law = activeLaws[i]
+        const check = measureBound(law, ctx, positionSample)
+        if (!check) return cannotMeasure(law, `the whole-law gate does not recognize '${law.feature}'`)
         if (check.status === 'cannot-measure') return cannotMeasure(law, check.reason)
         if (check.status === 'violation') return { status: 'violation', law, residual: check.residual }
     }
@@ -86,7 +244,9 @@ function eligibilityOf(frame, laws, registry = null) {
 
 function conflictAt(target, worldPos, laws, registry, world) {
     const ctx = lawCtx(registry, null, world)
-    for (const law of laws.active()) {
+    const active = laws.active()
+    for (let i = 0; i < active.length; i++) {
+        const law = active[i]
         if (law.feature !== 'distance') continue
         const term = boundTerm(law)
         if (!term) continue
@@ -136,10 +296,14 @@ function preparePlacement(poses, plan, pump, scope, world) {
     const { hands, registry } = pump
     if (!hands) return poses
     if (plan && poses.length > 1 && poses.some(({ frame }) => hands.hasInput(frame))) {
-        const prepared = hands.prepare(poses, scope.filter(law => law.feature !== 'affine'))
+        if (plan.joint) {
+            const restored = hands.prepareJoint(poses, plan.joint)
+            if (restored) return restored
+        }
+        const prepared = hands.prepare(poses, scope.filter(law => law.feature !== 'affine' && !sharedEquation(law)))
         const responders = new Set(prepared.filter(e => !e.handOutcome?.projected).map(e => e.frame.id))
         const overrides = new Map(prepared.map(e => [e.frame, e.pose]))
-        const response = plan.project(lawCtx(registry, overrides, world), id => responders.has(id))
+        const response = plan.project?.(lawCtx(registry, overrides, world), id => responders.has(id))
         if (response) return prepared.map(entry => {
             const at = response.get(entry.frame.id)
             return at ? { ...entry, pose: positionPose(world, entry.frame, at) } : entry
@@ -148,7 +312,7 @@ function preparePlacement(poses, plan, pump, scope, world) {
     return hands.prepare(poses, scope)
 }
 
-function settle(spec, candidate, worlds, pump, scope, world, { permitted, plan, fail = null, stale = STALE_OUTCOME(spec), heads = null } = {}) {
+function settle(spec, candidate, worlds, pump, scope, world, { permitted, plan, fail = null, stale = STALE_OUTCOME(spec), heads = null, pins = null } = {}) {
 
     if (!Array.isArray(permitted)) throw new Error("settle needs the operation's permitted edit ids")
     let poses = []
@@ -167,12 +331,17 @@ function settle(spec, candidate, worlds, pump, scope, world, { permitted, plan, 
         poses.push({ frame, pose })
     }
     poses = preparePlacement(poses, plan, pump, scope, world)
-    const check = lawViolation(scope, new Map(poses.map(({ frame, pose }) => [frame, pose])), pump.registry, world)
+    const edits = new Map()
+    for (const { frame, pose } of poses) edits.set(frame, pose)
+    if (pins?.background && (!pins.current() || edits.size !== 1 || !edits.has(spec.target)))
+        scope = [...survivingLaws(spec, [candidate], pump), candidate]
+    const check = lawViolation(scope, edits, pump.registry, world)
     if (check.status === 'cannot-measure') return { kind: 'unresolved', message: check.reason, span: spec.owner }
     if (check.status !== 'valid') {
 
         return fail ? fail(check, poses) : { kind: 'rejected', message: 'the candidate fails its original truths', span: spec.owner }
     }
+    if (edits.size === 1 && edits.has(spec.target)) pins?.accept()
     return { kind: 'commit', poses, address: candidate.address, law: candidate, heads: heads ?? poses, span: spec.owner }
 }
 
@@ -245,11 +414,14 @@ function hasActiveLive(law, registry) {
     return !!pendingSupportOf(law, registry)
 }
 
-function liveMotionScope(allLaws, writerId, registry = null) {
-    const scope = motionScope(allLaws, [writerId])
-    const liveAffine = allLaws.filter(law => hasActiveLive(law, registry))
+function liveMotionScope(laws, writerId, registry = null, meta = null) {
+    const scope = motionScope(laws, [writerId])
+    const resolved = meta ?? (Array.isArray(laws) ? { active: laws, affineLaws: laws.filter(l => l.feature === 'affine') } : storeMeta(laws))
+    const liveAffine = resolved.affineLaws.length
+        ? resolved.affineLaws.filter(law => hasActiveLive(law, registry))
+        : []
     if (!liveAffine.length) return scope
-    const byFrame = indexByIdentities(allLaws, law => law.endpoints ?? [])
+    const byFrame = endpointIndex(laws)
     const isPinned = id => id !== writerId && placementPoint(byFrame.get(id) ?? [], id)
     const seenLaws = new Set(scope.laws)
     const expandedLive = new Set()
@@ -290,7 +462,7 @@ function liveMotionScope(allLaws, writerId, registry = null) {
             }
         }
         if (extraSeeds.size) {
-            const expanded = motionScope(allLaws, [...extraSeeds])
+            const expanded = motionScope(laws, [...extraSeeds])
             extraSeeds.clear()
             for (const law of expanded.laws) if (!seenLaws.has(law)) { seenLaws.add(law); grew = true }
             for (const id of expanded.frames) if (!frames.has(id)) { frames.add(id); grew = true }
@@ -308,8 +480,9 @@ const failureOfLive = (kind) => kind === 'stale'
 
 export function certifyLiveAffine(attempt, verdict, registry, laws, world, allowDirectRebind = false) {
     if (attempt?.liveFailed) return { ok: false, ...attempt.liveFailed }
-    const active = laws?.active() ?? []
-    const liveLaws = active.filter(law => hasActiveLive(law, registry))
+    const { active, affineLaws } = storeMeta(laws)
+    if (!affineLaws.length) return { ok: true, effectiveLaws: active, replacements: [], touched: false }
+    const liveLaws = affineLaws.filter(law => hasActiveLive(law, registry))
     if (!liveLaws.length) return { ok: true, effectiveLaws: active, replacements: [], touched: false }
 
     const overrides = new Map([[attempt.destination, verdict.pose]])
@@ -389,9 +562,9 @@ function pointStep(id, laws, ctx, here, keep) {
     const joint = meetNearest(met, here, { keep })
     if (joint.ok) {
         const locus = query.contributions.every(c => c.neutral || c.set) ? met : null
-        return { at: joint.at, locus }
+        return { at: joint.at, locus, exact: true, empty: false }
     }
-    if (met.kind !== 'empty' && measureLaws(query.laws, ctx).status === 'valid') return {}
+    if (met.kind !== 'empty' && measureLaws(query.laws, ctx).status === 'valid') return { exact: true, empty: false }
     let at = null, gap = -1
     for (const set of query.sets) {
         const near = meetNearest(set, here, { keep })
@@ -399,48 +572,169 @@ function pointStep(id, laws, ctx, here, keep) {
         const d = len(sub(near.at, here))
         if (d > gap) { gap = d; at = near.at }
     }
-    return { at }
+    return { at, exact: false, empty: met.kind === 'empty' }
+}
+
+function affectedReadIds(frames, registry, facings) {
+    const ids = new Set()
+    const queue = []
+    for (const id of frames) {
+        const frame = registry.get(id)
+        if (frame && !(frame.children instanceof Map)) return null
+        ids.add(id)
+        if (frame) queue.push(frame)
+    }
+    do {
+        while (queue.length) {
+            const node = queue.pop()
+            for (const child of ownedFrames(node)) {
+                if (child.id == null || ids.has(child.id)) continue
+                if (!(child.children instanceof Map)) return null
+                ids.add(child.id)
+                queue.push(child)
+            }
+        }
+        if (facings?.size) for (const [head, link] of facings) {
+            if (ids.has(head.id) || !link.reading.frames.some(f => ids.has(f.id))) continue
+            ids.add(head.id)
+            queue.push(head)
+        }
+    } while (queue.length)
+    return ids
+}
+
+function affectedIndices(meta, inputs, always = meta.unknown) {
+    if (!inputs) return null
+    const rows = new Set(always)
+    for (const id of inputs) {
+        const list = meta.byDep.get(id)
+        if (list) for (const i of list) rows.add(i)
+    }
+    return rows.size < meta.active.length ? rows : null
+}
+
+function inStoreOrder(active, indices) {
+    return [...indices].sort((a, b) => a - b).map(i => active[i])
+}
+
+export function placementObligations(active, inputs) {
+    const meta = lawMetaCache.get(active)
+    if (!meta) return active
+    const always = nativePointReadings() ? meta.handRecheck : meta.recheck
+    if (always.length === active.length) return active
+    const indices = affectedIndices(meta, inputs, always)
+    return indices ? inStoreOrder(active, indices) : active
+}
+
+function createMemoWorld(world) {
+    const committed = oncePerFrame(f => world.read(f, null))
+    const basis = oncePerFrame(f => world.transform(f))
+    return {
+        transform: (frame, overrides) => overrides?.size ? world.transform(frame, overrides) : basis(frame),
+        read: (frame, overrides) => overrides?.size ? world.read(frame, overrides) : committed(frame),
+        position: world.position && ((frame, overrides) => world.position(frame, overrides)),
+    }
 }
 
 export function continueLaws(verdict, writer, registry, laws, world, hand = null) {
     if (!laws || verdict.kind !== 'accept') return verdict
-    const allLaws = laws.active()
+    const meta = storeMeta(laws)
+    const allLaws = meta.active
+    const memoWorld = createMemoWorld(world)
     const requested = new Map([[writer, verdict.pose], ...verdict.component.map((m) => [m.frame, m.pose])])
-    const component = liveMotionScope(allLaws, writer.id, registry)
+    const component = liveMotionScope(laws, writer.id, registry, meta)
     const adjustable = new Set([...component.frames].filter(id =>
         !component.pins.has(id) && availableToMove(registry.get(id))))
-    const compLive = component.laws.filter(law => hasActiveLive(law, registry))
+    const compLive = meta.affineLaws.length ? component.laws.filter(law => hasActiveLive(law, registry)) : []
     const hasLiveAffine = compLive.length > 0
-    const allLive = hasLiveAffine ? allLaws.filter(law => hasActiveLive(law, registry)) : []
+    const allLive = hasLiveAffine ? meta.affineLaws.filter(law => hasActiveLive(law, registry)) : []
     const pointIncidence = indexByIdentities(component.laws, pointSubjects)
-    const affine = !hasLiveAffine && component.laws.some(law => law.feature === 'affine')
+    const affine = !hasLiveAffine && meta.affineLaws.length > 0 && component.laws.some(law => law.feature === 'affine')
         ? affineResponsePlan(writer, component.laws, registry, frame => !adjustable.has(frame.id)) : null
     let locus, projected, chosenLive = null, trialFailure = null
 
     const bound = component.laws.filter(law =>
         !(law.feature === 'affine' && law.expression?.live) &&
         law.endpoints.every(id => id === writer.id || !adjustable.has(id)))
-    const wish = world.read(writer, requested).position
+    const wish = memoWorld.read(writer, requested).position
 
     if (!finite3(wish)) return verdict
-    const committed = world.read(writer, null).position
+    const committed = memoWorld.read(writer, null).position
+    let lifted
+    const room = hand && !hasLiveAffine && component.laws.some(sharedEquation)
+        ? handRoom(writer, component, lawCtx(registry, null, memoWorld, { writerId: writer.id })) : null
+    const facings = writer._root?._facings
+    let liveAffectedBase = null
+    if (hasLiveAffine) {
+        const liveInputs = affectedReadIds([writer.id, ...component.frames], registry, facings)
+        const liveAffected = affectedIndices(meta, liveInputs, meta.recheck)
+        if (liveAffected && measureActive(allLaws, null, registry, memoWorld, meta.byDep, liveAffected).status === 'valid') {
+            liveAffectedBase = inStoreOrder(allLaws, liveAffected)
+        }
+    }
+    const invalidateReads = (cache, frame) => {
+        if (!facings?.size && frame.children?.size === 0 && !frame.installations?.size) return cache.delete(frame)
+        const ids = affectedReadIds([frame.id], registry, facings)
+        if (!ids) return cache.clear()
+        for (const id of ids) cache.delete(registry.get(id))
+    }
     const refineFollowers = (candidate, incidence, fixed) => {
-        const ctx = lawCtx(registry, candidate, world)
+        const freeIds = []
+        for (const id of adjustable) {
+            if (id !== writer.id && !fixed?.has(id)) freeIds.push(id)
+        }
+        if (freeIds.length === 0) return
+        const freeSet = new Set(freeIds)
+        const freeNeighbors = new Map()
+        for (let i = 0; i < freeIds.length; i++) {
+            const id = freeIds[i]
+            const neighbors = new Set()
+            const rows = incidence instanceof Map ? (incidence.get(id) ?? []) : incidence
+            for (let j = 0; j < rows.length; j++) {
+                const subjects = pointSubjects(rows[j])
+                for (let k = 0; k < subjects.length; k++) {
+                    const other = subjects[k]
+                    if (other !== id && freeSet.has(other)) neighbors.add(other)
+                }
+            }
+            freeNeighbors.set(id, neighbors)
+        }
+        const candReads = new Map()
+        const sweepWorld = {
+            transform: memoWorld.transform,
+            read: (f, ov) => {
+                if (ov !== candidate) return memoWorld.read(f, ov)
+                let v = candReads.get(f)
+                if (v === undefined && !candReads.has(f)) {
+                    v = memoWorld.read(f, candidate)
+                    candReads.set(f, v)
+                }
+                return v
+            },
+        }
+        const ctx = lawCtx(registry, candidate, sweepWorld)
+        let dirty = new Set(freeIds)
         for (let sweep = 0; sweep <= 2 * component.frames.size + 2; sweep++) {
             let changed = false
-            for (const id of adjustable) {
-                if (id === writer.id || fixed?.has(id)) continue
+            const nextDirty = new Set()
+            for (let i = 0; i < freeIds.length; i++) {
+                const id = freeIds[i]
+                if (!dirty.has(id)) continue
                 const frame = registry.get(id)
-                const here = world.read(frame, candidate).position
-                const { at } = pointStep(id, incidence, ctx, here, world.read(frame, null).position)
-                if (!at) continue
-                const next = positionPose(world, frame, at)
+                const here = sweepWorld.read(frame, candidate).position
+                const step = pointStep(id, incidence, ctx, here, memoWorld.read(frame, null).position)
+                if (!step.at) continue
+                const next = positionPose(memoWorld, frame, step.at)
                 const was = candidate.get(frame)
                 if (was && len(sub(next.position, was.position)) <= CONTINUATION_STEP_TOL) continue
                 candidate.set(frame, next)
+                invalidateReads(candReads, frame)
                 changed = true
+                for (const other of freeNeighbors.get(id)) nextDirty.add(other)
+                if (!step.exact && !step.empty) nextDirty.add(id)
             }
-            if (!changed) break
+            if (!changed || nextDirty.size === 0) break
+            dirty = nextDirty
         }
     }
 
@@ -448,9 +742,27 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
         const work = new Map()
 
         const writerLocal = (at) => ({ rotation: verdict.pose.rotation,
-            position: toLocalPoint(world.transform(writer), at) })
-        const ctx = lawCtx(registry, work, world, { writerId: writer.id })
+            position: toLocalPoint(memoWorld.transform(writer), at) })
+        const ctx = lawCtx(registry, work, memoWorld, { writerId: writer.id })
 
+        if (room) {
+            const base = room.fold?.baseline(writer)
+            let edits
+            if (base && writer.id === room.fold.rail) {
+                const fold = room.fold
+                const at = memoWorld.read(registry.get(fold.ring), null).position
+                const prior = hand.request.reset || fold.atPole(at) ? fold.point(base.without) : at
+                edits = fold.project(writer.id, writerWorld, prior, !hand.request.reset && fold.atPole(at) && base.opposite)
+            } else edits = room.project(writerWorld)
+            if (edits) {
+                lifted = work
+                for (const [id, at] of edits) {
+                    const frame = registry.get(id)
+                    work.set(frame, frame === writer ? writerLocal(at) : positionPose(memoWorld, frame, at))
+                }
+                return work
+            }
+        }
         work.set(writer, writerLocal(writerWorld))
         if (bound.length) {
             const step = pointStep(writer.id, bound, ctx, writerWorld, committed)
@@ -491,7 +803,7 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
                     reboundByAddr.set(law.address, nextLaw)
                 }
                 const trialLaws = component.laws.map(law => rebound.get(law) ?? law)
-                const trialAllLaws = allLaws.map(law => rebound.get(law) ?? law)
+                const trialCheckLaws = (liveAffectedBase ?? allLaws).map(law => rebound.get(law) ?? law)
                 const seeds = new Set([writer.id])
                 for (const [oldLaw, nextLaw] of rebound) {
                     const oldLive = oldLaw.expression?.live, nextLive = nextLaw.expression?.live
@@ -502,20 +814,20 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
                 }
                 const trialAffine = affineResponsePlan(writer, trialLaws, registry, frame => !adjustable.has(frame.id), [...seeds])
                 const inspectCandidate = (candidate) => {
-                    const gate = lawViolation(trialAllLaws, candidate, registry, world)
+                    const gate = lawViolation(trialCheckLaws, candidate, registry, memoWorld)
                     if (gate.status !== 'valid') {
                         if (gate.status === 'cannot-measure') trialFailure = { kind: 'unresolved', message: gate.reason }
                         return { status: 'invalid' }
                     }
                     const movedIds = new Set([writer.id])
                     for (const [frame] of candidate) {
-                        const prev = world.read(frame, null).position
-                        const next = world.read(frame, candidate).position
+                        const prev = memoWorld.read(frame, null).position
+                        const next = memoWorld.read(frame, candidate).position
                         if (!prev || next.some((v, i) => v !== prev[i])) movedIds.add(frame.id)
                     }
                     const candWorldAt = id => {
                         const f = registry.get(id)
-                        return f ? world.read(f, candidate).position : null
+                        return f ? memoWorld.read(f, candidate).position : null
                     }
                     let downstreamChanged = false
                     for (const law of allLive) {
@@ -553,9 +865,9 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
                         const frame = registry.get(id)
                         if (!frame) continue
                         fixed.add(id)
-                        candidate.set(frame, frame === writer ? writerLocal(at) : positionPose(world, frame, at))
+                        candidate.set(frame, frame === writer ? writerLocal(at) : positionPose(memoWorld, frame, at))
                     }
-                    if (lawViolation(trialAllLaws, candidate, registry, world).status !== 'valid') {
+                    if (lawViolation(trialCheckLaws, candidate, registry, memoWorld).status !== 'valid') {
                         followNonAffine(candidate, fixed)
                     }
                     return candidate
@@ -573,7 +885,7 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
                         }
                         if (res.status === 'retry') retryWorld = res.worldAt
                         else if (res.status === 'invalid') {
-                            const slide = clipAffineDrag(trialLaws, edits, id => world.read(registry.get(id), null).position)
+                            const slide = clipAffineDrag(trialLaws, edits, id => memoWorld.read(registry.get(id), null).position)
                             if (slide) {
                                 const clipped = materialize(slide)
                                 const resClip = inspectCandidate(clipped)
@@ -587,7 +899,7 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
                     }
                 } else {
                     const candidate = new Map(work)
-                    if (lawViolation(trialAllLaws, candidate, registry, world).status !== 'valid') {
+                    if (lawViolation(trialCheckLaws, candidate, registry, memoWorld).status !== 'valid') {
                         followNonAffine(candidate, new Set([writer.id]))
                     }
                     const res = inspectCandidate(candidate)
@@ -617,15 +929,15 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
                 const valid = positions => {
                     for (const [id, at] of positions) {
                         const frame = registry.get(id)
-                        candidate.set(frame, frame === writer ? writerLocal(at) : positionPose(world, frame, at))
+                        candidate.set(frame, frame === writer ? writerLocal(at) : positionPose(memoWorld, frame, at))
                     }
-                    return lawViolation(component.laws, candidate, registry, world).status === 'valid'
+                    return lawViolation(component.laws, candidate, registry, memoWorld).status === 'valid'
                 }
                 if (valid(edits)) {
                     projected = candidate
                     return candidate
                 }
-                const departure = id => world.read(registry.get(id), null)?.position
+                const departure = id => memoWorld.read(registry.get(id), null)?.position
                 const slide = clipAffineDrag(component.laws, edits, departure)
                 if (slide && valid(slide)) return candidate
                 if (jointHand) {
@@ -639,9 +951,17 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
         return work
     }
 
-    const feasible = (work, obligations = allLaws) => lawViolation(obligations, work, registry, world).status === 'valid'
+    const inputs = !hasLiveAffine ? affectedReadIds(component.frames, registry, facings) : null
+    const affectedSet = affectedIndices(meta, inputs)
+    const affectedLaws = affectedSet ? Array.from(affectedSet, i => allLaws[i]) : allLaws
+    const feasible = (work, rows = affectedLaws) =>
+        measureActive(rows, work, registry, memoWorld, meta.byDep).status === 'valid'
+    const restHolds = () => !affectedSet ||
+        measureActive(allLaws, null, registry, memoWorld, meta.byDep, affectedSet).status === 'valid'
 
-    let chosen = solve(wish, hand != null && !hand.request.reset)
+    const useJointHand = hand != null && !hand.request.reset
+    const initial = solve(wish, useJointHand)
+    let chosen = initial
     if (hasLiveAffine) {
         if (!chosen) {
             if (hand) hand.liveFailed = trialFailure ?? { kind: 'refuse', message: 'the move would break the affine law' }
@@ -649,20 +969,29 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
         }
         if (hand && chosenLive) hand.liveProposals = chosenLive
     } else if (feasible(chosen)) {
-        if (hand && locus && (bound.length === component.laws.length ||
+        if (hand && room && chosen === lifted) {
+            hand.locus = room.locus
+            hand.joint = room.linear ? 'linear' : 'curved'
+            if (room.fold) hand.fold = room.fold
+        }
+        else if (hand && locus && (bound.length === component.laws.length ||
             (chosen === projected && component.laws.every(law => law.feature === 'affine' || bound.includes(law))))) {
             hand.locus = locus
             if (chosen === projected) hand.affine = affine
         }
-    } else if (feasible(chosen, bound) && feasible(solve(committed))) {
+    } else if (feasible(chosen, bound) && feasible(solve(committed)) && restHolds()) {
         let lo = 0
         let hi = 1
         for (let step = 0; step < 16; step++) {
             const mid = (lo + hi) / 2
-            const candidate = solve(committed.map((v, i) => v + (wish[i] - v) * mid))
+            const candidate = solve([
+                committed[0] + (wish[0] - committed[0]) * mid,
+                committed[1] + (wish[1] - committed[1]) * mid,
+                committed[2] + (wish[2] - committed[2]) * mid,
+            ])
             if (feasible(candidate)) { lo = mid; chosen = candidate } else hi = mid
         }
-        if (lo === 0) chosen = solve(wish)
+        if (lo === 0) chosen = (useJointHand && affine) ? solve(wish) : initial
     }
 
     verdict.pose = chosen.get(writer)
@@ -673,8 +1002,8 @@ export function continueLaws(verdict, writer, registry, laws, world, hand = null
         if (!pose) continue
         const member = verdict.component.find((m) => m.frame === frame)
         if (member) { member.pose = pose; continue }
-        const at = SE3.compose(world.transform(frame), pose).position
-        if (len(sub(at, world.read(frame, null).position)) > CONTINUATION_EDIT_TOL)
+        const at = SE3.compose(memoWorld.transform(frame), pose).position
+        if (hand?.fold || len(sub(at, memoWorld.read(frame, null).position)) > CONTINUATION_EDIT_TOL)
             verdict.component.push({ frame, pose })
     }
     return verdict
@@ -713,7 +1042,7 @@ function anchoredMeet(spec, candidate, free, pump, scope, world) {
     const local = motionScope(scope, free)
     if (local.pins.has(id) || local.frames.size !== local.pins.size + 1 ||
         !local.laws.some(law => law.feature === 'distance') ||
-        !local.laws.every(law => placementTerm(law) || law.feature === 'distance')) return INAPPLICABLE
+        !local.laws.every(law => pointCut(law) || law.feature === 'position' || law.feature === 'distance')) return INAPPLICABLE
     return placeAtMeet(spec, candidate, local, pump, scope, world, pump.registry.get(id))
 }
 
@@ -729,7 +1058,7 @@ function siblingReach(spec, candidate, scope, pump, requested, component = null)
     let [p] = candidate.endpoints
     if (coordinate) {
         if (!spec.target || registry.get(p) !== spec.target ||
-            !scope.some(law => law.feature === 'distance' && law.endpoints.includes(p))) return null
+            !scope.some(law => (law.feature === 'distance' || sharedEquation(law)) && law.endpoints.includes(p))) return null
     } else {
         if (candidate.feature !== 'distance' || requested.policy !== 'balanced') return null
         if (component) {
@@ -753,6 +1082,11 @@ function siblingReach(spec, candidate, scope, pump, requested, component = null)
         input = f
     }
 
+    if (coordinate && laws.some(sharedEquation) && laws.every(law => law.scope === spec.observer.id &&
+        law.frame === spec.observer.id && (pointCut(law) || sharedEquation(law)))) {
+        const movable = Object.freeze([...frames])
+        return { joint: laws, input, operation: Object.freeze({ ...requested, movable }) }
+    }
     const spokes = new Map()
     const cuts = indexByIdentities(laws.filter(law => law.feature === 'coordinate'), law => law.endpoints)
     for (const law of laws) {
@@ -827,7 +1161,7 @@ function placeAtMeet(spec, candidate, comp, pump, scope, world, point) {
     if (failed) return unsupported(spec, `cannot form the ${failed.feature}`)
     const met = meetAll(query.sets)
     if (met.kind === 'empty') {
-        if (query.laws.some((law) => law.feature === 'affine'))
+        if (query.laws.some((law) => law.feature === 'affine' || sharedEquation(law)))
             return unsupported(spec, 'the conditional affine meet is empty with other points held')
 
         const movers = new Map()
@@ -860,7 +1194,7 @@ const drivesPlace = law => law.feature === 'position' || (law.feature === 'coord
 
 function drivenTree(candidate, comp) {
     return candidate.feature === 'position' &&
-        comp.laws.every(law => law.feature === 'distance' || law.feature === 'coordinate' ||
+        comp.laws.every(law => law.feature === 'distance' || pointCut(law) ||
             (law.feature === 'position' && law.endpoints[0] === candidate.endpoints[0]))
 }
 
@@ -947,7 +1281,7 @@ function componentCandidate(spec, candidate, pump, scope, world, anchorHint = nu
     if (comp.laws.length < 2) return INAPPLICABLE
 
     const drivenPin = spec.drivers && drivenTree(candidate, comp)
-    if (!drivenPin && (candidate.feature === 'coordinate' || candidate.feature === 'distance')) {
+    if (!drivenPin && (pointCut(candidate) || candidate.feature === 'distance')) {
         const meet = anchoredMeet(spec, candidate, candidate.endpoints, pump, scope, world)
         if (meet !== INAPPLICABLE) return meet
     }
@@ -1031,7 +1365,7 @@ function treeCandidate(spec, candidate, comp, pump, scope, world, anchorHint, dr
         return frame ? reference.read(frame, null).position : null
     }
     const distances = comp.laws.filter((law) => law.feature === 'distance')
-    const planes = drivenPin ? comp.laws.filter(law => law.feature === 'coordinate') : []
+    const planes = drivenPin ? comp.laws.filter(pointCut) : []
     const condition = planes.length ? conditionOnPlanes(planes) : null
     const positions = realizeDistanceTree(distances, anchorId, worldAt, (law) => boundTerm(law)?.radius, condition)
     if (!positions) return unsupported(spec, drivenPin ? 'no placement from the anchored distance tree' : 'a cyclic or unanchored component')
@@ -1102,18 +1436,19 @@ function isolatedLeaf(spec, candidate, pump, scope, world, references, surviving
         : INAPPLICABLE
 }
 
-function reachEnvelope(spec, candidate, scope, ctx, operation, registry, accepted = null) {
+function reachEnvelope(spec, candidate, scope, ctx, operation, registry, accepted, poseLaws) {
     const copyPose = (pose) => {
         if (!pose) return null
         const copy = SE3.clone(pose)
         return Object.freeze({ ...pose, rotation: Object.freeze(copy.rotation),
             position: Object.freeze(copy.position) })
     }
-    const ids = new Set([spec.observer.id, ...scope.flatMap((law) =>
+    const ids = new Set([spec.observer.id, ...poseLaws.flatMap((law) =>
         [...(law.sourceIds ?? law.endpoints ?? []), boundTerm(law)?.frame ?? law.frame])])
-    const snapshot = Object.freeze([...ids].filter((id) => id != null).map((id) =>
-        Object.freeze({ id, live: copyPose(ctx.livePoseOf(id)), placement: copyPose(ctx.placementOf(id)),
-            accepted: accepted ? copyPose(accepted.livePoseOf(id)) : null })))
+    const snapshot = Object.freeze([...ids].filter(id => id != null).map(function snapshotEntry(id) {
+        return Object.freeze({ id, live: copyPose(ctx.livePoseOf(id)), placement: copyPose(ctx.placementOf(id)),
+            accepted: accepted ? copyPose(accepted.livePoseOf(id)) : null })
+    }))
     const byId = new Map(snapshot.map((entry) => [entry.id, entry]))
     const readers = bindWorld((id) => registry.get(id), {
         live: (frame) => byId.get(frame.id)?.live ?? null,
@@ -1123,6 +1458,10 @@ function reachEnvelope(spec, candidate, scope, ctx, operation, registry, accepte
         ...spec, ...ctx, ...readers,
         law: candidate, retained: scope,
         provisional: operation.movable.some(id => registry.get(id)?.handBase?.provisional),
+        separateInputs: sharedEquation(candidate) && operation.movable.some(id => {
+            const base = registry.get(id)?.handBase
+            return base && !base.fold
+        }),
         operation: Object.freeze({ ...operation, snapshot }),
         reachPolicy: operation.policy,
         reachRequest: operation.request,
@@ -1137,7 +1476,7 @@ export function applyLaw(spec, pump, world) {
 
     const references = spec.term?.references ?? spec.references ?? row.endpoints(spec)
 
-    const candidate = bindLaw({
+    const candidate = bindDeclaration({
         feature: spec.feature, endpoints: references, scope: spec.observer.id,
         witnesses: spec.witnesses, sourceIds: spec.sources,
         frame: spec.reference?.id ?? (row.reference && spec.observer.installation === true
@@ -1151,7 +1490,8 @@ export function applyLaw(spec, pump, world) {
 
 export function revisionInputs({ spec, raw, node }, pump) {
     const law = pump.laws.lawAt(spec.address)
-    if (!law || !spec.target?.done || spec.target.error) return null
+    if (!law || !spec.target || spec.target.error) return null
+    if (!spec.target.done && spec.target.suspension?.kind !== 'admission') return null
     const revision = liveRevision(law, pump)
     if (!revision || revision.drivers.some(d => d.raw === undefined)) return null
     const current = revision.drivers.find(d => d.node === node && d.spec === spec)
@@ -1163,20 +1503,28 @@ function prepareRevision(revision, pump) {
     const [writer] = revision.drivers
     let position = null
     for (const d of revision.drivers) {
+        if (placementTerm(d.law)) d.sources = pump.readouts.framesOf(d.node)
         d.value = d.law.kind === 'point' ? toSpace(d.raw) : d.raw
         if (d.law.feature === 'position' && (d === writer || !d.value)) position = d.value
     }
+    const current = () => revision.drivers.every(d => {
+        if (pump.laws.lawAt(d.law.address) !== d.law) return false
+        const answer = pump.readouts.drivenAnswer(d.law.scope, d.law.address)
+        return answer?.id === d.node && answer.drives.spec === d.spec && same(answer.value, d.raw) &&
+            (!d.sources || d.sources.every(frame => liveIn(pump.registry, frame)))
+    })
     return {
-        nodes: revision.drivers.map(d => d.node), spec: writer.spec, position,
-        propose(world) {
+        nodes: revision.drivers.map(d => d.node), spec: writer.spec, position, current,
+        propose(world, run) {
+            if (!current()) return { kind: 'stale' }
             const candidates = []
             for (const d of revision.drivers) {
                 if (d.law.feature === 'position' && !AUTHORED.position.agrees(d.value, position)) return { kind: 'rejected' }
-                const expression = withPayload(d.law.expression, d.value)
-                if (!expression) return { kind: 'stale' }
-                candidates.push(bindLaw({ ...d.law, expression }))
+                const candidate = reviseLaw(d.law, d.value, d.sources)
+                if (!candidate) return { kind: 'stale' }
+                candidates.push(candidate)
             }
-            return realizeReach(revision, candidates, pump, world)
+            return realizeReach(revision, candidates, pump, world, run)
         },
     }
 }
@@ -1208,6 +1556,27 @@ export function placementRevisions(target, pump, world) {
     }
     return readings
 }
+
+function proposalEnvelope(spec, candidates, scope, siblings, pinWorld, pump, world, row, references) {
+    const [candidate] = candidates
+    const { operation } = spec
+    const { policy } = operation
+    const subjects = candidate.feature === 'affine' || sharedEquation(candidate) ? spec.participants ?? [] : [spec.target]
+    const selection = siblings?.input ? pump.hands.selectionWorld(siblings.input)
+        : policy === 'target-only' ? pump.hands?.selectionWorld(...subjects) ?? world : world
+    const ctx = lawCtx(pump.registry, null, selection, {
+        pinWorld,
+        conflictAt: (target, worldPos) => conflictAt(target, worldPos, pump.laws, pump.registry, world),
+        ownerOf: ownerLabel,
+        tie: world.transform(spec.observer).rotation.rotateVec(policy === 'balanced' && references[0] > references[1] ? -1 : 1, 0, 0),
+    })
+    const free = candidate.feature === 'affine' ? operation.movable.filter(id => !placementPoint(scope, id)) : []
+    const proposalScope = free.length ? motionScope(scope, free).laws : scope
+    const poseLaws = row.proposalSnapshot === 'participants' && !siblings?.operation ? candidates : proposalScope
+    return reachEnvelope(spec, candidate, proposalScope, ctx, operation, pump.registry,
+        lawCtx(pump.registry, null, world), poseLaws)
+}
+
 function reachProposal(row, envelope, candidates, siblings, registry, scope) {
     const { law: candidate, owner, target, observer } = envelope
     if (siblings?.operation && candidate.feature === 'distance') {
@@ -1229,11 +1598,36 @@ function reachProposal(row, envelope, candidates, siblings, registry, scope) {
     if (!check.ok) return { kind: check.kind ?? 'relation', message: check.reason, span: owner }
     if (!siblings?.operation) return placed
     if (placed.worlds != null) return { kind: 'rejected', message: 'a coordinate proposal must name only its target', span: owner }
+    if (siblings.joint) {
+        const { movable } = siblings.operation
+        const lead = siblings.input?.id ?? target.id
+        const room = freedom(siblings.joint, lead, id => movable.includes(id), envelope.worldOf)
+        const worlds = room?.project(lead === target.id ? placed.world : envelope.worldOf(lead))
+        return worlds ? { ok: true, worlds, plan: { joint: siblings.joint } }
+            : unsupported(envelope, 'no joint placement under the coordinate')
+    }
     return placeSiblings(siblings, envelope, placed.world)
 }
 
-function realizeReach(spec, candidates, pump, world) {
+function survivingLaws(spec, candidates, pump) {
     const [candidate] = candidates
+    const active = pump.laws.active()
+    const prior = candidates.length === 1 && spec.drivers?.[0]?.law
+    const replacing = prior && prior.address === candidate.address ? active.indexOf(prior) : -1
+    if (replacing >= 0) {
+        const surviving = active.slice()
+        surviving.splice(replacing, 1)
+        return surviving
+    }
+    if (candidates.length === 1) return active.filter(law => addressOf(law) !== candidate.address)
+    return active.filter(law => !candidates.some(c => c.address === addressOf(law)))
+}
+
+const noHeldInputs = Object.freeze([])
+
+function realizeReach(spec, candidates, pump, world, run) {
+    const [candidate] = candidates
+    const methods = methodEpoch
     const row = AUTHORED[candidate.feature]
     const references = candidate.expression?.references ?? candidate.endpoints
     const admitted = references.filter(isLiveInput)
@@ -1247,8 +1641,22 @@ function realizeReach(spec, candidates, pump, world) {
                 message: `a ${current.feature} payload must be finite${current.guards?.nonNegative ? ' and non-negative' : ''}` }
         }
     }
-    const surviving = pump.laws.active().filter(law => !candidates.some(c => c.address === addressOf(law)))
+    const pins = run && !run.mixed && candidates.length === 1 ? pinProposal(spec, candidate, pump, run, methods) : null
+    const surviving = pins?.background ?? survivingLaws(spec, candidates, pump)
     const scope = [...surviving, ...candidates]
+    if (spec.drivers && !spec.target.done) {
+        if (lawViolation(scope, null, pump.registry, world).status !== 'valid') return { kind: 'rejected' }
+        return { kind: 'commit', poses: [], laws: candidates, address: candidate.address, span: spec.owner }
+    }
+    if (pins && spec.operation == null && spec.privateMovers == null &&
+        candidate.endpoints === spec.drivers[0].law.endpoints && pins.current()) {
+        const operation = Object.freeze({
+            policy: 'target-only', movable: candidate.endpoints, held: noHeldInputs,
+            request: candidate.predicate, explicit: false,
+        })
+        return finishReach({ ...spec, operation }, candidates, pump, scope, world,
+            { world: candidate.predicate }, operation, pins)
+    }
     const requested = reachOperation(spec, row, candidate)
     if (requested.kind) return requested
     const pinWorld = (id) => pump.registry.get(id) ? pinPosition(pinnedLaw(surviving, id)) : null
@@ -1327,22 +1735,18 @@ function realizeReach(spec, candidates, pump, world) {
             spec = { ...spec, operation }
         }
     }
-    const { policy } = operation
-    const subjects = candidate.feature === 'affine' ? spec.participants ?? [] : [spec.target]
-    const selection = siblings?.input ? pump.hands.selectionWorld(siblings.input)
-        : policy === 'target-only' ? pump.hands?.selectionWorld(...subjects) ?? world : world
-    const ctx = lawCtx(pump.registry, null, selection, {
-        pinWorld,
-        conflictAt: (target, worldPos) => conflictAt(target, worldPos, pump.laws, pump.registry, world),
-        ownerOf: ownerLabel,
-        tie: world.transform(spec.observer).rotation.rotateVec(policy === 'balanced' && references[0] > references[1] ? -1 : 1, 0, 0),
-    })
-    const free = candidate.feature === 'affine' ? operation.movable.filter(id => !placementPoint(scope, id)) : []
-    const proposalScope = free.length ? motionScope(scope, free).laws : scope
-    const envelope = reachEnvelope(spec, candidate, proposalScope, ctx, operation, pump.registry,
-        lawCtx(pump.registry, null, world))
+    const envelope = pins
+        ? { law: candidate, target: spec.target, observer: spec.observer, owner: spec.owner, operation }
+        : proposalEnvelope(spec, candidates, scope, siblings, pinWorld, pump, world, row, references)
     const proposal = reachProposal(row, envelope, candidates, siblings, pump.registry, scope)
     if (!proposal.ok) return proposal
+    return finishReach(spec, candidates, pump, scope, world, proposal, envelope.operation, pins, siblings)
+}
+
+function finishReach(spec, candidates, pump, scope, world, proposal, operation, pins, siblings) {
+    const [candidate] = candidates
+    const { policy } = operation
+    const references = candidate.expression?.references ?? candidate.endpoints
     const worlds = proposal.worlds ?? new Map([[operation.movable[0], proposal.world]])
     if (policy === 'balanced' && (worlds.size !== new Set(references).size ||
         [...worlds.keys()].some((id) => !references.includes(id)))) {
@@ -1351,9 +1755,11 @@ function realizeReach(spec, candidates, pump, world) {
 
     const outcome = settle(spec, candidate, worlds, pump, scope, world, {
 
+        pins,
         plan: proposal.plan,
         permitted: [...operation.movable, ...(spec.privateMovers ?? [])],
         fail: siblings?.operation ? null : (gate, poses) => {
+            if (pins?.background) scope = [...survivingLaws(spec, candidates, pump), candidate]
             if (candidate.feature === 'affine') return unsupported(spec, conflictMessage(gate.law, candidate))
             if (policy === 'balanced') return { kind: 'relation', message: 'the free-pair proposal failed its original predicates', span: spec.owner }
 
@@ -1369,6 +1775,6 @@ function realizeReach(spec, candidates, pump, world) {
         },
     })
     return { ...outcome, ...(candidates.length > 1 && outcome.kind === 'commit' ? { laws: candidates } : {}),
-        operation: envelope.operation,
+        operation,
         ...(proposal.selection ? { selection: proposal.selection } : {}) }
 }

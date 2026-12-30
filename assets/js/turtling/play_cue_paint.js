@@ -15,6 +15,11 @@ import {
 import { changeAttention, movementHeads, previewAttention } from './walk_attention.js'
 import { makeMeasureLayer, makeRetreatLayer } from './measure_cue.js'
 
+function clearOfPin({ center, kind }, { clearance }) {
+    const pin = kind === 'bead' && clearance?.nearest(center, ['pin'])
+    return !pin || pin.distance >= pin.r + 4
+}
+
 function relationLayers({ spans, guides, pins }, envelope, tone) {
     const layers = []
     if (guides?.length) layers.push(makeStrokeLayer({ segments: guides, tone: 'ghost-tether-soft', envelope }))
@@ -37,13 +42,19 @@ function actionLayers({ segments, turns, glides, spans, guides, pins, heads, anc
     if (turns?.length) layers.push(makeTurnLayer({
         turns, arrivals, envelope, frameId, tone: proposal ? tone : null,
     }))
-    if (anchors?.length) layers.push(makeAnchorLayer({ anchors, tone: tone === 'hearth' ? 'hearth' : 'ghost', envelope }))
+    if (anchors?.length) layers.push(makeAnchorLayer({
+        anchors, tone: tone === 'hearth' || tone === 'peer' ? tone : 'ghost', envelope,
+        guard: pins?.size ? clearOfPin : null,
+        overInk: Boolean(pins?.size && spans?.length),
+    }))
     return layers
 }
 
 function exhale(snapshot, startedAt, reducedMotion, { frameId, tone, proposal } = {}) {
     if (!snapshot) return { envelope: null, layers: [] }
-    const envelope = exhaleEnvelope(startedAt, { from: snapshot.fromIntensity, reducedMotion })
+    const fade = exhaleEnvelope(startedAt, { from: snapshot.fromIntensity, yieldTo: snapshot.yieldTo, reducedMotion })
+    const envelope = snapshot.spread != null && snapshot.spread !== 1
+        ? { ...fade, spread: () => snapshot.spread } : fade
     const layers = actionLayers(snapshot, {
         envelope, frameId: snapshot.frameId ?? frameId, tone: snapshot.tone ?? tone, proposal,
     })
@@ -80,14 +91,14 @@ function playbackLight({ startMs, duration }, clock, meeting) {
 }
 function releaseTimed({ measure, retreat, light }, actions, now, clock) {
     const fade = exhaleEnvelope(now, { from: light.intensity(now) })
-    const layers = actionLayers(actions, { envelope: fade, tone: 'continuation', continuous: true })
+    const layers = actionLayers(actions, { envelope: fade, tone: 'wet', continuous: true })
     if (retreat) layers.unshift(makeRetreatLayer(retreat, fade, { landed: true }))
     const interval = measure.meeting ?? measure
     if (clock && interval.duration > 0) {
         const envelope = playbackLight(interval, clock, !!measure.meeting)
         layers.push(makeMeasureLayer(measure, envelope, false, null, now))
     }
-    return layers.length ? composeCue(layers, { kind: `${measure.kind}-landing`, focusLight: fade.intensity }) : null
+    return layers.length ? composeCue(layers, { kind: `${measure.kind}-landing` }) : null
 }
 export function makeProposalCue(options = {}) {
     const {
@@ -96,16 +107,22 @@ export function makeProposalCue(options = {}) {
     } = options
     const { walk, actions, anchors, segmentsOverflow, coverage, pose, removed, measure,
         continuous, canLand, retreat } = previewAttention(options)
-    const tone = stale || partial ? 'ghost' : 'continuation'
+    const tone = 'wet'
     const { layers } = exhale(exhaling, startedAt, reducedMotion, { tone, proposal: true })
     const frameId = cue?.frameId ?? null
 
     const hasTarget = measure || removed.length || actions.anchors?.length || hasActionTarget(actions)
-    const envelope = hasTarget
+    const baseLight = hasTarget
         ? (!reducedMotion && light) || kindleEnvelope(startedAt, { riseMs: immediate ? 0 : undefined, reducedMotion })
         : null
 
+    const envelope = baseLight && (stale || (partial && !options.underlay))
+        ? { ...baseLight, intensity: now => baseLight.intensity(now) * (stale ? .35 : .68) }
+        : baseLight
     if (envelope) {
+        if (partial && options.underlay?.length) layers.push(makeStrokeLayer({
+            segments: options.underlay, tone: 'receding', continuous: true, envelope,
+        }))
         const rest = retreat ? removed.filter(segment => segment !== retreat.segment) : removed
         if (retreat) layers.push(makeRetreatLayer(retreat, envelope, { frameId: options.priorFrameId }))
         if (rest.length) layers.push(makeStrokeLayer({
@@ -117,10 +134,9 @@ export function makeProposalCue(options = {}) {
     }
     const coversVisits = options.scrubbing === true
     const passage = canLand && envelope
-        ? Object.freeze({ measure, retreat, beatAt: startedAt, light: envelope, coversVisits }) : null
+        ? Object.freeze({ measure, retreat, beatAt: startedAt, light: envelope, coversVisits, wet: actions.segments }) : null
     return composeCue(layers, {
         passage, coversVisits,
-        focusLight: light && envelope ? envelope.intensity : null,
         kind,
         pivotPose,
         segmentsOverflow,
@@ -160,10 +176,13 @@ function measureRay({ turn, from, to }, env) {
     return env.project(from, to)
 }
 
-function branchMeasure(measure, envelope) {
-    const { value, back, turn, name } = measure
+function branchMeasure(measure, envelope, watching) {
+    const { back, turn, name } = measure
+    const value = measure.value ?? measure.lastValue
     const quantity = String(typeof value === 'number' ? Number(value.toPrecision(6)) : value).replace(/^-/, '−')
-    const text = name ? name + ' = ' + quantity : quantity + (turn ? '°' : '')
+    const prefix = measure.input ? measure.input + ' → ' : ''
+    const text = value == null ? '…' : name ? name + ' = ' + quantity : prefix + quantity + (turn ? '°' : '')
+    let half
     return {
         kind: 'branch-measure', active: envelope.active, animating: envelope.animating,
         paint(env) {
@@ -172,18 +191,18 @@ function branchMeasure(measure, envelope) {
             if (!segment) return
             const [[x, y], [u, v]] = segment
             const length = Math.hypot(u - x, v - y)
-            if (length < .5) return
-            const palette = readCuePalette()
+            if (length < .5 && !watching) return
+            const palette = env.palette ?? readCuePalette()
             const ctx = env.drawCtx()
-            const color = back ? palette.moon : palette.sun
+            const color = env.valueInk ?? (back ? palette.moon : palette.sun)
             const mx = turn || name ? u : (x + u) / 2, my = turn || name ? v : (y + v) / 2
             const side = u < x ? -1 : 1
-            const dx = (turn ? u - x : side * (v - y)) / length
-            const dy = (turn ? v - y : side * (x - u)) / length
+            const dx = length < .5 ? 0 : (turn ? u - x : side * (v - y)) / length
+            const dy = length < .5 ? -1 : (turn ? v - y : side * (x - u)) / length
             ctx.save()
             try {
                 ctx.font = '600 15px ui-monospace, monospace'
-                const half = ctx.measureText(text).width / 2 + 7
+                half ??= ctx.measureText(watching ? text.padEnd(3) : text).width / 2 + 7
                 const gap = (length < 40 ? 38 : 24) + Math.abs(dx) * half
                 const left = env.overlay.left + half + 4, right = env.overlay.right - half - 4
                 const top = env.overlay.top + 16, bottom = env.overlay.top + env.view.height - 16
@@ -213,7 +232,7 @@ function branchMeasure(measure, envelope) {
                 ctx.globalAlpha *= .55
                 ctx.stroke()
                 ctx.globalAlpha = envelope.intensity(env.now)
-                ctx.fillStyle = palette.light ? palette.ink : color
+                ctx.fillStyle = palette.light && !env.valueInk ? palette.ink : color
                 ctx.textAlign = 'center'
                 ctx.textBaseline = 'middle'
                 ctx.fillText(text, cx, ty + .5)
@@ -225,6 +244,7 @@ function branchMeasure(measure, envelope) {
 }
 
 export function makeWalkHighlightCue({
+    accent = null,
     segments = [],
     memory = [],
     turns = [],
@@ -234,8 +254,10 @@ export function makeWalkHighlightCue({
     trail = [],
     compass = null,
     measure = null,
+    guideLight = null,
+    measureLight = null,
     labelTarget = null,
-    spark = null, figure = null,
+    spark = null, sparks = null, figure = null,
     receiver = null,
     frameId = null,
     startedAt = 0,
@@ -244,24 +266,24 @@ export function makeWalkHighlightCue({
 }) {
     const { layers } = exhale(exhaling, startedAt, reducedMotion, { frameId })
     const actions = { segments, turns, glides, heads, anchors }
-    const hasTarget = spark || figure || memory.length || anchors.length || hasActionTarget(actions)
-    const envelope = hasTarget ? kindleEnvelope(startedAt, { reducedMotion }) : null
+    const sources = figure?.sources ?? (sparks?.length ? sparks : spark ? [spark] : [])
+    const hasTarget = measure || sources.length > 0 || figure || memory.length || anchors.length || hasActionTarget(actions)
+    const envelope = hasTarget ? guideLight ?? kindleEnvelope(startedAt, { reducedMotion }) : null
     if (envelope) {
         if (memory.length) layers.push(makeStrokeLayer({ segments: memory, tone: 'ghost', envelope }))
         if (trail.length) layers.push(makeStrokeLayer({ segments: trail, tone: 'continuation', continuous: true, envelope }))
         if (compass?.changed)
             layers.push(makeHeadLayer({ heads: [compass.incoming], tone: 'continuation', scale: .75, pool: false, envelope }))
         if (figure) layers.push(...relationLayers(figure, envelope))
-        const response = spark || figure ? { ...envelope, intensity: now => .56 * envelope.intensity(now) } : envelope
+        const response = sources.length > 0 || figure ? { ...envelope, intensity: now => .56 * envelope.intensity(now) } : envelope
         layers.push(...actionLayers(actions, { envelope: response, frameId }))
-        if (measure) layers.push(branchMeasure(measure, envelope))
-        for (const source of figure?.sources ?? (spark ? [spark] : []))
+        if (measure) layers.push(branchMeasure(measure, measureLight ?? envelope, accent === 'watch'))
+        for (const source of sources)
             layers.push(makeMeasureLayer({ kind: 'spark', ...source, receiver }, envelope, true))
     }
 
     return composeCue(layers, {
-        kind: 'walk-lamp',
-        focusLight: envelope?.intensity ?? null,
+        kind: 'walk-lamp', accent,
         segments: Object.freeze(segments),
         turns: Object.freeze(turns),
         glides: Object.freeze(glides),
@@ -269,7 +291,9 @@ export function makeWalkHighlightCue({
         anchors: Object.freeze(anchors),
         measure,
         labelTarget,
-        spark, figure,
+        spark: spark ?? sparks?.[0] ?? null,
+        sparks: sparks ? Object.freeze([...sparks]) : null,
+        figure,
         compass,
         frameId,
         startedAt,
@@ -475,14 +499,18 @@ export function makeLiveWalkLampCue({
 export function makeChangeFlashCue({
     coverage = null,
     pose = null,
+    poses = pose ? [pose] : [],
     frameId = null,
     startedAt,
     durationMs = null,
     reducedMotion = false,
     passage = null,
 }) {
-    const envelope = pulseEnvelope(startedAt, { durationMs, reducedMotion, held: passage?.light })
-    const { added, removed, glide, turn, head, measure } = changeAttention(coverage, pose, passage)
+    const drying = passage?.wet?.length && !passage.measure
+    const envelope = drying
+        ? exhaleEnvelope(startedAt, { from: passage.light.intensity(startedAt), reducedMotion })
+        : pulseEnvelope(startedAt, { durationMs, reducedMotion, held: passage?.light })
+    const { added, removed, glides, turns, heads, arrivals, measure } = changeAttention(coverage, poses, passage)
 
     const layers = beforeImage(removed, envelope, frameId)
     if (passage?.retreat && !reducedMotion) {
@@ -490,18 +518,18 @@ export function makeChangeFlashCue({
         layers.push(makeRetreatLayer(passage.retreat, fade, { landed: true }))
     }
     if (added.length) layers.push(makeStrokeLayer({
-        segments: added, tone: 'kindle', envelope, frameId, continuous: !!passage,
+        segments: passage?.wet?.length ? passage.wet : added, tone: passage ? 'wet' : 'kindle', envelope, frameId, continuous: !!passage,
     }))
-    if (glide) layers.push(makeGlideLayer({ glides: [glide], envelope, frameId }))
+    if (glides.length) layers.push(makeGlideLayer({ glides, envelope, frameId }))
     if (measure) layers.push(makeMeasureLayer(measure, envelope, reducedMotion, null, passage.beatAt))
-    if (turn) layers.push(makeTurnLayer({ turns: [turn], envelope, frameId, isFlash: true }))
-    if (head) layers.push(makeHeadLayer({ heads: [head], tone: 'kindle', envelope, frameId }))
+    if (turns.length) layers.push(makeTurnLayer({ turns, arrivals, envelope, frameId, isFlash: true }))
+    if (heads.length) layers.push(makeHeadLayer({ heads, tone: 'kindle', envelope, frameId }))
     return composeCue(layers, {
         kind: 'change-flash',
         coversVisits: passage?.coversVisits,
-        focusLight: passage ? envelope.intensity : null,
         coverage,
-        pose,
+        poses,
+        pose: poses.length === 1 ? poses[0] : null,
         frameId,
         startedAt,
         durationMs: envelope.durationMs,

@@ -1,0 +1,22 @@
+hide
+let A = (0,0)
+jmp 76
+let B
+let B.z = 0
+
+jmpto 0 -100
+let P
+color silver
+arc 100 360
+let P.z = 0
+let distance(P,A) = 100
+
+let Q = flip(B-P,A,B+P)
+
+color teal
+let mine = path(A.position,P.position)
+color coral
+let yours = path(B.position,Q.position)
+
+color gold
+let stitch = path(B+P,A+Q)

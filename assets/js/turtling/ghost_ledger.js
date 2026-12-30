@@ -75,9 +75,14 @@ function samplesOf(ghost, lo, hi, whole, count) {
             const add = (tMs, reading = readingAt(run, tMs), breakBefore = false) => samples.push(Object.freeze({
                 tMs, reading, breakBefore,
             }))
-            add(start, undefined, samples.length > 0)
-            if (run.visitInterior) run.visitInterior(start, end, add)
-            else for (const sec of run.knots) {
+            const base = samples.length
+            add(start, undefined, base > 0)
+            if (run.visitInterior) {
+                if (run.visitInterior(start, end, add) === false) {
+                    samples.length = base
+                    continue
+                }
+            } else for (const sec of run.knots) {
                 const tMs = sec * 1000
                 if (start < tMs && tMs < end) add(tMs)
             }
@@ -92,15 +97,38 @@ function samplesOf(ghost, lo, hi, whole, count) {
     return Object.freeze(samples)
 }
 
-export function createGhostLedger() {
+export function createGhostLedger({ now = () => undefined, onError } = {}) {
     const byId = new Map()
     const watchers = new Set()
     let seq = 0
     let revision = 0
 
-    const changed = () => {
-        revision += 1
-        for (const fn of [...watchers]) fn(revision)
+    let depth = 0
+    let delivered = 0
+
+    function flush() {
+        if (depth || delivered === revision) return
+        const failures = []
+        depth++
+        try {
+            while (delivered !== revision) {
+                delivered = revision
+                for (const listen of [...watchers]) {
+                    if (!watchers.has(listen)) continue
+                    try { listen(delivered) } catch (error) { failures.push(error) }
+                }
+            }
+        } finally { depth-- }
+        if (failures.length) {
+            const error = failures.length === 1 ? failures[0] : new AggregateError(failures, 'ghost observers failed')
+            if (!onError) throw error
+            onError(error)
+        }
+    }
+
+    function changed() {
+        revision++
+        flush()
     }
 
     const current = (id, from) => {
@@ -124,15 +152,21 @@ export function createGhostLedger() {
     }
 
     return {
+        batch(fn, deliver) {
+            depth++
+            try { return fn() } finally {
+                depth--
+                if (!depth && delivered !== revision) deliver(flush)
+            }
+        },
         get revision() {
             return revision
         },
         watch(fn) {
             if (typeof fn !== 'function') throw new TypeError('ghost watch requires a function')
-            watchers.add(fn)
-            return () => {
-                watchers.delete(fn)
-            }
+            const listen = revision => fn(revision)
+            watchers.add(listen)
+            return () => watchers.delete(listen)
         },
         add(spec) {
             if (!spec || !spec.epoch || typeof spec.epoch.sample !== 'function') {
@@ -218,7 +252,11 @@ export function createGhostLedger() {
         removeGroup(group) {
             return group == null ? 0 : remove(g => g.group === group)
         },
-        sample(tMs, id = null) {
+        observe(id, tMs = now(), side = 'at') {
+            if (!Number.isFinite(tMs)) return null
+            return byId.get(id)?.epoch.observe?.(tMs / 1000, side) ?? null
+        },
+        sample(tMs = now(), id = null) {
             if (!Number.isFinite(tMs)) return Object.freeze([])
             const out = []
             for (const ghost of entries(id)) {
@@ -242,8 +280,8 @@ export function createGhostLedger() {
             }
             return Object.freeze(out)
         },
-        prune(tMs) {
-            if (Number.isFinite(tMs)) remove(g => !isStillGhost(g) && tMs > g.t1Ms)
+        prune(floor) {
+            if (Number.isFinite(floor)) remove(g => !isStillGhost(g) && floor > g.t1Ms)
         },
         dismiss(id, from) {
             if (!current(id, from)) return false

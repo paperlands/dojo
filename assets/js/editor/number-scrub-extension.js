@@ -13,6 +13,7 @@ const EDGE_PX_PER_MS = 0.24
 const NOOP_SCRUBBER = Object.freeze({
     extension: Object.freeze([]),
     isScrubbing: () => false,
+    pressed: () => false,
     cancel: () => false,
     dispose() {},
 })
@@ -131,6 +132,7 @@ function shiftedHandleRange(state, textLength) {
 }
 
 export function createNumberScrubExtension(cm6, {
+    onTap = null,
     onScrubStart = null,
     inspectedTerm = null,
     onScrubChange = null,
@@ -270,7 +272,8 @@ export function createNumberScrubExtension(cm6, {
     const docOf = (view) => view?.dom?.ownerDocument ?? globalThis.document ?? null
     const winOf = (view) => docOf(view)?.defaultView ?? globalThis.window ?? null
 
-    const setGlobalScrubClass = (view, on) => {
+    const setScrubState = (view, on) => {
+        view?.dom?.toggleAttribute?.('data-number-scrubbing', on)
         const root = docOf(view)?.documentElement
         if (!root?.classList) return
         if (on) root.classList.add('cm-number-scrubbing-active')
@@ -329,7 +332,7 @@ export function createNumberScrubExtension(cm6, {
         drag = null
         detachWindow(state)
         releaseCapture(state)
-        setGlobalScrubClass(target, false)
+        setScrubState(target, false)
         hoverVisual = null
         if (!state.dragging) return false
         if (!docChanged) dispatchVisual(target, { hover: null, active: null })
@@ -346,7 +349,7 @@ export function createNumberScrubExtension(cm6, {
 
     const current = state => state && state === drag && alive && !state.view.destroyed &&
         !state.view.state.readOnly && shouldYield?.() !== true && state.view.state.doc.toString() === state.snapshot.source
-    const finishDrag = (state, { cancelled = false } = {}) => {
+    const finishDrag = (state, { cancelled = false, event } = {}) => {
         if (drag !== state) return
         const target = state.view
         if (cancelled || !current(state)) {
@@ -356,7 +359,7 @@ export function createNumberScrubExtension(cm6, {
         drag = null
         detachWindow(state)
         releaseCapture(state)
-        setGlobalScrubClass(target, false)
+        setScrubState(target, false)
         hoverVisual = null
 
         if (!state.dragging) {
@@ -365,6 +368,8 @@ export function createNumberScrubExtension(cm6, {
                 target.focus?.()
                 const anchor = Math.max(0, Math.min(target.state.doc.length, state.clickPos))
                 target.dispatch({ selection: { anchor } })
+                if (event?.pointerType === 'mouse' && Math.abs(event.clientY - state.startY) < DRAG_THRESHOLD_PX)
+                    onTap?.(target, anchor)
             }
             return
         }
@@ -475,6 +480,7 @@ export function createNumberScrubExtension(cm6, {
                 initialHandleTo: hit.handleTo,
                 clickPos: pos,
                 startX: event.clientX,
+                startY: event.clientY,
                 lastX: event.clientX,
                 pointerId: event.pointerId,
                 captureEl,
@@ -511,6 +517,8 @@ export function createNumberScrubExtension(cm6, {
                 if (!state.dragging) {
                     if (!current(state)) return cancel(view)
                     if (Math.abs(ev.clientX - state.startX) < DRAG_THRESHOLD_PX) return
+                    view.focus?.()
+                    if (!current(state)) return cancel(view)
                     state.dragging = true
                     if (!hit.at) {
                         state.session = createDeltaScrubSession(hit.text, hit.commandName)
@@ -519,7 +527,7 @@ export function createNumberScrubExtension(cm6, {
                     try {
                         if (state.pointerId != null) state.captureEl?.setPointerCapture?.(state.pointerId)
                     } catch {}
-                    setGlobalScrubClass(view, true)
+                    setScrubState(view, true)
                     onScrubStart?.({ view, target: hit, startX: state.startX, initialDoc: state.snapshot.source })
                 }
                 const deltaPx = ev.clientX - state.lastX
@@ -562,7 +570,7 @@ export function createNumberScrubExtension(cm6, {
                 }
             }
 
-            state.onUp = ev => owns(ev) && finishDrag(state)
+            state.onUp = ev => owns(ev) && finishDrag(state, { event: ev })
             state.onCancel = ev => owns(ev) && finishDrag(state, { cancelled: true })
             state.onKeyDown = (ev) => {
                 if (drag !== state || !state.dragging) return
@@ -588,6 +596,7 @@ export function createNumberScrubExtension(cm6, {
 
     return {
         extension: [visualField, domHandlers],
+        pressed: () => drag !== null,
         isScrubbing: () => Boolean(drag?.dragging),
         cancel,
         canPreview: () => current(drag) && drag.dragging,

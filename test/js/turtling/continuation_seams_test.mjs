@@ -34,6 +34,15 @@ function play(code, opts = {}, host = null) {
     return { s, frame, target, tick, past, observe }
 }
 
+test('a live cue follows the observed position without advancing or truncating the flight', () => {
+    const { tick, s, observe, frame } = play('speed 10\nfw 10')
+    tick(800)
+    const flight = frame.inFlight, observer = observe()
+    const tip = at => observer.read({ at }).segments.at(-1).to[0]
+    assert.deepEqual([tip(), tip(300), tip(600), tip()], [8, 3, 6, 8])
+    assert.equal(s.lastTickTime, 800)
+    assert.equal(frame.inFlight, flight)
+})
 test('a lift on either side of a timed turn survives settlement independently of trace retention', () => {
     for (const opts of options) for (const first of [true, false]) {
         const body = first ? 'jmp 0\nrt 90' : 'rt 90\njmp 0'

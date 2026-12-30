@@ -31,8 +31,8 @@ function replay(count, actors) {
     })))
     const values = Object.freeze(visits.map(v => v.scalar))
     const witness = { sightings: visits, experiment: { kind: 'detached', standalone: true, ageMs: null, source: 'x', extent: 'finished' } }
-    const play = { phase: 'paused', authorized: true, admittedSource: 'x' }
-    const base = { phase: 'active', watching: true, following: true, witness, visits, values, term: { from: 0, to: 1, label: 'x' } }
+    const play = { key: 'bench', phase: 'paused', authorized: true, canScrub: true, admittedSource: 'x' }
+    const base = { phase: 'active', watching: true, following: true, followKey: play.key, witness, visits, values, term: { from: 0, to: 1, label: 'x' } }
     const trace = startHandTrace(null)
     let chars = 0
     function project(visitIndex) {
@@ -41,6 +41,7 @@ function replay(count, actors) {
         const tMs = selectedSighting.atMs
         const axis = visitAxis({ read: () => state }, { ...play, tMs })
         const plot = axis.trace(tMs, count / 352, null)
+        assert.ok(plot, 'a linked paused visit must supply a trace')
         chars += plot.path.length + plot.siblings.length
     }
     try {

@@ -119,7 +119,7 @@ for (const source of [
 for (const source of [
     "let distance(A) = 5", "let distance(A, B, C) = 5", "let distance(A, B)",
     "let distance(A.position, B) = 5", "let distance(A+1, B) = 5",
-    "let distance(A, B) =", "let distance(A, B = 5", "let angle(A,B) = 5",
+    "let distance(A, B) =", "let distance(A, B = 5", "let angle(A,,B) = 5",
 ]) test(`F1: malformed relation remains a located refusal: ${source}`, () => {
     const nodes = parseProgram(`${source}\nlet healthy=7`)
     assert.equal(nodes[0].type, "Error")

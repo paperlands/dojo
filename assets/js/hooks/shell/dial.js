@@ -1,5 +1,6 @@
 import { catchSite, createPlayCatch } from "../../turtling/catch.js"
 import { currentPlay, foreignHold, holdPlay, holdsPlay, playOf, releasePlay, sameIncarnation } from "../../turtling/playback.js"
+import { choicesKey } from "../../turtling/laws/hand_choices.js"
 import { createSessionClock } from "./session-clock.js"
 
 const QUIET_SEEK = Object.freeze({ settle: false, publish: false, quiet: true })
@@ -14,7 +15,7 @@ export function offers({ authorized, alone, done, blocked, held }) {
 }
 
 export function createDial(turtle, {
-    seat, authority, source = null, catchable = () => true, prepareReplay = () => null,
+    seat, authority, source = null, choices = null, catchable = () => true, prepareReplay = () => null,
     acted = () => {}, docOf = () => null, restoreSource = null, diff = null,
 }) {
     const clock = createSessionClock()
@@ -45,15 +46,19 @@ export function createDial(turtle, {
     let releasedSource = null
     let rememberedMs = null
 
+    function pinPlay(play, tMs = play.visibleMs) {
+        return clock.pinned({ tMs, endMs: play.naturalEndMs, source: docOf(), play })
+    }
+
     function reanchor(play) {
         if (clock.hasBaseline() || releasedSource == null || sameDoc(releasedSource, docOf())) return
-        clock.reference({ tMs: play.ms, endMs: play.naturalEndMs, source: releasedSource })
+        clock.reference({ tMs: play.visibleMs, endMs: play.naturalEndMs, source: releasedSource })
         diff?.show?.(releasedSource)
         releasedSource = null
     }
 
     function retireCaughtUp(play) {
-        if (rememberedMs == null || !play || play.ms < rememberedMs || dirtyNow() || turtle.moonState?.comparing) return
+        if (rememberedMs == null || !play || play.visibleMs < rememberedMs || dirtyNow() || turtle.moonState?.comparing) return
         rememberedMs = null
         turtle.dismissMoonlight?.('previous-walk')
     }
@@ -64,9 +69,9 @@ export function createDial(turtle, {
         prior?.cancel()
     }
 
-    function acquire(play, at) {
+    function acquire(play, at, adopt = null) {
         if (at !== epoch || dead || !authority(play)) return null
-        const receipt = holdPlay(turtle, play, () => at === epoch && !dead && authority(play))
+        const receipt = holdPlay(turtle, play, () => at === epoch && !dead && authority(play), adopt)
         if (receipt != null) lease = receipt
         return receipt
     }
@@ -94,6 +99,7 @@ export function createDial(turtle, {
         return !!play?.alone && clock.paused() && (lease == null ? play.done : play.lease === lease)
     }
     function catchTime(play, caught) {
+        if (!play.waited) return 0
         return Math.max(0, play.ms - (caught.authorizedH - caught.instant))
     }
     function holdAcross(slot, run) {
@@ -104,11 +110,11 @@ export function createDial(turtle, {
         const holds = play != null && play.alone && authority(play) && (mine || frozen)
         if (dead || !holds) return run(null)
 
-        const pinned = paused ? clock.read().pinMs : null
+        const pinned = paused ? clock.read(play.observation).pinMs : null
         const caught = catcher?.read()
         const atMs = caught?.state === 'hit' && caught.receipt != null && caught.receipt === play.lease
             ? catchTime(play, caught)
-            : (pinned != null ? Math.max(pinned, 0) : play.ms)
+            : (pinned ?? play.visibleMs)
         cancelCatch()
 
         const at = epoch
@@ -119,6 +125,7 @@ export function createDial(turtle, {
 
         const fresh = playOf(turtle, slot)
         if (paused && fresh && !sameIncarnation(fresh, play)) {
+            clock.scrubbed(pinned)
             if (keepMoon) rememberedMs ??= play.ms
             retireCaughtUp(fresh)
         }
@@ -141,18 +148,19 @@ export function createDial(turtle, {
         if (!target || dead || docOf() !== target.doc) return false
         const standing = seat()
         const play = standing && playOf(turtle, standing.slot)
-        if (!play || play.phase !== 'running' ||
+        if (!play || (play.phase !== 'running' && play.phase !== 'finished') ||
             !play.alone || !authority(play) || !catchable(play)) return false
 
         const at = epoch
         catcher = createPlayCatch(turtle, {
-            seat: play.seat, line: target.line,
+            seat: play.seat, lines: target.lines,
 
             witness: () => breakpoint === target && docOf() === target.doc,
             hold: () => {
-                const receipt = acquire(play, at)
+                const current = playOf(turtle, play.seat)
+                if (!sameIncarnation(current, play)) return null
+                const receipt = acquire(current, at)
                 if (receipt != null) {
-                    const current = playOf(turtle, play.seat) ?? play
                     enterPause(current, catchTime(current, catcher.read()))
                     queueMicrotask(() => { if (!dead && lease === receipt && holdsPlay(turtle, receipt)) acted() })
                 }
@@ -193,7 +201,7 @@ export function createDial(turtle, {
         const reseated = fresh != null && fresh.alone && !fresh.done && !resume && !armed
         if (wasMine && reseated && at === epoch && !dead) acquire(fresh, at)
         if (reseated && holdsPlay(turtle, lease)) {
-            clock.pinned({ tMs: fresh.ms, endMs: fresh.naturalEndMs ?? null, source: docOf() })
+            pinPlay(fresh)
         } else {
             clock.played({ dirty: keep })
         }
@@ -204,14 +212,15 @@ export function createDial(turtle, {
     function railEnd(play) {
         if (play.naturalEndMs != null) return play.naturalEndMs
         const prior = railWitness
-        if (!prior || play.done || play.ms >= prior.ms || turtle.moonState?.comparing) return null
+        if (!prior || play.done || play.visibleMs >= prior.ms || turtle.moonState?.comparing) return null
         return prior.epoch === epoch && sameIncarnation(prior.play, play) && sameDoc(prior.doc, docOf()) ? prior.ms : null
     }
 
     function railLimit(endMs) {
         if (endMs == null) return Infinity
-        const baseline = clock.read().baseline ?? turtle.moonState?.baseline
-        return Math.max(endMs, baseline?.t1Ms ?? 0, clock.read().originMs ?? 0)
+        const { baseline, originMs } = clock.read()
+        const span = baseline ?? turtle.moonState?.baseline
+        return Math.max(endMs, span?.t1Ms ?? 0, originMs ?? 0)
     }
 
     function seekPlay(play, elapsed, receipt = null) {
@@ -219,7 +228,8 @@ export function createDial(turtle, {
         return turtle.compositor?.seekTo(play.birthMs + elapsed, options) === true
     }
     function landScrub(target, play, bounded) {
-        clock.scrubbed(bounded ? Math.min(target, railLimit(play?.naturalEndMs)) : target)
+        const ms = bounded ? Math.min(target, railLimit(play?.naturalEndMs)) : target
+        clock.scrubbed(ms, { play })
         retireCaughtUp(play)
         acted('scrub')
         return true
@@ -239,12 +249,15 @@ export function createDial(turtle, {
         if (play.done && Number.isFinite(play.naturalEndMs) && target >= play.naturalEndMs) {
             return landScrub(target, play, bounded)
         }
-        if (held != null && target >= play.ms) {
-            if (!seekPlay(play, target, held)) return false
-            const after = playOf(turtle, play.seat)
-            const live = after != null && !after.done && holdsPlay(turtle, held)
-            if (!live) lease = null
-            return landScrub(target, after, bounded)
+        if (held != null) {
+            const forward = target >= play.ms
+            if (seekPlay(play, target, held)) {
+                const after = playOf(turtle, play.seat)
+                const live = after != null && !after.done && holdsPlay(turtle, held)
+                if (!live) lease = null
+                return landScrub(target, after, bounded)
+            }
+            if (forward) return false
         }
         const doc = fromEnd == null ? null : docOf()
         const restart = prepareReplay(play)
@@ -261,15 +274,14 @@ export function createDial(turtle, {
         return landScrub(target, fresh, bounded)
     }
 
-    function enterPause(play, tMs = play.ms) {
-        clock.pinned({ tMs, endMs: play.naturalEndMs ?? null, source: docOf() })
+    function enterPause(play, tMs) {
+        const { baselineSource: source } = pinPlay(play, tMs)
         releasedSource = null
-        const source = clock.read().baselineSource
         if (source != null) diff?.show?.(source)
     }
 
     function pausePlay(play, at) {
-        const receipt = acquire(play, at)
+        const receipt = acquire(play, at, turtle.compositor?.observation)
         if (!receipt) return false
         cancelCatch()
         if (turtle.compositor?.caughtUp === false) {
@@ -328,14 +340,42 @@ export function createDial(turtle, {
         acted('revert')
         return true
     }
+    function catchReadings() {
+        if (!breakpoint) return []
+        const live = catcher?.read()
+        const standing = seat()
+        const bound = live?.stale !== true && docOf() === breakpoint.doc
+        return Array.from(breakpoint.lines, line => ({
+            line,
+            available: bound && standing != null && catchSite(turtle, standing.slot, line) != null,
+            hit: bound && live?.state === 'hit' && live.held && live.site?.line === line,
+        }))
+    }
+    function ended() {
+        epoch++
+        breakpoint = null
+        cancelCatch()
+        railWitness = null
+        clock.reset()
+        rememberedMs = releasedSource = null
+        diff?.clear()
+        if (turtle.moonState?.comparing) turtle.revertPauseComparison?.()
+        return release()
+    }
     return {
         catchLine(line) {
             if (dead || !Number.isSafeInteger(line) || line < 1) return false
             const live = catcher?.read()
 
             const doc = docOf()
-            breakpoint = breakpoint?.line === line && breakpoint.doc === doc ? null : { line, doc }
-            if (live?.state === 'hit' && resumePlay(live.receipt, epoch)) return true
+            if (!breakpoint || breakpoint.doc !== doc) breakpoint = { doc, lines: new Set() }
+            const { lines } = breakpoint
+            if (!lines.delete(line)) lines.add(line)
+            if (!lines.size) breakpoint = null
+            if (live?.state === 'hit') {
+                if (live.site.line === line && resumePlay(live.receipt, epoch)) return true
+                if (live.held) { acted(); return true }
+            }
             cancelCatch()
             armCatch()
             acted()
@@ -352,19 +392,15 @@ export function createDial(turtle, {
             return dirtyNow()
         },
 
-        docMoved({ line = null, deleted = false } = {}) {
+        docMoved({ line, deleted, lines = deleted ? [] : [line] } = {}) {
             dirtyNow()
             if (breakpoint == null) return false
-            if (deleted) {
-                breakpoint = null
-                cancelCatch()
-                acted()
-                return true
-            }
             const doc = docOf()
-            if (!Number.isFinite(line) || (line === breakpoint.line && doc === breakpoint.doc)) return false
-            breakpoint = { line, doc }
-            if (!catcher?.read().held) {
+            const next = new Set(lines.filter(Number.isSafeInteger))
+            if (doc === breakpoint.doc && next.size === breakpoint.lines.size &&
+                [...next].every(n => breakpoint.lines.has(n))) return false
+            breakpoint = next.size ? { doc, lines: next } : null
+            if (!breakpoint || !catcher?.read().held) {
                 cancelCatch()
                 armCatch()
             }
@@ -381,8 +417,9 @@ export function createDial(turtle, {
             if (dead || !clock.paused() || !doc || typeof doc !== 'object') return
             const standing = seat()
             const play = standing && playOf(turtle, standing.slot)
-            if (ownsPin(play) && authority(play) && !foreignHold(turtle, lease) && catchable(play))
-                pauses.set(doc, { id, cursor: clock.read() })
+            if (ownsPin(play) && authority(play) && !foreignHold(turtle, lease) && catchable(play)) {
+                pauses.set(doc, { id, cursor: clock.read(play.observation) })
+            }
         },
 
         returnToDocument(id) {
@@ -422,43 +459,17 @@ export function createDial(turtle, {
             return true
         },
 
+        catchReadings,
         catchReading() {
-            if (!breakpoint) return null
-            const { line, doc } = breakpoint
-            const live = catcher?.read()
-            const standing = seat()
-            const bound = live?.stale !== true && docOf() === doc
-            const available = bound && standing != null && catchSite(turtle, standing.slot, line) != null
-            return {
-                line,
-                available,
-                hit: bound && live?.state === 'hit' && live.held && live.site?.line === line,
-            }
+            const marks = catchReadings()
+            return marks.find(mark => mark.hit) ?? marks.at(-1) ?? null
         },
 
-        ended() {
-            epoch++
-            breakpoint = null
-            cancelCatch()
-            railWitness = null
-            clock.reset()
-            rememberedMs = releasedSource = null
-            diff?.clear()
-            if (turtle.moonState?.comparing) turtle.revertPauseComparison?.()
-            return release()
-        },
-
+        ended,
         close() {
             dead = true
-            cancelCatch()
-            epoch++
-            railWitness = null
-            rememberedMs = releasedSource = null
-            clock.reset()
-            diff?.clear()
             stopMoonScrub?.()
-            if (turtle.moonState?.comparing) turtle.revertPauseComparison?.()
-            return release()
+            return ended()
         },
 
         read({ passiveWhenUnauthorized = false } = {}) {
@@ -471,8 +482,8 @@ export function createDial(turtle, {
             const rawMoon = turtle?.moonState ?? null
             const hasMoon = Boolean(rawMoon && (rawMoon.count > 0 || rawMoon.comparing))
             const grabbing = turtle.handGrabbing === true
-            const cursor = clock.read()
             const paused = ownsPin(play)
+            const cursor = clock.read(play.observation)
             if (!play.waited && breakpoint == null && !hasMoon && !paused) return null
             const at = epoch
             const authorized = authority(play)
@@ -482,12 +493,14 @@ export function createDial(turtle, {
             const caught = held == null ? null : catcher?.read()
 
             const ms = caught?.state === 'hit' && caught.receipt === held
-                ? catchTime(play, caught) : play.ms
+                ? catchTime(play, caught) : play.visibleMs
 
             const baseline = cursor.baseline ?? rawMoon?.baseline ?? null
+            const railEndMs = paused ? railEnd(play) : null
+            const timed = play.waited || railEndMs > 0 || cursor.originMs > 0 || baseline?.t1Ms > 0
             const view = {
                 key: `${play.id}:${play.run}`,
-                ms,
+                ms, timed, step: play.step,
                 phase: paused ? 'paused' : play.phase,
                 incarnationPhase: play.phase,
                 caught: caught?.state === 'hit' && caught.receipt === held,
@@ -502,15 +515,16 @@ export function createDial(turtle, {
                 pinMs: paused ? cursor.pinMs : null,
                 originMs: paused ? cursor.originMs : null,
                 endMs: play.naturalEndMs ?? null,
-                railEndMs: paused ? railEnd(play) : null,
+                railEndMs,
                 authority: paused ? (held != null ? 'lease' : 'frozen') : null,
                 handGrabbing: grabbing,
-                canScrub: !passive && authorized && play.alone && paused && !grabbing && !foreignHold(turtle, held),
+                canScrub: timed && !passive && authorized && play.alone && paused && !grabbing && !foreignHold(turtle, held),
                 caughtUp: turtle.compositor?.caughtUp !== false,
                 dirty: dirtyNow(),
                 authorized,
                 alone: play.alone,
                 admittedSource: source?.(play) ?? null,
+                choicesKey: choicesKey(choices?.(play)),
                 baseline,
                 baselineEndMs: baseline?.t1Ms ?? null,
                 baselineT0Ms: baseline?.t0Ms ?? null,
@@ -554,7 +568,7 @@ export function createDial(turtle, {
                 },
                 pause: () => pausePlay(play, at),
                 pinFinish: () => {
-                    if (paused || play.phase !== 'finished' || !play.alone || clock.read().paused || turtle.handGrabbing ||
+                    if (!timed || paused || play.phase !== 'finished' || !play.alone || clock.paused() || turtle.handGrabbing ||
                         !mayReplay(play, at, null)) return false
                     enterPause(play)
                     acted('pause')
@@ -564,8 +578,8 @@ export function createDial(turtle, {
                 resume: () => resumePlay(held, at),
                 rewind: () => rewindPlay(play, held, at),
                 replay: () => replayPlay(play, held, at),
-                scrubTo: ms => ownsPause() && scrubTo(ms, { bounded: true }),
-                goToOrigin: () => ownsPause() && cursor.originMs != null && clock.read().originMs === cursor.originMs &&
+                scrubTo: ms => timed && ownsPause() && scrubTo(ms, { bounded: true }),
+                goToOrigin: () => timed && ownsPause() && cursor.originMs != null && clock.read().originMs === cursor.originMs &&
                     scrubTo(cursor.originMs, { bounded: true }),
             }
         },

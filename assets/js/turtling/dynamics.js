@@ -1,5 +1,6 @@
 import { Versor } from './mafs/versors.js'
-import { add, cross, dot, len, scale, sub, unit } from './laws/vec3.js'
+import { dyadicUnits } from './mafs/dyadic.js'
+import { add, cross, dot, len, scale, sub, unitAxis } from './laws/vec3.js'
 
 const ZERO3 = Object.freeze([0, 0, 0])
 const ID_VERSOR = Object.freeze(Versor.raw(1, 0, 0, 0))
@@ -75,28 +76,33 @@ function slerpSigned(q0, q1, u) {
     ))
 }
 
-const collinear = (a, b) => {
-    const ua = unit(a)
-    const ub = unit(b)
-    if (!ua || !ub) return false
-    return len(cross(ua, ub)) <= 1e-12
+function collinear(a, b) {
+    const [x, y, z] = a.map(dyadicUnits)
+    const [u, v, w] = b.map(dyadicUnits)
+    return x * v === y * u && x * w === z * u && y * w === z * v
 }
 
-function createPort(kind, { strength, spaceAxis, bodyAxis }) {
+function createPort(kind, { strength, spaceAxis, sourceAxis, bodyAxis }) {
     if (!Number.isFinite(strength)) throw new Error('strength must be finite')
-    const axis = unit(spaceAxis)
-    if (!axis) throw new Error('spaceAxis must be a non-zero finite 3-vector')
+    assertVec3(spaceAxis, 'spaceAxis')
+    const source = sourceAxis === undefined ? spaceAxis : sourceAxis
+    assertVec3(source, 'sourceAxis')
+    const axis = unitAxis(source)
+    if (!axis) throw new Error('spaceAxis must have a representable non-zero direction')
+    if (sourceAxis !== undefined && !axis.every((x, i) => x === spaceAxis[i])) {
+        throw new Error('spaceAxis disagrees with sourceAxis')
+    }
     assertVec3(bodyAxis, 'bodyAxis')
-    if (len(bodyAxis) < 1e-15) throw new Error('bodyAxis must be non-zero')
-    return Object.freeze({ kind, strength, spaceAxis: Object.freeze([...axis]), bodyAxis: freezeVec3(bodyAxis) })
+    if (bodyAxis.every(x => x === 0)) throw new Error('bodyAxis must be non-zero')
+    return Object.freeze({ kind, strength, sourceAxis: freezeVec3(source), spaceAxis: Object.freeze(axis), bodyAxis: freezeVec3(bodyAxis) })
 }
 
-export function createGravityPort({ strength, spaceAxis = [0, 0, 1], bodyAxis = [0, 0, 1] }) {
-    return createPort('gravity', { strength, spaceAxis, bodyAxis })
+export function createGravityPort({ strength, spaceAxis = [0, 0, 1], sourceAxis, bodyAxis = [0, 0, 1] }) {
+    return createPort('gravity', { strength, spaceAxis, sourceAxis, bodyAxis })
 }
 
-export function createAnisotropyPort({ strength, spaceAxis = [1, 0, 0], bodyAxis = [0, 0, 1] }) {
-    return createPort('anisotropy', { strength, spaceAxis, bodyAxis })
+export function createAnisotropyPort({ strength, spaceAxis = [1, 0, 0], sourceAxis, bodyAxis = [0, 0, 1] }) {
+    return createPort('anisotropy', { strength, spaceAxis, sourceAxis, bodyAxis })
 }
 
 function portOf(port) {
@@ -257,12 +263,17 @@ function readingOf(knot, system, sampleKind) {
     })
 }
 
+export function measureRotor({ knot, system }) {
+    const sampleKind = knot.sampleKind ?? 'knot'
+    if (sampleKind !== 'knot' && sampleKind !== 'dense') throw new TypeError('invalid rotor sample kind')
+    return readingOf(createKnot(knot), createRigidRotorSystem(system), sampleKind)
+}
+
 function chargePlan(system) {
     const active = activePorts(system.ports)
     let axis = null
-    if (active.length > 0 && active.every(port => port.kind === 'gravity')) {
-        const first = active[0].spaceAxis
-        if (active.every(port => collinear(port.spaceAxis, first))) axis = first
+    if (active.length && active.every(port => collinear(port.sourceAxis, active[0].sourceAxis))) {
+        axis = active[0].spaceAxis
     }
     let axisIndex = null
     for (let k = 0; k < 3; k++) {
@@ -317,7 +328,7 @@ function witnessOf({ t0, t1, h, system, table, baseSample, origin }) {
         }
     }
     for (const entry of table) {
-        if (!(entry.t > t0)) continue
+        if (entry.t <= t0 || entry.t > t1) continue
         measure(readingOf(entry, system, 'knot'), true, false)
     }
     for (let i = 0; i < table.length - 1; i++) {
@@ -344,6 +355,7 @@ function witnessOf({ t0, t1, h, system, table, baseSample, origin }) {
         basisSampleKind: start.sampleKind,
         interval: Object.freeze([t0, t1]),
         stepSec: h,
+        gridOrigin: table[0].t,
         H0: start.H,
         Lmag0: len(start.Lb),
         Ls0: start.Ls,
@@ -361,20 +373,15 @@ function buildEpochView({ t0, t1, h, steps, system, table, witness, baseSample }
         return baseSample(tSec)
     }
 
-    const restrict = (tStartSec) => {
-        if (!Number.isFinite(tStartSec)) throw new RangeError('restrict requires a finite start time')
-        if (tStartSec < t0 || tStartSec >= t1) {
-            throw new RangeError(`restrict(${tStartSec}) is outside [${t0}, ${t1})`)
+    const restrict = (start, end = t1) => {
+        if (!(Number.isFinite(start) && Number.isFinite(end) && t0 <= start && start < end && end <= t1)) {
+            throw new RangeError(`restrict(${start}, ${end}) is outside [${t0}, ${t1}]`)
         }
+        const clipped = { t0: start, t1: end, h, system, table, baseSample }
         return buildEpochView({
-            t0: tStartSec,
-            t1,
-            h,
-            steps,
-            system,
-            table,
-            baseSample,
-            witness: witnessOf({ t0: tStartSec, t1, h, system, table, baseSample, origin: 'restricted-suffix' }),
+            ...clipped,
+            steps: table.reduce((n, knot, i) => n + Number(i > 0 && knot.t > start && table[i - 1].t < end), 0),
+            witness: witnessOf({ ...clipped, origin: 'restricted-suffix' }),
         })
     }
 
@@ -390,7 +397,7 @@ function buildEpochView({ t0, t1, h, steps, system, table, witness, baseSample }
         return Object.freeze(pts)
     }
 
-    const knots = () => Object.freeze(table.filter((entry) => entry.t >= t0 - 1e-12 && entry.t <= t1 + 1e-12))
+    const knots = () => Object.freeze(table.filter(entry => entry.t >= t0 && entry.t <= t1))
 
     return Object.freeze({
         t0,
@@ -415,24 +422,16 @@ export function integrateRotorEpoch({ knot, system, horizonSec, stepSec = 0.005 
     const sys = createRigidRotorSystem(system)
     const t0 = startKnot.t
     const t1 = t0 + horizonSec
-    const fullSteps = Math.floor((horizonSec + 1e-12) / stepSec)
-    const remSec = horizonSec - fullSteps * stepSec
-    const hasTail = fullSteps === 0 || remSec > 1e-12
-    const steps = fullSteps + (hasTail ? 1 : 0)
-    const h = fullSteps > 0 ? stepSec : horizonSec
+    const h = stepSec
+    const count = horizonSec / h
+    const nearest = Math.round(count)
+    const aligned = nearest > 0 && Math.abs(count - nearest) <= 8 * Number.EPSILON * Math.max(1, count)
+    const steps = aligned ? nearest : Math.max(1, Math.ceil(count))
     const table = new Array(steps + 1)
     table[0] = startKnot
-
-    let cur = startKnot
-    for (let i = 1; i <= fullSteps; i++) {
-        const knotT = i === fullSteps && !hasTail ? t1 : t0 + i * stepSec
-        cur = advanceRotor(cur, sys, stepSec, knotT)
-        table[i] = cur
-    }
-    if (hasTail) {
-        const tailSec = fullSteps === 0 ? horizonSec : remSec
-        cur = advanceRotor(cur, sys, tailSec, t1)
-        table[steps] = cur
+    for (let i = 1; i <= steps; i++) {
+        const knotT = aligned && i === steps ? t1 : t0 + i * h
+        table[i] = advanceRotor(table[i - 1], sys, h, knotT)
     }
 
     const blendSample = (a, b, u, tSec) => {
@@ -443,18 +442,9 @@ export function integrateRotorEpoch({ knot, system, horizonSec, stepSec = 0.005 
 
     const baseSample = (tSec) => {
         if (tSec <= t0) return readingOf(table[0], sys, 'knot')
-        if (tSec >= t1) return readingOf(table[steps], sys, 'knot')
-        if (fullSteps === 0) {
-            return blendSample(table[0], table[steps], (tSec - t0) / horizonSec, tSec)
-        }
-        const tailStart = hasTail ? table[fullSteps].t : null
-        if (tailStart !== null && tSec >= tailStart - 1e-12) {
-            if (tSec <= tailStart + 1e-12) return readingOf(table[fullSteps], sys, 'knot')
-            const u = (tSec - tailStart) / (t1 - tailStart)
-            return blendSample(table[fullSteps], table[steps], u, tSec)
-        }
-        const raw = (tSec - t0) / stepSec
-        const k = Math.min(fullSteps - 1, Math.floor(raw))
+        if (tSec >= table[steps].t) return readingOf(table[steps], sys, 'knot')
+        const raw = (tSec - t0) / h
+        const k = Math.min(steps - 1, Math.floor(raw))
         const u = raw - k
         if (u < 1e-12) return readingOf(table[k], sys, 'knot')
         if (1 - u < 1e-12) return readingOf(table[k + 1], sys, 'knot')
@@ -550,6 +540,7 @@ function sameSystem(a, b) {
         const x = pa[i]
         const y = pb[i]
         if (x.kind !== y.kind || x.strength !== y.strength) return false
+        if (!collinear(x.sourceAxis, y.sourceAxis)) return false
         for (let j = 0; j < 3; j++) {
             if (x.spaceAxis[j] !== y.spaceAxis[j] || x.bodyAxis[j] !== y.bodyAxis[j]) return false
         }

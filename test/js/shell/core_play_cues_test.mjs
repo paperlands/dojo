@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { createScenePlayback } from "../../../assets/js/hooks/shell/scene-playback.js"
 import { createOuterPlayback } from "../../../assets/js/hooks/shell/outer-playback.js"
 import { createCorePlayCues } from "../../../assets/js/hooks/shell/core-play-cues.js"
+import { guideEnvelope } from "../../../assets/js/turtling/cue_light.js"
 import { PEER, SELF } from "../../../assets/js/kernel/witness.js"
 import { reparseProgram } from "../../../assets/js/turtling/parse.js"
 import { frameWorldTransform } from "../../../assets/js/turtling/scheduler.js"
@@ -242,6 +243,23 @@ test("the outer binder changes peer seats without taking replay authority", () =
     assert.equal(b.cues.get("outer-walk-lamp"), undefined)
     outer.close()
 })
+test("a resting witness borrows the lamp's light instead of replacing it in one frame", () => {
+    const b = bench()
+    b.admit("A", "fw 192", { line: 1 })
+    b.setClock(1500)
+    const guideLight = guideEnvelope(1500)
+    b.playCues.onAttentionChange({ guideLight })
+    const lamp = b.lamp()
+    for (const now of [1500, 1600, 1700, 1800, 1900]) {
+        const prior = lamp.gpuState(now)?.exhaleIntensity ?? 0
+        assert.equal(prior + guideLight.intensity(now), 1)
+    }
+    assert.equal(lamp.active(1900), false)
+    assert.equal(lamp.animating(1900), false)
+    const still = guideEnvelope(1500, true)
+    assert.equal(still.intensity(1500), 1)
+    assert.equal(still.animating(1500), false)
+})
 test("single cursor lights active strokes, turn action guides, control structures, and exhales patiently on quiet lines", () => {
     const b = bench()
     const code = [
@@ -447,6 +465,85 @@ test("local edit fw 10 -> fw 15 clears stale lamp while typing, then flashes onl
     assert.equal(back.coverage.removed.length, 1)
     assert.ok(near3(back.coverage.removed[0].from, [10, 0, 0]))
     assert.ok(near3(back.coverage.removed[0].to, [15, 0, 0]))
+})
+
+test("a paced ride flashes its own arrivals only after the whole seat settles", () => {
+    const b = bench({ maxTicks: 1 })
+    const ride = `let rider
+let rider.distance = 200/pi
+as rider do
+  dive 90
+  as oath world do
+    color coral
+    fw 25
+  end
+  as wrist do
+    as spear do
+      color gold
+      fw 20
+    end
+  end
+  let wrist.turn = -my.turn
+  speed 100
+  turnSpeed 90
+  loop 3 do
+    fw 100
+    rt 90
+  end
+end`
+    b.admit("A", "")
+    b.typeLocal("A", ride)
+    b.admit("A", ride)
+    assert.equal(b.flash(), null)
+    drive(b.scheduler, { after() {
+        if (!b.scheduler.done) assert.equal(b.flash(), null)
+    } })
+    const flash = b.flash()
+    assert.ok(flash?.coverage?.added.length)
+    const heads = flash.layers.flatMap(layer => layer.heads ?? [])
+    const radius = 200 / Math.PI
+    assert.equal(heads.length, 3, "rider, oath and spear walked; the wrist only carried")
+    assert.ok(heads.some(h => near3(h.position, [radius, 0, 0]) && near3(h.forward, [0, 0, -1])))
+    assert.ok(heads.some(h => near3(h.position, [radius, 0, -25])))
+    assert.ok(heads.some(h => near3(h.position, [radius, -20, 0])))
+    assert.equal(flash.layers.filter(l => l.kind === "stroke-layer").length, 1, "no invented glides from the origin")
+})
+
+test("same-named nested walkers match by path across reorder, even without ink", () => {
+    const actor = (name, action) => `as ${name} do\n as tip do\n  ${action}\n end\nend`
+    const left = actor("west", "jmp 10"), right = actor("east", "jmp 20")
+    const b = bench()
+    b.admit("A", left + "\n" + right)
+    const reordered = right + "\n" + left
+    b.typeLocal("A", reordered)
+    b.admit("A", reordered)
+    assert.equal(b.flash(), null)
+    const changed = actor("east", "jmp 25") + "\n" + actor("west", "jmp 10\n  roll 90")
+    b.typeLocal("A", changed)
+    b.admit("A", changed)
+    const flash = b.flash()
+    assert.ok(flash)
+    assert.equal(flash.coverage, null)
+    const turn = flash.layers.find(l => l.kind === "turn-layer").turns[0]
+    assert.ok(turn.rollOnly && near3(turn.position, [10, 0, 0]))
+    const head = flash.layers.find(l => l.kind === "head-layer").heads[0]
+    assert.ok(near3(head.position, [25, 0, 0]))
+    assert.ok(flash.poses.some(p => p.moved && near3(p.before.position, [20, 0, 0])))
+})
+
+test("a sibling pivot cannot take the arrival of a walker at the same point", () => {
+    const b = bench()
+    const score = (length, angle) => `as runner do\n fw ${length}\nend\nas pivot do\n jmp 20\n rt ${angle}\nend`
+    b.admit("A", score(10, 0))
+    const changed = score(20, 90)
+    b.typeLocal("A", changed)
+    b.admit("A", changed)
+    const layers = b.flash().layers
+    const head = layers.find(l => l.kind === "head-layer").heads[0]
+    const turn = layers.find(l => l.kind === "turn-layer").turns[0]
+    assert.ok(near3(head.position, turn.position))
+    assert.ok(near3(head.forward, [1, 0, 0]))
+    assert.ok(near3(turn.forward, [0, -1, 0]))
 })
 
 test("turn edit flashes head sweep and pure 3D roll flashes rollOnly head cue", () => {

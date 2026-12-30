@@ -33,6 +33,7 @@ const usableHand = (genesis, key, crypto) =>
 const SELF_KEY = "genesis"
 const SIGNING_KEY = "signing-key"
 const PRIOR_KEY = "genesis-prior:"
+const BLOB_USAGE = "blob-usage-v1"
 
 export function createEngine(opts = {}) {
     const idb = opts.idb ?? globalThis.indexedDB
@@ -112,7 +113,9 @@ export function createEngine(opts = {}) {
             await checkKeepProof(bytes, evidence, crypto)
         }
 
-        const stores = ["log", "blobs", "source", ...(extras.authored === true ? ["self"] : [])]
+        const stores = ["log", "blobs", "source"]
+        if (extras.authored === true || image != null) stores.push("self")
+        let measure = false
         await withStore(stores, "readwrite", async (tx) => {
 
             if (extras.authored === true) {
@@ -133,13 +136,21 @@ export function createEngine(opts = {}) {
             if (!existing || evidence != null) log.put(row)
 
             if (image != null) {
-                const has = await idbReq(blobs.get(id))
-                if (!has) {
-
+                const self = tx.objectStore("self")
+                const [key, count, usage] = await Promise.all([
+                    idbReq(blobs.getKey(id)), idbReq(blobs.count()), idbReq(self.get(BLOB_USAGE)),
+                ])
+                const bytes = count === 0 ? 0 : usage?.count === count ? usage.bytes : null
+                const fresh = key === undefined
+                if (fresh) {
                     blobs.put(image, id)
                     row.image_digest = imageDigest
                     log.put(row)
                 }
+                const total = Number.isSafeInteger(bytes) && bytes >= 0 ? bytes + (fresh ? blobSize(image) : 0) : null
+                measure = total == null || total > blobCap
+                if (measure) self.delete(BLOB_USAGE)
+                else if (fresh) self.put({ count: count + 1, bytes: total }, BLOB_USAGE)
             }
 
             if (source !== undefined) {
@@ -148,7 +159,7 @@ export function createEngine(opts = {}) {
             }
         })
 
-        if (image != null) await evictIfNeeded()
+        if (measure) await evictIfNeeded()
         return id
     }
 
@@ -354,7 +365,7 @@ export function createEngine(opts = {}) {
     }
 
     async function evictIfNeeded() {
-        await withStore(["log", "blobs"], "readwrite", async (tx) => {
+        await withStore(["log", "blobs", "self"], "readwrite", async (tx) => {
             const log = tx.objectStore("log")
             const blobs = tx.objectStore("blobs")
             const keys = await idbReq(blobs.getAllKeys())
@@ -375,17 +386,19 @@ export function createEngine(opts = {}) {
                     shared.push({ id, size, t, n })
                 }
             }
-            if (total <= blobCap) return
+            let count = keys.length
 
             shared.sort((a, b) => a.t - b.t || a.n - b.n)
             for (const s of shared) {
                 if (total <= blobCap) break
                 blobs.delete(s.id)
+                count--
                 const row = await idbReq(log.get(s.id))
                 delete row.image_digest
                 log.put(row)
                 total -= s.size
             }
+            tx.objectStore("self").put({ count, bytes: total }, BLOB_USAGE)
         })
     }
 

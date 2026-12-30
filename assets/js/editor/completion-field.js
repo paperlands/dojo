@@ -186,12 +186,7 @@ export function createCompletionField(cm6, {
     let acceptVia = null
     let pendingPreview = null
     let publishedPreview = null
-    let wrapSyncPending = null
-    let pointerSelecting = false
-    let pointerWin = null
-    let pointerUpHandler = null
 
-    const winOf = (view) => view?.dom?.ownerDocument?.defaultView ?? globalThis.window ?? null
 
     const isCm6SnippetActive = (state) => Boolean(
         state && (cm6.hasNextSnippetField?.(state) || cm6.hasPrevSnippetField?.(state))
@@ -205,7 +200,7 @@ export function createCompletionField(cm6, {
     }
     const wrapSelectionOf = (state, docText) => {
         const main = state.selection?.main
-        if (!main || main.from === main.to || state.readOnly || pointerSelecting ||
+        if (!main || main.from === main.to || state.readOnly ||
             inPassage(state) ||
             (wrapSeed && sameWrapSite(wrapSeed, state)) ||
             shouldYield?.(docText, main.from, { selection: main }) === true) return null
@@ -219,7 +214,7 @@ export function createCompletionField(cm6, {
 
     const wrapPending = (state) => {
         if (state.selection.main.from === state.selection.main.to || wrapOpen(state)) return false
-        if (!wrapSyncPending && statusOf(cm6, state) !== 'pending') return false
+        if (statusOf(cm6, state) !== 'pending') return false
         const docText = state.doc.toString()
         const target = wrapTargetOf(state, docText)
         return !!target && !siteOf(state).dismissed
@@ -241,15 +236,6 @@ export function createCompletionField(cm6, {
         return choice.plan
     }
 
-    const clearPointerWait = () => {
-        if (pointerWin && pointerUpHandler) {
-            pointerWin.removeEventListener?.('pointerup', pointerUpHandler)
-            pointerWin.removeEventListener?.('pointercancel', pointerUpHandler)
-        }
-        pointerWin = null
-        pointerUpHandler = null
-        pointerSelecting = false
-    }
 
     const finishAfterStop = (view) => {
         const main = view.state.selection?.main
@@ -386,28 +372,12 @@ export function createCompletionField(cm6, {
         return option
     }
 
-    const syncSelectionWrap = (view) => {
-        if (!alive || !view || view.destroyed || view.state.readOnly || pointerSelecting) return false
+    const openSelectionWrap = (view) => {
+        if (!alive || !view || view.destroyed || view.state.readOnly || wrapOpen(view.state)) return false
         const main = view.state.selection?.main
         if (!main || main.from === main.to || siteOf(view.state).dismissed) return false
-        const docText = view.state.doc.toString()
-        const eligible = wrapTargetOf(view.state, docText)
-        if (!eligible) return false
-        if (wrapOpen(view.state)) return false
+        if (!wrapTargetOf(view.state, view.state.doc.toString())) return false
         return cm6.startCompletion?.(view) === true
-    }
-
-    const scheduleSelectionWrap = (view) => {
-        if (!alive || !view || view.destroyed || wrapSyncPending) return
-        const run = () => {
-            if (wrapSyncPending !== run) return
-            wrapSyncPending = null
-            syncSelectionWrap(view)
-        }
-        wrapSyncPending = run
-        if (typeof schedule === 'function') schedule(run)
-        else if (typeof queueMicrotask === 'function') queueMicrotask(run)
-        else Promise.resolve().then(run)
     }
 
     function discover(state, explicit) {
@@ -464,14 +434,21 @@ export function createCompletionField(cm6, {
         return invitation(cx.state, cx.explicit)?.result ?? null
     }
 
-    const move = (forward, by = 'option') => (view) => {
+    const horizontalOffer = () => current?.offer.kind === 'branch' || current?.offer.kind === 'wrap'
+
+    const nudge = (forward, by = 'option') => (view) => {
         if (statusOf(cm6, view.state) !== ACTIVE) return false
         navigated = current?.offer
         cm6.moveCompletionSelection?.(forward, by)?.(view)
         return true
     }
 
-    const moveHorizontal = forward => view => (current?.offer.kind === 'branch' || current?.offer.kind === 'wrap') && move(forward)(view)
+    const move = (forward, by = 'option') => view => {
+        if (horizontalOffer()) return false
+        return nudge(forward, by)(view)
+    }
+
+    const moveHorizontal = forward => view => horizontalOffer() && nudge(forward)(view)
 
     const accept = (view, via, { offer, option }, painted) => {
         clearPreview()
@@ -604,7 +581,7 @@ export function createCompletionField(cm6, {
         { key: 'ArrowDown', run: move(true) },
         { key: 'ArrowUp', run: move(false) },
         { key: 'ArrowRight', run: moveHorizontal(true) },
-        { key: 'ArrowLeft', run: moveHorizontal(false) },
+        { key: 'ArrowLeft', run: view => moveHorizontal(false)(view) || openSelectionWrap(view) },
         { key: 'PageDown', run: move(true, 'page') },
         { key: 'PageUp', run: move(false, 'page') },
         { key: 'Space', run: openBlock },
@@ -633,23 +610,9 @@ export function createCompletionField(cm6, {
         pointerdown(event, view) {
             if (!alive || view.state.readOnly || event.button !== 0) return false
             if (event.target?.closest?.('.cm-tooltip-autocomplete, .cm-slot-hint')) return false
-            clearPointerWait()
-            pointerSelecting = true
             if (wrapOpen(view.state)) {
                 cm6.closeCompletion?.(view)
                 clearPreview()
-            }
-            const win = winOf(view)
-            if (win?.addEventListener) {
-                pointerWin = win
-                pointerUpHandler = () => {
-                    clearPointerWait()
-                    scheduleSelectionWrap(view)
-                }
-                win.addEventListener('pointerup', pointerUpHandler)
-                win.addEventListener('pointercancel', pointerUpHandler)
-            } else {
-                pointerSelecting = false
             }
             return false
         },
@@ -718,11 +681,14 @@ export function createCompletionField(cm6, {
         }
         if (status !== ACTIVE || navigated !== current?.offer) navigated = null
 
-        if (update.selectionSet && !update.docChanged && !inPassage(update.state)) {
-            const main = update.state.selection?.main
-            if (main && main.from !== main.to && !pointerSelecting) {
-                scheduleSelectionWrap(update.view)
-            }
+        if (update.selectionSet && !update.docChanged && !status && !inPassage(update.state) &&
+            site.phase === 'branch' && !site.dismissed) {
+            const { view } = update
+            queueMicrotask(() => {
+                if (!alive || view.destroyed || view.composing || view.hasFocus === false ||
+                    site !== siteOf(view.state) || statusOf(cm6, view.state) || site.dismissed) return
+                cm6.startCompletion?.(view)
+            })
         }
 
         if (status === 'pending') {
@@ -897,8 +863,6 @@ export function createCompletionField(cm6, {
                 decline(view, siteOf(view.state), { dismissed: true })
             }
             wrapSeed = null
-            wrapSyncPending = null
-            clearPointerWait()
             if (!view) {
                 clearPreview()
                 return false
@@ -917,11 +881,9 @@ export function createCompletionField(cm6, {
         dispose() {
             if (!alive) return
             alive = false
-            clearPointerWait()
             clearPreview()
             current = null
             wrapSeed = null
-            wrapSyncPending = null
         },
     }
 }

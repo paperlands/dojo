@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createVisitReel } from '../../../assets/js/editor/visit-reel.js'
+import { createVisitReel, paintReel } from '../../../assets/js/editor/visit-reel.js'
 import { visitDrag, visitWheel } from '../../../assets/js/editor/visit-motion.js'
 
 function reel({ reduced = false } = {}) {
@@ -28,7 +28,7 @@ function reel({ reduced = false } = {}) {
     control.bind(button, widget)
     const pointer = { pointerId: 2, button: 0, clientX: 10, clientY: 100 }
     return {
-        stops, frames, button,
+        stops, frames, button, select,
         offset: () => style.get('--wind'),
         press: (visit = widget.visitIndex) => button.onpointerdown({ ...pointer, timeStamp: 0, target: { dataset: { visit } } }),
         click: () => control.activate(button, { ...pointer, target: button, detail: 1 }),
@@ -135,6 +135,42 @@ test('a flick coasts forward, then settles on a recorded visit', () => {
     assert.equal(r.button.dataset.winding, undefined)
 })
 
+test('an independent visit takes the wheel, even from a queued flick on the same term', () => {
+    const r = reel()
+    r.press()
+    r.wind(18, 20)
+    r.release(25)
+    const [alreadyQueued] = r.frames.values()
+    r.select(8)
+    alreadyQueued(400)
+    r.button.onpointerleave()
+    assert.deepEqual(r.stops, [2, 8])
+    assert.equal(r.frames.size, 0)
+    assert.equal(r.offset(), undefined)
+})
+
+test('returning over the same visit is a new position, not permission to restore the old grip', () => {
+    const { button } = reel()
+    const walk = { steps: [{ index: 0 }, { index: 1 }, { index: 0 }], outward: [0, 1], retracing: true }
+    const start = { term: {}, watching: false, walk, visitIndex: 0, walkIndex: 0, visitCount: 2 }
+    const moves = []
+    const control = createVisitReel((delta, grip) => {
+        const walkIndex = grip.origin + delta
+        moves.push(walkIndex)
+        control.bind(button, { ...start, walkIndex, visitIndex: walk.steps[walkIndex].index })
+    })
+    const wheel = timeStamp => button.onwheel({ deltaY: 36, preventDefault() {}, stopPropagation() {}, timeStamp })
+    control.bind(button, start)
+    wheel(10)
+    wheel(40)
+    button.onpointerleave()
+    assert.deepEqual(moves, [1, 2, 0], 'leaving restores uninterrupted exploration')
+    wheel(200)
+    wheel(230)
+    control.bind(button, { ...start, walkIndex: null })
+    button.onpointerleave()
+    assert.deepEqual(moves, [1, 2, 0, 1, 2], 'another selection owns the very same visit')
+})
 test('a new grip or teardown interrupts momentum and reduced motion uses direct steps only', () => {
     for (const interrupt of ['press', 'destroy']) {
         const r = reel()
@@ -153,4 +189,19 @@ test('a new grip or teardown interrupts momentum and reduced motion uses direct 
     r.release(25)
     assert.equal(r.frames.size, 0)
     assert.deepEqual(r.stops, [2])
+})
+
+test('an overview reel separates values instead of fusing them', () => {
+    const cells = []
+    const reelEl = {
+        dataset: {}, get children() { return cells },
+        appendChild(node) { cells.push(node); return node },
+        parentElement: { dataset: {} },
+    }
+    const doc = {
+        defaultView: {},
+        createElement: () => ({ dataset: {}, style: { setProperty() {} }, className: '', textContent: '', title: '' }),
+    }
+    paintReel(reelEl, { samples: [-1, 1], visitIndex: null, visitCount: 2, reading: { number: '-1 · 1' }, following: false }, doc)
+    assert.deepEqual(cells.filter(c => c.dataset.visit != null).map(c => c.textContent), ['-1', ' · 1'])
 })

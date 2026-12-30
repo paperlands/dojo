@@ -1,0 +1,34 @@
+* loop — DO IT AGAIN
+:PROPERTIES:
+:ID: prim-loop
+:TYPE: primitive
+:PRIMITIVE: gesture
+:OF: codex-primitives
+:PART_OF: [[id:codex-primitives]] [[id:codex-corpus-sicp]]
+:LINEAGE: [[id:turtle-prim-commands]]
+:GROUND: =deck.ex:30= · [[id:turtle-prim-commands]].
+:END:
+#+title: loop — Do It Again
+#+FILETAGS: :codex:primitive:control:process:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*You found yourself writing the same little walk over and over. Wrap it in =loop= and a number, and the
+arrowhead walks it that many times — say it once, walk it many.*
+
+You already know a corner: a step, then a turn. Four of those would close a square — but you needn't write
+it four times. Tell the arrowhead to /do it again/:
+
+#+BEGIN_SRC paperlang
+loop 4 do
+  fw 50
+  rt 90
+end
+#+END_SRC
+
+There — a whole square, from one instruction said four times. And here is the secret the loop hides: change
+the =4= to =36= and the =90= to =10=, and the corners soften until the square comes round into a /circle/. A
+step and a turn, repeated, can walk almost any shape there is.
+
+/repeats./ any walk you set between =do … end= — a step, a turn ([[id:prim-rt]]), or even your own named word ([[id:frag-magic-word]]).
+/will serve./ A constant turn looped is every curve drawn line by line ([[id:frag-roundness]], [[id:frag-spiral]]); a /growing/ step looped is the spiral that opens out ([[id:prim-state]]); and a loop that calls your own word back inside itself is recursion — does it ever stop? ([[id:frag-spiral]]).

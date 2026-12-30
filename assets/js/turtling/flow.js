@@ -2,10 +2,14 @@ import { Versor } from "./mafs/versors.js"
 import { degreePhase } from "./mafs/number.js"
 import { ratioNumber } from "./mafs/rational.js"
 import { cloneQuat, identicalPose, SE3 } from "./se3.js"
-import { finite3 } from "./laws/vec3.js"
+import { cross, dot, finite3, len, scale } from "./laws/vec3.js"
+import { ANGULAR_EPS } from "./rigid_precision.js"
+import { cloneVec3, snapshotVec3 } from "./vec3.js"
 import { angularSegments, DEFAULT_CURVE_SEGMENTS, passageSegments, pencilGrid, pencilPrefix, requireSegments, sharedSample } from "./pencil.js"
 
 const IDENTITY_ROTATION = Object.freeze(Versor.raw(1, 0, 0, 0))
+export const timedRunOf = state => state ? (state.timedRun ??= Symbol()) : null
+
 const ZERO_VEC = Object.freeze([0, 0, 0])
 
 function assertInterval(kind, t0, t1) {
@@ -16,7 +20,7 @@ function assertInterval(kind, t0, t1) {
 
 function freezeVec3(v) {
     if (!v) return ZERO_VEC
-    return Object.isFrozen(v) ? v : Object.freeze([v[0], v[1], v[2]])
+    return snapshotVec3(v)
 }
 
 const isVersor = (v) => v !== null && typeof v === "object" && !Array.isArray(v) &&
@@ -29,11 +33,6 @@ function clampTime(flow, t) {
     return t
 }
 
-const cross = (a, b) => [
-    a[1] * b[2] - a[2] * b[1],
-    a[2] * b[0] - a[0] * b[2],
-    a[0] * b[1] - a[1] * b[0],
-]
 
 const lerp3 = (a, b, u) => [
     a[0] + (b[0] - a[0]) * u,
@@ -65,20 +64,27 @@ export function turnRotation(r0, omega, fraction, axial, ratio = 1) {
     return screwRotation(r0, phase, 1)
 }
 export function screwRotation(r0, omega, tau) {
-    const mag = Math.hypot(omega[0], omega[1], omega[2])
-    if (tau === 0 || mag < 1e-12) return r0
+    const mag = len(omega)
+    if (tau === 0 || mag < ANGULAR_EPS) return r0
     const half = 0.5 * mag * tau
     const s = Math.sin(half) / mag
     return r0.multiply(Versor.raw(Math.cos(half), omega[0] * s, omega[1] * s, omega[2] * s))
 }
 
 function screwOffset(omega, v, tau) {
-    const mag = Math.hypot(omega[0], omega[1], omega[2])
-    if (mag < 1e-12) return [v[0] * tau, v[1] * tau, v[2] * tau]
+    const mag = len(omega)
+    if (mag < ANGULAR_EPS) return scale(v, tau)
     const k = [omega[0] / mag, omega[1] / mag, omega[2] / mag]
     const theta = mag * tau
-    const a = (1 - Math.cos(theta)) / mag
-    const b = (theta - Math.sin(theta)) / mag
+    let a, b
+    if (Math.abs(theta) < 0.01) {
+        const square = theta * theta
+        a = tau * theta * (1 / 2 - square * (1 / 24 - square / 720))
+        b = tau * square * (1 / 6 - square * (1 / 120 - square / 5040))
+    } else {
+        a = (1 - Math.cos(theta)) / mag
+        b = (theta - Math.sin(theta)) / mag
+    }
     const kv = cross(k, v)
     const kkv = cross(k, kv)
     return [
@@ -95,9 +101,9 @@ export function screwPosition(q0, r0, omega, v, tau) {
 }
 
 export function screwSegments(omegaRad, vDisp = ZERO_VEC) {
-    const angularRate = Math.hypot(...omegaRad)
-    if (angularRate < 1e-12) return 1
-    const acceleration = Math.hypot(...cross(omegaRad, vDisp))
+    const angularRate = len(omegaRad)
+    if (angularRate < ANGULAR_EPS) return 1
+    const acceleration = len(cross(omegaRad, vDisp))
     return passageSegments({ angularRate, acceleration })
 }
 
@@ -119,9 +125,9 @@ export function screwVertices(start, rotation, omega, velocity, duration, segmen
     points.push(end)
     return points
 }
-export function screwExtrema(rotation, { omegaRad, vDisp }) {
-    const angle = Math.hypot(...omegaRad)
-    if (angle < 1e-12) return []
+export function screwExtrema(rotation, { omegaRad, vDisp }, normal = null) {
+    const angle = len(omegaRad)
+    if (angle < ANGULAR_EPS) return []
     const axis = omegaRad.map(x => x / angle)
     const sine = cross(axis, vDisp)
     const cosine = cross(sine, axis)
@@ -129,11 +135,13 @@ export function screwExtrema(rotation, { omegaRad, vDisp }) {
     const a = rotation.rotateVec(...cosine), b = rotation.rotateVec(...sine)
     const times = new Set()
     const turn = 2 * Math.PI
-    for (let i = 0; i < 3; i++) {
-        const amplitude = Math.hypot(a[i], b[i])
-        if (amplitude <= Math.abs(drift[i])) continue
-        const phase = Math.atan2(b[i], a[i])
-        const offset = Math.acos(-drift[i] / amplitude)
+    for (let i = 0; i < (normal ? 1 : 3); i++) {
+        const x = normal ? dot(a, normal) : a[i], y = normal ? dot(b, normal) : b[i]
+        const rate = normal ? dot(drift, normal) : drift[i]
+        const amplitude = Math.hypot(x, y)
+        if (amplitude <= Math.abs(rate)) continue
+        const phase = Math.atan2(y, x)
+        const offset = Math.acos(-rate / amplitude)
         for (const root of [phase - offset, phase + offset]) {
             const first = root < 0 ? root + turn : root
             if (first > angle) continue
@@ -146,7 +154,7 @@ export function screwExtrema(rotation, { omegaRad, vDisp }) {
 export function shortestArcTwist(r0, r1) {
     const rel = Versor.raw(r0.w, -r0.x, -r0.y, -r0.z).multiply(r1).canonical()
     const sinHalf = Math.hypot(rel.x, rel.y, rel.z)
-    if (sinHalf < 1e-12) return { omegaRad: [0, 0, 0], angleDeg: 0 }
+    if (sinHalf < ANGULAR_EPS) return { omegaRad: [0, 0, 0], angleDeg: 0 }
     const theta = 2 * Math.atan2(sinHalf, rel.w)
     const s = theta / sinHalf
     return {
@@ -364,6 +372,8 @@ export function createCurveFlow(spec) {
     return KINDS.curve.create(spec)
 }
 
+const pivotFlows = new WeakSet()
+export const hasFixedPivot = flow => pivotFlows.has(flow)
 export function createEpochFlow({
     epoch,
     pivot = ZERO_VEC,
@@ -403,7 +413,7 @@ export function createEpochFlow({
         const r = epoch.sample(origin + (tMs - start) / 1000)
         return { position: at, rotation: r.R, velocity: ZERO_VEC, angularVelocity: r.omega, phase: r }
     }
-    return createCurveFlow({
+    const flow = createCurveFlow({
         t0: start,
         t1: end,
         sample,
@@ -421,6 +431,8 @@ export function createEpochFlow({
         pureSampler: true,
         suspendOwner: false,
     })
+    pivotFlows.add(flow)
+    return flow
 }
 
 const parameter = (u0, fraction) => u0 + (1 - u0) * fraction
@@ -556,11 +568,14 @@ export function flowRotationAt(flow, t) {
     return screwRotation(flow.r0, flow.omegaRad, fractionAt(flow, t))
 }
 
-export function poseSource({ kind, t0, t1, u0, u1, segments, q0, q1, r0, r1, omegaRad, vDisp, axial, ratio, sample, atU, pureSampler }) {
+export function poseSource(flow) {
+    const { kind, t0, t1, u0, u1, segments, q0, q1, r0, r1 } = flow
+    const { omegaRad, vDisp, axial, ratio, v, vBody, omegaBody } = flow
     const rotation = Object.freeze(cloneQuat(r0))
     return Object.freeze({
         kind, t0, t1, u0, u1, segments, q0, q1, rotation, r0: rotation, r1: Object.freeze(cloneQuat(r1)),
-        omegaRad, vDisp, axial, ratio, sample, atU, pureSampler,
+        omegaRad, vDisp, axial, ratio, v, vBody, omegaBody,
+        sample: flow.sample, atU: flow.atU, pureSampler: flow.pureSampler,
     })
 }
 
@@ -604,7 +619,7 @@ export function readFlowState(flow, t) {
             const value = Object.getOwnPropertyDescriptor(phase, key).value
             if (typeof key !== "string") return null
             if (Number.isFinite(value)) parts.push([key, value])
-            else if (finite3(value)) parts.push([key, freezeVec3([...value])])
+            else if (finite3(value)) parts.push([key, cloneVec3(value)])
             else if (isVersor(value)) parts.push([key, Object.freeze(Versor.raw(value.w, value.x, value.y, value.z))])
             else if (key === "sampleKind" && (value === "knot" || value === "dense")) parts.push([key, value])
             else return null
@@ -612,10 +627,10 @@ export function readFlowState(flow, t) {
         ownedPhase = Object.freeze(Object.fromEntries(parts))
     }
     return Object.freeze({
-        position: freezeVec3([...position]),
+        position: cloneVec3(position),
         rotation: Object.freeze(Versor.raw(w, x, y, z)),
-        velocity: freezeVec3([...velocity]),
-        angularVelocity: freezeVec3([...angularVelocity]),
+        velocity: cloneVec3(velocity),
+        angularVelocity: cloneVec3(angularVelocity),
         phase: ownedPhase,
         t: landed,
     })

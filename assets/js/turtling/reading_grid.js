@@ -81,7 +81,7 @@ function joinedReading(slices) {
     }
 }
 
-export function flightGrid(members, frames, columns, readings, readers) {
+export function flightGrid(members, frames, columns, readings, readers, since = members[0].t0) {
     const [driver] = members
     const passage = flightPassage(members)
     const span = (driver.t1 - driver.t0) / (driver.u1 - driver.u0)
@@ -90,11 +90,11 @@ export function flightGrid(members, frames, columns, readings, readers) {
     for (const frame of frames) for (const head of placementHeads(frame)) {
         if (!frames.includes(head)) heads.add(head)
     }
-    const options = { ...passage, readers, start: driver.u0 }
+    const options = { ...passage, readers, start: pencilParameter(driver, since) }
     const build = () => {
         const slices = new Map()
         if (readings.length && heads.size) {
-            for (const part of placementIntervals(driver.target, driver.t0, driver.t1, { also: frames.slice(1) })) {
+            for (const part of placementIntervals(driver.target, since, driver.t1, { also: frames.slice(1) })) {
                 const { t0, t1, spans, poses } = part
                 const times = part.missing ? unavailable : clockKnots(driver, spans, t1, t0)
                 if (times === unavailable) return observedGrid(frames, columns, readings, { ...options, undersampled: true })

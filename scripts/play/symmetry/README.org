@@ -1,0 +1,294 @@
+#+title: Seventeen ways to fly
+
+* One cut, two neighbours
+:PROPERTIES:
+:ID: play-swifts
+:MODULE: scripts/play/rungs/swifts.plang scripts/play/symmetry/index.html
+:LENS: learner
+:END:
+
+Open [[file:../rungs/swifts.plang][swifts.plang]] in Dojo. Drag =tip=. Where did its missing piece go?
+One walk cuts the lower wing. Turn the same cut 90° for the other
+edge. Four birds meet at a point. A glide fills the holes.
+
+[[file:swifts.svg]]
+
+From the repository root:
+#+begin_src sh
+python3 -m http.server 8000 --bind 127.0.0.1
+#+end_src
+Visit [[http://127.0.0.1:8000/scripts/play/symmetry/][the atlas]]. No build. The page reads the actual score. It uses the
+same bird as an ornament in all 17 classes. The interlocking cut is
+for =p4g=; the other prints make no claim of edge-to-edge tiling.
+
+Try *Compare*. It removes the decorative colour, separates the birds
+and shows axes and centres. *Only marks* leaves exactly the evidence
+used for classification. *One cell* outlines the supplied primitive
+periods. The printed edge of the picture is not a seam.
+
+* A lift that goes nowhere
+:PROPERTIES:
+:ID: play-one-bit
+:MODULE: scripts/play/rungs/one-bit.plang
+:END:
+
+Open [[file:../rungs/one-bit.plang][one-bit.plang]]. Slide the coral grip all the way left. Both
+threads have visited the same places, in the same order, 72 times.
+Drag right. Why does only one open? Try x=12, 60 and 180. At 180,
+count visible strokes, then count starts. [[id:laws-one-bit][What survived?]]
+
+[[file:one-bit.svg]]
+
+* What does a walk leave behind?
+:PROPERTIES:
+:ID: play-edge-memory
+:MODULE: scripts/play/rungs/fold-the-square.plang scripts/play/rungs/returning-arrow.plang
+:END:
+
+Open [[file:../rungs/fold-the-square.plang][fold-the-square.plang]]. Change the final 8 on the =weave= line
+to 1, then 5, then 8. Drag the gold corner. Which angle stays square?
+The faint outline in the comparison marks the limiting rectangle.
+
+[[file:fold-the-square.svg]]
+
+Open [[file:../rungs/returning-arrow.plang][returning-arrow.plang]]. Drag the coral grip along the equator.
+In the front view compare the blue departure with the coral return.
+Orbit to see the three arcs. The illustration puts both arrows in
+the same tangent plane below each oblique view.
+
+[[file:returning-arrow.svg]]
+
+Try =act(arrows.g*arrows.g,start,(0,0,90))= instead of the last
+image. Did the route get longer? [[id:laws-edge-memory][Why the answer survives a second use]].
+
+* Author a brush
+:PROPERTIES:
+:ID: play-journey-brush
+:MODULE: scripts/play/rungs/returning-arrow.plang test/js/laws/edge_memory_test.mjs
+:END:
+
+[[file:journey-brush.svg]]
+
+In [[file:../rungs/returning-arrow.plang][returning-arrow.plang]], the blue leaf stays put. Coral travels
+once, teal twice, gold backwards. The silver circle is the equator.
+Move the handle to the rightmost point. Why do four leaves look like one?
+
+1. Replace the nib by =path((0,0,90),(22,0,90),(16,4,90))=.
+   The gold strokes change. The leaves do not.
+2. Delete =path act(g,nib)=. Now nothing is stamped. The same walk
+   can still answer =arrows.edges=, =arrows.g= and =arrows.carry(start)=.
+3. Move =fn carry(shape) act(g,shape)= just below the initial =fn g 1=.
+   Which image stops turning? The definition remembers the g it saw.
+4. Restore the rule. Compare =arrows.carry(arrows.carry(start))= with
+   =act(arrows.g*arrows.g,start)=. Try =arrows.carry(finish)= too.
+5. Try =act(inverse(arrows.g),finish)=. The blue arrow is the check.
+
+The nib is a path in the starting frame, not an instruction to run
+a drawing again. A disconnected nib prints disconnected marks.
+[[id:laws-journey-brush][How a named walk acquires answers]].
+
+* Which wing do you undo first?
+:PROPERTIES:
+:ID: play-third-pass
+:MODULE: scripts/play/rungs/third-pass.plang test/js/laws/third_pass_test.mjs
+:END:
+
+Open [[file:../rungs/third-pass.plang][third-pass.plang]]. The right square is A, the left B.
+Walk A, then B, then each backwards. Both squares have been undone.
+Has the walk been undone?
+
+1. At the initial position find the heavy coral line from the common
+   corner. It connects the start to the end of the third walk. Turn
+   the view to see where the gold and teal walks went.
+2. In =wings= exchange just the last two calls. Predict which of the
+   four paths will return to its first point. Look again.
+3. Restore the order. Drag the left tip around the common corner.
+   When the squares coincide, can you still see the gap?
+4. Replace =goto [x,y,z]+(b-a)+cross(a,b)/160= with =goto b=.
+   What has the brush forgotten?
+
+[[file:third-pass.svg]]
+
+Each column uses the same projection in both rows. The open circle
+marks the start, not a missing stroke. The top row comes back over
+its own ink. In the bottom row the first two raised paths close,
+but the second encloses a net area when seen from the side.
+[[id:laws-third-pass][Why the third gap is 90, and what survives subdivision]].
+
+* Tickle the third house
+:PROPERTIES:
+:ID: play-loose-ends
+:MODULE: scripts/play/rungs/loose-ends.plang test/js/laws/loose_ends_test.mjs
+:END:
+
+[[file:loose-ends.svg]]
+
+Open [[file:../rungs/loose-ends.plang][loose-ends.plang]]. Bend any gold mouth. Teal shows what the
+first house says. Coral shows what the last would whisper back.
+
+- Give the middle house a grin. Make the two strings meet without
+  taking away the grin. Try changing just the last =twist= in
+  =pact four D five E twist= to =echo=.
+- Let a different pair echo instead. Who changes sides?
+- To actually tie the strings in Dojo, append one line:
+
+#+begin_src paperlang
+pact five E one A twist
+#+end_src
+
+Now put the fourth pact back to =twist=. Nobody can grin. A single
+=echo= anywhere in the ring lets them move again. [[id:laws-loose-ends][Why?]]
+
+* Which part of the ball comes home?
+:PROPERTIES:
+:ID: play-rolling-home
+:MODULE: scripts/play/rungs/rolling-home.plang test/js/laws/rolling_home_test.mjs
+:END:
+
+[[file:rolling-home.svg]]
+
+Open [[file:../rungs/rolling-home.plang][rolling-home.plang]]. Drag the gold handle on the bottom edge.
+The blue rectangle is the route on a flat table, not a picture of
+the ball. On the left look through the ball at three painted marks.
+Silver spokes show their starting positions. One unit of travel
+rolls the ball by one degree. Nothing spins in place at the corners.
+
+1. At the rightmost stop all three colours come home. Remember
+   their positions. Slide back to the square. Ignore colour first.
+2. At width 180 test the return using the red mark alone. Would
+   you get the same answer using green? Try width 45 as well.
+3. Change =let height = 8100/hand.x= to =let height = hand.x=.
+   Compare the two squares at 180 and 360. Which of the two
+   products =ball.g= is +1? Can the marks tell you?
+4. Two ways to the same corner: append the following, and compare
+   the result with the gold spoke. Why is the photograph identical?
+
+#+begin_src paperlang
+let first = travel path((0,0),(hand.x,0),(hand.x,height))
+let second = travel path((0,0),(0,height),(hand.x,height))
+fn gap(p,q) inverse(q.g)*p.g
+color coral
+let check = spoke(act(gap(first,second),-up))
+#+end_src
+
+[[id:laws-rolling-home][Why the difference is itself a turn]].
+
+* Through or around?
+:PROPERTIES:
+:ID: play-petal
+:MODULE: scripts/play/rungs/grow-a-petal.plang scripts/play/rungs/lift-one-tip.plang scripts/play/rungs/through-or-around.plang test/js/laws/petal_test.mjs
+:LENS: learner author
+:END:
+
+[[file:through-or-around.svg]]
+
+1. [[file:../rungs/grow-a-petal.plang][Grow a petal]]. Start at =1/2=. Where will coral land at =0=?
+   Try =-1=, then move the seed. Which point stays halfway between
+   the two tips? Change the number to =2=.
+2. [[file:../rungs/lift-one-tip.plang][Lift one tip]]. The teal mirror is a sheet. Coral turns around
+   the silver string. Are they the same trick? Slide the gold handle up.
+   Look below the flower: that is the view from above. Now change
+   =seed.z= to =p.z= in =home=. Can you still separate the colours?
+3. [[file:../rungs/through-or-around.plang][Through or around?]] Start with the gold handle at the right.
+   Slide it all the way left. Now stop halfway. The two tips have
+   the same knot on the string. Can you reach both with the same
+   piece of thread stretched tight? Swap the order of the two
+   mirrors in =g=. What changed? What reached the same place?
+
+Try =let bead = turn(tip)= beside =path(turn,petal)=.
+[[id:petal-home][One brush touches a single bead or every visit.]]
+
+* Two mirrors, twelve visits
+:PROPERTIES:
+:ID: play-two-mirrors
+:MODULE: scripts/play/rungs/two-mirrors.plang test/js/laws/edge_memory_test.mjs
+:END:
+
+[[file:two-mirrors.svg]]
+
+Open [[file:../rungs/two-mirrors.plang][two-mirrors.plang]]. Drag the gold handle. The horizontal line
+is A, the moving line B. Blue is the starting leaf; teal visits A
+then B, coral B then A. The right-hand drawing stamps blue's shape
+twelve times, beginning with the unturned leaf.
+
+- The journey reads normals, not endpoints. Why is the moving
+  normal =(-hand.y,hand.x)=? Take its dot product with the handle.
+- Change =orbit ab leaf 12= to =orbit ba leaf 12=. At 45° you
+  might think nothing changed. Try 17°, or print just three visits.
+- Count /distinct/ leaves. At 45°, 30°, 15° there are four, six,
+  twelve. At 17° the thirteenth stamp would land 48° past the seed.
+- Stand the mirrors at right angles. The two colours coincide.
+  Did the products become equal? [[id:laws-journey-answers][The check that separates them]].
+
+=across= is two point reflections, first about the origin and then
+about (100,0). It sets the copies 200 units to the right. Only the
+unshifted leaf goes round again.
+
+* One feather, seventeen repeats
+:PROPERTIES:
+:ID: play-wallpaper-sampler
+:MODULE: scripts/play/rungs/wallpaper.plang test/js/laws/wallpaper_test.mjs
+:LENS: learner
+:END:
+
+Open [[file:../rungs/wallpaper.plang][wallpaper.plang]] in Dojo. No browser atlas needed.
+The seventeen final paths from the score, labelled:
+
+[[file:sampler.svg]]
+
+Read =weave feather quarter 4 seam 2 east north=: make a wheel of
+four feathers, pair the wheel with its reflection, repeat the cell
+east and the row north. The seed counts. =stay 1= adds no copy.
+Each =jmpto= places the next sample on the page.
+
+Exchange =wall= and =slide= in the blue row. In the last row,
+exchange =slope= and =floor= without touching the third-turn.
+Change the feather once and run again. A symmetric feather can hide
+the difference. This asymmetric one gives the reader three marks.
+
+[[id:mirrors-pipe][Where the pipe changes kind]] · [[file:../rungs/swifts.plang][The same repeat, now with a shared edge]].
+
+* One change at a time
+:PROPERTIES:
+:ID: play-wallpaper-twins
+:MODULE: scripts/play/symmetry/wallpaper.mjs test/js/laws/wallpaper_test.mjs
+:LENS: learner
+:END:
+
+Keep the square lattice and this turn. Exchange only the second rule.
+Coordinates are fractions of the two period vectors.
+
+#+begin_src text
+fn turn(p) (-p.y,p.x)
+fn fold(p) (p.x,-p.y)
+fn glide(p) (p.x+1/2,1/2-p.y)
+#+end_src
+
+| Compare        | What survives?     | What separates them?                         |
+|----------------+--------------------+-----------------------------------------------|
+| p1 / p2        | oblique grid       | Does a half-turn fit?                         |
+| pm / pg / cm   | one flip direction | Mirrors, only glides, or alternating axes?    |
+| pmm / pmg / pgg| half-turns         | Two, one or zero mirror directions?           |
+| pmm / cmm      | crossing mirrors   | Is any half-turn centre clear of the mirrors? |
+| p4 / p4m / p4g | quarter-turns      | No mirrors, through centres, or between?      |
+| p3 / p3m1 / p31m | third-turns      | No mirrors, all centres on them, or only one? |
+| p6 / p6m       | sixth-turns        | Does a reflection fit?                        |
+
+A dashed line means a slide is necessary on /that line/. The count of
+glide-only /directions/ excludes directions with a mirror elsewhere.
+See [[id:swifts-inverse][Read a repeat backwards]]. Run =node --test test/js/laws/wallpaper_test.mjs=.
+
+* Take away the translations
+:PROPERTIES:
+:ID: play-swifts-folds
+:MODULE: scripts/play/symmetry/folds.mjs
+:END:
+
+=node scripts/play/symmetry/folds.mjs= runs the [[id:swifts-mirror-words][mirror-word experiment]].
+In a unit square, turn left a quarter about the origin (R). Reflect
+in x+y=1/2 (B). Do the /inverse/ turn, then reflect. The result is
+the swift's glide. Do it twice: one whole step. Turn that step for
+the other period. No row count, cell shift or glide in the generators.
+
+The experiment checks all 17 classes against the working atlas.
+It uses plane-based 2D PGA in isolation. It adds no language syntax.

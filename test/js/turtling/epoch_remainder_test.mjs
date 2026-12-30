@@ -151,7 +151,7 @@ describe("Cut A remainder and cohort fences", () => {
             w.scheduler.cutEpochAt(j3, 900)
             const cutAt = j0.resumeAt
             near(cutAt, 900, 1e-6, "the cut leaves its remainder armed at the cut instant")
-            w.scheduler.lastTickTime = 3200
+            w.compositor.scrubTo(3200)
             close({ armed })
             near(j0.resumeAt, armed ? 3200 : cutAt, 1e-6,
                 armed ? "an edited grab resumes from the release instant" : "a click-hold resumes from the cut")
@@ -174,7 +174,7 @@ describe("Cut A remainder and cohort fences", () => {
             const release = w.scheduler.defer(follower)
             w.scheduler.cutEpochAt(follower, 270)
             if (replace) w.scheduler.laws.apply(w.scheduler.laws.active()[0])
-            w.scheduler.lastTickTime = 600
+            w.compositor.scrubTo(600)
             release({ armed: true })
             w.run(1, 650)
             assert.equal(offers, replace ? 2 : 1)

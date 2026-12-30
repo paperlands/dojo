@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Facing home? · Geometry Garden</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="garden.css">
+<style>
+main{max-width:830px}
+h1{font-size:clamp(28px,4vw,40px);margin:.5em 0 .25em}
+#choices{display:flex;flex-wrap:wrap;gap:5px;margin:18px 0}
+button{padding:7px 14px}
+#scene{display:grid;grid-template-columns:1fr minmax(144px,25%);gap:18px;align-items:center}
+#view{display:block;width:100%;max-height:420px;stroke:none}
+#view circle{stroke:none;fill:var(--paper)}
+#view pattern circle{fill:#e4ddcb}
+#view .home{fill:#fff4c7;stroke:#b47709;stroke-width:3}
+#code{border-left:1px solid var(--rule);padding:10px 0 10px 16px;font:16px/1.4 monospace;white-space:pre}
+#code span{display:block;color:#7a8988}
+#code .past{color:var(--ink)}
+#code .now{background:#ffe7aa;color:var(--ink)}
+#status{margin:12px 0;font:22px/1.4 Georgia,serif;color:var(--plum)}
+#actions{display:flex;gap:6px;flex-wrap:wrap}
+#go{background:var(--blue);color:white}
+button:disabled{opacity:.45;cursor:default}
+details{margin:18px 0;line-height:1.5}
+#ledger{font:16px/1.7 monospace}
+#lengths{display:flex;gap:4px;flex-wrap:wrap;margin-top:12px}
+input{font:inherit;color:inherit;width:3em;background:transparent;border:1px solid var(--rule);padding:6px}
+@media(max-width:600px){#scene{grid-template-columns:1fr 76px;gap:4px}#code{font:13px/1.3 monospace;padding-left:8px}button{font-size:14px;padding:7px 10px}#status{font-size:19px}}
+#questions{padding:12px 0;border-block:1px solid var(--rule);margin:12px auto}
+#questions summary{font-size:17px}
+#question{font:22px/1.85 Georgia,serif;margin-top:8px}
+select{color:var(--blue);font:inherit;border:0;border-bottom:1px dotted;background:transparent;max-width:100%}
+#plot{display:grid;grid-template-columns:auto 1fr;gap:24px;align-items:center;margin-top:12px}
+#map{display:grid;width:min(300px,38vw);gap:2px}
+#map button{padding:0;aspect-ratio:1;border:none;border-radius:3px}
+#map button[aria-pressed=true]{outline:2px solid var(--ink);outline-offset:1px;z-index:1}
+#map button:focus-visible{outline:3px solid var(--plum);z-index:2}
+.absent{--swatch:#e0ded4}.holds{--swatch:#13787e}.fails{--swatch:#db8468}.mixed{--swatch:#754887}
+#map button{background:var(--swatch)}
+#choices[hidden]{display:none}
+#key{display:flex;gap:5px 16px;flex-wrap:wrap;margin:.6em 0}
+#key button{padding:2px 0;border:none;font-size:15px}
+#key button:before{content:'';display:inline-block;width:11px;height:11px;border-radius:3px;background:var(--swatch);margin-right:6px}
+#key button:disabled{opacity:.65}
+#key button:hover{background:transparent;text-decoration:underline}
+#pick{font:bold 17px/1.5 monospace;letter-spacing:2px}
+#visits{font:18px/1.35 Georgia,serif;color:var(--plum);margin:5px 0}
+small{display:block;font-size:14px;margin:.45em auto}
+#domain button{padding:6px 10px;font-size:14px}
+#domain{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+@media(max-width:650px){#plot{gap:14px;grid-template-columns:1fr}#map{width:min(100%,300px);margin:auto}#question{font-size:20px}#key{margin:.25em 0}#map button{min-height:0}}
+</style>
+<main>
+<a href="index.html">← Garden</a>
+<h1>Facing east again. Am I home?</h1>
+<p id="intro">Start at the gold ring, facing east. Pause after a turn whenever the turtle faces east again.</p>
+<details id="questions">
+<summary>Ask a question across all the walks</summary>
+<div id="question">Whenever <select id="when" aria-label="When to look"></select>, <select id="claim" aria-label="What to check"></select>?</div>
+<div id="plot">
+<div id="map" aria-label="Each square is a walk"></div>
+<div>
+<div id="domain"><button id="longer">Growing steps</button><button id="equal">Equal steps</button></div>
+<small id="size"></small>
+<div id="key"></div>
+<small>Pick a square or a count to inspect a walk. Purple means the answer changed: that walk also breaks the rule.</small>
+<div id="pick"></div>
+<p id="visits"></p>
+<small id="axes"></small>
+</div></div>
+</details>
+<div id="choices"></div>
+<div id="scene">
+<svg id="view" viewBox="0 0 450 350" aria-label="Walk from the gold ring to the green turtle">
+<defs><pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.3" fill="#e4ddcb"/></pattern></defs>
+<rect width="450" height="350" fill="url(#dots)"/>
+<g id="ink"></g>
+</svg>
+<div id="code"></div>
+</div>
+<div id="status" role="status"></div>
+<div id="actions"><button id="go">Continue to next east</button><button id="step">One step</button><button id="again">Start over</button></div>
+<details><summary>Where did the steps go?</summary>
+<pre id="ledger"></pre>
+<p id="reason"></p>
+<p>Try another set of lengths. Can you change just one and still come home? What if you change two?</p>
+<form id="lengths"></form>
+</details>
+<details><summary>Why does the eight-step spirolateral close?</summary>
+<p>Use the turns R R R L, twice. Walk four lengths of your choice. For the next four, add the same amount to each of the first four lengths. Try 2, 5, 1, 4 and 5, 8, 4, 7.</p>
+<p>After four turns you face west. Each of the next four walks goes exactly against its partner. The original lengths cancel. What remains is one extra piece west, one north, one east and one south. Even the extras cancel. The last left turn brings you back to east.</p>
+<p>Change only the final turn. What happens to the drawing? What happens if you repeat the instructions?</p>
+<p><a href="spirals.html">Take a second turtle along.</a> Will the same trick work for eleven steps at 120°?</p>
+</details>
+<footer>After Abelson &amp; diSessa, <i>Turtle Geometry</i>, §§1.2–1.3, 3.1. The pause checks the walk, not a rule that steers it.</footer>
+</main>
+<script type="module">
+import { departure, possibilities, ask } from './home.mjs'
+const $=id=>document.getElementById(id)
+const rising=[1,2,3,4,5,6,7,8]
+const choices=[
+    ['POLY',[4,4,4,4],'RRRR'],
+    ['Growing steps',rising,'RRRRRRRR'],
+    ['Spirolateral',rising,'RRRLRRRL'],
+    ['Change the last turn',rising,'RRRLRRRR'],
+]
+let walk,selected,sides,word,field,answers
+const watching=()=> $('questions').open
+const triggers=[
+    ['I face east again',p=>p.facing],
+    ['I come home',p=>p.home],
+    ['I finish the walk',p=>p.done],
+    ['I finish four more steps',p=>p.i%4===0],
+    ['I am at my starting height',p=>p.y===0],
+]
+const claims=[
+    ['am I home',p=>p.home],
+    ['am I facing east',p=>p.facing],
+    ['am I home and facing east',p=>p.home && p.facing],
+    ['am I west of home',p=>p.x<0],
+    ['am I at my starting height',p=>p.y===0],
+]
+const when=()=>triggers[$('when').selectedIndex][1]
+const claim=()=>claims[$('claim').selectedIndex][1]
+for (const [id,opts] of [['when',triggers],['claim',claims]])
+    for (const [label] of opts) $(id).add(new Option(label,label))
+const tags={holds:'always yes',mixed:'yes and no',fails:'always no',absent:'never asked'}
+let lastLengths
+function inspectField() {
+    if(lastLengths!==sides){
+        field=possibilities(sides)
+        lastLengths=sides
+    }
+    const test=when(),check=claim()
+    answers=field.map(p=>ask(p.history,test,check))
+    const half=Math.floor(sides.length/2)
+    const counts=Object.keys(tags)
+    $('key').replaceChildren()
+    $('map').replaceChildren()
+    $('map').style.gridTemplateColumns='repeat('+2**(sides.length-half)+',1fr)'
+    const go=j=>start(selected,sides,true,field[j].turns)
+    for(const key of counts){
+        const b=document.createElement('button')
+        const indices=answers.flatMap(({status},i)=>status===key?[i]:[])
+        b.textContent=indices.length+' '+tags[key]
+        b.disabled=!indices.length
+        b.onclick=()=>{
+            const current=field.findIndex(f=>f.turns===word)
+            go(indices.find(j=>j>current)??indices[0])
+        }
+        $('key').append(b)
+        b.className=key
+    }
+    field.forEach(({turns},i)=>{
+        const cell=document.createElement('button')
+        cell.className=answers[i].status
+        cell.title=turns+' · '+tags[answers[i].status]
+        cell.setAttribute('aria-label',cell.title)
+        cell.onclick=()=>go(i)
+        cell.onkeydown=e=>{
+            const w=2**(sides.length-half)
+            const offset={ArrowUp:-w,ArrowDown:w,ArrowLeft:-1,ArrowRight:1}[e.key]
+            if(!offset)return
+            e.preventDefault()
+            $('map').children[i+offset]?.focus()
+        }
+        $('map').append(cell)
+    })
+    $('size').textContent=field.length+' walks · lengths '+sides.join(', ')+'.'
+    $('axes').textContent='Rows choose the first '+half+' turns. Columns choose the rest. Each turn is 90° right or left.'
+}
+function selectWalk(){
+    const n=field.findIndex(p=>p.turns===word)
+    const answer=answers[n]
+    for(const [j,b] of Array.from($('map').children).entries()){
+        b.setAttribute('aria-pressed',j===n)
+        b.tabIndex=j===n?0:-1
+    }
+    $('pick').textContent=word.split('').join(' ')
+    $('visits').textContent=answer.visits.length ? answer.visits.map(p=>'Step '+p.i+': '+(claim()(p)?'yes':'no')).join(' · ') : 'No matching step. This walk never put the question to the test.'
+    return answer.focus.i
+}
+function draw(tag,attrs,label) {
+    const node=document.createElementNS('http://www.w3.org/2000/svg',tag)
+    for(const [key,value] of Object.entries(attrs)) node.setAttribute(key,value)
+    if(label) node.textContent=label
+    $('ink').append(node)
+}
+function show(){
+    const snapshot=walk.read()
+    const {i,home,facing,x,y,slots,path,lines,direction,done}=snapshot
+    $('code').replaceChildren()
+    for (const [j,line] of lines.entries()) {
+        const row=document.createElement('span')
+        row.className=j===2*i-1?'now':j<2*i?'past':''
+        row.textContent=line
+        $('code').append(row)
+    }
+    $('ink').replaceChildren()
+    const xs=path.map(p=>p[0]),ys=path.map(p=>p[1])
+    const a=Math.min(...xs),b=Math.max(...xs),c=Math.min(...ys),d=Math.max(...ys)
+    const scale=Math.min(355/Math.max(1,b-a),270/Math.max(1,d-c))
+    const points=path.map(([u,v])=>[225+(u-(a+b)/2)*scale,175-(v-(c+d)/2)*scale])
+    const [[cx,cy]]=points, [tx,ty]=points.at(-1)
+    if(!home) draw('line',{x1:cx,y1:cy,x2:tx,y2:ty,stroke:'#aa87ad','stroke-width':2,'stroke-dasharray':'5 7'})
+    draw('polyline',{points:points.join(' '),fill:'none',stroke:'#10747b','stroke-width':4,'stroke-linejoin':'round'})
+    draw('circle',{cx,cy,r:17,class:'home'})
+    for(let k=1;k<points.length;k++){
+        const [p,q]=points[k-1], [r,s]=points[k]
+        const mx=(p+r)/2,my=(q+s)/2
+        if(Math.hypot(p-r,q-s)<24)continue
+        draw('circle',{cx:mx,cy:my,r:10,fill:'#fffbf1'})
+        draw('text',{x:mx,y:my+5,'text-anchor':'middle',fill:'#203c46','font-size':16},lines[2*k-2].slice(3))
+    }
+    draw('path',{transform:'translate('+tx+' '+ty+') rotate('+90*direction+')',d:'M-10 -10 L15 0 -10 10 -6 0 Z',fill:'#10747b',stroke:'#fffbf1','stroke-width':1.5})
+    const where=home?'home':[x && Math.abs(x)+(x>0?' east':' west'),y && Math.abs(y)+(y>0?' north':' south')].filter(Boolean).join(', ')+' of home'
+    $('status').textContent=(done?'End':i?'Paused':'Start')+' · Step '+i+' · Facing '+['east','south','west','north'][direction]+' · '+where+'.'
+    if(watching() && i && when()(snapshot)) $('status').textContent+=' '+(claim()(snapshot)?'Yes.':'No.')
+    $('go').disabled=$('step').disabled=done
+    $('ledger').textContent=slots.map((row,k)=>['East ','South','West ','North'][k]+'   '+(row.join(' + ')||'0')+' = '+row.reduce((a,b)=>a+b,0)).join('\n')
+    $('reason').textContent=(!i?'No steps taken.':home?'Both pairs balance.':'The lengths do not balance.')+' '+(facing?'The heading matches.':'The heading differs.')+(done?' The eight-step proof below is for R R R L twice.':'')
+}
+function start(index,lengths=choices[index][1],pause=true,turns=choices[index][2]){
+    walk?.close()
+    selected=index
+    word=turns
+    sides=lengths
+    walk=departure(lengths,word)
+    for(const [i,b] of [...$('choices').children].entries()) b.setAttribute('aria-pressed',choices[i][2]===word && choices[i][1].join()===lengths.join())
+    $('lengths').replaceChildren()
+    lengths.forEach((value,i)=>{
+        const field=document.createElement('input')
+        Object.assign(field,{type:'number',min:1,max:99,required:true,value})
+        field.setAttribute('aria-label','Length '+(i+1))
+        $('lengths').append(field)
+    })
+    const button=document.createElement('button')
+    button.textContent='Try these lengths'
+    $('lengths').append(button)
+    if(watching()){
+        if(lastLengths!==sides)inspectField()
+        const k=selectWalk()
+        if(pause)for(let i=0;i<k;i++)walk.step()
+    } else if(pause)walk.watch()
+    show()
+}
+choices.forEach(([name],i)=>{
+    const b=document.createElement('button')
+    b.textContent=name
+    b.onclick=()=>start(i)
+    $('choices').append(b)
+})
+$('lengths').onsubmit=e=>{e.preventDefault();start(selected,[...$('lengths').querySelectorAll('input')].map(f=>f.valueAsNumber),true,word)}
+$('go').onclick=()=>{walk.watch(watching()?when():undefined);show()}
+$('step').onclick=()=>{walk.step();show()}
+$('again').onclick=()=>start(selected,sides,false,word)
+function reask(){
+    document.querySelector('h1').textContent=watching()?'What happens whenever…?':'Facing east again. Am I home?'
+    $('intro').textContent=watching()?'Start facing east. Check after each turn. Pick a walk to see the first “no”, or the first “yes” if there are no misses.':'Start at the gold ring, facing east. Pause after a turn whenever the turtle faces east again.'
+    $('go').textContent=watching()?'Next test or end':'Continue to next east'
+    $('choices').hidden=watching()
+    $('questions').querySelector('summary').textContent=watching()?'Explore all the walks':'Ask a question across all the walks'
+    if(watching())inspectField()
+    start(selected,sides,true,word)
+}
+$('when').onchange=$('claim').onchange=$('questions').ontoggle=reask
+$('longer').onclick=()=>start(2,rising,true,word.length===8?word:choices[2][2])
+$('equal').onclick=()=>start(2,Array(8).fill(1),true,word.length===8?word:choices[2][2])
+start(2)
+if(location.hash==='#ask')$('questions').open=true
+</script>
+</html>

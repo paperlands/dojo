@@ -110,7 +110,7 @@ try {
     assert.equal(moved.simMs, stopped.simMs)
     assert.equal(moved.head, stopped.head)
     assert.equal(await dock.textContent(), 'Caught line 5')
-    const number = n => page.locator('.cm-catchNumbers .cm-gutterElement').getByText(String(n), { exact: true })
+    const number = n => page.locator('.cm-catchNumbers .cm-gutterElement:visible').getByText(String(n), { exact: true })
     // Lifting the breakpoint lifts the only reason execution was stopped.
     await number(5).click()
     await page.locator('.cm-catchNumbers .cm-catch-armed').waitFor({ state: 'detached' })
@@ -160,11 +160,17 @@ try {
     }, restarted.id)
     await number(2).click()
     await page.locator('.cm-catchNumbers .cm-catch-armed').filter({ hasText: /^2$/ }).waitFor()
+    await number(3).click()
+    await page.waitForFunction(() => document.querySelectorAll('.cm-catchNumbers .cm-catch-armed').length === 2)
     await page.locator('#core-sill').getByRole('button', { name: 'Restart from beginning' }).click()
     await page.locator('.cm-catchNumbers .cm-catch-hit').filter({ hasText: /^2$/ }).waitFor()
     const turn = async () => (await read()).turn
     assert.equal(await turn(), 1, 'rt 90 has not run at the breakpoint')
     await page.locator('.cm-catchNumbers .cm-catch-hit').filter({ hasText: /^2$/ }).click()
+    await page.locator('.cm-catchNumbers .cm-catch-hit').filter({ hasText: /^3$/ }).waitFor()
+    assert.notEqual(await turn(), 1)
+    assert.equal((await read()).head, 0)
+    await number(3).click()
     await page.waitForFunction(() => window.__probe.read().done)
     assert.notEqual(await turn(), 1, 'lifting the breakpoint runs the turn once')
 
@@ -200,6 +206,22 @@ try {
     assert.equal(unavailable.title, 'No catchable command on this line', 'unavailable line keeps its explanatory tooltip')
     assert.equal(unavailable.dock, 'No catchable command on line 1', 'unavailable line announces its refusal')
     assert.equal(unavailable.color, unavailable.cold, 'unavailable site wears room shadow (--sill-cold)')
+    await number(1).click()
+    const loopId = (await read()).id
+    await page.locator('.cm-content:visible').evaluate(editor => {
+        editor.focus()
+        document.execCommand('selectAll')
+        document.execCommand('insertText', false, 'fw 100\nrt 90\nfw 100\nfw 100')
+    })
+    await page.waitForFunction(id => {
+        const world = window.__probe.read()
+        return world.done && world.ambients.find(a => a.address === world.children[0])?.id !== id
+    }, loopId)
+    await number(2).click()
+    await page.locator('#core-sill').getByRole('button', { name: 'Restart from beginning' }).click()
+    await page.locator('.cm-catchNumbers .cm-catch-hit').filter({ hasText: /^2$/ }).waitFor()
+    assert.equal(await page.locator('#core-sill .sill-time').textContent(), 'Step 2')
+    assert.equal(await page.locator('#core-sill .sill-rail-wrap').isVisible(), false)
     assert.deepEqual(errors, [])
     console.log({ stopped, moved, finished })
 } finally { await browser.close() }

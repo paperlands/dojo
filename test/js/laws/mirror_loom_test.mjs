@@ -85,8 +85,7 @@ test('fewer rows change both scans, not the mean perimeter; viewing does not add
     w.pull('A', edge, edge)
     const revision = w.s.motionRevision
     for (let i = 0; i < 5; i++) {
-        w.s.syncDisplayAt(0)
-        takeSync(w.host)
+        w.s.projectDisplayAt(0)
     }
     checkCloth(w, edge, edge, 3, 2)
     assert.equal(w.s.motionRevision, revision)

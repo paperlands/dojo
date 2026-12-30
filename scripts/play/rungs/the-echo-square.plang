@@ -1,0 +1,29 @@
+hide
+fn looks 1
+fn across(p) dot(p,[1,0,0])
+color silver
+let together = path((-80,-80),(80,80))
+
+color gold
+jmpto -80 115
+as pin do
+  show 10
+  speed 80
+  fw 160
+  fw -160
+end
+
+bold 3
+jmpto -80 -80
+as echo do
+  show 7
+  loop (2*looks) do
+    fn before pin.position
+    wait (2/looks)
+    fn now pin.position
+    color coral
+    goto across(now) across(before)
+    color teal
+    goto across(now) across(now)
+  end
+end

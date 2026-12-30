@@ -8,6 +8,7 @@ import {
 } from './cue_primitives.js'
 import { isVec3, normalize3, rotateVec3ByQuat as rotateByQuat, sameVec3 as samePoint, unitDir3 } from './vec3.js'
 import { createSolve } from './cue_surface.js'
+import { spanProjector } from './view_snapshot.js'
 import { createInkCoverage } from './ink_subtract.js'
 import { isStillGhost } from './ghost_ledger.js'
 import { prefixLength } from './timeline.js'
@@ -92,8 +93,9 @@ function trackDirection(samples, i) {
 function trackPose(ghosts, id, samples, tMs, opts) {
     const lo = prefixLength(samples, sample => sample.tMs <= tMs)
     const i = lo - 1
-    if (i < 0 || (samples[i].tMs < tMs && (lo === samples.length || samples[lo].breakBefore))) return null
+    if (i < 0 || (samples[i].tMs < tMs && (lo === samples.length || samples[lo].hiddenBefore))) return null
     const [hit] = ghosts.sample(tMs, id)
+    if (samples[i].tMs < tMs && samples[lo].breakBefore && !hit?.reading.resting) return null
     const pose = hit && projectGhostPose(hit.reading, hit, opts)
     if (pose) pose.forward ??= trackDirection(samples, i)
     return pose
@@ -242,9 +244,9 @@ export function buildGhostGeometry({
                 continue
             }
             pose.breakBefore = missingPose || samples[i].breakBefore === true
-            missingPose = false
             poses.push(pose)
-            trackSamples.push({ tMs: samples[i].tMs, position: pose.position, breakBefore: pose.breakBefore })
+            trackSamples.push({ tMs: samples[i].tMs, position: pose.position, breakBefore: pose.breakBefore, hiddenBefore: missingPose })
+            missingPose = false
         }
         if (!poses.length) continue
         for (let i = 0; i < poses.length; i++) poses[i].forward ??= trackDirection(poses, i)
@@ -264,15 +266,15 @@ export function buildGhostGeometry({
         const clippedSamples = clipPrevious ? [] : null
         const pendingDwells = clipPrevious ? [] : null
         let runFresh = true
-        let pendingBreak = false
+        let pendingBreak = null
 
         const appendClipped = (p0, t0, p1, t1) => {
             const prev = clippedSamples.length > 0 ? clippedSamples[clippedSamples.length - 1] : null
             const contiguous = !pendingBreak && prev != null && prev.tMs === t0 && samePoint(prev.position, p0)
             if (!contiguous) {
-                clippedSamples.push({ tMs: t0, position: p0, breakBefore: prev != null })
+                clippedSamples.push({ tMs: t0, position: p0, breakBefore: prev != null, hiddenBefore: pendingBreak === 'hidden' })
             }
-            pendingBreak = false
+            pendingBreak = null
             clippedSamples.push({ tMs: t1, position: p1, breakBefore: false })
         }
 
@@ -294,7 +296,8 @@ export function buildGhostGeometry({
             if (poses[i + 1].breakBefore) {
                 flushStandaloneDwells()
                 runFresh = true
-                pendingBreak = true
+                if (trackSamples[i + 1].hiddenBefore) pendingBreak = 'hidden'
+                else pendingBreak ??= 'lift'
                 pendingDwells.length = 0
                 continue
             }
@@ -355,10 +358,10 @@ export function buildGhostGeometry({
                 const p1 = u1 === 1 ? b : lerp3(a, b, u1)
                 const t0 = u0 === 0 ? ta : ta + (tb - ta) * u0
                 const t1 = u1 === 1 ? tb : ta + (tb - ta) * u1
-                if (u0 > 0) pendingBreak = true
+                if (u0 > 0) pendingBreak = 'hidden'
                 appendClipped(p0, t0, p1, t1)
             }
-            if (endCov) pendingBreak = true
+            if (endCov) pendingBreak = 'hidden'
         }
         flushStandaloneDwells()
 
@@ -535,6 +538,10 @@ const matchesTrackFilter = (track, filter) => {
     return true
 }
 
+function ribbonTime(a, b, u) {
+    const t = a.w === b.w ? u : u * a.w / ((1 - u) * b.w + u * a.w)
+    return a.tMs + (b.tMs - a.tMs) * t
+}
 export function pickRibbonTime(screenPt, projectedTracks, maxDistPx = DEFAULT_PICK_RADIUS_PX, filter = null) {
     if (!Array.isArray(screenPt) || screenPt.length < 2 || !projectedTracks?.length) return null
     const px = screenPt[0], py = screenPt[1]
@@ -578,7 +585,7 @@ export function pickRibbonTime(screenPt, projectedTracks, maxDistPx = DEFAULT_PI
                 bestDistSq = d2
                 best = {
                     ghostId: track.ghostId,
-                    tMs: a.tMs + (b.tMs - a.tMs) * u,
+                    tMs: ribbonTime(a, b, u),
                     point: [qx, qy],
                     distancePx: Math.sqrt(d2),
                     voice: track.voice ?? null,
@@ -736,33 +743,40 @@ function buildBeadLayers(geom, envelope) {
 
 function projectTracks(tracks, env) {
     const projected = []
-    for (let i = 0; i < tracks.length; i++) {
-        const track = tracks[i]
-        const runs = []
-        let pts = []
+    const span = env.view ? spanProjector(env.view, env.overlay) : null
+    for (const track of tracks) {
+        const { samples, ghostId, voice, group, pick, meta } = track
+        let points = []
         const flush = () => {
-            if (pts.length) runs.push(pts)
-            pts = []
+            if (!points.length) return
+            if (points.length >= 2 || samples.length === 1) {
+                projected.push({ ghostId, voice, group, pick, meta, points })
+            }
+            points = []
         }
-        for (let j = 0; j < track.samples.length; j++) {
-            const sample = track.samples[j]
-            const pt = env.projectPoint(sample.position)
-            if (sample.breakBefore || !pt) flush()
-            if (pt) pts.push({ tMs: sample.tMs, pt })
-        }
-        flush()
-        for (let r = 0; r < runs.length; r++) {
-            if (runs[r].length >= 2 || track.samples.length === 1) {
-                projected.push({
-                    ghostId: track.ghostId,
-                    voice: track.voice,
-                    group: track.group,
-                    pick: track.pick,
-                    meta: track.meta,
-                    points: runs[r],
-                })
+        if (!span || samples.length === 1) {
+            for (const sample of samples) {
+                const pt = env.projectPoint(sample.position)
+                if (sample.breakBefore || !pt) flush()
+                if (pt) points.push({ tMs: sample.tMs, pt })
+            }
+        } else {
+            for (let i = 1; i < samples.length; i++) {
+                const a = samples[i - 1], b = samples[i]
+                const edge = b.breakBefore ? null : span(a.position, b.position)
+                if (!edge) {
+                    flush()
+                    continue
+                }
+                const { start, end, lo, hi, w0, w1 } = edge
+                const dt = b.tMs - a.tMs
+                if (lo > 0) flush()
+                if (!points.length) points.push({ tMs: a.tMs + lo * dt, pt: start, w: w0 })
+                points.push({ tMs: hi === 1 ? b.tMs : a.tMs + hi * dt, pt: end, w: w1 })
+                if (hi < 1) flush()
             }
         }
+        flush()
     }
     return projected
 }

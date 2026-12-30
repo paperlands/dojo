@@ -252,7 +252,7 @@ describe('Pillar 4 — Poinsot S^2 lens, impulse intervention, and D063 poinsotP
 
         for (let t = 10; t <= 370; t += 10) compositor.advance(t)
         compositor.setHeld(true)
-        assert.equal(scheduler.root._obsTime, 370)
+        assert.equal(scheduler.time.current, 370)
 
         const peek = scheduler.peekReading(A)
         assert.equal(peek.ok, true)
@@ -283,7 +283,7 @@ describe('Pillar 4 — Poinsot S^2 lens, impulse intervention, and D063 poinsotP
         compositor.advance(370)
         for (let dt = 25; dt <= 3130; dt += 25) compositor.advance(370 + dt)
         compositor.advance(3500)
-        assert.equal(scheduler.root._obsTime, 3500)
+        assert.equal(scheduler.time.current, 3500)
 
         const solidPose = scheduler.poseAt(A, 3500)
         const solidAlignment = dot(solidPose.rotation.rotateVec(0, 1, 0), worldAxis)

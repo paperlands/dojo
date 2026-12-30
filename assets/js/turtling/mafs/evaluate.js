@@ -1,5 +1,5 @@
 import { getOperator } from "./operators.js"
-import { valueText } from "./value.js"
+import { asKind, kindOf, valueText } from "./value.js"
 import { createTower, installScalarFloor, installVectorFloor, installColorFloor, SHADOWABLE_BUILTINS, TOWER_BUILTINS, DomainRefusal } from "./tower.js"
 import { Rule, ruleIn } from "./rule.js"
 import { applyPrimitive, fixed, readArguments, readOperation, recordCalculation, stabilityOf } from "./calculation.js"
@@ -7,13 +7,17 @@ import { isNamedInk } from "../color_ink.js"
 import { Parser } from "./parse.js"
 import { parseMemo } from "./parse_memo.js"
 import { isLocal, isBoundParameter, useOf, valueSource, recordSource, parameterSlot, readParameterFacet } from "../bindings.js"
-import { isPath } from "../geometry.js"
+import { installPathActions, isPath } from "../geometry.js"
+import { installReferences, referent, rolesFor } from "../reference.js"
 import { steps, stops } from "../traversal.js"
 import { constructPath } from "../sweep.js"
 
 export { finiteScalar, represented } from "./number.js"
+export { isTermValue } from "./value.js"
 
-const DEFAULT_TOWER = Object.freeze(installColorFloor(installVectorFloor(installScalarFloor(createTower()))).seal())
+const suppliesPath = subject => subject.profile === 'derived' || (!subject.isPlace && !subject.isAmbient)
+const floors = [installScalarFloor, installVectorFloor, installColorFloor, installPathActions, installReferences]
+const DEFAULT_TOWER = Object.freeze(floors.reduce((tower, install) => install(tower), createTower()).seal())
 const unaryBuiltins = new Map(TOWER_BUILTINS
     .filter(({ arity }) => [arity].flat().includes(1))
     .map(({ name }) => [name, Rule.primitive(name)]))
@@ -48,6 +52,7 @@ export class Evaluator {
 
         this.reads = null
         this.paths = new WeakMap()
+        this.pathSite = null
         this.traceMax = 100_000
     }
 
@@ -108,6 +113,12 @@ export class Evaluator {
         if (!this.isSubject?.(held)) {
             if (typeof held === 'string') return { handled: false };
 
+            if (!args && Array.isArray(held) && kindOf(held) === 'vector') {
+                const property = name.slice(dot + 1)
+                if (owns) return { handled: true, value: this.recordExternal(subject, null, held, property) }
+                if (this.reads) recordSource(this.reads, { ...valueSource(subject, held, useOf(context, subject)), property })
+                return { handled: true, value: readParameterFacet(held, property, this.domain) }
+            }
             if (!args && isPath(held) && name.slice(dot + 1) === 'path') return { handled: true, value: held };
             if (owns || isBoundParameter(context, subject)) return { handled: true, value: null };
             return { handled: false };
@@ -119,14 +130,32 @@ export class Evaluator {
         return isLocal(context, name)
     }
 
-    run(ast, context, argument = false, frame = null) {
+    run(ast, context, role = null, frame = null) {
         if (!ast) return 0;
         const reads = this.reads
-        if (!reads) return this.compute(ast, context, argument, frame)
-        return recordCalculation(reads, ast, frame, () => this.compute(ast, context, argument, frame))
+        if (!reads) return this.compute(ast, context, role, frame)
+        return recordCalculation(reads, ast, frame, () => this.compute(ast, context, role, frame))
     }
 
-    compute(ast, context, argument, frame) {
+    compute(ast, context, role, frame) {
+        let value
+        if (!this.pathSite && (frame?.pathSite || ast.type === 'function' || ast.type === 'access_call')) {
+            this.pathSite = frame?.pathSite ?? ast
+            try { value = this.expression(ast, context, role, frame) }
+            finally { this.pathSite = null }
+        } else value = this.expression(ast, context, role, frame)
+        if (!role || role === 'reference') return value
+        const subject = role === 'addend' ? referent(value) ?? value : value
+        if (Array.isArray(subject) || !this.isSubject?.(subject)) return value
+        if (role === 'image' && suppliesPath(subject))
+            return this.readSubjectFacet(subject, 'path')
+        const position = this.readSubjectFacet(subject, 'position')
+        const kind = subject === value ? 'point' : '-point'
+        if (this.reads?.node) this.reads.node.pointKind = kind
+        return position == null ? position : asKind(position, kind)
+    }
+
+    expression(ast, context, role, frame) {
         const reads = this.reads
         if (reads?.inputs && ast.meta?.expansion) {
             const { name, entry } = ast.meta.expansion
@@ -138,7 +167,7 @@ export class Evaluator {
         if (ast.type === 'access' || ast.type === 'access_call') {
             const name = this.run(ast.children[0], context, false, frame) + '.' + ast.value;
             if (ast.type === 'access_call') {
-                const args = ast.children.slice(1).map(child => this.run(child, context, false, frame));
+                const args = ast.children.slice(1).map(child => this.run(child, context, 'reference', frame));
                 if (args.some(arg => arg == null)) return null
                 if (this.resolveExternal) {
                     const result = this.readExternal(name, args);
@@ -187,19 +216,20 @@ export class Evaluator {
                 return this.readConstant(ast.value);
             } else {
 
-                if (argument && typeof ast.value === 'string' && !ast.value.includes('.')) {
-                    const being = this.resolveSubject?.(ast.value)
+                if (role && typeof ast.value === 'string' && !ast.value.includes('.')) {
+                    const being = this.resolveSubject?.(ast.value, reads)
                     if (this.isSubject?.(being)) {
                         if (this.reads) recordSource(this.reads, valueSource(ast.value, being))
                         return this.recordExternal(ast.value, null, being)
                     }
                 }
                 const entry = this.userEntry(ast.value, 1)
-                if ((entry || unaryBuiltins.has(ast.value)) && !this.owns?.(ast.value)) {
+                if ((entry || unaryBuiltins.has(ast.value)) && !this.owns?.(ast.value, reads)) {
                     const rule = entry ? new Rule(ast.value, entry) : unaryBuiltins.get(ast.value)
                     if (reads) {
                         if (entry || this.shadowable.has(ast.value)) observeDefinition(reads, ast.value, 1, entry)
-                        recordSource(reads, valueSource(ast.value, rule))
+                        if (role && this.resolveSubject) reads.live = true
+                        recordSource(reads, { kind: 'constant', value: rule })
                     }
                     return rule
                 }
@@ -218,9 +248,13 @@ export class Evaluator {
         } else if (ast.type === 'function') {
             const rule = this.callable(ast, context, frame)
             const entry = rule?.entry ?? this.userEntry(ast.value, ast.children.length)
-            if (!entry && ast.value === 'path') return constructPath(this, ast, context, frame)
-            const args = readArguments(ast.children, child => this.run(child, context, !!entry, frame), entry && this.domain)
-            if (!entry && (ast.value === 'stops' || ast.value === 'steps')) {
+            const traversal = !entry && (ast.value === 'steps' || ast.value === 'stops')
+            const path = !entry && ast.value === 'path'
+            if (reads && (traversal || path)) reads.node.type = 'construction'
+            if (path) return constructPath(this, ast, context, frame)
+            const read = this.operandReader(ast, context, frame, !!entry || ast.value.includes('.'))
+            const args = readArguments(ast.children, read, entry && this.domain)
+            if (traversal) {
                 const limit = this.traceMax
                 const build = ast.value === 'stops' ? xs => stops(xs, limit) : xs => steps(xs[0], xs[1], limit)
                 if (reads?.captured) reads.node.construct = build
@@ -229,8 +263,19 @@ export class Evaluator {
             if (rule) return this.applyRule(rule, args, context, reads?.node)
             return this.applyFunction(ast.value, args, context, entry, frame, reads?.node)
         }
-        const grouping = argument && (ast.type === 'point' || ast.type === 'vector')
-        return readOperation(ast, child => this.run(child, context, grouping, frame), this, this.domain)
+        const tuple = ast.type === 'point' || ast.type === 'vector'
+        const read = this.operandReader(ast, context, frame, tuple && role === 'reference')
+        return readOperation(ast, read, this, this.domain)
+    }
+
+    operandReader(ast, context, frame, binding) {
+        const roles = binding ? null : rolesFor(ast.value, ast.children.length)
+        return (child, i) => {
+            const role = binding ? 'reference' : roles?.[i]
+            const value = this.run(child, context, role, frame)
+            if (this.reads && role === 'image' && isPath(value)) this.reads.constructedPath = true
+            return value
+        }
     }
 
     callable(ast, context, frame) {
@@ -242,7 +287,7 @@ export class Evaluator {
         }
         const index = formal(frame, name)
         if (index === undefined && !isBoundParameter(context, name) && !ruleIn(context, name) &&
-            (this.tower.known(name) || !this.owns?.(name))) return
+            (this.tower.known(name) || !this.owns?.(name, this.reads))) return
         if (this.reads && index !== undefined) recordSource(this.reads, { kind: 'local', index })
         const value = index === undefined ? this.resolveContext(name, context) : parameterSlot(frame.args, index, this.domain)
         if (!(value instanceof Rule)) throw new DomainRefusal(name, 'a unary function', typeof value)
@@ -319,14 +364,20 @@ export class Evaluator {
         throw new Error(`Undefined function: ${func}`);
     }
 
-    recordExternal(key, args, value) {
-        if (this.reads) {
-            this.reads.inputs.push(['external', key, args ?? null, value])
-            if (this.reads.node?.source?.key !== key)
-                recordSource(this.reads, { kind: 'unavailable', key })
-            this.reads.captured?.set(this.reads.node.source, value)
+    recordExternal(key, args, value, property = null) {
+        const answer = property === null ? value : readParameterFacet(value, property, this.domain)
+        const reads = this.reads
+        if (reads) {
+            if (reads.node?.source?.key !== key) recordSource(reads, { kind: 'unavailable', key })
+            if (property === null) reads.inputs.push(['external', key, args ?? null, value])
+            else {
+                reads.live = true
+                reads.node.source.property = property
+                reads.inputs.push(['component', key, property, answer])
+            }
+            reads.captured?.set(reads.node.source, value)
         }
-        return value
+        return answer
     }
 
     readExternal(name, args) {

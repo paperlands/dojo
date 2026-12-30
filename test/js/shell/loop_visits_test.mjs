@@ -81,7 +81,9 @@ test('each value in the inline reel borrows only its own stroke, including repea
     const check = index => {
         const edge = [null, [0, 8], [8, 12], null, [12, 20]][index]
         if (!edge) return assert.equal(cue, null)
-        assert.deepEqual(cue.layers.map(layer => layer.kind), ['stroke-layer'])
+        const layers = field.state.watching ? ['stroke-layer', 'branch-measure'] : ['stroke-layer']
+        assert.deepEqual(cue.layers.map(layer => layer.kind), layers)
+        if (field.state.watching) assert.equal(cue.measure.value, overview.values[index])
         assert.deepEqual(cue.segments.map(s => [s.from[0], s.to[0]]), [edge])
     }
     for (const index of [1, 4, 3, 2, 0]) {
@@ -551,7 +553,8 @@ test('a resting turn keeps all 500 sweeps, lends one to the reel and exhales onl
     const source = 'fn angle\nloop 500 do\n  fw 1\n  rt angle\n  fn angle angle+29\nend'
     const { doc } = EditorState.create({ doc: source })
     let cue
-    const field = createWitnessField({ turtle: { setCue(_, value) { cue = value } } })
+    let now = 1000
+    const field = createWitnessField({ turtle: { setCue(_, value) { cue = value } }, now: () => now })
     const focus = createTermFocus()
     const site = { doc, head: doc.line(4).to, context: { line: 4 } }
     focus.rest(field, site, 1)
@@ -567,9 +570,12 @@ test('a resting turn keeps all 500 sweeps, lends one to the reel and exhales onl
     field.previewVisit(term, null)
     assert.equal(cue, all)
     const head = doc.line(3).to
+    now += 200
     focus(field, doc, { from: head, to: head, head }, 1)
     assert.equal(field.state.phase, 'idle')
     assert.equal(cue.layers[0].turns, all.turns)
+    assert.equal(cue.layers[0].envelope.intensity(now), .5)
+    assert.equal(cue.layers[0].envelope.spread(now + 100), all.envelope.spread(now))
     assert.ok(cue.animating(cue.startedAt))
     assert.equal(cue.active(cue.startedAt + 220), false)
     focus.rest(field, site, 1)

@@ -26,10 +26,10 @@ def walk seam start a b c d o g do
   turn q c r
   turn r d t
   seam start t o g
-  fn elbow p.position
-  fn bend q.position
-  fn heel r.position
-  fn tip t.position
+  fn elbow() p.position
+  fn bend() q.position
+  fn heel() r.position
+  fn tip() t.position
 end
 
 hide

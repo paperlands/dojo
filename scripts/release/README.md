@@ -224,6 +224,13 @@ overflow, a mid-instant, or a value that is not a walk — those stay
 `null` is a real reading, such as a bearing at coincidence. Do not treat it as
 zero. Runtime frames, functions, and chart metadata do not cross this boundary.
 
+For a top-level exact fraction or wide integer, `value` is its finite JavaScript
+number projection and `exact` is its canonical string, e.g.
+`{kind: 'value', value: 0.16666666666666666, exact: '1/6'}`. Prefer
+`answer.exact ?? String(answer.value)` for display. Subscriptions distinguish
+different exact readings even if their projections coincide. A non-finite
+projection remains `unsupported`.
+
 A proposal needs exactly three finite coordinates. On acceptance, `verdict.motion`
 reports world positions `before`, `requested`, `landed`, the displacement `delta`,
 and the unanswered vector `refusal` (requested minus landed). Native motion is

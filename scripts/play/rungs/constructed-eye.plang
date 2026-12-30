@@ -1,0 +1,15 @@
+let subject
+beColour steelblue
+fw 40
+rt 90
+fw 30
+jmpto 180 0 -60
+let handle
+
+let camera = flip(subject, handle)
+let camera.facing = subject
+let eye = camera
+
+let paper = camera + subject
+beColour coral
+let picture = cast(camera, world, paper, subject - camera)

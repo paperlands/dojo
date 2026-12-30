@@ -45,7 +45,7 @@ defmodule Dojo.Table do
   def last_meta({reg_key, target_node}, event) do
     case cached(reg_key, event, target_node) do
       nil -> fetch_state(reg_key, target_node, event, :last_meta)
-      cached -> Map.take(cached, [:path, :state, :time])
+      cached -> last_metadata(cached)
     end
   end
 
@@ -151,7 +151,7 @@ defmodule Dojo.Table do
     meta =
       case Map.get(last, event) do
         nil -> nil
-        store -> Map.take(store, [:path, :state, :time])
+        store -> last_metadata(store)
       end
 
     {:reply, meta, state}
@@ -238,8 +238,10 @@ defmodule Dojo.Table do
     :ok
   end
 
+  defp last_metadata(store), do: Map.take(store, [:path, :state, :time])
+
   defp project(reg_key, event, store) do
-    Cache.put({__MODULE__, :last, reg_key, event}, store, ttl: @ttl)
+    Cache.put({__MODULE__, :last, reg_key, event}, last_metadata(store), ttl: @ttl)
     :ok
   catch
     _, _ -> :ok

@@ -1,4 +1,7 @@
-import { AUTHORED, bindWorld } from '../../../assets/js/turtling/laws/authored.js'
+import { AUTHORED, bindWorld, makeAffineTerm } from '../../../assets/js/turtling/laws/authored.js'
+import { bindLaw } from '../../../assets/js/turtling/laws/replacement.js'
+import { checkAffineCombination } from '../../../assets/js/turtling/laws/affine_proof.js'
+import { parseProgram } from '../../../assets/js/turtling/parse.js'
 import { finite3 } from '../../../assets/js/turtling/laws/vec3.js'
 import { snapshotFact } from '../../../assets/js/turtling/observation.js'
 import { frameWorldTransform } from '../../../assets/js/turtling/scheduler.js'
@@ -17,6 +20,39 @@ export function captureCut(scheduler, roles) {
         points.push({ role, id: frame.id, position })
     }
     return snapshotFact({ status: 'captured', instant, revision, points })
+}
+
+export function readEquality(text, cut) {
+    const rows = parseProgram(text)
+    const [node] = rows
+    if (cut.status !== 'captured' || rows.length !== 1 || node.type !== 'Law' || node.value !== 'affine' ||
+        node.meta.factors?.length) throw Error('Expected one static affine equality on a captured paper')
+    const { subjects, weights, sections } = node.meta
+    const ids = new Map(cut.points.map(({role,id}) => [role,id]))
+    const refs = subjects.map(name => {
+        if (!ids.has(name)) throw Error('Unknown point: ' + name)
+        return ids.get(name)
+    })
+    const expression = makeAffineTerm(refs, weights, text, sections)
+    return bindLaw({feature:'affine', expression, owner:node.span})
+}
+
+export function minimalChoices(byMask) {
+    const masks = [...byMask.keys()]
+    return masks.filter(m => !masks.some(n => n!==m && (m & n)===n)).map(m => byMask.get(m))
+}
+
+export function signedSupports(goal, premises) {
+    if (premises.length > 4) throw Error('At most four premises on this paper')
+    const found = new Map()
+    for (const scale of [1,2]) for (let n = 0; n < 3 ** premises.length; n++) {
+        const weights = premises.map((_,i) => [0,1,-1][Math.floor(n / 3 ** i) % 3])
+        const mask = weights.reduce((m,w,i) => w ? m | 1<<i : m,0)
+        if (found.has(mask)) continue
+        if (checkAffineCombination(goal,premises,{weights,scale}).status==='derived')
+            found.set(mask,{ weights, scale })
+    }
+    return minimalChoices(found)
 }
 
 export function measureAtCut(cut, law) {

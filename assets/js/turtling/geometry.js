@@ -1,6 +1,9 @@
 import { DomainRefusal, KIND, asKind } from './mafs/tower.js'
+import { PathValue } from './mafs/value.js'
+import { cloneVec3 } from './vec3.js'
+import { multivectorKinds } from './mafs/clifford.js'
 import { toSpace } from './space.js'
-import { cross, dot, finite3 as finitePoint, len, sub } from './laws/vec3.js'
+import { cross, dot, finite3 as finitePoint, len, planeCast, planeReflection, sub } from './laws/vec3.js'
 import { dyadicUnits, dyadicValue, roundedDyadicRatio } from './mafs/dyadic.js'
 import { tracePoints } from './trace_builder.js'
 
@@ -18,33 +21,108 @@ export const isCrossing = (value) => speciesOf(value) === 'crossing'
 
 export const isGeometry = (value) => isPath(value) || isCrossing(value)
 
-const copyRun = (run) => run.map((place) => [place[0], place[1], place[2]])
-const copyRuns = (runs) => Object.freeze(runs.map(copyRun))
-
 export function makePath(runs = []) {
-    return tag({ runs: copyRuns(runs) }, 'path')
+    return new PathValue(runs)
 }
 
+export function installPathActions(tower) {
+    function spatial(op, value) {
+        const p = toSpace(value)
+        if (!p || value.length > 3) throw new DomainRefusal(op, 'finite coordinates in space', value)
+        return p
+    }
+
+    function mapImage(op, source, transform, dimension = 3) {
+        const visit = p => {
+            const q = transform(p)
+            if (!finitePoint(q)) throw new DomainRefusal(op, 'a finite image', q)
+            return q
+        }
+        if (!isPath(source)) return asKind(visit(spatial(op,source)).slice(0,dimension), 'point')
+        return new PathValue(source.runs, visit)
+    }
+
+    function cast(light, source, sheet = [0,0,0], normal = [0,0,1]) {
+        const parallel = tower.typeOf(light) === 'vector'
+        const project = planeCast(spatial('cast', light), spatial('cast', sheet), spatial('cast', normal), parallel)
+        if (!project)
+            throw new DomainRefusal('cast', parallel ? 'a direction across the plane' : 'an eye off the plane', light)
+        return mapImage('cast', source, p => {
+            const image = project(p)
+            if (!image) throw new DomainRefusal('cast', 'a sightline reaching the plane in front of the eye', p)
+            return image
+        })
+    }
+
+    function mirror(normal, source, pivot) {
+        const flip = planeReflection(spatial('flip', normal))
+        if (!flip) throw new DomainRefusal('flip', 'a nonzero normal', normal)
+        const origin = pivot && spatial('flip', pivot)
+        const dimension = Math.max(normal.length, source.length ?? 3, pivot?.length ?? 0)
+        return mapImage('flip', source, p => flip(p,origin), dimension)
+    }
+
+    function image(g, source, pivot) {
+        const n = g.dimension ?? 3
+        const center = pivot ? spatial('act', pivot) : [0,0,0]
+        if (n < 1 || n > 3) throw new DomainRefusal('act', 'a transformation in space', n)
+        const columns = [[1,0,0], [0,1,0], [0,0,1]].map((axis,i) =>
+            i < n ? toSpace(tower.apply('act', g, axis.slice(0,n))) : axis)
+        if (columns.some(v => !v)) throw new DomainRefusal('act', 'a finite transformation', g)
+        const [a,b,c] = columns
+        return mapImage('act', source, point => {
+            const [x,y,z] = sub(point,center)
+            return center.map((o,i) => o + a[i]*x + b[i]*y + c[i]*z)
+        })
+    }
+
+    function reflect(p,path) {
+        const center = spatial('flip', p)
+        return mapImage('flip', path, x => center.map((c,i) => c + (c - x[i])))
+    }
+
+    tower.kind('path', isPath)
+    tower.define('act', ['point','path'], reflect)
+    tower.define('flip', ['point','path'], reflect)
+    tower.define('act', ['translation','path'], (t,path) => {
+        const delta = spatial('act', t.offset)
+        return mapImage('act', path, x => delta.map((d,i) => x[i] + d))
+    })
+    for (const kind of ['number', 'vector', ...multivectorKinds]) {
+        const apply = kind === 'vector' ? mirror : image
+        tower.define('act', [kind, 'path'], apply)
+        tower.define('act', [kind, 'path', 'point'], apply)
+        tower.define('act', [kind, 'path', 'vector'], apply)
+    }
+    for (const target of ['point','path']) {
+        tower.define('flip', ['vector',target], mirror)
+        tower.define('flip', ['vector',target,'point'], mirror)
+        for (const light of ['point','vector']) {
+            tower.define('cast', [light,target], cast)
+            tower.define('cast', [light,target,'point'], cast)
+            tower.define('cast', [light,target,'point','vector'], cast)
+        }
+    }
+    return tower
+}
 export function pathFromTrace(cut, project) {
     let runs
-    return tag({ get runs() {
+    return Object.freeze(tag({ get runs() {
         if (cut.truncatedAtTail) throw new Error(`No path: trace exceeded its bound of ${cut.pointCount} places`)
         if (!runs) {
-            runs = []
-            for (const { pt, cont } of tracePoints(cut)) recordPlace(runs, project(pt), cont)
-            Object.freeze(runs)
+            const visits = []
+            for (const { pt, cont } of tracePoints(cut)) recordPlace(visits, cloneVec3(project(pt)), cont)
+            visits.forEach(Object.freeze)
+            runs = Object.freeze(visits)
         }
         return runs
-    } }, 'path')
+    } }, 'path'))
 }
 export function makeCrossing(points = []) {
-    return tag({ points: Object.freeze(copyRun(points)) }, 'crossing')
+    return tag({ points: Object.freeze(points.map(cloneVec3)) }, 'crossing')
 }
 
-export function snapshotPath(runs = []) {
-    const immutable = Object.isFrozen(runs) && runs.every(run => Object.isFrozen(run) && run.every(Object.isFrozen))
-    return immutable ? tag({ runs }, 'path') : makePath(runs)
-}
+export const snapshotPath = makePath
 
 export function recordPlace(runs, point, extend) {
     const last = runs.length ? runs[runs.length - 1] : null

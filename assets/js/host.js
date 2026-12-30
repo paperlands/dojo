@@ -3,6 +3,7 @@ import { completionOf, createRunWatch, halt, refuse } from "./turtling/run.js"
 import { projectPoint, unprojectRay } from "./turtling/view_snapshot.js"
 import { normalizeInput } from "./turtling/orbit.js"
 import { isPath } from "./turtling/geometry.js"
+import { projected } from "./turtling/numerics.js"
 
 export { projectPoint, unprojectRay }
 
@@ -39,7 +40,7 @@ function publicWalk(value) {
 
 function publicAnswer(answer) {
     if (answer.kind !== 'value') return Object.freeze({ ...answer })
-    const value = answer.value
+    const value = projected(answer.value)
     if (isPath(value)) {
         const walk = publicWalk(value)
         if (!walk) return Object.freeze({ kind: 'unsupported', message: 'value is not a walk of finite places' })
@@ -50,8 +51,10 @@ function publicAnswer(answer) {
         if (!copy.every(Number.isFinite)) return Object.freeze({ kind: 'unsupported', message: 'value is not a finite vector' })
         return Object.freeze({ kind: 'value', value: Object.freeze(copy) })
     }
-    if (value !== null && typeof value === 'number' && !Number.isFinite(value))
+    if (typeof value === 'number' && !Number.isFinite(value))
         return Object.freeze({ kind: 'unsupported', message: 'value is not finite' })
+    if (typeof value === 'number' && typeof answer.value !== 'number')
+        return Object.freeze({ kind: 'value', value, exact: String(answer.value) })
     if (value !== null && !['number', 'string', 'boolean'].includes(typeof value))
         return Object.freeze({ kind: 'unsupported', message: 'value is not a plain scalar' })
     return Object.freeze({ kind: 'value', value })
@@ -63,7 +66,7 @@ function samePlaces(a, b) {
 }
 
 function sameAnswer(a, b) {
-    if (!a || a.kind !== b.kind || a.message !== b.message) return false
+    if (!a || a.kind !== b.kind || a.message !== b.message || a.exact !== b.exact) return false
     if (Array.isArray(a.value) && Array.isArray(b.value)) {
         if (a.value.some(Array.isArray) || b.value.some(Array.isArray))
             return a.value.length === b.value.length && a.value.every((run, i) => samePlaces(run, b.value[i]))

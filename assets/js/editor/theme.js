@@ -23,15 +23,15 @@ const cursorStyles = (backgroundColor, color) => ({
         marginTop: '0.25em',
     },
     '&.cm-focused .cm-line:has(.cm-block-caret)': { caretColor: 'transparent' },
-    '&.cm-focused .cm-block-caret': {
+    '&.cm-focused:not([data-number-scrubbing]) .cm-block-caret': {
         '--caret-ink': backgroundColor,
         backgroundColor,
         color,
         textShadow: 'none',
         boxShadow: `0 0 0.45em color-mix(in srgb, ${backgroundColor} 36%, transparent)`,
     },
-    '&.cm-focused .cm-block-caret *': { color: 'inherit', textShadow: 'none' },
-    '&.cm-focused .cm-block-end:has(+ .cm-proposal-ghost)': {
+    '&.cm-focused:not([data-number-scrubbing]) .cm-block-caret *': { color: 'inherit', textShadow: 'none' },
+    '&.cm-focused:not([data-number-scrubbing]) .cm-block-end:has(+ .cm-proposal-ghost)': {
         backgroundColor: 'transparent',
         boxShadow: `inset 0 0 0 1px ${backgroundColor}`,
     },
@@ -355,6 +355,11 @@ const completionStyles = ({ shadow, facetColor, boldKeywords }) => ({
         borderRadius: '2px',
         boxShadow: 'inset 0 -1px 0 color-mix(in oklch, var(--color-primary) 45%, transparent)',
     },
+    '&[data-number-scrubbing] .cm-content': { caretColor: 'transparent' },
+    '&[data-number-scrubbing] .cm-matchingBracket': { backgroundColor: 'transparent', outline: 'none' },
+    '&[data-number-scrubbing] .cm-activeLine, &[data-number-scrubbing] .cm-activeLineGutter': {
+        backgroundColor: 'transparent',
+    },
     '.cm-number-scrub-hover': {
         cursor: 'ew-resize',
         textDecoration: 'underline dotted color-mix(in oklch, var(--helios-sun, var(--color-primary)) 72%, transparent)',
@@ -449,7 +454,7 @@ const abbottDark = ({ EditorView, HighlightStyle, syntaxHighlighting, tags }) =>
             cursor:     'pointer',
         },
 
-        '&.cm-focused .cm-matchingBracket': {
+        '&.cm-focused:not([data-number-scrubbing]) .cm-matchingBracket': {
             backgroundColor: 'oklch(0.188 0.0813 315.13 / 0.8)',
             color: 'oklch(0.992 0.015 100)',
             fontWeight:  'bold',
@@ -465,7 +470,7 @@ const abbottDark = ({ EditorView, HighlightStyle, syntaxHighlighting, tags }) =>
             background: '#f80450',
             color:      '#231c14',
         },
-        '.cm-matched-block .cm-indent-guide': {
+        '&:not([data-number-scrubbing]) .cm-matched-block .cm-indent-guide': {
             backgroundImage: 'linear-gradient(to right, oklch(0.992 0.015 100 / 0.6) 1px, transparent 1px)',
         },
 
@@ -614,7 +619,7 @@ const everforestLight = ({ EditorView, HighlightStyle, syntaxHighlighting, tags 
             cursor: 'pointer',
         },
 
-        '&.cm-focused .cm-matchingBracket': {
+        '&.cm-focused:not([data-number-scrubbing]) .cm-matchingBracket': {
             backgroundColor: 'oklch(92.43% 0.1151 95.75 / 0.8)',
             color: 'oklch(0.088 0.0413 315.13)',
             fontWeight: 'bold',

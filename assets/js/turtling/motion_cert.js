@@ -1,7 +1,7 @@
 import { liveIn } from "./frame.js"
 import { findReferenceFrame, worldTransform, frameWorldTransform } from "./frame_tree.js"
 import { toLocalPose, toWorldPose } from "./localize.js"
-import { SE3 } from "./se3.js"
+import { SE3, cloneQuat } from "./se3.js"
 
 function poseReference(frame, ref) {
     if (ref === 'parent') return frame.parent ? worldTransform(frame.parent) : SE3.identity()
@@ -25,6 +25,14 @@ function statePose(frame, ref, worldPose) {
 export const isThenable = (v) =>
     v !== null && (typeof v === 'object' || typeof v === 'function') && typeof v.then === 'function'
 
+function copyPose(pose) {
+    if (!pose) return pose
+    const { position, rotation } = pose
+    return {
+        position: Array.isArray(position) ? [...position] : position,
+        rotation: rotation && cloneQuat(rotation),
+    }
+}
 export function interpretReply(raw, refusalStroke) {
     if (raw === null || typeof raw !== 'object') {
         return { kind: 'fault', message: `motion responder returned ${raw === null ? 'null' : typeof raw}; expected a verdict object` }
@@ -47,22 +55,22 @@ export function interpretReply(raw, refusalStroke) {
         if (!member?.frame || !member.transform || !Array.isArray(member.transform.position)) {
             return { kind: 'fault', message: 'component member needs a frame and a transform.position' }
         }
-        members.push({ frame: member.frame, pose: member.transform })
+        members.push({ frame: member.frame, pose: copyPose(member.transform) })
     }
-    return { kind: 'accept', pose: raw.transform, component: members }
+    return { kind: 'accept', pose: copyPose(raw.transform), component: members }
 }
 
-export function motionDestination(frame, registry) {
-    if (frame?.installation !== true) return frame
-    const receiver = frame.receiver
-    return receiver && liveIn(registry, receiver) ? receiver : null
-}
 
 export function motionAttempt(writer, destination, request) {
     return { writer, destination, request: { ...request, frame: destination } }
 }
 
-export const requestShell = (attempt) => ({ ...attempt.request })
+export function requestShell({ request }) {
+    const { from, requested, screw } = request
+    const copy = { ...request, from: copyPose(from), requested: copyPose(requested) }
+    if (screw) copy.screw = { ...screw, omegaRad: [...screw.omegaRad], vDisp: [...screw.vDisp] }
+    return copy
+}
 
 const candidateEntries = (verdict, attempt) =>
     [{ frame: attempt.destination, pose: verdict.pose }, ...verdict.component]
@@ -94,7 +102,7 @@ function certifyEdits(verdict, attempt, registry) {
 
 function certifyRights(verdict, attempt, validate) {
     if (!validate) return verdict
-    const entries = candidateEntries(verdict, attempt)
+    const entries = candidateEntries(verdict, attempt).map(({ frame, pose }) => ({ frame, pose: copyPose(pose) }))
     try {
         if (validate({ request: requestShell(attempt), writer: attempt.writer, entries, entriesRef: attempt.request.ref ?? 'own' }) !== true) {
             return { kind: 'fault', message: 'motion responder proposed geometry that fails independent validation' }
@@ -107,23 +115,21 @@ function certifyRights(verdict, attempt, validate) {
 
 export function normalizeDeclared(verdict, attempt) {
     if (verdict.kind !== 'accept') return verdict
-    verdict.ref = attempt.request?.ref ?? null
-    verdict.stated = verdict.ref !== null
-    if (verdict.stated && verdict.ref !== 'own') {
-        let toOwn = null
-        try {
-            toOwn = (frame, pose) => {
-                const world = expressPose(frame, verdict.ref, pose)
-                if (!world) throw new Error(`no frame named '${verdict.ref}' to state a position against`)
-                return toLocalPose(worldTransform(frame), world)
-            }
-            verdict.pose = toOwn(attempt.destination, verdict.pose)
-            verdict.component = verdict.component.map((m) => ({ ...m, pose: toOwn(m.frame, m.pose) }))
-        } catch (error) {
-            return { kind: 'unresolved', message: error.message }
-        }
+    const ref = attempt.request?.ref ?? null
+    const stated = ref !== null
+    if (!stated || ref === 'own') return { ...verdict, ref, stated }
+    const toOwn = (frame, pose) => {
+        const world = expressPose(frame, ref, pose)
+        if (!world) throw new Error(`no frame named '${ref}' to state a position against`)
+        return toLocalPose(worldTransform(frame), world)
     }
-    return verdict
+    try {
+        const pose = toOwn(attempt.destination, verdict.pose)
+        const component = verdict.component.map(m => ({ ...m, pose: toOwn(m.frame, m.pose) }))
+        return { ...verdict, ref, stated, pose, component }
+    } catch (error) {
+        return { kind: 'unresolved', message: error.message }
+    }
 }
 
 export function certifyFinal(verdict, attempt, registry, validate) {
@@ -131,7 +137,8 @@ export function certifyFinal(verdict, attempt, registry, validate) {
     const structural = certifyEdits(verdict, attempt, registry)
     if (structural.kind !== 'accept') return structural
     const rights = certifyRights(declaredCandidate(verdict, attempt.destination), attempt, validate)
-    return rights.kind === 'accept' ? verdict : rights
+    if (rights.kind !== 'accept') return rights
+    return validate ? certifyEdits(verdict, attempt, registry) : verdict
 }
 
 export function refuseMalformedProposal(verdict, attempt) {

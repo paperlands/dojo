@@ -74,7 +74,7 @@ test('a readout can settle without a pose publication or waking another frame', 
     scheduler.readouts.register(host.id, 'observation', {
         scope: host, capture: () => A.transform.deref().position[0], build: value => value,
     })
-    scheduler.refreshReadoutsAt(scheduler.lastTickTime)
+    scheduler.readouts.recompute()
     assert.equal(cut().coverage, 'unsettled')
     const seen = []
     const off = scheduler.onAcceptedChange(() => seen.push(cut()))

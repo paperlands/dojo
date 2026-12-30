@@ -1,4 +1,5 @@
 import { slotCaption } from "../../turtling/forms.js"
+import { witnessClosed } from "../../turtling/witness.js"
 import { sameViewProjection } from "../../turtling/view_snapshot.js"
 import { createWalkDisplay } from "./walk-display.js"
 import { solveRayOnOccurrencePose, supportsRayOccurrence } from "../../turtling/pointer_field.js"
@@ -6,6 +7,7 @@ import {
     applyCheckedSplice,
     captureConditions,
     createSourceSnapshot,
+    createTrialFrontier,
     runTrial,
 } from "../../turtling/trial_reading.js"
 import { latestFrame, PREVIEW_CAPS, readWalkReference } from "./walk-preview.js"
@@ -118,6 +120,7 @@ export function createSlotAudition({
         detachCanvas()
         lastMoveEvent = null
         generation += 1
+        session?.frontier?.close()
         session = null
         display.clear()
     }
@@ -152,7 +155,7 @@ export function createSlotAudition({
         const matching = state?.phase === "active" && state.docRevision === docRevision &&
             state.selectedSighting?.line === open.line && state.witness?.experiment?.source === docText &&
             state.witness.basisDigest === reference.baseline.witness.basisDigest &&
-            [state.witness, reference.baseline.witness].every(w => !w.filtered && !w.truncated) &&
+            [state.witness, reference.baseline.witness].every(witnessClosed) &&
             state.visits.length === reference.count
         const next = reference.at(matching ? state.visitIndex : occurrenceIndex)
         if (next.pivotPose && next.sighting !== reference.sighting) resetAim(next)
@@ -201,7 +204,8 @@ export function createSlotAudition({
             return Object.freeze({ ok: false, reason: reference.baseline.reason ?? "no-reached-occurrence" })
         }
 
-        session = { ...target, view, reference, generation: ++generation, lastText: null }
+        session = { ...target, view, reference, generation: ++generation, lastText: null,
+            frontier: createTrialFrontier(inputs.conditions) }
         refreshVisit()
         const owner = session
         offView = turtle?.onViewFrame?.(({ view }) => {
@@ -230,7 +234,7 @@ export function createSlotAudition({
         const replacement = session.open.needsLeadingSpace ? ` ${text}` : text
         if (replacement === session.lastText) return display.reaim(solved, x, y)
 
-        const { snapshot, conditions } = session.reference.baseline
+        const { snapshot } = session.reference.baseline
         const spliced = applyCheckedSplice(snapshot, {
             from: session.head,
             to: session.head,
@@ -239,7 +243,7 @@ export function createSlotAudition({
         })
         if (!spliced.ok) return false
 
-        const candidateTrial = runTrial(spliced.toSnapshot, conditions, { witness: true, terms: true })
+        const candidateTrial = session.frontier.read(spliced.toSnapshot, { witness: true, terms: true })
         if (!current(expectedGen)) return false
         if (candidateTrial.status !== "ready") {
             resetAim(session.reference)

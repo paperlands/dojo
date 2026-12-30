@@ -1,7 +1,7 @@
 import { RAIL_CENTER, RAIL_WIDTH, railEndMs, snapOrigin } from './sill-rail.js'
 import {
     readingSource, encounterIndex, encounterOrder, instantSlice, isTimeCompatible, runLabel,
-    stepEncounter, stepFromTime, visitIndexAtTime,
+    stepEncounter, stepFromTime, visitIndexAtTime, witnessCapped,
 } from '../turtling/witness.js'
 import { canAdoptPlayback, playbackEvidence } from '../editor/playback-evidence.js'
 import { walkOf } from '../editor/parameter-passage.js'
@@ -73,12 +73,13 @@ export function visitAxis(field, play = null) {
     if (!key) return null
     const series = field.comparison?.(state) ?? state
     const observation = observeVisit(state, series)
+    if (!observation) return null
     const { index: visitIndex, count: length, term, reading, sighting: selectedSighting } = observation
     const { caller } = state
     const at = visitIndex ?? -1
-    if (series.unaligned) return null
     const { values, ghost = null, preview } = series
-    if (state.following || (state.watching && state.question?.onTime)) {
+    const untimed = play?.timed === false
+    if (!untimed && (state.following || (state.watching && state.question?.onTime))) {
         const view = playbackEvidence(state, play)
         const selected = view.selected
         const evidence = view.linked || view.held
@@ -152,7 +153,7 @@ export function visitAxis(field, play = null) {
             : word === 'lt' ? 'Turn left' : word === 'rt' ? 'Turn right' : 'Turn'
         const count = `${step + 1}/${end + 1}`
         return {
-            ...seriesAxis({ key: walk, at: step, end, values: walk.values, first: 1, profile: !play }),
+            ...seriesAxis({ key: walk, at: step, end, values: walk.values, first: 1, profile: !play || untimed }),
             ...actorInfo(state.witness, walk.steps[step].move ?? selectedSighting, state.visits),
             observation, reading, count, hasWitness: false, canSeekVisit: false,
             label: direction, description: `${direction} · move ${count} · ${term.label} = ${reading.number}`,
@@ -170,12 +171,12 @@ export function visitAxis(field, play = null) {
     const isLoopPass = !!selectedSighting && state.line === selectedSighting.turn?.line
     const label = term?.label || term?.text || (isLoopPass ? 'loop' : selectedSighting?.nodeValue)
     const count = visitIndex === null ? `${length} visits`
-        : caller ? inputLabel(caller, at) : `${at + 1}/${length}${state.witness?.truncated ? '+' : ''}`
+        : caller ? inputLabel(caller, at) : `${at + 1}/${length}${witnessCapped(state.witness) ? '+' : ''}`
     const kind = preview || probe ? 'Preview' : state.phase === 'holding' ? 'Editing' : caller ? 'Trial' : 'Detached'
     const end = length - 1
     const axis = seriesAxis({
         key, at, end, values, ghost, first: caller ? 0 : 1, origin: time.pinAt, written: state.values,
-        profile: !play && !caller && length > 1,
+        profile: (!play || untimed) && !caller && length > 1,
         rows: caller ? null : state.visits,
         focusOwner: selectedSighting?.owner ?? null,
     })

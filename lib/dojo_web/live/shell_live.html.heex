@@ -550,7 +550,7 @@
         </div>
         <div
           id="session-tools"
-          class="relative font-mono right-2 text-primary bg-transparent rounded px-2 py-1 w-full max-w-xs"
+          class="relative font-mono right-2 text-primary bg-transparent rounded px-2 py-1 w-full max-w-xs lg:max-w-md"
         >
           <div
             dir={Session.dir(@locale)}
@@ -578,7 +578,7 @@
                 </span>
               </span>
 
-              <span class="ms-[1ch] hidden sm:block">
+              <span class="ms-[1ch] hidden truncate sm:block">
                 {Session.t(@locale, "to %{clan}'s shell", clan: to_titlecase(@clan))}
               </span>
               <.connection_dot />

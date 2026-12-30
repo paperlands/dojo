@@ -1,0 +1,45 @@
+hide
+def repeat ink step n do
+  path ink
+  when n>1 do
+    repeat step(ink) step n-1
+  end
+end
+
+fn floor(p) flip([0,1],p)
+fn diagonal(p) flip([1,-1],p)
+fn seam(p) flip([1,1],p,(100,0))
+
+fn turn(p) diagonal(floor(p))
+fn back(p) floor(diagonal(p))
+fn glide(p) seam(back(p))
+fn across(p) glide(glide(p))
+fn rise(p) turn(across(back(p)))
+
+def bird cut do
+  path cut
+  goto 0 100
+  path turn(cut)
+  path (80,-4) (83,-2) (80,0) (77,-2) (80,-4)
+  path (88,-8) (90,3)
+  path (23,19) (58,12) (43,30) (13,56)
+  path (28,23) (42,19) (18,44)
+end
+
+jmpto 26 -21
+let tip
+let tip.x = 26
+let tip.y >= -34
+let tip.y <= -12
+let tip.z = 0
+jmpto 0 0
+
+color coral
+let edge = path((0,0),(10,6),(26,tip.y),(24,-7),(36,-15),(34,-4),(46,-9),(45,-1),(58,-3),(70,-13),(80,-15),(88,-8),(100,0))
+let swift = bird edge
+color teal
+let wheel = repeat swift.path turn 4
+let cell = repeat wheel.path seam 2
+let corner = (-100,-100)*(0,0)
+let row = repeat act(corner,cell.path) across 3
+let flock = repeat row.path rise 3

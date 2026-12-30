@@ -36,7 +36,7 @@ export function validAction(action) {
     switch (action.kind) {
     case "translation": return finite3(action.by)
     case "sphere": return unitQuat(action.rotation)
-    case "circle": return finite3(action.phaseVector)
+    case "circle": return finite3(action.phaseVector) && (action.slide === undefined || action.slide === 'first' || action.slide === 'opposite')
     case "cone": return Number.isFinite(action.angle) && Number.isFinite(action.height)
     default: return false
     }
@@ -50,7 +50,7 @@ export function copyAction(action) {
         kind: "sphere",
         rotation: { w: action.rotation.w, x: action.rotation.x, y: action.rotation.y, z: action.rotation.z },
     }
-    case "circle": return { kind: "circle", phaseVector: [...action.phaseVector] }
+    case "circle": return { kind: "circle", phaseVector: [...action.phaseVector], ...(action.slide ? { slide: action.slide } : {}) }
     case "cone": return { kind: "cone", angle: action.angle, height: action.height }
     default: return null
     }

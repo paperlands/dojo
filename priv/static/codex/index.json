@@ -376,12 +376,29 @@
       "prim-rt",
       "prim-loop",
       "prim-wait",
-      "prim-color"
+      "prim-color",
+      "prim-trace"
     ],
     "backlinks": [
       "frag-roundness",
+      "prim-trace",
       "prim-world"
     ]
+  },
+  "frag-the-language-of-drawing": {
+    "name": "the-language-of-drawing",
+    "title": "The Language of Drawing",
+    "type": "pattern",
+    "theme": "Form Movement",
+    "invariance": "tentative",
+    "state": "interwoven",
+    "toward": "codex-vision-movement",
+    "tags": [
+      "form",
+      "movement",
+      "drawing"
+    ],
+    "links": []
   },
   "frag-the-looking-glass": {
     "name": "the-looking-glass",
@@ -561,6 +578,7 @@
       "gettingstarted",
       "prim-faceto",
       "prim-let",
+      "prim-trace",
       "prim-world"
     ]
   },
@@ -1005,7 +1023,8 @@
       "prim-goto",
       "prim-jmp",
       "prim-jmpto",
-      "prim-state"
+      "prim-state",
+      "prim-trace"
     ]
   },
   "prim-position": {
@@ -1184,6 +1203,27 @@
       "prim-world"
     ]
   },
+  "prim-trace": {
+    "name": "primitives/control/trace",
+    "title": "trace — The Owl's Feather",
+    "type": "primitive",
+    "primitive": "member",
+    "of": "codex-prim-ambient",
+    "toward": "codex-vision-movement",
+    "tags": [
+      "control",
+      "movement"
+    ],
+    "links": [
+      "frag-the-lancers-heart",
+      "prim-as",
+      "prim-world",
+      "prim-path"
+    ],
+    "backlinks": [
+      "frag-the-lancers-heart"
+    ]
+  },
   "prim-wait": {
     "name": "primitives/command/wait",
     "title": "wait — The Beat",
@@ -1266,6 +1306,7 @@
       "prim-let",
       "prim-state",
       "prim-time",
+      "prim-trace",
       "prim-when"
     ]
   }

@@ -2072,7 +2072,6 @@ describe("mounted Outer draft playback", () => {
             materials: createMaterialCache(), requestRender() {}, viewOffset: () => SE3.identity(),
         }, { focus: createFocus(scheduler), createText: () => { throw Error("no labels") } })
         turtle.compositor = compositor
-        scheduler.root._onSeatChange = () => compositor.verifyHold()
         const { register } = await import("../../../assets/js/hooks/shell/term-cell.js")
         const term = { drafting: () => true }
         const release = register("outershell", term)

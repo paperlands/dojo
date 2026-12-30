@@ -30,7 +30,6 @@ function rig(source = "fw 10\nwait 1\nfw 5", opts) {
         createText() { throw Error("fixture has no labels") },
     })
     const turtle = { scheduler, compositor }
-    scheduler.root._onSeatChange = () => compositor.verifyHold()
     scheduler.hotSwapChild("A", fork("A", source))
     scheduler.tick(0)
     return { turtle, scheduler, compositor }
@@ -50,6 +49,91 @@ function dialFor(rig, over = {}) {
 }
 
 describe("a pause is this surface's lease, not a global flag", () => {
+    test('a catch measures execution order until the walk actually spends time', () => {
+        const r = rig('fw 1')
+        const source = 'fw 100\nrt 90\n\nloop 2 do\n fw 100\nend\nwait 0.1\nfw 1'
+        r.scheduler.hotSwapChild('A', fork('A', source), { fresh: true, deferStart: true })
+        const { dial } = dialFor(r)
+        for (const line of [2, 5, 7, 8]) dial.catchLine(line)
+        for (const step of [2, 4, 5, 6]) {
+            r.compositor.advance(0)
+            const view = dial.read()
+            assert.ok(view.caught)
+            assert.equal(view.step, step)
+            assert.equal(view.timed, false)
+            assert.equal(view.canScrub, false)
+            assert.equal(view.scrubTo(10), false)
+            assert.ok(view.resume())
+        }
+        r.compositor.advance(0)
+        r.compositor.advance(100)
+        assert.ok(dial.read().caught)
+        assert.equal(dial.read().timed, true)
+        assert.equal(dial.read().canScrub, true)
+        assert.equal(dial.read().ms, 100)
+    })
+    test('breakpoints follow execution order; changing another line does not release a hit', () => {
+        const r = rig('wait 0.1\nfw 2\nrt 90\nfw 4\n')
+        const { dial } = dialFor(r)
+        const hits = () => dial.catchReadings().filter(mark => mark.hit).map(mark => mark.line)
+        for (const line of [4, 5, 2]) dial.catchLine(line)
+        assert.equal(dial.catchReadings().find(mark => mark.line === 5).available, false)
+        r.compositor.advance(0)
+        r.compositor.advance(100)
+        assert.deepEqual(hits(), [2])
+        dial.catchLine(3)
+        dial.catchLine(5)
+        assert.deepEqual(hits(), [2])
+        assert.ok(dial.read().resume())
+        r.compositor.advance(110)
+        assert.deepEqual(hits(), [3])
+        assert.deepEqual(r.scheduler.root.children.get('A').transform.deref().position, [2, 0, 0])
+        dial.catchLine(3)
+        r.compositor.advance(120)
+        assert.deepEqual(hits(), [4])
+        assert.notEqual(r.scheduler.root.children.get('A').transform.deref().rotation.w, 1)
+        assert.deepEqual(dial.catchReadings().map(mark => mark.line), [4, 2])
+    })
+
+    test('one Hand move can stop at successive dependent lets in the same instant', () => {
+        const r = rig('let B\nlet amount = B.x + 1\nlet twice = amount * 2\nlet P = (twice, 0, 0)')
+        const { dial } = dialFor(r)
+        for (const line of [4, 3, 2]) dial.catchLine(line)
+        const p = r.scheduler.root.children.get('A').children.get('P')
+        assert.equal(r.scheduler.proposePlace(['A', 'B'], [3, 0, 0], r.scheduler.motionRevision, 'A').kind, 'accept')
+        for (const line of [2, 3, 4]) {
+            r.compositor.advance(0)
+            assert.deepEqual(dial.catchReadings().filter(m => m.hit).map(m => m.line), [line])
+            assert.equal(dial.read().step, 3 + line)
+            assert.equal(p.transform.deref().position[0], 2)
+            assert.ok(dial.read().resume())
+        }
+        r.compositor.advance(0)
+        assert.equal(p.transform.deref().position[0], 8)
+        assert.ok(r.scheduler.done)
+    })
+
+    test('an idle let still catches the Hand, and Continue resolves it without replaying', () => {
+        const r = rig('let B\nlet P = (B.x, 0, 0)')
+        const { dial, state } = dialFor(r)
+        const p = r.scheduler.root.children.get('A').children.get('P')
+        assert.ok(r.scheduler.done)
+        dial.catchLine(2)
+        r.compositor.advance(0)
+        r.compositor.advance(100)
+        for (const x of [3, 6]) {
+            assert.equal(r.scheduler.proposePlace(['A', 'B'], [x, 0, 0], r.scheduler.motionRevision, 'A').kind, 'accept')
+            r.compositor.advance(100)
+            assert.ok(dial.read().caught)
+            assert.equal(dial.read().timed, false, 'idle wall time is not execution time')
+            assert.equal(p.transform.deref().position[0], x - 3)
+            assert.ok(dial.read().resume())
+            r.compositor.advance(100)
+            assert.equal(p.transform.deref().position[0], x)
+        }
+        assert.equal(state.reseats, 0)
+    })
+
     test("pause takes it, resume releases exactly that lease", () => {
         const r = rig()
         const { dial } = dialFor(r)
@@ -388,12 +472,13 @@ describe("the paused comparison has one lifetime", () => {
     }
 
     function comparisonRig() {
-        const r = rig(undefined, { trace: true })
+        const initial = "fw 10\nwait 0.4\nfw 0\nwait 0.6\nfw 5"
+        const r = rig(initial, { trace: true })
         const { compositor, scheduler, turtle } = r
         const moon = createMoonlight({ scheduler: () => scheduler, compositor: () => compositor })
         Object.defineProperty(turtle, "moonState", { get: () => moon.state })
         Object.assign(turtle, { freezeMoonlight: moon.freeze, dismissMoonlight: moon.dismiss, exhaleMoonlight: moon.clear })
-        let doc = "fw 10\nwait 1\nfw 5"
+        let doc = initial
         const swap = ({ keepMoon, atMs }, prepare) => {
             scheduler.hotSwapChild("A", fork("A", doc), {
                 fresh: true,
@@ -427,6 +512,8 @@ describe("the paused comparison has one lifetime", () => {
         assert.equal(moon.state.count, 0)
         assert.equal(dial.read().scrubTo(800), true)
         assert.equal(moon.state.count, 0)
+        assert.equal(dial.read().scrubTo(500), true)
+        assert.equal(moon.state.count, 0, "an in-interval backward scrub observes without replaying")
         assert.equal(dial.read().scrubTo(300), true)
         assert.ok(moon.state.count > 0)
         assert.equal(dial.read().goToOrigin(), true)
@@ -549,6 +636,12 @@ describe("the paused comparison has one lifetime", () => {
         assert.equal(after.baseline, null)
     })
 
+    test('mapped breakpoints drop deleted lines and merge rows joined by an edit', () => {
+        const { dial } = dialFor(rig())
+        for (const line of [1, 2, 3, 4]) dial.catchLine(line)
+        dial.docMoved({ lines: [2, null, 3, 3] })
+        assert.deepEqual(dial.catchReadings().map(mark => mark.line), [2, 3])
+    })
     test("a doc edit moves the catch line instead of cancelling it", () => {
         const r = rig()
         const { dial } = dialFor(r)
@@ -560,8 +653,8 @@ describe("the paused comparison has one lifetime", () => {
         assert.equal(dial.catchReading(), null, "a deleted catch line disarms")
     })
 
-    test("scrub seeks forward and re-seeds backward", () => {
-        const r = rig()
+    test("scrub seeks forward, observes inside a certified interval, and re-seeds across causal boundaries", () => {
+        const r = rig("fw 10\nwait 0.5\nfw 5\nwait 0.5\nfw 2")
         let reseats = 0
         const { dial } = dialFor(r, {
             prepareReplay: () => () => { reseats++; r.compositor.beginPlay(); return true },
@@ -573,9 +666,18 @@ describe("the paused comparison has one lifetime", () => {
         assert.equal(dial.read().scrubTo(900), true)
         assert.equal(dial.read().pinMs, 900)
         assert.equal(reseats, 0, "a forward scrub only seeks")
+        const keyBefore = dial.read().key
+
+        assert.equal(dial.read().scrubTo(600), true)
+        assert.equal(reseats, 0, "an in-interval backward scrub reuses the active settled interval")
+        assert.equal(dial.read().key, keyBefore)
+        assert.equal(dial.read().pinMs, 600)
+        assert.equal(dial.read().tMs, 600)
+        assert.equal(r.compositor.playhead, 900, "monotonic horizon H does not decrease")
+        assert.equal(r.compositor.observedAt, 600)
 
         assert.equal(dial.read().scrubTo(300), true)
-        assert.equal(reseats, 1, "a backward scrub re-incarnates rather than pretending to rewind")
+        assert.equal(reseats, 1, "a backward scrub crossing a causal instant re-incarnates")
         assert.equal(dial.read().pinMs, 300)
         assert.equal(dial.read().phase, "paused")
 
@@ -842,4 +944,231 @@ test("a reading loses the sole stage when another seat joins, even if its own so
     assert.equal(reading.admittedSource, source)
     assert.equal(reading.alone, false)
     dial.close()
+})
+
+describe("certified settled-interval fast path in dial", () => {
+    test("scrubbing backward and forward inside an active flight reuses the walk with monotonic H", () => {
+        const r = rig("speed 10\nfw 10")
+        let reseats = 0
+        const { dial } = dialFor(r, {
+            prepareReplay: () => () => { reseats++; r.compositor.beginPlay(); return true },
+        })
+        r.compositor.seekTo(800)
+        assert.equal(dial.read().pause(), true)
+        const keyBefore = dial.read().key
+
+        assert.equal(dial.read().scrubTo(300), true)
+        assert.equal(reseats, 0)
+        assert.equal(dial.read().key, keyBefore)
+        assert.equal(dial.read().tMs, 300)
+        assert.equal(dial.read().pinMs, 300)
+        assert.equal(r.compositor.playhead, 800)
+        assert.equal(r.compositor.observedAt, 300)
+        assert.equal(r.compositor.observing, true)
+
+        assert.equal(dial.read().scrubTo(600), true)
+        assert.equal(reseats, 0)
+        assert.equal(dial.read().tMs, 600)
+        assert.equal(dial.read().pinMs, 600)
+        assert.equal(r.compositor.playhead, 800)
+        assert.equal(r.compositor.observedAt, 600)
+
+        assert.equal(dial.read().scrubTo(800), true)
+        assert.equal(reseats, 0)
+        assert.equal(dial.read().tMs, 800)
+        assert.equal(r.compositor.observing, false)
+        assert.equal(r.compositor.playhead, 800)
+
+        assert.equal(dial.read().scrubTo(900), true)
+        assert.equal(reseats, 0)
+        assert.equal(dial.read().tMs, 900)
+        assert.equal(r.compositor.playhead, 900)
+        assert.equal(r.compositor.observing, false)
+        dial.close()
+    })
+
+    test("resuming from a certified backward scrub catches up smoothly and re-pausing pins observedAt", () => {
+        const r = rig("speed 10\nfw 10")
+        const { dial } = dialFor(r)
+        r.compositor.seekTo(800)
+        assert.equal(dial.read().pause(), true)
+        assert.equal(dial.read().scrubTo(500), true)
+        assert.equal(dial.read().resume(), true)
+        assert.equal(dial.read().phase, "running")
+        assert.equal(dial.read().tMs, 500)
+        r.compositor.flush()
+        assert.equal(r.compositor.observedAt, 500, "an unpaced flush spends no replay time")
+        assert.equal(r.compositor.playhead, 800)
+
+        r.compositor.advance(1000)
+        assert.equal(dial.read().tMs, 500)
+        r.compositor.advance(1040)
+        assert.equal(dial.read().tMs, 540)
+        assert.equal(r.compositor.playhead, 800)
+        assert.equal(r.compositor.observing, true)
+
+        assert.equal(dial.read().pause(), true)
+        assert.equal(dial.read().pinMs, 540)
+        assert.equal(dial.read().originMs, 540)
+        assert.equal(dial.read().tMs, 540)
+        assert.equal(r.compositor.playhead, 800)
+
+        assert.equal(dial.read().resume(), true)
+        r.compositor.advance(2000)
+        for (let t = 2050; t <= 2300; t += 50) r.compositor.advance(t)
+        assert.equal(r.compositor.observing, false)
+        assert.equal(r.compositor.playhead, 840)
+        assert.equal(dial.read().tMs, 840)
+        dial.close()
+    })
+
+    test("a revoked catch-up pause retains its origin but cannot follow later external seeks", () => {
+        const r = rig("speed 10\nfw 10")
+        const { dial } = dialFor(r, {
+            prepareReplay: () => prepare => {
+                prepare()
+                r.compositor.beginPlay()
+                r.scheduler.hotSwapChild("A", fork("A", "speed 10\nfw 10"), { fresh: true })
+                return true
+            },
+        })
+        r.compositor.seekTo(800)
+        assert.ok(dial.read().pause())
+        assert.ok(dial.read().scrubTo(200))
+        assert.ok(dial.read().resume())
+        r.compositor.advance(1000)
+        r.compositor.advance(1050)
+        assert.ok(dial.read().pause())
+        const lease = r.compositor.holdOwner.id
+        assert.equal(dial.read().pinMs, 250)
+        r.scheduler.bindings.bindStatic(r.scheduler.root.children.get("A"), "distance", 17)
+        assert.ok(r.compositor.seekTo(900, { lease, quiet: true }))
+        const after = dial.read()
+        assert.equal(after.pinMs, 800)
+        assert.equal(after.originMs, 250)
+        assert.equal(after.baseline.t1Ms, 250)
+        assert.ok(after.goToOrigin())
+        assert.equal(dial.read().pinMs, 250)
+        dial.close()
+    })
+    test("editing via holdAcross while observing obsT < H rebuilds at obsT", () => {
+        const r = rig("speed 10\nfw 10")
+        const { dial } = dialFor(r)
+        r.compositor.seekTo(800)
+        assert.equal(dial.read().pause(), true)
+        assert.equal(dial.read().scrubTo(300), true)
+        assert.equal(r.compositor.observing, true)
+        assert.equal(r.compositor.playhead, 800)
+
+        let rebuiltAt = null
+        dial.holdAcross("A", ({ atMs }) => {
+            rebuiltAt = atMs
+            r.scheduler.hotSwapChild("A", fork("A", "speed 10\nfw 12"), {
+                fresh: true,
+                beforeReplace() { r.compositor.beginPlay() },
+            })
+            r.compositor.seekTo(atMs)
+        })
+        assert.equal(rebuiltAt, 300)
+        assert.equal(r.compositor.playhead, 300)
+        assert.equal(r.compositor.observing, false)
+        assert.equal(dial.read().tMs, 300)
+        dial.close()
+    })
+
+    test("late-starting walks translate certified backward scrubs to stage time", () => {
+        const r = rig("wait 10")
+        r.compositor.seekTo(1200)
+        r.scheduler.hotSwapChild("A", fork("A", "speed 10\nfw 10"))
+        r.compositor.seekTo(2000)
+        let reseats = 0
+        const { dial } = dialFor(r, {
+            prepareReplay: () => () => { reseats++; r.compositor.beginPlay(); return true },
+        })
+        assert.equal(dial.read().pause(), true)
+        assert.equal(dial.read().scrubTo(300), true)
+        assert.equal(reseats, 0)
+        assert.equal(dial.read().tMs, 300)
+        assert.equal(dial.read().pinMs, 300)
+        assert.equal(r.compositor.playhead, 2000)
+        assert.equal(r.compositor.observedAt, 1500)
+        assert.equal(dial.read().scrubTo(0), true)
+        assert.equal(reseats, 0)
+        assert.equal(dial.read().tMs, 0)
+        assert.equal(r.compositor.observedAt, 1200)
+        dial.close()
+    })
+
+    test("invalidated observation resyncs dial tMs/pinMs and holdAcross immediately without disturbing beyond-end pins", () => {
+        // 1. External mutation invalidating observation resyncs read() before and after flush()
+        const r1 = rig("let B\nwait 2", {
+            admit: ({ requested }) => ({ accepted: true, transform: requested }),
+        })
+        const { dial: dial1 } = dialFor(r1)
+        r1.compositor.seekTo(500)
+        assert.equal(dial1.read().pause(), true)
+        assert.equal(dial1.read().scrubTo(200), true)
+        assert.equal(dial1.read().tMs, 200)
+        assert.equal(dial1.read().pinMs, 200)
+        const B1 = r1.scheduler.root.children.get("A").children.get("B")
+        assert.equal(
+            r1.scheduler.requestMotion(B1, { rotation: SE3.identity().rotation, position: [3, 0, 0] }, r1.scheduler.motionRevision).kind,
+            "accept",
+        )
+        const beforeFlush = dial1.read()
+        assert.equal(r1.compositor.observing, false)
+        assert.equal(r1.compositor.observedAt, 500)
+        assert.equal(beforeFlush.ms, 500)
+        assert.equal(beforeFlush.tMs, 500, "tMs resyncs before flush")
+        assert.equal(beforeFlush.pinMs, 500, "pinMs resyncs before flush")
+        assert.equal(beforeFlush.canScrub, true)
+        r1.compositor.flush()
+        const afterFlush = dial1.read()
+        assert.equal(afterFlush.ms, 500)
+        assert.equal(afterFlush.tMs, 500, "tMs stays resynced after flush")
+        assert.equal(afterFlush.pinMs, 500, "pinMs stays resynced after flush")
+        assert.ok(r1.compositor.seekTo(700, { lease: r1.compositor.holdOwner.id, quiet: true }))
+        assert.equal(dial1.read().pinMs, 500, "a lapsed observation cannot follow an external seek")
+        dial1.close()
+
+        // 2. holdAcross called directly before read() also sees the resynced horizon, not the dead observation
+        const r2 = rig("let B\nwait 2", {
+            admit: ({ requested }) => ({ accepted: true, transform: requested }),
+        })
+        const { dial: dial2 } = dialFor(r2)
+        r2.compositor.seekTo(500)
+        assert.equal(dial2.read().pause(), true)
+        assert.equal(dial2.read().scrubTo(200), true)
+        const B2 = r2.scheduler.root.children.get("A").children.get("B")
+        assert.equal(
+            r2.scheduler.requestMotion(B2, { rotation: SE3.identity().rotation, position: [3, 0, 0] }, r2.scheduler.motionRevision).kind,
+            "accept",
+        )
+        let askedAt = null
+        dial2.holdAcross("A", ({ atMs }) => {
+            askedAt = atMs
+            r2.compositor.beginPlay()
+            r2.scheduler.hotSwapChild("A", fork("A", "let B\nwait 2"))
+            r2.compositor.seekTo(atMs)
+        })
+        assert.equal(askedAt, 500, "holdAcross never leaks an invalidated observation pin")
+        dial2.close()
+
+        // 3. Rebuilding a shortened walk from an active observation preserves the deliberate beyond-end pin
+        const r3 = rig("speed 10\nfw 10")
+        const { dial: dial3 } = dialFor(r3)
+        r3.compositor.seekTo(800)
+        assert.equal(dial3.read().pause(), true)
+        assert.equal(dial3.read().scrubTo(300), true)
+        assert.equal(r3.compositor.observing, true)
+        dial3.holdAcross("A", ({ atMs }) => {
+            r3.compositor.beginPlay()
+            r3.scheduler.hotSwapChild("A", fork("A", "wait 0.1"))
+            r3.compositor.seekTo(atMs)
+        })
+        const shortened = dial3.read()
+        assert.equal(shortened.pinMs, 300, "beyond-end pin survives shortened rebuild from active observation")
+        assert.equal(shortened.tMs, 100, "frame clamps to the shortened walk's natural end")
+        dial3.close()
+    })
 })

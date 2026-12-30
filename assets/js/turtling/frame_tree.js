@@ -1,9 +1,9 @@
 import { identicalPose, SE3 } from "./se3.js"
+import { atRest } from "./coroutine.js"
 import { flowPoseAt } from "./flow.js"
 import { prefixLength } from "./timeline.js"
 import { Versor } from "./mafs/versors.js"
-import { facingOf, facingRotation } from "./facing.js"
-import { toSpace } from "./space.js"
+import { facingLinkOf, directedLocal } from "./facing.js"
 
 export function visitPostOrder(ctx, fn) {
     for (const child of ctx.children.values()) {
@@ -12,18 +12,20 @@ export function visitPostOrder(ctx, fn) {
     fn(ctx)
 }
 
-export const atRest = frame => frame.done ||
-    (frame.suspension?.kind === 'presence' && !frame.suspension.on.present)
+export { atRest }
 
-export function allDone(ctx) {
-    if (!atRest(ctx)) return false
-    if (ctx.inFlight) return false
-    if (ctx.compareOwed === true) return false
+export function allDone(ctx, summary = null, count = true) {
+    if (!atRest(ctx) || ctx.inFlight || ctx.compareOwed === true) return false
+    if (summary) {
+        if (!ctx.done) summary.finished = false
+        if (count) summary.commands += ctx.commandCount || 0
+    }
+    if (!ctx.children.size && !ctx.installations?.size) return true
     for (const record of ctx.installations?.values() ?? []) {
-        if (!allDone(record.frame)) return false
+        if (!allDone(record.frame, summary, false)) return false
     }
     for (const child of ctx.children.values()) {
-        if (!allDone(child)) return false
+        if (!allDone(child, summary, count)) return false
     }
     return true
 }
@@ -135,28 +137,64 @@ export function localPoseAt(frame, t) {
 }
 
 
-export function worldPositionAt(frame, t) {
-    return SE3.apply(worldTransform(frame, t), localPoseAt(frame, t).position)
-}
-export function headPoseAt(frame, t, local = localPoseAt(frame, t)) {
-    const reading = facingOf(frame)
-    if (!reading) return local
-    if (reading.frames.some(f => f.error || f.unresolved || f.present === false)) return null
-    const birth = worldTransform(frame, t)
-    const from = SE3.apply(birth, local.position)
-    const point = reading.readAt(f => ({ position: f === frame ? from : worldPositionAt(f, t) }))
-    const to = point.ok && toSpace(point.value, from[2])
-    if (!to) return null
-    const rotation = facingRotation(from, to)
-    return rotation ? { position: local.position, rotation: SE3.invert(birth).rotation.multiply(rotation) } : null
+function observedLocal(frame, t, positions) {
+    const local = localPoseAt(frame, t)
+    if (t === undefined || !frame.isPlace) return local
+    const position = positions?.has(frame) ? positions.get(frame) : frame._root?._placementAt?.(frame, t)
+    if (position === undefined) return local
+    return position && { rotation: local.rotation, position: SE3.unapply(worldTransform(frame, t, false, positions), position) }
 }
 
-export function placementChain(frame, readLocalPose) {
+export function observedBasis(frame, t) {
+    return worldTransform(frame, t, true)
+}
+export function worldPositionAt(frame, t) {
+    const local = observedLocal(frame, t)
+    const basis = local && observedBasis(frame, t)
+    return basis && SE3.apply(basis, local.position)
+}
+
+export function headPoseAt(frame, t, local = observedLocal(frame, t)) {
+    if (!local) return null
+    const link = facingLinkOf(frame)
+    if (!link) return local
+    return directedLocal(frame, link, worldTransform(frame, t), local, f => worldPositionAt(f, t))
+}
+
+function placementSample(frame, readLocalPose, strict, instant) {
+    const local = readLocalPose(frame)
+    const basis = local && placementChain(frame, readLocalPose, strict, instant)
+    return basis && { position: SE3.apply(basis, local.position) }
+}
+export function placementChain(frame, readLocalPose, strict = false, instant) {
     const chain = []
-    for (let current = frame; current.parent; current = current.parent) {
-        chain.push(current.origin || readLocalPose(current.parent))
+    for (let edge = frame; edge.parent; edge = edge.parent) chain.push(edge)
+    const sample = f => placementSample(f, readLocalPose, strict, instant)
+    const projected = f => instant !== undefined && f.isPlace
+        ? f._root?._placementAt?.(f, instant, sample) : undefined
+    let basis
+    for (let i = chain.length - 1; i >= 0; i--) {
+        const { parent, origin } = chain[i]
+        let local = origin ?? readLocalPose(parent)
+        if (!local) return null
+        if (!origin && instant !== undefined && parent.isPlace) {
+            const position = projected(parent)
+            if (position === null && strict) return null
+            if (position) local = { rotation: local.rotation, position: basis ? SE3.unapply(basis, position) : position }
+        }
+        const link = !origin && facingLinkOf(parent)
+        if (link) {
+            const directed = directedLocal(parent, link, basis ?? SE3.identity(), local,
+                mark => {
+                    const position = projected(mark)
+                    return position === undefined ? sample(mark)?.position : position
+                })
+            if (!directed && strict) return null
+            local = directed ?? local
+        }
+        basis = basis ? SE3.compose(basis, local) : local
     }
-    return chain.length ? chain.reverse().reduce(SE3.compose) : SE3.identity()
+    return basis ?? SE3.identity()
 }
 
 export function coherentPose(frame) {
@@ -177,6 +215,7 @@ export function committedPose(frame) {
 }
 
 export function carriedBasis(frame, moving) {
+    if (aimedCarrier(frame)) return null
     const path = []
     for (let edge = frame; edge.parent; edge = edge.parent) {
         const { parent, origin, run } = edge
@@ -193,29 +232,101 @@ export function carriedBasis(frame, moving) {
     }
     return null
 }
-export function* placementHeads(frame) {
+const sampledInput = frame => frame.inFlight ?? committedLocal(frame)
+
+export function* placementInputs(frame, input = sampledInput) {
     for (let edge = frame; edge.parent; edge = edge.parent) {
-        if (!edge.origin) yield edge.parent
+        yield edge.origin ?? input(edge.parent)
+        if (edge.origin) continue
+        const link = facingLinkOf(edge.parent)
+        if (link) yield link
+        if (link || edge.parent._root?._readouts?.isDriven(edge.parent)) {
+            for (const head of placementHeads(edge)) yield input(head)
+        }
+    }
+}
+export function aimedCarrier(frame) {
+    if (!frame._root?._facings) return null
+    for (let edge = frame; edge.parent; edge = edge.parent) {
+        if (!edge.origin && facingLinkOf(edge.parent)) return edge.parent
+    }
+    return null
+}
+
+
+export function* placementHeads(frame, includeMarks = true, seen) {
+    for (let edge = frame; edge.parent; edge = edge.parent) {
+        if (edge.origin) continue
+        const head = edge.parent
+        yield head
+        const reading = facingLinkOf(head)?.reading
+        const reads = head._root?._readouts
+        const driven = includeMarks && reads?.isDriven(head)
+        if (!reading && !driven) continue
+        seen ??= new Set()
+        if (seen.has(head)) continue
+        seen.add(head)
+        const sources = driven ? reads.drivenSources(head) : new Set()
+        for (const mark of reading?.frames ?? []) {
+            sources.add(mark)
+            if (reads?.isDriven(mark)) reads.drivenSources(mark, sources)
+        }
+        for (const source of sources) {
+            if (source === head) continue
+            if (includeMarks) yield source
+            yield* placementHeads(source, includeMarks, seen)
+        }
     }
 }
 
-export function hasFlyingAncestor(ctx) {
+export function hasFlyingAncestor(ctx, writes) {
     for (let current = ctx; current.parent; current = current.parent) {
-        if (!current.origin && current.parent.inFlight) return true
+        if (current.origin) continue
+        if (current.parent.inFlight || writes?.has(current.parent)) return true
+        if (facingLinkOf(current.parent) || current.parent._root?._readouts?.isDriven(current.parent)) {
+            for (const head of placementHeads(current)) if (head.inFlight || writes?.has(head)) return true
+            return false
+        }
     }
     return false
 }
 
-export function worldTransform(ctx, t) {
-    const flying = t !== undefined && hasFlyingAncestor(ctx)
-    if (!flying && ctx._worldWatched && !ctx._worldDirty && ctx._worldCache) {
-        return ctx._worldCache
+export function worldTransform(ctx, t, strict = false, positions) {
+    if (!ctx._basis || aimedCarrier(ctx) || (t !== undefined && hasFlyingAncestor(ctx)))
+        return placementChain(ctx, f => observedLocal(f, t, positions) ?? (strict ? null : localPoseAt(f, t)), strict)
+
+    const root = ctx._root, revision = root._spatialRevision
+    if (ctx._basis.revision === revision || ctx === root) return ctx._basis.value
+    if (!ctx.parent) return placementChain(ctx, committedLocal)
+    let path, edge = ctx.parent
+    while (edge !== root) {
+        if (!edge.parent || !edge._basis || edge._root !== root) return placementChain(ctx, committedLocal)
+        if (edge._basis.revision === revision) break
+        ;(path ??= []).push(edge)
+        edge = edge.parent
     }
-    const result = placementChain(ctx, parent => localPoseAt(parent, t))
-    if (flying) return result
-    ctx._worldCache = result
-    ctx._worldDirty = false
-    return ctx._worldCache
+    let basis = edge._basis?.value
+    while (path?.length) basis = updateBasis(path.pop(), basis, revision)
+    return updateBasis(ctx, basis, revision)
+}
+
+function frozenComposition(basis, local) {
+    const pose = SE3.compose(basis, local)
+    Object.freeze(pose.position)
+    Object.freeze(pose.rotation)
+    return Object.freeze(pose)
+}
+
+function updateBasis(frame, basis, revision) {
+    const memo = frame._basis
+    const local = frame.origin ?? committedLocal(frame.parent)
+    if (memo.parent !== basis || memo.local !== local) {
+        memo.parent = basis
+        memo.local = local
+        memo.value = basis ? frozenComposition(basis, local) : local
+    }
+    memo.revision = revision
+    return memo.value
 }
 
 export function relativeTransform(ctx, target, t) {
@@ -230,13 +341,29 @@ export function inkWorldTransform(frame, t) {
     return worldTransform(inkBasisOf(frame), t)
 }
 
-export function worldHeadAt(frame, t) {
-    const local = headPoseAt(frame, t)
-    return local && SE3.compose(worldTransform(frame, t), local)
+export function worldStateAt(frame, t, positions, heads) {
+    const local = observedLocal(frame, t, positions)
+    const basis = local && worldTransform(frame, t, true, positions)
+    if (!basis) return null
+    const head = headPoseAt(frame, t, local)
+    if (!head) return { position: SE3.apply(basis, local.position), rotation: null }
+    if (!heads || basis !== frame._basis?.value || !Object.isFrozen(head) || !Object.isFrozen(basis))
+        return SE3.compose(basis, head)
+    const prior = heads.get(frame)
+    if (prior?.basis === basis && prior.head === head) return prior.world
+    const world = frozenComposition(basis, head)
+    heads.set(frame, { basis, head, world })
+    return world
+}
+
+export function worldHeadAt(frame, t, heads) {
+    const state = worldStateAt(frame, t, undefined, heads)
+    return state?.rotation ? state : null
 }
 
 export function frameWorldTransform(frame, t) {
-    return worldHeadAt(frame, t) ?? SE3.compose(worldTransform(frame, t), localPoseAt(frame, t))
+    const actual = localPoseAt(frame, t)
+    return SE3.compose(worldTransform(frame,t), headPoseAt(frame,t,actual) ?? actual)
 }
 
 function blendQuat(a, b, u) {
@@ -292,8 +419,8 @@ export function historyLocalPoseAt(frame, tMs) {
     return sampleEntryLocal(entry, at) ?? restingPose(frame, tMs)
 }
 
-export function* movingBases(target, t0, t1) {
-    for (const head of placementHeads(target)) {
+export function* movingBases(heads, t0, t1) {
+    for (const head of heads) {
         const live = head.inFlight
         if (live && live.t1 > t0 && live.t0 < t1) yield { head, flow: live, t0: live.t0, t1: live.t1 }
         const history = head._flowHistory
@@ -307,9 +434,31 @@ export function* movingBases(target, t0, t1) {
 }
 
 export function ancestorMovedDuring(target, t0, t1) {
-    return !movingBases(target, t0, t1).next().done
+    return !movingBases(placementHeads(target), t0, t1).next().done
+}
+
+function placementFloor(frame) {
+    let floor = Math.max(frame.logicalBirth ?? 0, frame._poseCuts?.floor ?? 0)
+    if (frame._flowHistoryTruncated) floor = Math.max(floor, frame._flowHistory[0].t0)
+    for (let edge = frame; edge; edge = edge.parent) {
+        floor = Math.max(floor, edge._attachedSince ?? 0)
+        if (!edge.origin) return Math.max(floor, edge.parent?._facingSince ?? 0)
+    }
+    return floor
+}
+
+export function placementDomain(target, also = []) {
+    const heads = new Set(placementHeads(target))
+    let floor = placementFloor(target)
+    for (const other of also) {
+        floor = Math.max(floor, placementFloor(other))
+        for (const head of placementHeads(other)) heads.add(head)
+    }
+    for (const head of heads) floor = Math.max(floor, placementFloor(head))
+    return { heads, birth: target.logicalBirth ?? 0, floor }
 }
 
 export function basisAt(target, tMs) {
-    return placementChain(target, (parent) => historyLocalPoseAt(parent, tMs))
+    if (placementDomain(target).floor > Math.max(0, tMs)) return null
+    return placementChain(target, parent => historyLocalPoseAt(parent, tMs), false, tMs)
 }

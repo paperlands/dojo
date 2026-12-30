@@ -1,0 +1,32 @@
+hide
+let R = 50
+beColour steelblue
+let equator = path((0,-16,0),(0,16,0))
+beColour gold
+let arrow = path((0,0,-11),(0,0,11),(0,5,6))
+beColour teal
+let wing = path((-12,0,0),(12,0,0),(9,-5,0))
+
+let A
+let A.distance = R
+
+as A do
+  dive 90
+  as camera do
+    dive 90
+    roll 180
+  end
+  wait 1
+  speed (pi*R/2)
+  fw (2*pi*R)
+end
+
+let eye = camera
+beColour coral
+bold 3
+let orbit = trace eye world
+
+let seat = (0,-180,45)
+let seat.facing = (0,0,0)
+wait 5
+let eye = seat

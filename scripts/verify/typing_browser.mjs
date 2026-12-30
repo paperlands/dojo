@@ -41,6 +41,22 @@ try {
     const lens = editor.locator('button.cm-witness-lens')
     const toggleWatch = () => lens.click({ position: { x: 8, y: 12 } })
     const block = editor.locator('.cm-block-caret')
+    for (const [text, expression, answer] of [
+        ['label steps(-1..1,4)', 'steps(-1..1,4)', 'stops(-1, -0.5, 0, 0.5, 1)'],
+        ['label (-1..1)', '-1..1', '-1..1'],
+        ['loop side in stops(-1,1) do\n  fw side\nend', 'stops(-1,1)', 'stops(-1, 1)'],
+    ]) {
+        await start(text + '\n')
+        await keyboard.press('Escape')
+        const head = await view.evaluate(v => v.state.selection.main.head)
+        const { left, top, bottom } = await view.evaluate((v, pos) => v.coordsAtPos(pos), text.indexOf(expression) + 2)
+        await page.mouse.move(left, (top + bottom) / 2)
+        await expect(editor.locator('.cm-witness-term')).toHaveText(expression)
+        await expect(lens).toHaveText(answer)
+        await page.mouse.move(900, 500)
+        await expect(lens).toHaveCount(0)
+        expect(await view.evaluate(v => v.state.selection.main.head)).toBe(head)
+    }
     await start('fw sin(30)')
     await expect(editor.locator('.cm-block-end')).toBeVisible()
     await expect(lens).toHaveAttribute('aria-pressed', 'false')
@@ -339,6 +355,30 @@ try {
     await expectCaption('repeats')
     await keyboard.press('Control+z')
     await expect.poll(source).toBe(body)
+
+    const nestedBody = 'loop 2 do\n  fw 100\n  rt 45\n  fw 20\nend'
+    await start(nestedBody)
+    await view.evaluate(v => v.dispatch({ selection: { anchor: v.state.doc.line(2).from + 2 } }))
+    await keyboard.press('Control+Shift+ArrowDown')
+    expect(await selectedText()).toBe('fw 100')
+    await expect(edges).toHaveText(['  loop 5 do', '  end'])
+    await keyboard.press('Control+Shift+ArrowDown')
+    expect(await selectedText()).toBe('fw 100\n  rt 45')
+    await expect(edges).toHaveText(['  loop 5 do', '  end'])
+    await keyboard.press('Enter')
+    await expect.poll(source).toBe('loop 2 do\n  loop 5 do\n    fw 100\n    rt 45\n  end\n  fw 20\nend')
+
+    await start(nestedBody)
+    await view.evaluate(v => v.dispatch({ selection: { anchor: v.state.doc.line(3).to } }))
+    await keyboard.press('Control+Shift+ArrowUp')
+    expect(await selectedText()).toBe('  rt 45')
+    await expect(edges).toHaveText(['  loop 5 do', '  end'])
+    await keyboard.press('Control+Shift+ArrowUp')
+    expect(await selectedText()).toBe('  fw 100\n  rt 45')
+    await expect(edges).toHaveText(['  loop 5 do', '  end'])
+    await keyboard.press('Escape')
+    await expect(edges).toHaveCount(0)
+    expect(await source()).toBe(nestedBody)
     await start('fw ')
     const aim = editor.locator('.cm-proposal-ghost[data-armed=true]')
     await expectCaption('distance')
@@ -793,7 +833,8 @@ try {
     await expect(litNumber).toHaveText('4')
     await keyboard.press('Escape')
     await pointAt(scaling.indexOf('35') + 1)
-    await expect(lens).toHaveText('35 → 70')
+    await expect(editor.getByRole('button', { name: 'Watch x: 35', exact: true })).toHaveText('35')
+    await expect(editor.getByRole('button', { name: 'Step into scale(35) = 70', exact: true })).toHaveText('→ 70')
     await expect(litNumber).toHaveText('4')
     await keyboard.press('Escape')
 
@@ -901,6 +942,21 @@ try {
     await toggleWatch()
     await expect(rail).toHaveAttribute('aria-valuemax', '50')
     await expect.poll(async () => (await traceBounds()).width).toBeGreaterThan(smallTrace.width)
+    const drift = await rail.evaluate(el => {
+        const trace = el.querySelector('.sill-rail-values')
+        const moves = el.closest('#core-sill').getAnimations()
+        const times = moves.map(a => a.currentTime)
+        try {
+            for (const a of moves) a.currentTime = 0
+            const start = trace.getBoundingClientRect()
+            for (const a of moves) a.currentTime = a.effect.getComputedTiming().endTime
+            const end = trace.getBoundingClientRect()
+            return Math.max(Math.abs(start.left - end.left), Math.abs(start.right - end.right))
+        } finally {
+            moves.forEach((a, i) => { a.currentTime = times[i] })
+        }
+    })
+    expect(drift).toBeLessThan(1)
     const trace50 = await traceBounds()
     expect(trace50.height).toBeGreaterThan(smallTrace.height)
     const atVisit = i => trace50.x + i * trace50.width / 49

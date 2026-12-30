@@ -197,6 +197,7 @@ describe("SPIKE: the residency guard picks the last one standing", () => {
         // Now stand it in the doorway long enough to count as stuck.
         clock.t = MAX_RESIDENCY_STALL_MS + 1
         enforceResidency(reg, clock, stock)
+        assert.equal(waiter.suspension, null, "a terminal fault cannot still owe the refused deposit")
         assert.equal(waiter.error?.kind, "ink", "the frame that waited is told")
         assert.match(waiter.error.message, /has been waiting/)
         const hog = [...reg.values()].find((f) => f.name === "hog")

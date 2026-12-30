@@ -1,0 +1,42 @@
+hide
+let O = (0,0)
+jmpto 0 120
+let C
+let C.z = 0
+let distance(C,O) = 120
+let C.y >= 60
+jmpto 0 0
+
+fn bend(a,b,t,h) a+t*(b-a)+h*cross([0,0,1],b-a)
+
+def fold b t h n do
+  when n == 0 do
+    goto b
+  end
+  when n > 0 do
+    fold bend([x,y,z],b,t,h) t (-h) n-1
+    fold b t (-h) n-1
+  end
+end
+
+def weave ink t h depth do
+  hide
+  loop p in ink do
+    when p.start do
+      jmpto p
+    end
+    when p.start == 0 do
+      fold p t h depth
+    end
+  end
+end
+
+color silver
+let edge = path((-120,0),(120,0))
+color teal
+let top = weave edge ((120+C.x)/240) (C.y/240) 8
+color coral
+let bottom = flip(O,top.path)
+color gold
+bold 4
+let grip = path((C.x-4,C.y),(C.x+4,C.y))

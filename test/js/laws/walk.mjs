@@ -1,20 +1,13 @@
 import assert from 'node:assert/strict'
-import { at, buildWorld, fork, worldOf } from './harness.mjs'
+import { at, buildWorld, fork, settleThrough as settle, worldOf } from './harness.mjs'
+
+export { settle }
 
 export const distance = (a, b) => Math.hypot(...a.map((x, i) => x - b[i]))
 export const near = (a, b, label) => assert.ok(distance(a, b) < 1e-8, `${label}: ${a} vs ${b}`)
 
 export function walkInside(body, options) {
     return walk(`as axle do\n${body}\nend`, options, 'axle')
-}
-
-function settle(s, t) {
-    for (let i = 0; i < 32; i++) {
-        s.tick(t)
-        for (const f of s.registry.values()) f.channel.drain()
-        if (s.isSettledThrough(t)) break
-    }
-    return { errors: s.errors, settled: s.isSettledThrough(t) }
 }
 
 export function walk(source, options = {}, inside = null) {

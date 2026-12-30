@@ -1,0 +1,5 @@
+speed 720
+loop 12 do
+  arc 60 360
+  rt 30
+end

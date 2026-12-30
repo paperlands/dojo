@@ -1,0 +1,32 @@
+hide
+jmpto -40 0
+let A
+jmpto 40 0
+let B
+jmpto 0 0
+
+let distance(A,B) = 80
+let flower = A+B
+let flower.facing = B
+
+color silver
+let thread = path(A.position,B.position)
+
+as flower do
+  as bee do
+    hide
+    lt 90
+    jmp 30
+    as nose do
+      hide
+      color gold
+      bold 5
+      fw 10
+    end
+  end
+  let bee.facing = flower
+
+  color teal
+  bold 2
+  let wings = path(A.position,bee.position,B.position)
+end

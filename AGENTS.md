@@ -28,14 +28,14 @@ Complex → establish root causation *before* proposing solutions; check `specs/
 
 ## Navigation Keymap
 
-Look up by intent; don't re-read whole files. **Grep/Read first** — fastest, no cold boot. LSP for symbol-precise work (rename, references, types); scope `workspaceSymbol` with `Dojo.`, retry once on `:noconnection`. The `emacsclient '(dojo/*)'` bridge is for *citing* `[[id:]]` when authoring, not discovery. Partisan internals: grep `/home/putra/Repos/partisan/src/` (custom fork, not LSP-indexed).
+Look up by intent; don't re-read whole files. **Grep/Read first** — fastest, no cold boot. LSP for symbol-precise work (rename, references, types); scope `workspaceSymbol` with `Dojo.`, retry once on `:noconnection`. Partisan internals: grep `/home/putra/Repos/partisan/src/` (custom fork, not LSP-indexed).
 
 Full tree: `navigation.org::nav-tool-decision-tree` · JS perf rig: `test/js/profile/`.
 
 ## Hard Constraints
 
 - `specs/` is its own git repo — commit reasoning there. `specs.lock` is the tip pin (D029).
-- Constellation docs are org-mode, anchored for the bridge: `:ID:` on major sections, `:MODULE:` on code sections, `:LENS:` on perspectives, `[[id:...]]` links between nodes.
+- Constellation docs are org-mode, anchored with org properties: `:ID:` on major sections, `:MODULE:` on code sections, `:LENS:` on perspectives, `[[id:...]]` links between nodes.
 - Comments: default to zero. Only allow a single 1-line comment for an invisible trap that would silently break if changed (optionally citing its spec id); reasoning lives in `specs/`. Voice: Feynman like clarity, thoughtfulness, less noise more signal.
 
 

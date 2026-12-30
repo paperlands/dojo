@@ -1,0 +1,67 @@
+hide
+jmpto -128 -38
+let mouth
+let mouth.x = -128
+let mouth.z = 0
+let mouth.y >= -40
+let mouth.y <= -16
+jmpto 0 0
+
+fn hill(x) 36-x*x/256
+fn echo(secret) secret
+fn twist(secret) -secret
+
+def house x y do
+  jmpto x-26 y+23
+  goto x-26 y-20
+  goto x+26 y-20
+  goto x+26 y+23
+  goto x-26 y+23
+  jmpto x-30 y+23
+  goto x y+44
+  goto x+30 y+23
+  goto x-30 y+23
+end
+
+def windows x y do
+  jmpto x-11 y+14
+  goto x-11 y+17
+  jmpto x+11 y+14
+  goto x+11 y+17
+end
+
+def street build do
+  hide
+  loop 5 do
+    build 64*count-128 hill(64*count-128)
+  end
+end
+
+def smile x y secret do
+  jmpto x-16 y
+  goto x-9 y+0.75*secret
+  goto x y+secret
+  goto x+9 y+0.75*secret
+  goto x+16 y
+end
+
+def pass custom x secret do
+  hide
+  smile x hill(x) secret
+  when x < 128 do
+    pass custom x+64 custom(secret)
+  end
+end
+
+color steelblue
+bold 2
+let homes = street house
+color teal
+bold 5
+let eyes = street windows
+color coral
+bold 3
+let whispers = pass echo -128 (mouth.y-hill(-128))
+color gold
+bold 7
+let grip = path((mouth.x-2,mouth.y),(mouth.x+2,mouth.y))

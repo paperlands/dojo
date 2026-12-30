@@ -1,6 +1,6 @@
 import { paintText } from '../kernel/motion.js'
 import { formatReading, REEL_SIZE } from './series-reading.js'
-import { visitDrag, visitWheel, withinGrip } from './visit-motion.js'
+import { gripPosition, visitDrag, visitWheel, withinGrip } from './visit-motion.js'
 
 const indexAt = event => {
     const index = event.target?.dataset?.visit
@@ -33,7 +33,8 @@ export function paintReel(reel, { samples, visitIndex: at, visitCount: count, re
             cell.title = ''
         } else {
             cell.dataset.visit = String(index)
-            paintText(cell, index === at ? reading.number : formatReading(samples[index]))
+            const label = index === at ? reading.number : formatReading(samples[index])
+            paintText(cell, at == null && index > 0 ? ' · ' + label : label)
             cell.title = following ? '' : `Visit ${index + 1}/${count} · click to focus, drag or scroll to scrub`
         }
         if (slide) cell.animate([{ translate: `${Math.sign(at - previous) * 80}%` }, { translate: '0%' }],
@@ -77,13 +78,14 @@ function coast(button, hand, trajectory, wind) {
     if (!trajectory) return settle(button, hand)
     const start = hand.win.performance.now()
     function tick(now) {
+        if (hand.frame !== frame) return
         if (!button.isConnected) return settle(button, hand)
         wind(trajectory.at(now - start))
-        if (hand.frame == null) return
+        if (hand.frame !== frame) return
         if (now - start >= trajectory.duration) settle(button, hand)
-        else hand.frame = hand.win.requestAnimationFrame(tick)
+        else hand.frame = frame = hand.win.requestAnimationFrame(tick)
     }
-    hand.frame = hand.win.requestAnimationFrame(tick)
+    let frame = hand.frame = hand.win.requestAnimationFrame(tick)
 }
 
 export function createVisitReel(roll, preview, focus) {
@@ -110,11 +112,16 @@ export function createVisitReel(roll, preview, focus) {
         }
     }
 
+    function move(hand, grip, delta) {
+        hand.expected = gripPosition(grip, delta)
+        roll(delta, grip)
+    }
     function gripEmber(button, widget, event, hand) {
         if (event.button !== 0 || event.isPrimary === false || hand.down) return
         settle(button, hand)
         const { pointerId, clientX, clientY } = event
         const { grip, origin, range, target } = gripOf(widget)
+        hand.expected = grip
         const tapped = indexAt(event)
         const hit = atFocus(hand, event) ? origin : target(tapped)
         const drag = visitDrag(range, hit, event.timeStamp, grip.walk ? 8 : 1)
@@ -131,7 +138,7 @@ export function createVisitReel(roll, preview, focus) {
             clearProbe(hand, last === next)
             if (last !== next) {
                 last = next
-                roll(next == null ? 0 : next - (origin ?? -1), grip)
+                move(hand, grip, next == null ? 0 : next - (origin ?? -1))
             }
             if (hand.spark) {
                 const between = next != null && next + offset > 0 && next + offset < range.visitCount - 1
@@ -193,7 +200,10 @@ export function createVisitReel(roll, preview, focus) {
 
     function bind(button, widget) {
         let hand = hands.get(button)
-        if (!hand || hand.term !== widget.term) {
+        const interrupted = hand && (hand.down || hand.frame != null || hand.restore) &&
+            (widget.visitIndex !== hand.expected.visitIndex || widget.watching !== hand.watching ||
+                (widget.walkIndex ?? null) !== (hand.expected.walkIndex ?? null))
+        if (!hand || hand.term !== widget.term || interrupted) {
             unbind(button)
             hand = { term: widget.term, wheel: visitWheel(), win: button.ownerDocument?.defaultView }
             hands.set(button, hand)
@@ -242,7 +252,7 @@ export function createVisitReel(roll, preview, focus) {
             clearProbe(hand, origin === next)
             if (next === origin) return
             if (!widget.watching) hand.restore ??= grip
-            roll(next - (origin ?? -1), grip)
+            move(hand, grip, next - (origin ?? -1))
         }
     }
 

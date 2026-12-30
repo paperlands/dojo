@@ -1,8 +1,10 @@
+export const DESK_DISTANCE = 500
+
 export function applyViewCommand(view, command) {
     const { camera, controls } = view
     switch (command) {
     case "recenter":
-        camera.position.set(0, 0, 500)
+        camera.position.set(0, 0, DESK_DISTANCE)
         controls.target.set(0, 0, 0)
 
         view.level?.()

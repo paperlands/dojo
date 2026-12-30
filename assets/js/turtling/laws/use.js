@@ -1,5 +1,5 @@
 import { snapshotValue as snapshot, sameValue } from '../mafs/value.js'
-import { isBeing } from '../frame.js'
+import { referent } from '../reference.js'
 import { Rule } from '../mafs/rule.js'
 import { replay, stabilityOf } from '../mafs/calculation.js'
 import { finiteScalar } from '../mafs/number.js'
@@ -148,18 +148,30 @@ export function componentUse(base, index, expr = null) {
 
 const exactInput = value => value instanceof Rule ? value : exactValue(value)
 
-export function projectionOfReading({ reads, error }, evaluator, interpret = value => value) {
+const lookupGuards = (tokens, misses) => misses ? [...tokens, ...misses] : tokens
+export function projectionOfReading({ reads, error, value }, evaluator, interpret = value => value) {
     const { calc, sources = [], samples, functions, tokens = [] } = reads
     const inputs = new Set()
-    let supported = !error && !samples.length
+    let supported = !error && !samples.length && !reads.requiresConstruction
+    let observations
     for (const source of sources) {
         if (source.target != null) inputs.add(source.target)
-        else if (source.kind === 'unavailable') supported = false
+        if (source.kind === 'observation') {
+            observations ??= []
+            observations.push(source)
+            supported = false
+        } else if (source.kind === 'unavailable') supported = false
     }
-    if (!supported && !inputs.size) return null
+    const local = !!calc && !error && !samples.length && !reads.waiting && !reads.hasCapture &&
+        sources.every(source => source.kind === 'constant' || source.kind === 'facet' || source.kind === 'observation' ||
+            source.kind === 'use' && source.target != null)
+    if (!supported && !inputs.size && !local) return null
     const held = sources.filter(({ use }) => use && (use.initialReading.value instanceof Rule || stabilityOf(use)))
-    const current = functions || tokens.size || held.length
-        ? (seen = new Set()) => definitionsCurrent(evaluator, functions, tokens) && held.every(({ use }) => use.current(seen))
+    const guards = lookupGuards(tokens, reads.misses)
+    const current = functions || tokens.size || reads.misses || held.length || observations
+        ? (seen = new Set()) => (!observations || observations.every(source => source.current())) &&
+            definitionsCurrent(evaluator, functions, guards) &&
+            held.every(({ use }) => use.current(seen))
         : null
     const project = supported ? (supplied, domain) => {
         if (!calc) return undefined
@@ -176,7 +188,12 @@ export function projectionOfReading({ reads, error }, evaluator, interpret = val
         }, { evaluator, domain })
         return result.ok ? interpret(result.value) : undefined
     } : null
-    return { project, current, inputs }
+    return {
+        project, current, inputs, local: local ? sources : null,
+        closed: local && reads.requiresConstruction && !reads.live && !inputs.size &&
+            reads.inputs.every(([origin]) => origin === 'function') && Object.isFrozen(value) ? value : undefined,
+        selectOnly: !!observations, slots: lookupGuards(guards, reads.callMisses),
+    }
 }
 
 function definitionsCurrent(evaluator, functions, tokens) {
@@ -228,6 +245,7 @@ export function makeUse(expr, reading, deps) {
     }
 
     const { tree, calc, functions } = reads
+    if (reads.requiresConstruction) return unavailableUse(expr, 'requires construction', tree, reads)
     if (!tree || !calc) return unavailableUse(expr, 'unrecorded expression', tree, reads)
     const initialReading = Object.freeze({ value: snapshot(reading.value), at: 'construction' })
 
@@ -253,9 +271,10 @@ export function makeUse(expr, reading, deps) {
     const baseFrames = Object.freeze([...frameSet])
     const facetTargets = Object.freeze([...facetTargetSet])
     const tokensFrozen = Object.freeze([...(reads.tokens ?? [])])
+    const guards = lookupGuards(lookupGuards(tokensFrozen, reads.misses), reads.callMisses)
     const dependenciesFrozen = Object.freeze([...dependencies])
     const rootSource = tree.type === 'operand' ? calc.source : null
-    const wrappedUse = rootSource?.kind === 'use' ? rootSource.use : null
+    const wrappedUse = rootSource?.kind === 'use' && !rootSource.property ? rootSource.use : null
 
     let cachedReadIds = null
     const readIds = () => {
@@ -277,7 +296,7 @@ export function makeUse(expr, reading, deps) {
     const current = (seen = new Set()) => {
         if (seen.has(useObj)) return true
         if (unsupported) return false
-        if (!definitionsCurrent(deps.mathEvaluator, functions, tokensFrozen)) return false
+        if (!definitionsCurrent(deps.mathEvaluator, functions, guards)) return false
         for (const use of dependenciesFrozen) if (!use.current(seen)) return false
         for (const frame of baseFrames) if (!frameLive(frame)) return false
         seen.add(useObj)
@@ -299,7 +318,7 @@ export function makeUse(expr, reading, deps) {
     }
     const read = (poseOf, root, seen, exact) => {
         if (unsupported) return fail('unprojectable')
-        if (!definitionsCurrent(deps.mathEvaluator, functions, tokensFrozen)) return fail('stale')
+        if (!definitionsCurrent(deps.mathEvaluator, functions, guards)) return fail('stale')
         for (const frame of baseFrames) if (!frameLive(frame)) return fail('stale')
         const query = exact ? exactAt : evaluate
         let memo = seen.get(query)
@@ -313,7 +332,7 @@ export function makeUse(expr, reading, deps) {
             return result
         }
         const resolve = desc => {
-            if (desc.kind === 'constant') return isBeing(desc.value) || desc.value instanceof Rule ? desc.value : convert(desc.value)
+            if (desc.kind === 'constant') return referent(desc.value) || desc.value instanceof Rule ? desc.value : convert(desc.value)
             if (desc.kind === 'use') {
                 const result = exact ? desc.use.exactAt(poseOf, undefined, seen) : desc.use.evaluate(poseOf, seen)
                 if (!result.ok) throw result
@@ -353,6 +372,7 @@ export function makeUse(expr, reading, deps) {
         sameSupport,
         expr, tree, kind: Array.isArray(reading.value) ? 'vector' : 'scalar',
         initialReading, live, stability: calc.stability,
+        fixedInputs: !unsupported && !functions?.size && !guards.length && !dependenciesFrozen.length,
         captured: !!reads.hasCapture || dependenciesFrozen.some(use => use.captured),
         unprojectable: unsupported,
         reason: unsupported ? 'unresolved support' : null,
@@ -385,7 +405,7 @@ export function makeUse(expr, reading, deps) {
 
 function sameTree(a, b, seen) {
     if (a === b) return true
-    return !!a && !!b && a.type === b.type && sameValue(a.value, b.value) &&
+    return !!a && !!b && a.type === b.type && a.pointKind === b.pointKind && sameValue(a.value, b.value) &&
         sameSource(a.source, b.source, seen) && sameTree(a.body, b.body, seen) &&
         a.children.length === b.children.length && a.children.every((child, i) => sameTree(child, b.children[i], seen))
 }

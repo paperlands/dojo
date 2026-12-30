@@ -42,6 +42,110 @@ function run(source, { ticks = 12 } = {}) {
 const answerLabels = (labels) => labels.filter((l) => l.name === 'answer')
 const errors = (scheduler) => scheduler.errors.map((e) => e.message)
 
+test('a delayed local reading takes both poses at the question and reopens for a roll or translation alone', () => {
+    const source = `as bead do
+  jmpto 2 3 4
+  wait 2
+  jmp STEP
+  wait 3
+end
+as gate do
+  wait 2
+  roll TURN
+  wait 3
+end
+def look p w do
+  wait 3
+  label w.local(p)
+end
+let answer = look bead gate`
+    for (const [step, turn, expected] of [[3,0,'[5, 3, 4]'], [0,90,'[2, 4, -3]'], [3,90,'[5, 4, -3]']]) {
+        const { scheduler, labels } = run(source.replace('STEP',step).replace('TURN',turn))
+        assert.deepEqual(errors(scheduler), [])
+        assert.deepEqual(answerLabels(labels).map(l => l.text), ['[2, 3, 4]', expected])
+    }
+})
+function late(expr, change = 'jmp 5', move = '') {
+    const { scheduler, labels } = run(`as rabbit do
+  jmp 5
+  wait 2
+  ${change}
+  wait 2
+end
+fn read(p) p.x
+as gate do
+  fn read(p) p.x
+  fn nested(p) read(p)
+end
+def ask b g do
+  wait 3
+  label ${expr}
+  ${move}
+end
+let answer=ask rabbit gate`)
+    assert.deepEqual(errors(scheduler), [])
+    assert.ok(scheduler.done)
+    return answerLabels(labels).map(({ text, run }) => [run, text])
+}
+
+test('one held question through a facet, a local function, a remote function and a relation', () => {
+    for (const expr of ['b.x', 'read(b)', 'g.read(b)', 'g.nested(b)', 'b.distance']) {
+        assert.deepEqual(late(expr), [[1,'5'],[2,'10']], expr)
+    }
+    assert.deepEqual(late('[b.x,g.read(b),b.distance]'), [[1,'[5, 5, 5]'],[2,'[10, 10, 10]']])
+})
+
+test('the same distance need not be the same position; an observer walking away is not an input change', () => {
+    assert.deepEqual(late('b.distance','jmp -10','jmp 2'), [[1,'5']])
+    assert.deepEqual(late('g.read(b)','jmp -10'), [[1,'5'],[2,'-5']])
+    assert.deepEqual(late('g.read(b)','lt 45'), [[1,'5']])
+    assert.deepEqual(late('b.bearing','jmp 5'), [[1,'0']])
+})
+
+test('comparison holds each observer interpretation fixed rather than chasing the drawing', () => {
+    const revisit = 'jmp 3\n  wait 1\n  label b.distance'
+    assert.deepEqual(late('b.distance','jmp -10',revisit), [[1,'5'],[1,'2'],[2,'5'],[2,'8']])
+    assert.deepEqual(late('b.distance','jmp 0',revisit), [[1,'5'],[1,'2']])
+    assert.deepEqual(late('b.bearing','jmpto 0 5'), [[1,'0'],[2,'270']])
+    assert.deepEqual(late('b.sync'), [[1,'-1'],[2,'-2']])
+    assert.deepEqual(late('[b.time+b.birthtime,my.time+my.birthtime,b.sync]'),
+        [[1,'[2, 3, -1]'],[2,'[4, 6, -2]']])
+})
+
+test('the receiver supplies the definition, not a new question or an accidental formal for a nested call', () => {
+    const { scheduler, labels } = run(`let p=(91,0)
+as rabbit do
+  jmp 5
+  wait 2
+  jmp 5
+end
+as gate do
+  jmp 30
+  fn inner(k) p.x+k
+  fn outer(p) inner(1)
+  fn read(p) [p.x,p.distance,my.x,outer(p)]
+end
+fn inner(k) 0
+def ask b g do
+  wait 3
+  label g.read(b)
+end
+let answer=ask rabbit gate`)
+    assert.deepEqual(errors(scheduler), [])
+    assert.deepEqual(answerLabels(labels).map(l => l.text), ['[5, 5, 30, 92]', '[10, 10, 30, 92]'])
+})
+
+test('a callable facet takes the same bare being or alias through a direct or computed name', () => {
+    const { scheduler, labels } = run(`let B=(7,0)
+let alias=B
+as gate do
+  fn read(p) p.x
+end
+label [gate.read(B),gate.read(alias),"gate".read(B),"gate".read(alias)]
+label "gate".local(B)`)
+    assert.deepEqual(errors(scheduler), [])
+    assert.deepEqual(labels.map(l => l.text), ['[7, 7, 7, 7]', '[7, 0, 0]'])
+})
 test('a late first read answers from the question boundary, not live state', () => {
     const { scheduler, labels } = run(`${RABBIT}\n${READ_LATE}`)
     const seen = answerLabels(labels)

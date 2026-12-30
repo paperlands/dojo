@@ -1,0 +1,56 @@
+hide
+jmpto -220 -85
+let A
+jmpto -85 145
+let B
+jmpto 50 -85
+let C
+
+color silver
+bold 1
+let frame=path(A.position,B.position,C.position)
+let square=path((100,-60),(220,-60),(220,60),(100,60),(100,-60),(220,60))
+jmpto 130 30
+let hand
+let hand.x>=100
+let hand.x<=220
+let hand.y>=-60
+let hand.y<=60
+let hand.z=0
+jmpto 100 -60
+color steelblue
+let dial=hand.position-[100,-60,0]
+let twin=(100+dial.y,-60+dial.x)
+let u=dial.x/120
+let v=dial.y/120
+
+fn mix(a,b,t) a+t*(b-a)
+fn fold(a,b,c,u,v) mix(mix(a,b,u),mix(b,c,u),v)
+fn point(p) (p.x,p.y,p.z)
+fn meet(u,v) fold(point(A),point(B),point(C),u,v)
+fn id(t) t
+let curve=meet(id,id)
+let first=meet(u,id)
+let second=meet(id,v)
+let knot=meet(u,v)
+
+color teal
+bold 2
+let ink=path(curve,steps(0..1,80))
+color goldenrod
+let one=path(first(0),first(1))
+let left=first(u)
+color steelblue
+let two=path(second(0),second(1))
+let right=second(v)
+
+color coral
+bold 4
+let small=fold(left.position,knot.position,right.position,id,id)
+let piece=path(small,steps(0..1,40))
+
+fn area(a,b,c) dot([0,0,1],cross(b-a,c-a))/2
+let whole=area(A.position,B.position,C.position)
+let part=area(left.position,knot.position,right.position)
+let span=v-u
+let error=part-span*span*span*whole

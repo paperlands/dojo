@@ -33,6 +33,22 @@ test('whole arguments have raw UTF-16 ranges across indentation, astral text and
     }
 })
 
+test('declaration inputs retain exact source offsets when a statement moves', () => {
+    const source = 'let d = A.x +  10\r\nlet line = fw (A.x + d) # drawn'
+    const ast = parseProgram(source)
+    const admission = sourceAdmission(ast, basis)
+    const original = admission.argumentSite(ast[1], 0)
+    const edited = '\r\n  ' + source.replace('let line', '\tlet line')
+    const next = reparseProgram(edited, source, ast)
+    for (const node of next.filter(n => n.type === 'Declaration')) {
+        const { from, to } = parser.argumentRange(next, node, 0)
+        assert.equal(edited.slice(from, to), node.meta.expr)
+        assert.equal(from, edited.indexOf(node.meta.expr))
+    }
+    assert.equal(source.slice(original.range.from, original.range.to), 'fw (A.x + d)')
+    assert.equal(original.range.line, 2)
+})
+
 test('adoption moves the editor range without moving an old admitted site', () => {
     const src = 'fw (1 + 2)\r\nloop 1 do\r\n fw (1 + 2)\r\nend\r\nfw 4'
     const ast = parseProgram(src)

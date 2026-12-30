@@ -1,0 +1,13 @@
+hide
+let camera = (0,0,90)
+beColour steelblue
+let hand = trace pointer world
+let camera.facing = pointer
+fn unit(v) v / sqrt(dot(v,v))
+let gaze = camera + 40*unit(pointer.position-camera.position)
+
+beColour coral
+bold 3
+let look = trace gaze world
+beColour gold
+let ray = path(camera,gaze)

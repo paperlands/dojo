@@ -183,17 +183,19 @@ test('a settled caret lends a family to the canvas until playback, Escape or an 
         view.dispatch({ selection: { anchor } })
         shell.onSelection(view.state.selection, edited)
     }
-    const settle = () => t.mock.timers.tick(200)
+    const inspect = anchor => {
+        view.dispatch({ selection: { anchor } })
+        return witness.inspectAt(anchor)
+    }
+    const settle = () => t.mock.timers.tick(500)
     const start = flake.lastIndexOf('100')
     rest(start)
-    assert.equal(witness.read().phase, 'idle')
+    settle()
+    assert.equal(witness.read().values[0], 100)
     rest(1)
     settle()
     assert.equal(witness.read().phase, 'idle')
     rest(start, true)
-    settle()
-    assert.equal(witness.read().phase, 'idle')
-    rest(start)
     settle()
     assert.equal(witness.read().values[0], 100)
     const decorations = () => {
@@ -237,19 +239,19 @@ test('a settled caret lends a family to the canvas until playback, Escape or an 
     assert.equal(witness.suppressesLamp(), false)
     assert.equal(view.state.facet(cm.showTooltip).some(Boolean), false)
     assert.ok(decorations().some(d => d.class === 'cm-witness-afterglow' && d.from === start))
-    rest(flake.indexOf('len') + 1)
+    inspect(flake.indexOf('len') + 1)
     settle()
     assert.equal(witness.read().family.members.length, 40)
     pick.onDown(hit)
     assert.equal(witness.read().visitIndex, null)
-    rest(flake.indexOf('fw len') + 4)
+    inspect(flake.indexOf('fw len') + 4)
     settle()
     assert.equal(witness.read().term.label, 'len')
     play = { phase: 'running' }
     shell.onPlay()
     assert.equal(witness.read().phase, 'idle')
     play = null
-    rest(start)
+    inspect(start)
     shell.onDoc()
     settle()
     assert.equal(witness.read().phase, 'idle')
@@ -289,8 +291,8 @@ function reading(t, source, turtle = null) {
         ruler: () => projectAttention({ axis: axis(), play }).ruler,
         rest(head, anchor = head, edited = false) {
             view.dispatch({ selection: { anchor, head } })
-            shell.onSelection(view.state.selection, edited)
-            t.mock.timers.tick(180)
+            shell.onSelection(view.state.selection, edited, "inspect")
+            t.mock.timers.tick(500)
         },
         move(patch) { Object.assign(play, patch); shell.onPlay() },
     }
@@ -363,13 +365,13 @@ test('a repeated remainder is one answer; its input is not a second copy of the 
     assert.equal(e.field.read().visits.length, 5)
     assert.equal(e.axis(), null)
 })
-test('rest never echoes a bare literal or invents a value for an unvisited call', t => {
+test('rest reads a literal but never invents a value for an unvisited call', t => {
     const source = 'fw 10\nwhen 1>2 do\n  fw mod(10, 3)\nend'
     const e = reading(t, source)
-    for (const head of [5, source.indexOf(')') + 1]) {
-        e.rest(head)
-        assert.equal(e.field.read().phase, 'idle')
-    }
+    e.rest(5)
+    assert.equal(e.widgets().get(1).reading.number, '10')
+    e.rest(source.indexOf(')') + 1)
+    assert.equal(e.field.read().phase, 'idle')
 })
 test('a family has no first answer until stepped; releasing the ember restores the whole recording', t => {
     const e = reading(t, spiral)
@@ -516,6 +518,20 @@ test('a command uses the same quiet glance and watch as its parameter', t => {
 
 const split = twig.replace('0.62', '1/2').replace('0.80', '3/4').replace('5 80', '5 100')
 
+test('the selected operand and its dependency share one highlight per source span', t => {
+    const source = 'fn twice[x] x*2\nfn first[a,b] a\ndef jump s do\n fw first(twice(s),twice(s))\nend\njump 5'
+    const e = reading(t, source)
+    const left = source.indexOf('(s)') + 1, right = source.lastIndexOf('(s)') + 1
+    for (const head of [left, right]) {
+        e.rest(head)
+        const marks = []
+        for (const set of e.view.state.facet(cm.EditorView.decorations))
+            set.between?.(left, right + 1, (from, to, { spec }) => {
+                if (spec.class?.includes('cm-family-read')) marks.push([from, to])
+            })
+        assert.deepEqual(marks, [[head, head + 1]])
+    }
+})
 test('at the fork both n-1 expressions read the same 5, even though the second runs first at the tip', t => {
     const e = reading(t, split)
     for (const pos of [split.indexOf('n-1'), split.lastIndexOf('n-1')]) {
@@ -567,6 +583,29 @@ fork 1 80`
     hand.onDown(middle)
     assert.equal(e.field.read().visitIndex, 1)
 })
+test('Watch picks the visible part of a stroke even when the camera excludes its ends', t => {
+    const source = 'fn x 400\nfw x'
+    const projection = [0.01, 0, 0, 0, 0, 0.01, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    let center = 200, hand, eligible
+    const e = reading(t, source, {
+        lastView: () => createViewSnapshot({
+            status: 'ready', width: 200, height: 200, projection,
+            worldToView: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -center, 0, 0, 1],
+        }),
+        stage: { contentRect: () => ({ left: 30, top: 20 }) },
+        setGhostPickHandler(_, handler, options) { hand = handler; eligible = options.canPick },
+    })
+    e.rest(source.indexOf('\n'))
+    assert.ok(e.field.watch(e.field.read().term))
+    assert.ok(eligible())
+    for (center of [200, 50, 350]) {
+        assert.equal(hand.pick([130, 120], 2)?.sighting.line, 2)
+        assert.equal(hand.pick([130, 124], 2), null)
+    }
+    center = 600
+    assert.equal(hand.pick([130, 120], 2), null)
+})
+
 test('the camera lets the hand walk between two fours without treating n as the length', t => {
     const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
     const projection = identity.map((v, i) => i === 0 || i === 5 ? v / 300 : v)
@@ -1048,4 +1087,118 @@ test('a repeated effect keeps its changing results and only reveals the latest c
     e.rest(source.indexOf('len*') + 1)
     assert.equal(e.widgets().get(4).reading.number, '25')
     assert.equal(e.widgets().get(4).effect, '→ 50')
+})
+
+test('figure-spawned def carries authored parameter terms, honors dragged choices during running playback, and invalidates cache on move', async t => {
+    const { choicesKey } = await import('../../../assets/js/turtling/laws/hand_choices.js')
+    const source = `###
+* how speed works?
+
+###
+let X
+let spid = X.x
+def drawing fast do
+  speed fast
+  label fast 10
+  fw 10000
+end
+
+let line = drawing round(spid)`
+    const at = x => ({ v: 1, inputs: [{ route: { root: 'document', names: ['X'] }, action: { kind: 'translation', by: [x, 0, 0] } }] })
+    let choices = at(100)
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const view = { hasFocus: true, dispatch(spec) { this.state = this.state.update(spec).state } }
+    const play = {
+        phase: 'running', key: 'run', admittedSource: source, authorized: true, alone: true, caughtUp: true,
+        tMs: 500, canScrub: false, can: { hold: true }, choicesKey: choicesKey(choices),
+    }
+    const shell = createClearing({
+        cm6: cm, turtle: null, viewOf: () => view, onVisitChange() {},
+        readPlay: () => play, readChoices: () => choices,
+    })
+    t.after(() => shell.dispose())
+    view.state = cm.EditorState.create({ doc: source, extensions: shell.extensions })
+    const field = shell.faces.witness
+    const rest = head => {
+        view.dispatch({ selection: { anchor: head } })
+        shell.onSelection(view.state.selection, false, "inspect")
+        t.mock.timers.tick(500)
+    }
+
+    rest(source.indexOf('speed fast') + 10)
+    assert.equal(field.read().term.label, 'fast')
+    assert.equal(field.read().following, true)
+    assert.equal(projectWitnessView(field.read()).lens.reading.number, '100')
+
+    rest(source.indexOf('label fast') + 10)
+    assert.equal(field.read().term.label, 'fast')
+    assert.equal(projectWitnessView(field.read()).lens.reading.number, '100')
+
+    rest(source.indexOf('fast'))
+    assert.equal(field.read().term.label, 'fast')
+    assert.equal(projectWitnessView(field.read()).lens.reading.number, '100')
+
+    rest(source.indexOf('round(spid)') + 11)
+    assert.equal(field.read().term.text, 'round(spid)')
+    assert.equal(projectWitnessView(field.read()).lens.reading.number, '100')
+
+    choices = at(250)
+    play.choicesKey = choicesKey(choices)
+    rest(source.indexOf('speed fast') + 10)
+    assert.equal(projectWitnessView(field.read()).lens.reading.number, '250')
+})
+
+test('unbounded recursion falls through familyAt to bounded term inspection with cap while keeping familyAt fail-closed', t => {
+    const source = `def tree len do
+  fw len
+  rt 90
+  tree len+10
+end
+tree 10`
+    const e = reading(t, source)
+    e.rest(source.indexOf('fw len') + 6)
+    assert.equal(e.field.read().term.text, 'len')
+    assert.equal(e.field.read().visits.length, 360)
+    assert.equal(e.field.read().witness.truncated, false)
+    assert.equal(e.field.read().witness.experiment.extent, 'bounded')
+    assert.equal(e.see().lens.truncated, true)
+    assert.equal(e.see().lens.reading.number, '10 · 20 · 30 …')
+    assert.equal(familyAt(e.field.read().witness, 1, source.indexOf('len')), null)
+
+    e.rest(source.indexOf('tree len+10') + 11)
+    assert.equal(e.field.read().term.text, 'len+10')
+    assert.equal(e.field.read().visits.length, 360)
+    assert.equal(e.see().lens.truncated, true)
+    assert.equal(e.see().lens.reading.number, '20 · 30 · 40 …')
+
+    e.rest(source.indexOf('tree len+10') + 6)
+    assert.equal(e.field.read().term.text, 'len')
+    assert.equal(e.see().lens.reading.number, '10 · 20 · 30 …')
+})
+
+test('dragging a free point invalidates active selection witness reuse across lines and inside the prior span', () => {
+    const source = 'let X\nlet a = X.x\nlet b = a + 10\nfw b'
+    const at = x => ({ v: 1, inputs: [{ route: { root: 'document', names: ['X'] }, action: { kind: 'translation', by: [x, 0, 0] } }] })
+    let choices = at(50)
+    const doc = cm.Text.of(source.split('\n'))
+    const field = createWitnessField()
+    const focus = createTermFocus({ readChoices: () => choices })
+    const select = (snippet) => {
+        const from = source.indexOf(snippet), to = from + snippet.length
+        focus(field, doc, { from, to, head: to }, 1)
+    }
+
+    select('X.x')
+    assert.equal(projectWitnessView(field.state).lens.reading.number, '50')
+
+    choices = at(200)
+    select('a + 10')
+    assert.equal(projectWitnessView(field.state).lens.reading.number, '210')
+
+    choices = at(300)
+    const from = source.indexOf('a + 10')
+    focus(field, doc, { from: from + 1, to: from + 1, head: from + 1 }, 1)
+    assert.equal(field.state.phase, 'idle')
+    select('a + 10')
+    assert.equal(projectWitnessView(field.state).lens.reading.number, '310')
 })

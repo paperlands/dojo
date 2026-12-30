@@ -31,14 +31,15 @@ test("a selector is read once, not recursively rebound or parsed as source", () 
     assert.deepEqual(reached, ["prey.x", "prey.x", "a+b.x"])
 })
 
-test("a held dotted value still wins; unbound and non-string subjects keep their path", () => {
+test("held dotted values win, local vectors answer axes and other non-string heads keep their path", () => {
     const { reached, read } = reader()
     assert.equal(read("a.x", { a: "prey", "a.x": 9 }), 9)
     assert.equal(read("a.x", { a: "prey", "prey.x": 7 }), 7)
-    for (const scope of [{}, { a: 3 }, { a: null }, { a: [2, 0] }]) {
+    assert.equal(read("a.x", { a: [7, 0] }), 7)
+    for (const scope of [{}, { a: 3 }, { a: null }]) {
         assert.equal(read("a.x", scope), 2)
     }
-    assert.deepEqual(reached, ["a.x", "a.x", "a.x", "a.x"])
+    assert.deepEqual(reached, ["a.x", "a.x", "a.x"])
 })
 
 test("selector reads use the same captured binding door as other scope reads", () => {

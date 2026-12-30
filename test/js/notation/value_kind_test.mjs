@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { Evaluator } from '../../../assets/js/turtling/mafs/evaluate.js'
 import { Parser, heldValue } from '../../../assets/js/turtling/mafs/parse.js'
 import { valueKey } from '../../../assets/js/turtling/mafs/value.js'
-import { kindOf, sameValue, TowerRefusal } from '../../../assets/js/turtling/mafs/tower.js'
+import { DomainRefusal, kindOf, sameValue, TowerRefusal } from '../../../assets/js/turtling/mafs/tower.js'
 import { printTree } from '../../../assets/js/turtling/mafs/print.js'
 import { format } from '../../../assets/js/turtling/numerics.js'
 import { snapshotFact } from '../../../assets/js/turtling/observation.js'
@@ -27,9 +27,63 @@ test('a captured point admits translation and refuses scaling just as the suppli
     assert.equal(kindOf(ev('origin')), 'point')
     assert.ok(sameValue(ev('move([2/3, 1/2])'), ev('(1,1)')))
     assert.ok(sameValue(ev('difference((1/3,1/2))'), ev('[0,0]')))
-    for (const expr of ['origin*2', 'origin+(1,2)']) assert.throws(() => ev(expr), TowerRefusal)
+    assert.ok(sameValue(ev('origin+(1,2)'), ev('(2/3,5/4)')))
+    assert.throws(() => ev('origin*2'), TowerRefusal)
 })
 
+test('flip names a reflection, not every action; cast needs a finite forward image', () => {
+    const { parser, ev } = algebra()
+    assert.ok(sameValue(ev('flip((1,2),(4,6))'),ev('(-2,-2)')))
+    assert.ok(sameValue(ev('flip([1,0],(4,6))'),ev('(-4,6)')))
+    assert.throws(() => ev('flip((1,2)*(3,4),(4,6))'), TowerRefusal)
+    for (const expr of [
+        'cast((0,0,0),(2,1,5))',
+        'cast((0,0,5),(0,0,5))',
+        'cast((0,0,5),(1,2,5))',
+        'cast((0,0,5),(1,2,6))',
+        'cast([1,0,0],(2,1,5))',
+        'cast((0,0,5),(1,2,1),(0,0,0),[0,0,0])',
+    ]) assert.throws(() => ev(expr), DomainRefusal, expr)
+    parser.defineFunction('flip(x,y)', 'x+y')
+    parser.defineFunction('cast(x,y)', 'x-y')
+    assert.equal(ev('flip(5,2)'),7)
+    assert.equal(ev('cast(5,2)'),3)
+})
+test('cast depends on directions, not the lengths of the normal and parallel light', () => {
+    const { ev } = algebra()
+    const check = (expr, expected) => {
+        const image = ev(expr)
+        assert.equal(kindOf(image), 'point')
+        assert.ok(Math.hypot(...image.map((x,i) => x - expected[i])) < 1e-12, expr)
+    }
+    for (const size of ['1e307','-1e307','1e-320','-1e-320']) {
+        const plane = `(0,0,0),[0,0,${size}]`
+        check(`cast((0,0,60),(5,0,30),${plane})`, [10,0,0])
+        check(`cast([${size},0,-(${size})],(5,0,30),${plane})`, [35,0,0])
+        assert.throws(() => ev(`cast((0,0,60),(5,0,90),${plane})`), DomainRefusal)
+    }
+})
+
+test('a grazing line stays parallel after conditioning the plane', () => {
+    const { ev } = algebra()
+    for (const light of ['[0,0,0]', '[3,-1,0]', '(0,0,0)']) {
+        assert.throws(() => ev(`cast(${light},(2,1,0),(0,0,0),[1,3,0])`), DomainRefusal)
+    }
+    assert.throws(() => ev('cast((1,0,0),(4,-1,0),(0,0,0),[1,3,0])'), DomainRefusal)
+    assert.deepEqual(ev('cast((0,0,60),(5,0,-60))'),[2.5,0,0])
+})
+test('products of point reflections stay composable, with the rightmost acting first', () => {
+    const { ev } = algebra()
+    const a = '(1/3,2)', b = '(4,1/2)', p = '(8,9)'
+    const t = `(${b}*${a})`
+    assert.equal(kindOf(ev(t)), 'translation')
+    assert.ok(sameValue(ev(`act(${t},${p})`), ev('(46/3,6)')))
+    for (const left of [a,t]) for (const right of [b,t]) {
+        const g = `(${left}*${right})`
+        assert.ok(sameValue(ev(`act(${g},${p})`), ev(`act(${left},act(${right},${p}))`)))
+        assert.ok(sameValue(ev(`act(inverse(${g}),act(${g},${p}))`), ev(p)))
+    }
+})
 test('replay separates equal coordinates of different kinds, even under nesting', () => {
     const { ev } = algebra()
     const read = p => evaluateCandidate('label p', { env: { vars: { p } }, witness: { terms: true } })
@@ -71,6 +125,21 @@ test('a frozen observation retains exact components and the enclosing kind', () 
     assert.equal(format(fact.p), '(1/3, 1/2)')
 })
 
+test('a span shows its bounds, stops show the visits rather than a vector', () => {
+    const { ev, evaluator } = algebra()
+    for (const [source, text] of [
+        ['-1..1', '-1..1'],
+        ['steps(-1..1,4)', 'stops(-1, -0.5, 0, 0.5, 1)'],
+        ['steps(1..-1,1)', 'stops(1, -1)'],
+        ['stops(1,1,-2)', 'stops(1, 1, -2)'],
+    ]) {
+        const value = ev(source)
+        assert.equal(format(value), text)
+        assert.equal(formatReading(value), text)
+        assert.equal(evaluator.interpolate('[v]', { v: value }), text)
+    }
+    assert.equal(formatReading(ev('steps(0..1000,1000)')), 'stops(0, 1, 2, …, 1000) · 1001')
+})
 test('tuple notation communicates the same structure at each reading', () => {
     for (const text of ['(1/3, 2)', '[1/3, 2]', '(1/3,)', '[1/3,]', '[(2,), [1/3,]]']) {
         const { ev, parser, evaluator } = algebra()

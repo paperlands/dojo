@@ -1,4 +1,5 @@
 import { allDone } from './frame_tree.js'
+import { servicedAt } from './play_time.js'
 
 let LEASES = 0
 
@@ -18,6 +19,11 @@ function walkPlay(frame, fn) {
     }
 }
 
+export function observationTime(turtle, view = turtle.compositor?.observation) {
+    const time = view?.at ?? servicedAt(turtle.scheduler)
+    return Number.isFinite(time) ? time : undefined
+}
+
 export function stageOf(turtle) {
     const scheduler = turtle?.scheduler
     return {
@@ -31,11 +37,11 @@ export function stageOf(turtle) {
 
 export function playOf(turtle, seat) {
     const scheduler = turtle?.scheduler
-    const frame = scheduler?.root?.children?.get(seat) ?? null
+    const frame = frameOf(turtle, seat)
     if (!frame) return null
     const stage = stageOf(turtle)
 
-    const quiescent = allDone(frame)
+    const quiescent = !scheduler.resolutionPaused && allDone(frame)
     let waited = false
     let fault = false
     let unresolved = false
@@ -62,6 +68,9 @@ export function playOf(turtle, seat) {
     const settledEndMs = quiescent && settledAt != null
         ? Math.max(0, settledAt - birth)
         : null
+    const ms = settledEndMs ?? Math.max(0, (stage.end ?? scheduler.lastTickTime) - birth)
+    const view = quiescent ? null : turtle.compositor?.observation
+    const visibleMs = view ? Math.max(0, view.at - birth) : ms
     return {
         seat,
         id: frame.id,
@@ -70,8 +79,9 @@ export function playOf(turtle, seat) {
 
         birthMs: birth,
         waited,
+        step: (frame.batch ?? frame.actorState)?.walkSteps ?? 0,
         fault,
-        ms: settledEndMs != null ? settledEndMs : Math.max(0, (stage.end ?? scheduler.lastTickTime) - birth),
+        ms, visibleMs, observation: view ?? null,
         naturalEndMs,
         alone: stage.alone,
 
@@ -92,7 +102,7 @@ export function currentPlay(turtle, play) {
     return turtle.scheduler.root.children.size === 1
 }
 
-export function holdPlay(turtle, play, standing = null) {
+export function holdPlay(turtle, play, standing = null, adopt = null) {
     const comp = turtle?.compositor
     const scheduler = turtle?.scheduler
     const frame = frameOf(turtle, play?.seat)
@@ -106,7 +116,7 @@ export function holdPlay(turtle, play, standing = null) {
             frame.run === play.run && !scheduler.done
     }
     const token = { id: ++LEASES, seat: play.seat, frame, run: play.run, witness }
-    return comp.hold(token) ? token.id : null
+    return comp.hold(token, adopt) ? token.id : null
 }
 
 export function releasePlay(turtle, lease) {

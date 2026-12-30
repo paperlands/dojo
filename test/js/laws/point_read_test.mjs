@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildWorld, fork, drive } from './harness.mjs'
-import { pointStateOf, preparePointRead } from '../../../assets/js/turtling/laws/point_state.js'
+import { pointStateOf, preparePointRead, createPointReadCache } from '../../../assets/js/turtling/laws/point_state.js'
+import { copyLocus, SPACE, EMPTY, UNCERTAIN, UNRESOLVED, point, points, circle, sphere, halfplane, meet, meetAll } from '../../../assets/js/turtling/laws/meet.js'
 import { AUTHORED, pointSubjects, pointQuery, bindWorld } from '../../../assets/js/turtling/laws/authored.js'
 import { bindLaw } from '../../../assets/js/turtling/laws/replacement.js'
 import { heldIdentity } from '../../../assets/js/turtling/laws/constraints.js'
@@ -132,6 +133,27 @@ test('a fixed placement holds a coincident partner; opening one bound restores b
         }
     }
 })
+test('a zero-span chain answers one hold question per component and per pass', () => {
+    const n = 120
+    const { scheduler, host } = world(Array.from({ length: n }, (_, i) => 'let P' + i).join('\n'))
+    const points = [...host.children.values()]
+    scheduler.laws.applyAll(points.slice(1).map((p, i) => bindLaw({
+        feature: 'distance', endpoints: [points[i].id, p.id], scope: host.id, frame: host.id, predicate: 0,
+    })))
+    const cache = createPointReadCache()
+    let lookups = 0
+    const model = { laws: scheduler.laws, registry: { get(id) {
+        lookups++
+        return scheduler.registry.get(id)
+    } } }
+    for (const held of [false, true, false]) {
+        points.at(-1).actorState = held ? {} : null
+        const read = cache.read(model)
+        lookups = 0
+        for (const p of points.slice(0, -1)) assert.equal(read(p).truth.pinned, held)
+        assert.ok(lookups <= 6 * n, `${lookups} registry lookups for ${n} points`)
+    }
+})
 test('scan and prepared holds agree across every four-point coincidence graph and pin assignment', () => {
     const { scheduler, host } = world('let A\nlet B\nlet C\nlet D')
     const frames = [...host.children.values()]
@@ -150,4 +172,125 @@ test('scan and prepared holds agree across every four-point coincidence graph an
         for (const frame of frames) assert.deepEqual(read(frame), pointStateOf(frame, scheduler),
             `graph=${graph}, pins=${fixed}, frame=${frame.name}`)
     }
+})
+
+test('copyLocus deep-clones valid loci and rejects sentinels and unknown kinds', () => {
+    for (const sentinel of [null, undefined, SPACE, EMPTY, UNCERTAIN, UNRESOLVED, { kind: 'bogus' }]) {
+        assert.equal(copyLocus(sentinel), null)
+    }
+    const arc = meet(halfplane([2, 0, 0], [0, 0, 1], [1, 0, 0]), sphere([0, 0, 0], 5))
+    const composite = { kind: 'intersection', parts: [arc, points([[1, 2, 3], [4, 5, 6]]), circle([0, 0, 0], [0, 0, 1], 3)] }
+    for (const sample of [point([1, 2, 3]), arc, composite]) {
+        const cloned = copyLocus(sample)
+        assert.deepEqual(cloned, structuredClone(sample))
+        assert.notEqual(cloned, sample)
+    }
+    const copy = copyLocus(composite)
+    copy.parts[1].at[0][0] = 999
+    assert.equal(composite.parts[1].at[0][0], 1)
+})
+
+test('a retained answer lends no writable coordinates or interaction geometry', () => {
+    const { scheduler, host } = world('let A\njmp 5\nlet B\nlet distance(A,B)=5')
+    const cache = createPointReadCache(), b = host.children.get('B')
+    const state = cache.read(scheduler)(b)
+    assert.throws(() => { state.at[0] = 99 }, TypeError)
+    assert.throws(() => { state.interaction.locus.radius = 14 }, TypeError)
+    assert.throws(() => { state.truth.spokes[0][0][0] = 50 }, TypeError)
+    assert.deepEqual(cache.read(scheduler)(b), pointStateOf(b, scheduler))
+})
+
+test('a frozen row with a live accessor is a question, not a fixed premise', () => {
+    const { scheduler, host } = world('let A\njmp 5\nlet B\nlet distance(A,B)=5')
+    const cache = createPointReadCache(), b = host.children.get('B')
+    const [law] = scheduler.laws.active()
+    let radius = 5
+    scheduler.laws.apply({ ...law, expression: { ...law.expression, get radius() { return radius } } })
+    assert.equal(cache.read(scheduler)(b).locus.radius, 5)
+    radius = 17
+    assert.equal(cache.read(scheduler)(b).locus.radius, 17)
+})
+test('createPointReadCache reuses untouched traces and invalidates on every live dependency', () => {
+    const { scheduler, host } = world([
+        'let A = (0,0,0)',
+        'let B',
+        'let distance(A,B) = 5',
+        'let C',
+        'let D',
+        'let distance(C,D) = 0',
+        'let E = (10,0,0)',
+        'let F',
+        'let distance(E,F) = 3',
+        'let G',
+        'let G.bearing = 45',
+    ].join('\n'))
+    const cache = createPointReadCache()
+    const frames = [...host.children.values()]
+    const A = host.children.get('A'), B = host.children.get('B')
+    const C = host.children.get('C'), D = host.children.get('D')
+    const E = host.children.get('E'), F = host.children.get('F')
+    const G = host.children.get('G')
+
+    const checkAll = (t = undefined) => {
+        const cached = cache.read(scheduler, t)
+        const fresh = preparePointRead(scheduler, t)
+        const out = new Map()
+        for (const f of frames) {
+            const state = cached(f)
+            assert.deepEqual(state, fresh(f), `frame=${f.name}`)
+            out.set(f, state)
+        }
+        return out
+    }
+
+    const pass1 = checkAll()
+    const pass2 = checkAll()
+    for (const f of frames) assert.equal(pass2.get(f), pass1.get(f), `idle hit for ${f.name}`)
+
+    const bMove = scheduler.requestMotion(B, { position: [0, 5, 0], rotation: B.transform.deref().rotation }, scheduler.motionRevision)
+    assert.equal(bMove.kind, 'accept')
+    const pass3 = checkAll()
+    assert.notEqual(pass3.get(B), pass2.get(B), 'moved B recomputes')
+    assert.equal(pass3.get(F), pass2.get(F), 'untouched F reuses cached state')
+    assert.equal(pass3.get(C), pass2.get(C), 'untouched C reuses cached state')
+
+    E.transform.swap(pose => ({ ...pose, position: [12, 0, 0] }))
+    const pass4 = checkAll()
+    assert.notEqual(pass4.get(E), pass3.get(E), 'direct transform swap invalidates E')
+    assert.notEqual(pass4.get(F), pass3.get(F), 'partner transform swap invalidates F')
+    assert.deepEqual(pass4.get(F).locus.center, [12, 0, 0])
+    assert.equal(pass4.get(C), pass3.get(C), 'unrelated C stays cached')
+
+    D.actorState = {}
+    const pass5 = checkAll()
+    assert.equal(pass5.get(C).truth.pinned, true, 'partner body flips held state on C')
+    assert.notEqual(pass5.get(C), pass4.get(C))
+    D.actorState = null
+    const pass6 = checkAll()
+    assert.equal(pass6.get(C).truth.pinned, false)
+
+    C.held = 'pending'
+    assert.equal(checkAll().get(C).interaction.offered, false)
+    C.held = null
+    assert.equal(checkAll().get(C).interaction.offered, true)
+
+    host.origin = { ...host.origin, position: [1, 2, 0] }
+    const pass7 = checkAll()
+    assert.notEqual(pass7.get(G), pass6.get(G), 'placement change invalidates bearing frame G')
+    assert.deepEqual(pass7.get(G).locus.point, [1, 2, 0])
+
+    const missingId = 999999
+    scheduler.laws.apply(bindLaw({ feature: 'distance', endpoints: [C.id, missingId], scope: host.id, frame: host.id, predicate: 4 }))
+    const withMissing = checkAll()
+    assert.equal(withMissing.get(C).refusal?.kind, 'unsupported')
+    scheduler.root._registry.set(missingId, A)
+    const withAppeared = checkAll()
+    assert.equal(withAppeared.get(C).refusal?.kind, 'empty', 'appearing registry target invalidates cached refusal')
+    scheduler.root._registry.delete(missingId)
+
+    const { scheduler: otherScheduler, host: otherHost } = world('let X = (1,2,3)')
+    const X = otherHost.children.get('X')
+    assert.deepEqual(cache.read(otherScheduler)(X), preparePointRead(otherScheduler)(X))
+    cache.clear()
+    assert.deepEqual(cache.read(scheduler)(B), preparePointRead(scheduler)(B))
 })

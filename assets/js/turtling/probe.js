@@ -4,6 +4,11 @@ import { bindWorld, boundTerm, inputPosition } from './laws/authored.js'
 import { displacement } from './laws/outcome.js'
 import { startFrameTrace } from './profile/trace_spans.js'
 import { startHandTrace } from './profile/hand_trace.js'
+import { createInformationFlow } from './profile/information_flow.js'
+import { startWorldFlow } from './profile/world_flow.js'
+import { openObservatory } from './profile/observatory_panel.js'
+import { inspectCapture } from './profile/observatory_report.js'
+import { tracePath } from './profile/paths.js'
 
 const LAW_FIELDS = ['address', 'feature', 'relation', 'endpoints', 'scope', 'frame', 'predicate',
     'owner', 'axis', 'expression', 'kind', 'guards', 'bounds', 'sourceIds']
@@ -51,14 +56,51 @@ export function pinDeltas(before, after) {
     return snapshotFact(changes)
 }
 
-export function attachProbe(turtle, law, { authoredOf } = {}) {
+export function attachProbe(turtle, law, { authoredOf, observe = false } = {}) {
     let stopTrace = null
     let hand = null
+    let world = null
+    let observatory = null
     window.__probe = {
-        hand(enabled) {
-            if (enabled === true) {
+        path(query, project) {
+            const data = observatory?.read(query)
+            return data ? tracePath(data, query, project) : null
+        },
+        inspect(query, prior) {
+            const data = observatory?.read(query ?? '')
+            return data ? inspectCapture(data, query, prior) : 'Start __probe.observatory(true) and wait for a world.'
+        },
+        observatory(enabled) {
+            if (enabled === true && !observatory) {
                 hand?.stop()
-                hand = startHandTrace(turtle)
+                world?.stop()
+                hand = world = null
+                stopTrace?.()
+                stopTrace = null
+                observatory = openObservatory(turtle, () => { observatory = null })
+            }
+            const snapshot = observatory?.read() ?? null
+            if (enabled === false) observatory?.close()
+            return snapshot
+        },
+        worldFlow(enabled) {
+            if (enabled === true) {
+                observatory?.close()
+                world?.stop()
+                world = turtle.scheduler && startWorldFlow(turtle.scheduler)
+            }
+            const snapshot = world?.read() ?? null
+            if (enabled === false) {
+                world?.stop()
+                world = null
+            }
+            return snapshot
+        },
+        hand(enabled) {
+            if (enabled === true || enabled === 'flow') {
+                observatory?.close()
+                hand?.stop()
+                hand = startHandTrace(turtle, undefined, 256, enabled === 'flow' ? createInformationFlow : null)
             }
             const snapshot = hand?.read() ?? null
             if (enabled === false) {
@@ -68,6 +110,7 @@ export function attachProbe(turtle, law, { authoredOf } = {}) {
             return snapshot
         },
         trace: enabled => {
+            if (enabled) observatory?.close()
             if (enabled) stopTrace ??= startFrameTrace(turtle)
             else {
                 stopTrace?.()
@@ -85,7 +128,7 @@ export function attachProbe(turtle, law, { authoredOf } = {}) {
             return {
                 frame: turtle._frameSeq,
                 done: scheduler?.done === true,
-                idle: !turtle._keepRendering && !turtle._snapOwed && !turtle.stage.hatching,
+                idle: !turtle._keepRendering && !turtle.frameScheduled && turtle._wakeAt === Infinity && !turtle._snapOwed && !turtle.stage.hatching,
                 hatching: turtle.stage.hatching === true,
                 recording: turtle.stage.recorder?.isRecording === true,
                 camera: turtle.stage.camera.position.toArray(),
@@ -143,6 +186,7 @@ export function attachProbe(turtle, law, { authoredOf } = {}) {
                 lastReadout: snapshotFact(turtle.lastReadout ?? null),
                 revision:   turtle.scheduler?.motionRevision ?? null,
                 simMs:      turtle.scheduler?.lastTickTime ?? null,
+                observedMs: turtle.observedAt ?? null,
                 done:       !!turtle.scheduler?.done,
                 lastHatchAt:      turtle._lastHatchAt,
                 lastReflectChange: turtle._lastReflectChange,
@@ -212,8 +256,11 @@ export function attachProbe(turtle, law, { authoredOf } = {}) {
             return window.__probe.read()
         },
     }
+    if (observe) window.__probe.observatory(true)
     return () => {
+        observatory?.close()
         hand?.stop()
+        world?.stop()
         stopTrace?.()
         delete window.__probe
     }

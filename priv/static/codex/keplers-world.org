@@ -1,0 +1,134 @@
+* KEPLER'S WORLD
+:PROPERTIES:
+:ID: frag-keplers-world
+:TYPE: pattern
+:INVARIANCE: progress
+:THEME: Form Shapes
+:STATE: interwoven
+:TOWARD: [[id:codex-vision-movement]]
+:LINEAGE: [[id:codex-folding]] [[id:codex-corpus-flatland]] [[id:codex-corpus-hilbert]] [[id:codex-vision-movement]]
+:END:
+#+title: Kepler's World
+#+FILETAGS: :codex:fragment:form:shapes:fold:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+The stargazer has stopped writing down what he sees and started asking where it came from
+([[id:gettingstarted][the dark flat world]]). His question is small enough to say in one breath and it
+has kept him up for a month.
+
+Bring shapes to a single point, corner to corner, and crowd them in. How many fit?
+
+Around any flat point there is exactly one full turn of room. That is not a rule anybody made. It is
+all the room there is. So the shapes spend it, and one of three things happens, and only one of them
+is interesting.
+
+They can spend it exactly, and lie down flat forever — a floor, a honeycomb, a tiled bathroom. They
+can spend more than there is, and lap over one another, and tear. Or they can spend /less/, and then
+there is a wedge of room left over at the point, and nothing to fill it with, and the corner cannot
+stay flat.
+
+"Cannot stay flat," the stargazer keeps saying to himself, "is not the same as cannot be."
+
+He cannot go down there and settle it. But the arrowhead can, and the arrowhead has never once in its
+life gone up, because in that world there was no up to go.
+
+There is now. It is called [[id:prim-dive][=dive=]].
+
+** Send it out of the page
+
+The arrowhead knows =rt=, which turns it /on/ the dark. =dive= turns it /off/ the dark. A pool looks
+flat from the top. Tip your head, break the surface, and the depth was there all along.
+
+Four walls, and after each wall a fold. Say what a wall is first, and then say the whole body in
+four lines.
+
+#+BEGIN_SRC paperlang
+def square do
+  loop 4 do
+    fw 100
+    rt 90
+  end
+end
+
+loop 4 do
+  square
+  fw 100
+  dive 90
+end
+#+END_SRC
+
+Read it aloud before you run it. /Draw a wall, step on, fold ninety, four times./ Then wager on what
+comes back. Four walls and four folds is not obviously a box. It is just as easy to believe it wanders
+off into the dark and never shuts.
+
+** What came home
+
+It shuts. A band of four walls carries every edge a cube has: four along the top, four along the
+bottom, four standing up between them. Twelve edges in all — the shared seams and the top rim walked
+twice as one wall hands off to the next — and the last fold puts the arrowhead back at the corner it
+set out from, which it did not aim for and does not know.
+
+Nothing new was added to make it leave the page. The step is the same step. The turn is the same turn.
+The only thing that changed is that one of the turns went sideways to everything the flat world had,
+and a body came out of a walk that was flat five lines ago.
+
+And now the stargazer's arithmetic, which he does on his fingers, and which you can check. A triangle
+brings 60° to a corner, a square 90°, a pentagon 108°, a hexagon 120°. Crowd them in and cross out
+every corner that spends the full turn or overruns it, and what is left is not a long list. Three
+triangles. Four triangles. Five. Three squares, which is the box you just walked. Three pentagons.
+
+Three ways to lie down flat forever, six triangles or four squares or three hexagons, and no end of
+ways to tear. And *five* ways for a corner to keep a little room.
+
+Five. That is all there has ever been and all there ever will be, and it is not a fact about our
+universe. It is a fact about how much room there is around a point.
+
+** The man who got it backwards
+
+Four hundred years ago one of the stargazers had a name, and he found those five, and he did to them
+exactly what our stargazer used to do to squares. He took them as things that were simply /there/,
+eternal, given, waiting, and he decided the heavens must be built out of them. Six planets, five gaps
+between; five solids to fill the gaps. He published it in 1596 and it was the most beautiful thing he
+ever made.
+
+It was wrong. Not slightly. The sky does not care about it at all.
+
+Johannes Kepler kept the question anyway, for the rest of his life, and the question took him where
+the answer never could, to an ellipse, and to laws the sky actually keeps. He had believed the forms
+were given and the heavens had to obey them. The truth was the other way round, and it is the same way
+round down here: nothing is given. Everything is walked. He finished his last book still leaning
+toward the door. /"Because there is still more beyond."/
+
+** Still to be settled
+
+- Crowd triangles at a point and count as you go: three, four, five, six, seven. Somewhere in there
+  the corner stops lifting and lies down, and somewhere after that it tears. Find both edges. What is
+  the last one that still folds?
+- The box was three squares to a corner. Try four. Then try three hexagons. What does the arrowhead
+  do when the room runs out exactly, and is what you get still a body, or a floor?
+- The band of four shuts, but light goes straight through it. A wireframe is a body's outline, not its
+  skin. Which of the six walls did the band never make, and what would you have to walk to close them?
+- Change =dive 90= to something less. The walls no longer meet square. Is it still shut? A whole family
+  of leaning boxes waits behind that one number ([[id:frag-shapeshifting]]).
+- The stargazer wants to know whether the folding has a number in it, the way a closed walk has one
+  full turn in it ([[id:frag-roundness]]). It does, and it is not 360. Count the corner shortfall on
+  a box, then on a four-sided pyramid, and add them all up.
+
+** What the flat world never knew
+
+The arrowhead has been back for a while now and is walking squares again, quite as before, since a
+square is a good honest thing to walk and it has no memory of the other business.
+
+The stargazer has a new book, and the first page has one line on it.
+
+/Everything I ever catalogued was made by somebody moving./
+
+He has not written the second line. He is outside, most nights, looking up — not writing anything
+down, just watching, the way you watch a thing you have decided you do not understand yet.
+
+** Related
+The two words it is all still made of, [[id:gettingstarted]] · the closed walk and its one full turn,
+[[id:frag-roundness]] · the corner as a place a walker can own, [[id:frag-a-corner]] · the name that
+folds a walk into a word, [[id:frag-magic-word]] · the family behind one changed number,
+[[id:frag-shapeshifting]] · [[id:prim-dive]] · [[id:prim-loop]] · [[id:prim-def]].

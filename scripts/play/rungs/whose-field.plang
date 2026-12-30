@@ -1,0 +1,61 @@
+hide
+let spin=45
+as ferry do
+  hide
+  as wheel do
+    hide
+    as A do
+      hide
+      jmp 42
+    end
+    as B do
+      hide
+      jmp -24
+      lt 90
+      jmp 24
+    end
+    as C do
+      hide
+      jmp -12
+      lt 90
+      jmp -30
+    end
+    wait 1
+    turnSpeed spin
+    lt 360
+  end
+  as rider do
+    hide
+    wait 1
+    turnSpeed spin
+    lt 360
+  end
+  as against do
+    hide
+    wait 1
+    turnSpeed spin
+    rt 360
+  end
+  wait 1
+  speed 6
+  fw 48
+end
+
+fn place(p,w,x) (x,0,0)+w.local(p)
+fn portrait(w,x) path(place(A,w,x),place(B,w,x),place(C,w,x),place(A,w,x))
+
+fn ring(t) (42*cos(t),42*sin(t))
+fn rail(x) path(ring+[x,0],steps(0..360,96))
+color silver
+bold 1
+let orbit=rail(-130)
+let lock=rail(0)
+let twice=rail(130)
+
+bold 3
+color teal
+let deck=portrait(ferry,-130)
+color goldenrod
+let still=portrait(rider,0)
+color coral
+let fast=portrait(against,130)

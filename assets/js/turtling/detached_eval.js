@@ -1,5 +1,5 @@
 import { createScheduler, metaRoot } from "./scheduler.js"
-import { collectErrors, parseProgram } from "./parse.js"
+import { collectErrors, parseProgram, reparseProgram } from "./parse.js"
 import { Parser } from "./mafs/parse.js"
 import { Evaluator } from "./mafs/evaluate.js"
 import { ReadingParser, ReadingEvaluator } from "./mafs/term_readings.js"
@@ -10,6 +10,7 @@ import { createSeatCueObserver } from "./cue_ledger.js"
 import { contiguousRuns, flowEpoch, polylineEpoch, staticPointEpoch, turnEpoch } from "./epoch.js"
 import { indexWalkCursor, resolveSelection } from "./walk_cursor.js"
 import { createWitnessCollector } from "./witness.js"
+import { choicesKey, copyChoices } from "./laws/hand_choices.js"
 
 const DEFAULT_CAPS = Object.freeze({
     maxChars: 16_384,
@@ -64,7 +65,7 @@ function normalizeFocus(focus) {
     return Object.freeze({ line, endLine })
 }
 
-function buildBasis({ source, kind, ageMs, focus, pose, vars, functions, penDown, allowRandom, allowSideEffects, loopCounter, birthtime, ambients }) {
+function buildBasis({ source, kind, ageMs, focus, pose, vars, functions, penDown, allowRandom, allowSideEffects, loopCounter, birthtime, ambients, choicesKey: choicesDigest = "" }) {
     const seedPolicy = allowRandom ? "nondeterministic" : "deterministic"
     const poseTuple = pose
         ? {
@@ -89,6 +90,7 @@ function buildBasis({ source, kind, ageMs, focus, pose, vars, functions, penDown
                 vars,
                 functions,
                 ambients: pureAmbients,
+                ...(choicesDigest ? { choices: choicesDigest } : {}),
             }, valueKey))
         } catch {
             return null
@@ -105,6 +107,7 @@ function buildBasis({ source, kind, ageMs, focus, pose, vars, functions, penDown
         penDown,
         vars,
         ambients: pureAmbients,
+        ...(choicesDigest ? { choicesKey: choicesDigest } : {}),
         digest,
     })
 }
@@ -193,11 +196,12 @@ const EMPTY_CUE = Object.freeze({
     turns: EMPTY_LIST,
     heads: EMPTY_LIST,
 })
-const WHOLE_INTENT = Object.freeze({ whole: true })
+const WHOLE_INTENT = Object.freeze({ whole: true, pigment: true })
 
 const freezeVec3 = (v) => Object.freeze([canonicalNumber(v[0]), canonicalNumber(v[1]), canonicalNumber(v[2])])
 
 const freezeSegment = (seg) => Object.freeze({
+    ...(seg.color && (seg.color !== 'silver' || seg.thickness !== 2) ? { color: seg.color, thickness: seg.thickness } : {}),
     from: freezeVec3(seg.from),
     to: freezeVec3(seg.to),
 })
@@ -227,7 +231,7 @@ function cueObserver(scheduler, ast, focus) {
         const index = indexWalkCursor(ast)
         const selection = index && resolveSelection(index, focus)
         if (!selection) return null
-        intent = { ...selection, topology: true }
+        intent = { ...selection, topology: true, pigment: true }
     }
     return createSeatCueObserver(scheduler, DETACHED_SLOT, DETACHED_SOURCE, intent)
 }
@@ -353,10 +357,19 @@ function driveCandidate({ scheduler, frame, basis, onTick }, caps, budget, viola
 
 function readCut({ scheduler, frame, basis }, cut, evidence) {
     const { status, extent, cutMs } = cut
-    const { observer, witnessCollector, source, terms, readingsOnly } = evidence
+    const { observer, witnessCollector, source, terms, readingsOnly, partialWitness, choicesKey: choicesDigest } = evidence
     if (status === "partial") {
         const cue = observer ? freezeCueSnapshot(observer.read()) : null
-        return Object.freeze({ ...cut, basis, cue })
+        const witness = extent === "bounded" && partialWitness && !readingsOnly && witnessCollector
+            ? witnessCollector.seal(Object.freeze({
+                kind: "detached", source, extent, ageMs: basis.ageMs, terms, reason: cut.reason,
+                root: (frame.batch ?? frame.actorState)?.witnessRun,
+                standalone: evidence.isolated && basis.ambients.length === 0,
+                ambientIndependent: evidence.isolated && scheduler.ambients.consultations === evidence.consultations,
+                ...(choicesDigest ? { choicesKey: choicesDigest } : {}),
+            }))
+            : undefined
+        return Object.freeze(witness ? { ...cut, basis, cue, witness } : { ...cut, basis, cue })
     }
     if (status !== "ready") return cut
 
@@ -368,6 +381,7 @@ function readCut({ scheduler, frame, basis }, cut, evidence) {
         root: (frame.batch ?? frame.actorState)?.witnessRun,
         standalone: !readingsOnly && evidence.isolated && basis.ambients.length === 0,
         ambientIndependent: evidence.isolated && scheduler.ambients.consultations === evidence.consultations,
+        ...(choicesDigest ? { choicesKey: choicesDigest } : {}),
     })) ?? null
     const result = { status, basis, extent, terminalPose, witness: readingsOnly ? null : captured }
     if (readingsOnly) result.readings = captured
@@ -387,7 +401,35 @@ export function evaluateCandidate(source, opts = {}) {
     return result.status === "partial" ? unavailable(result.reason, result.basis) : result
 }
 
-export function* observeCandidate(source, opts = {}, { sliceMs = 4, clock, prefixes = true, onTick } = {}) {
+export function observeCandidate(source, opts, timing) {
+    return walkCandidate(source, opts, timing, parseProgram)
+}
+
+export function createCandidateSequence(limit = 0, budget = 0) {
+    let prior = null, completed = []
+    return function* observe(source, opts, timing) {
+        const sweeps = limit && !opts?.allowRandom && !opts?.allowSideEffects
+            ? { prior: completed, next: [], limit, remaining: budget } : null
+        let next
+        const parse = text => {
+            const previous = prior
+            prior = null
+            const ast = reparseProgram(text, previous?.text, previous?.ast)
+            next = { text, ast }
+            return ast
+        }
+        try {
+            const result = yield* walkCandidate(source, opts, timing, parse, sweeps)
+            if (sweeps && result.status === 'ready') completed = sweeps.next
+            return result
+        } finally {
+            if (next) prior = next
+        }
+    }
+}
+
+function* walkCandidate(source, opts = {}, timing = {}, parse, sweeps) {
+    const { sliceMs = 4 } = timing
     const caps = { ...DEFAULT_CAPS, ...(opts.caps ?? {}) }
     const rawTicks = opts.caps?.maxTicks
     if (
@@ -413,6 +455,15 @@ export function* observeCandidate(source, opts = {}, { sliceMs = 4, clock, prefi
     if (focus === undefined) return unavailable("invalid-focus")
     const ambients = captureAmbients(opts.ambients, { allowHost: true })
     if (ambients === undefined) return unavailable("invalid-ambient")
+    let choices = null
+    if (opts.choices != null) {
+        choices = copyChoices(opts.choices)
+        if (!choices || !choices.inputs.every(({ route }) => route.root === "document")) {
+            return unavailable("invalid-choices")
+        }
+        if (!choices.inputs.length) choices = null
+    }
+    const choicesDigest = choicesKey(choices)
 
     const env = opts.env ?? null
     const pose = clonePose(env?.pose ?? env?.transform ?? null)
@@ -440,12 +491,13 @@ export function* observeCandidate(source, opts = {}, { sliceMs = 4, clock, prefi
         loopCounter: Number.isFinite(env?.loopCounter) ? env.loopCounter : 0,
         birthtime: Number.isFinite(env?.birthtime) ? env.birthtime : 0,
         ambients,
+        choicesKey: choicesDigest,
     })
     if (!basis) return unavailable("unhashable-basis")
 
     let ast
     try {
-        ast = parseProgram(source)
+        ast = parse(source)
     } catch (error) {
         return refused("parse-error", basis, error)
     }
@@ -454,6 +506,33 @@ export function* observeCandidate(source, opts = {}, { sliceMs = 4, clock, prefi
         return refused("parse-error", basis, parseErrors[0].message)
     }
 
+    return yield* runTrial({ source, ast, env, functions, ambients, choices, choicesDigest, basis, caps, opts, allowRandom, sweeps }, timing)
+}
+
+function figureFork(scheduler, { inputs, places, seed, origin, capture, name, address }) {
+    const question = inputs.map(input => places.has(input?.key) ? scheduler.root.children.get(input.key) : input)
+    const [call] = seed.ast
+    const children = question.map(value => ({ type: 'Value', value, children: [], meta: {}, span: null }))
+    return {
+        name, origin, capture, question, recipe: seed.recipe, style: seed.style,
+        closed: true, profile: 'derived', figureSeed: address,
+        code: { ast: [{ ...call, children }], functions: seed.functions },
+        env: { scope: Object.fromEntries(seed.bindings), userspace: seed.userspace },
+    }
+}
+
+export function* observeFigureInk(figure, clock, { prefixes = true } = {}) {
+    const caps = { ...DEFAULT_CAPS, maxTicks: 2 * DEFAULT_CAPS.maxCommands + 1 }
+    const basis = { ageMs: 0, loopCounter: 0, birthtime: 0, penDown: true }
+    const result = yield* runTrial({
+        ast: figure.body, basis, caps, opts: {}, ambients: [], figure,
+    }, { clock, prefixes })
+    return result.status === 'ready' && result.extent === 'finished' ? result.cue?.segments : null
+}
+
+function* runTrial({ source, ast, env, functions, ambients, choices = null, choicesDigest = "", basis, caps, opts, allowRandom, figure, sweeps },
+    { sliceMs = 4, clock, prefixes = true, onTick }) {
+    const { pose, vars, penDown, focus, allowSideEffects } = basis
     const disallowed = hasStaticDisallowed(ast, { allowRandom, allowSideEffects })
     if (disallowed) return unavailable(disallowed, basis)
 
@@ -480,8 +559,10 @@ export function* observeCandidate(source, opts = {}, { sliceMs = 4, clock, prefi
     const witnessOnly = opts.witnessOnly === true && witnessCollector !== null && !focus
 
     const scheduler = createScheduler(metaRoot(), {
+        trialPlaces: figure?.places,
         createDeps: () => {
             const mathEvaluator = terms ? new ReadingEvaluator(recording) : new Evaluator()
+            if (sweeps) mathEvaluator.sweeps = sweeps
             if (!allowRandom) mathEvaluator.constants.random = refuseRandom
             const mathParser = terms ? new ReadingParser(recording.definitions, recording.positions) : new Parser()
             return { mathParser, mathEvaluator }
@@ -522,29 +603,36 @@ export function* observeCandidate(source, opts = {}, { sliceMs = 4, clock, prefi
     })
 
     const consultations = scheduler.ambients.consultations
-    const frame = scheduler.hotSwapChild(DETACHED_SLOT, {
-        name: DETACHED_SLOT,
-        source: DETACHED_SOURCE,
-        code: { ast, functions: functions ? { ...functions } : null },
-        env: childEnv,
-        style: { down: penDown },
-    }, { fresh: true, deferStart: true })
-
     try {
+        const spec = figure ? figureFork(scheduler, figure) : {
+            name: DETACHED_SLOT,
+            code: { ast, functions: functions ? { ...functions } : null },
+            env: childEnv,
+            style: { down: penDown },
+        }
+        const frame = scheduler.hotSwapChild(DETACHED_SLOT, {
+            ...spec, source: DETACHED_SOURCE,
+        }, { fresh: true, deferStart: true, ...(choices ? { choices } : {}) })
         const run = { scheduler, frame, basis, onTick }
         const advance = driveCandidate(run, caps, trialBudget, () => violation)
         const evidence = {
             observer: witnessOnly ? null : cueObserver(scheduler, ast, focus),
             epochs: opts.epochs === true,
             witnessCollector, source, terms, readingsOnly,
+            partialWitness: witnessOpt?.partial === true,
+            choicesKey: choicesDigest,
             isolated: !env && !allowRandom && !allowSideEffects && !focus, consultations,
         }
         while (true) {
             const cut = scheduler.withSlice(sliceMs, advance)
-            if (cut.extent !== "building") return readCut(run, cut, evidence)
+            if (figure && !figure.valid()) return unavailable('unsupported-figure-capture')
+            if (cut.extent !== "building") {
+                return readCut(run, cut, evidence)
+            }
             yield prefixes ? readCut(run, cut, evidence) : null
         }
     } finally {
         scheduler.removeChild(DETACHED_SLOT)
+        if (figure) for (const key of [...scheduler.root.children.keys()]) scheduler.removeChild(key)
     }
 }

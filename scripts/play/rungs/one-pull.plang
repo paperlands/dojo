@@ -1,0 +1,63 @@
+hide
+
+color silver
+let river = path (-120,0) (240,0)
+let rail = path (0,-45) (30,-45)
+
+color teal
+jmpto -120 0
+let boat
+let boat.y = 0
+let boat.z = 0
+let hull = path (boat.x-8,-2) (boat.x-4,-7) (boat.x+4,-7) (boat.x+8,-2) (boat.x-8,-2)
+
+color goldenrod
+jmpto 20 -45
+let reach
+let reach.y = -45
+let reach.z = 0
+let reach.x >= 0
+let reach.x <= 30
+let gauge = path (0,-40) (reach.x,-40)
+
+fn occasion(n) 1
+
+def moor landing span do
+  let boat.x <= landing+span.x
+  let boat.x >= landing
+  let berth = path (landing,6) (landing,12) (landing+span.x,12) (landing+span.x,6)
+  shout "land" landing
+end
+
+color coral
+bold 2
+jmpto 0 0
+let lock = when "bell" n do
+  when (n==0)+occasion(n) do
+    moor boat.x reach
+  end
+end
+
+jmpto -120 30
+color teal
+let pen = when "land" p do
+  goto p (y+6)
+end
+
+color silver
+let post = path (0,-12) (0,18)
+
+let tide = when "land" p do
+  when boat.x-p>=15 do
+    when boat.x<0 do
+      shout "bell" 1
+    end
+  end
+end
+
+wait 0
+shout "bell" 0
+loop 12 do
+  wait 1
+  shout "bell" (count+1)
+end

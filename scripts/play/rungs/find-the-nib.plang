@@ -35,7 +35,7 @@ as armA do
     bold 2
     fw rA
   end
-  fn tip pin.position
+  fn tip() pin.position
   as rider do
     jmp ((1-hidden)*rA)
     as link do
@@ -62,7 +62,7 @@ as armB do
     bold 2
     fw rB
   end
-  fn tip pin.position
+  fn tip() pin.position
 end
 
 let armA.turn = p*motor.turn

@@ -2,7 +2,8 @@ import { committedLocal } from '../frame_tree.js'
 import { screwExtrema, screwPosition, screwRotation } from '../flow.js'
 import { SE3 } from '../se3.js'
 import { add, cross, finite3, len, sub } from './vec3.js'
-import { boundTerm, spanGeometry } from './authored.js'
+import { AUTHORED, boundTerm, spanGeometry } from './authored.js'
+import { sharedEquation } from './freedom.js'
 import { lawContext } from './candidate.js'
 import { ACCEPT_TOL } from './realize.js'
 import { lawViolation } from './verdict.js'
@@ -73,6 +74,14 @@ function response(rootId, start, end, bases, links, screw, laws, times, ctx) {
     const active = laws.filter(law => law.endpoints.some(id => end.has(id)))
     for (const law of active) {
         if (preservedByOffsets(law, rootId, links)) continue
+        if (law.feature === 'equation') {
+            if (sharedEquation(law) && !links && !screw) continue
+            const cut = AUTHORED.equation.set(law)
+            if (cut?.kind === 'space') continue
+            if (cut?.kind !== 'plane' || links && law.endpoints[0] !== rootId) return null
+            if (screw) times.push(...screwExtrema(origin.rotation, screw, cut.normal))
+            continue
+        }
         if (law.feature === 'tilt') {
             if (!screw) return alongGenerator(rootId, start, end, bases, links, active, driverAt, ctx)
             const [id] = law.endpoints

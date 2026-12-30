@@ -2,8 +2,170 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { distance, near, walk } from './walk.mjs'
 import { flowEpoch } from '../../../assets/js/turtling/epoch.js'
+import { basisAt } from '../../../assets/js/turtling/frame_tree.js'
+import { placementIntervals } from '../../../assets/js/turtling/placement_passage.js'
+import { SE3 } from '../../../assets/js/turtling/se3.js'
 import { buildGhostGeometry } from '../../../assets/js/turtling/ghost_cue.js'
 import { captureHandHoldGhosts, capturePreviousWalkSpecs, collectFlowContinuations, endHandHoldGhosts, findStandingOrigin, freezeMoonlightForReplay } from '../../../assets/js/turtling/hand_ghost.js'
+
+function ride(program, deferred) {
+    const { s, point, advance } = walk(`as carrier do
+  as rider do
+    speed 10
+    fw 20
+  end
+  ${program}
+end
+as clock do
+  wait 1.5
+  jmp 5
+end`)
+    const carrier = point('carrier'), rider = carrier.children.get('rider')
+    if (deferred) {
+        const release = s.defer(carrier)
+        s.tick(1500)
+        assert.equal(s.time.current, 1500)
+        release()
+    }
+    advance(2000)
+    return t => basisAt(rider, t).position
+}
+
+for (const [program, expected] of [
+    ['wait 0.5\njmp 10\nwait 0.5\njmp 10', [0, 10, 10, 20, 20, 20]],
+    ['speed 10\nfw 10', [2.5, 5, 7.5, 10, 10, 10]],
+]) test(`a late carrier leaves the same history: ${program.replaceAll('\n', '; ')}`, () => {
+    const uninterrupted = ride(program, false), deferred = ride(program, true)
+    for (const [i, t] of [250, 500, 750, 1000, 1200, 1600].entries()) {
+        near(uninterrupted(t), [expected[i], 0, 0], `uninterrupted at ${t}`)
+        near(deferred(t), uninterrupted(t), `deferred at ${t}`)
+    }
+})
+
+function lateMidpoint(other) {
+    const w = walk(`as B do
+  wait 0.5
+  jmp 10
+end
+${other}
+let M = B + (C - B) * 0.5
+as M do
+  as tip do
+    jmp 3
+  end
+end
+as clock do
+  wait 1.5
+  jmp 1
+end`)
+    const release = w.s.defer(w.point('B'))
+    w.advance(1500)
+    release()
+    w.advance(1500)
+    return w.point('M').children.get('tip')
+}
+
+test('a queued midpoint inherits the time of its source, not the next tick', () => {
+    const tip = lateMidpoint('let C')
+    near(basisAt(tip, 250).position, [0, 0, 0])
+    near(basisAt(tip, 500).position, [5, 0, 0])
+})
+
+test('a midpoint revised out of order exposes a gap, not an invented earlier walk', () => {
+    const tip = lateMidpoint('as C do\n wait 1\n jmp 10\nend')
+    const [gap] = placementIntervals(tip, 0, 1500)
+    assert.equal(gap?.missing, true)
+    assert.deepEqual([gap.t0, gap.t1], [0, 1000])
+    assert.equal(basisAt(tip, 750), null)
+    near(basisAt(tip, 1250).position, [10, 0, 0])
+})
+test('catching up cannot backdate through an intervening edit of the same carrier', () => {
+    const w = walk(`as arm do
+  as rider do
+    jmp 3
+  end
+  wait 0.5
+  jmpto 10 0
+end
+as clock do
+  wait 1.5
+  jmp 5
+end`)
+    const arm = w.point('arm'), rider = arm.children.get('rider')
+    const release = w.s.defer(arm)
+    w.s.tick(1500)
+    arm.transform.swap(pose => ({ ...pose, position: [70, 0, 0] }))
+    release()
+    w.advance(2000)
+    assert.equal(basisAt(rider, 1000), null)
+    near(basisAt(rider, 1500).position, [10, 0, 0])
+})
+test('a held carrier rests at the split, not at the later service time', () => {
+    const w = walk('as arm do\nas rider do\njmp 3\nend\nspeed 10\nfw 10\nend')
+    const rider = w.point('arm').children.get('rider')
+    w.advance(700)
+    const release = w.cut('arm', 500)
+    near(basisAt(rider, 400).position, [4, 0, 0])
+    for (const t of [500, 600, 700]) near(basisAt(rider, t).position, [5, 0, 0])
+    release()
+})
+
+function missingBefore(tip, t) {
+    const [gap] = placementIntervals(tip, 0, 800)
+    assert.equal(gap?.missing, true)
+    assert.deepEqual([gap.t0, gap.t1], [0, t])
+    assert.equal(basisAt(tip, t - 1), null)
+    assert.ok(basisAt(tip, t))
+}
+
+test('a stated origin cannot be projected back before a quiet hand edit', () => {
+    const w = walk('jmp 10\nlet A\nas A do\n as tip do\n jmp 5\n end\nend')
+    const a = w.point('A'), tip = a.children.get('tip')
+    w.advance(500)
+    const pose = { ...SE3.identity(), position: [0, 10, 0] }
+    assert.equal(w.s.requestMotion(a, pose, w.s.motionRevision, 'world').kind, 'accept')
+    missingBefore(tip, 500)
+    near(basisAt(tip, 500).position, [0, 10, 0])
+})
+
+test('the current aim is not evidence of where the owl looked before binding', () => {
+    const w = walk(`as star do
+  jmpto 10 0
+  wait 0.2
+  jmpto 10 10
+  wait 0.4
+  jmpto 0 10
+end
+let owl
+as owl do
+  as tip do
+    jmp 5
+  end
+end
+wait 0.4
+let owl.facing = star`)
+    w.advance(800)
+    missingBefore(w.point('owl').children.get('tip'), 400)
+})
+test('a stationary owl remembers where its mark stood before a jump', () => {
+    const w = walk(`as star do
+  jmpto 10 0
+  wait 0.5
+  jmpto 0 10
+end
+let owl
+let owl.facing = star
+as owl do
+  as tip do
+    jmp 5
+  end
+end`)
+    const tip = w.point('owl').children.get('tip')
+    const at = t => SE3.apply(basisAt(tip, t), [5, 0, 0])
+    w.advance(1000)
+    near(at(250), [5, 0, 0])
+    near(at(500), [0, 5, 0])
+})
 
 function dancer(ratio, sheet = '', trace = true) {
     const w = walk(`as dancer do
@@ -125,6 +287,7 @@ end`)
     const id = s.ghosts.add(past)
     assert.deepEqual(s.ghosts.sample(1500, id), [])
     assert.deepEqual(s.ghosts.sampleSpan(1500, 1500, { id }), [])
+    assert.deepEqual(buildGhostGeometry({ ghosts: s.ghosts, held: true, nowMs: 3000, hoverMs: 1500 }).beadAnchors, [])
 })
 
 function pupil(extra, tail) {
@@ -174,6 +337,140 @@ test('waiting or making a child after an extension cannot change an earlier radi
     for (const tail of ['wait 0.1', 'as extra do\n jmp 1\nend']) pupil('', tail)
 })
 
+for (const tail of ['', 'wait 0.25\nfw 5', 'fw 5']) test(`a stroke owns its landing, the clock owns the new carrier: ${tail || 'stop'}`, () => {
+    const w = walk(`as arm do
+  as tip do
+    speed 10
+    fw 5
+    ${tail}
+  end
+  wait 0.2
+  jmp 10
+end
+wait 0.5
+as arm do
+  jmp 7
+end
+wait 2`, { trace: true })
+    const tip = w.point('arm').children.get('tip')
+    const past = (targetBirthMs = 0) => capturePreviousWalkSpecs(w.s, { targetBirthMs })
+        .find(g => g.meta.frameId === tip.id && g.epoch.timed)
+    w.advance(500)
+    const atCut = past()
+    near(w.s.poseAt(tip, 500).position, [12, 0, 0])
+    const observed = []
+    for (const t of [500, 501, 620, 749, 750, 900, 1000, 1250]) {
+        w.advance(t)
+        observed.push([t, w.s.poseAt(tip, t).position])
+    }
+    const shifted = past(2000)
+    const id = w.s.ghosts.add(shifted)
+    const left = shifted.epoch.runs.find(run => run.t1 === 2.5)
+    near(left.sample(2.5).position, [15, 0, 0])
+    near(shifted.epoch.sample(2.499).position, [14.99, 0, 0])
+    for (const [t, position] of observed) {
+        if (t + 2000 > shifted.epoch.t1 * 1000) break
+        near(w.s.ghosts.sample(t + 2000, id)[0].reading.position, position)
+    }
+    w.s.removeChild('host')
+    near(atCut.epoch.sample(0.5).position, [12, 0, 0])
+    near(atCut.epoch.runs.at(-1).sample(0.5).position, [15, 0, 0])
+})
+
+test('a jump during a dwell changes the clock without adding a stroke or a visit', () => {
+    const w = walk('speed 10\nfw 5\nspeed\nwait 0.1\njmp 7\nwait 0.15\nspeed 10\nfw 5')
+    w.advance(1300)
+    const past = capturePreviousWalkSpecs(w.s).find(g => g.meta.frameId === w.host.id && g.epoch.timed)
+    assert.deepEqual(past.epoch.runs.map(r => [r.t0, r.t1]), [[0, 0.5], [0.75, 1.25]])
+    for (const t of [0.5, 0.55, 0.599, 0.6, 0.65, 0.749, 0.75]) {
+        near(past.epoch.sample(t)?.position, [t < 0.6 ? 5 : 12, 0, 0])
+    }
+    const id = w.s.ghosts.add(past)
+    for (const liveInk of [null, [[[1, 0, 0], [3, 0, 0]]]]) {
+        const at = hoverMs => buildGhostGeometry({ ghosts: w.s.ghosts, held: true, nowMs: 900, hoverMs, liveInk }).beadHeads
+        near(at(550)[0]?.position, [5, 0, 0])
+        near(at(650)[0]?.position, [12, 0, 0])
+        if (liveInk) assert.deepEqual(at(200), [])
+    }
+    assert.throws(() => { past.epoch.sample(0.65).rotation.w = 9 }, TypeError)
+    assert.equal(past.epoch.sample(0.65).rotation.w, 1)
+    const [walked] = w.s.ghosts.sampleSpan(0, 1250, { id })
+    assert.deepEqual(walked.samples.map(s => s.reading.position[0]), [0, 5, 12, 17])
+    assert.equal(walked.samples[2].breakBefore, true)
+})
+
+test('the resting writer travels with its arm between two strokes even without a named point', () => {
+    const w = walk(`as arm do
+  as tip do
+    speed 10
+    fw 5
+    wait 0.5
+    fw 5
+  end
+  wait 0.5
+  speed 10
+  fw 5
+end
+wait 2`)
+    const tip = w.point('arm').children.get('tip')
+    const live = [250, 500, 625, 750, 1000, 1500].map(t => {
+        w.advance(t)
+        return [t, w.s.poseAt(tip, t).position]
+    })
+    const { epoch } = capturePreviousWalkSpecs(w.s).find(g => g.meta.frameId === tip.id && g.epoch.timed)
+    agrees(epoch, live)
+})
+test('a carrier step smaller than a display pixel still has two ends at the same instant', () => {
+    const w = walk('as arm do\nas tip do\nspeed 10\nfw 10\nend\nwait 0.5\njmp 0.0005\nend\nwait 2')
+    w.advance(1000)
+    const tip = w.point('arm').children.get('tip')
+    const past = capturePreviousWalkSpecs(w.s).find(g => g.meta.frameId === tip.id && g.epoch.timed)
+    const id = w.s.ghosts.add(past)
+    const [{ samples }] = w.s.ghosts.sampleSpan(0, 1000, { id })
+    assert.deepEqual(samples.filter(p => p.tMs === 500).map(p => [p.reading.position[0], p.breakBefore]),
+        [[5, false], [5.0005, true]])
+})
+test('a carrier jumping at the observation cut cannot move the last stroke or leave the bead behind', () => {
+    const w = walk('as arm do\nas tip do\nspeed 10\nfw 10\nend\nwait 0.5\njmp 7\nend\nwait 2')
+    w.advance(500)
+    const tip = w.point('arm').children.get('tip')
+    const { epoch } = capturePreviousWalkSpecs(w.s).find(g => g.meta.frameId === tip.id && g.epoch.timed)
+    w.advance(1000)
+    near(epoch.runs[0].sample(0.5).position, [5, 0, 0])
+    near(epoch.sample(0.5).position, [12, 0, 0])
+})
+for (const next of ['jmp 7', 'speed 10\nfw 4']) test(`a surviving rider cannot borrow a new arm's past: ${next.replace('\n', '; ')}`, () => {
+    const w = walk(`as arm do
+  as tip do
+    speed 10
+    fw 10
+  end
+  wait 0.2
+  jmp 10
+end
+wait 0.5
+as arm do
+  ${next}
+end
+wait 2`, { trace: true })
+    const arm = w.point('arm'), tip = arm.children.get('tip')
+    w.advance(300)
+    near(basisAt(tip, 100).position, [0, 0, 0])
+    near(basisAt(tip, 300).position, [10, 0, 0])
+    const live = []
+    for (const t of [500, 600, 800, 1000]) {
+        w.advance(t)
+        live.push([t, w.s.poseAt(tip, t).position])
+    }
+    assert.ok(arm.children.get('tip') === tip)
+    assert.equal(basisAt(tip, 300), null)
+    const past = capturePreviousWalkSpecs(w.s).find(g => g.meta.frameId === tip.id && g.origin === 'hand')
+    assert.equal(past.anchor, null)
+    assert.equal(past.meta.missingPrefix, true)
+    assert.equal(past.epoch.t0, 0.5)
+    assert.equal(past.epoch.sample(0.3), null)
+    agrees(past.epoch, live)
+})
 test('a handle cannot claim a birth its carrier has forgotten', () => {
     const { s, advance, point } = walk(`as wheel do
   as spoke do

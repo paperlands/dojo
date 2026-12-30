@@ -476,8 +476,11 @@ export function isPageDoc(doc, meadows) {
 export const isCellOpener = (doc, lineNo) => findCells(doc).some(c => c.open === lineNo);
 
 export function codeCellFoldService(state, lineStart, lineEnd) {
-    const doc  = state.doc;
-    const cell = findCells(doc).find(c => c.open === doc.lineAt(lineStart).number);
+    const doc = state.doc;
+    const cells = findCells(doc);
+    if (!cells.length) return null;
+    const line = doc.lineAt(lineStart).number;
+    const cell = cells.find(c => c.open === line);
     if (!cell) return null;
     const to = doc.line(cell.end).to;
     return to > lineEnd ? { from: lineEnd, to } : null;

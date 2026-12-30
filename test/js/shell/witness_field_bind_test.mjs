@@ -864,21 +864,67 @@ test("Witness Lens projects live color swatches per loop iteration for mix(coral
     wf.dispose()
 })
 
+const makeDoc = () => ({
+    createTextNode(text) { return { nodeType: 3, textContent: text } },
+    createElement(tag) {
+        const attrs = new Map()
+        const el = {
+            tag, isConnected: true, className: "", dataset: {}, style: { setProperty() {}, removeProperty() {} }, title: "", textContent: "", children: [],
+            setAttribute(k, v) { attrs.set(k, v) },
+            getAttribute(k) { return attrs.get(k) ?? null },
+            appendChild(child) { el.children.push(child); el.textContent += child.textContent ?? ""; return child },
+        }
+        return el
+    },
+})
+
+test("a repeated wait shows time instead of echoing its duration, without losing watch or scrub", () => {
+    for (const [duration, text = duration] of [
+        ["1/2"], ["1/2", "1"], ["1/2", "2"], ["0.5"], ["delay"], ["1/4 + 1/4"],
+    ]) {
+        const src = `let delay = 1/2\nloop 3 do\n  wait ${duration}\nend`
+        const from = src.indexOf(text, src.indexOf("wait ") + 5)
+        const term = { from, to: from + text.length, text }
+        let watched
+        const lens = createWitnessLens(makeFakeCm6(), { watch: t => { watched = t }, roll: delta => wf.stepVisit(delta) })
+        const view = makeFakeView(lens.extension, src)
+        view.dom.ownerDocument = makeDoc()
+        const wf = createWitnessField({ viewOf: () => view, witnessLens: lens })
+        assert.ok(wf.inspectSource(src, 3, { term, evalOpts: termInspection }).ok)
+        wf.stepVisit(1)
+        const items = view.decorations().items
+        const button = items.find(i => i.widget?.reading).widget.toDOM(view)
+        const tether = items.find(i => i.widget?.tether)
+        if (duration === "1/2" || duration === "0.5") {
+            assert.equal(tether, undefined)
+            assert.deepEqual(button.children.map(c => c.textContent), ["0.5s → 1s"])
+            assert.match(button.getAttribute("aria-label"), /0.5s → 1s/)
+            assert.match(button.title, /drag or scroll through visits/)
+            assert.equal(typeof button.onwheel, "function")
+            button.onclick()
+            assert.equal(watched.text, text)
+            wf.watch(watched)
+            const pinned = view.decorations().items.find(i => i.widget?.reading).widget.toDOM(view)
+            assert.deepEqual(pinned.children.map(c => c.textContent), ["0.5s → 1s"])
+            const interval = () => view.decorations().items.find(i => i.widget?.reading).widget.toDOM(view)
+            pinned.setPointerCapture = () => {}
+            pinned.onpointerdown({ button: 0, pointerId: 1, clientX: 0, timeStamp: 0, target: pinned.children[0] })
+            pinned.onpointermove({ pointerId: 1, clientX: 18, timeStamp: 100 })
+            pinned.onpointerup({ type: "pointerup", pointerId: 1, timeStamp: 220 })
+            assert.equal(interval().children[0].textContent, "1s → 1.5s")
+            interval().onwheel({ deltaY: -100, timeStamp: 240, preventDefault() {}, stopPropagation() {} })
+            assert.equal(interval().children[0].textContent, "0.5s → 1s")
+        } else {
+            assert.equal(button.children[0].className, "cm-witness-reel")
+            assert.equal(button.children[0].children[1].textContent, "1/2")
+            assert.equal(tether.widget.toDOM(view).textContent, "0.5s → 1s")
+        }
+        wf.dispose()
+    }
+})
+
 test("Wait Tether surfaces D011 blocked waits, jumps to waking line, dissolves when unblocked, and shows declarative settlements", () => {
     const cm6 = makeFakeCm6()
-    const makeDoc = () => ({
-        createTextNode(text) { return { nodeType: 3, textContent: text } },
-        createElement(tag) {
-            const attrs = new Map()
-            const el = {
-                tag, isConnected: true, className: "", dataset: {}, style: {}, title: "", textContent: "", children: [],
-                setAttribute(k, v) { attrs.set(k, v) },
-                getAttribute(k) { return attrs.get(k) ?? null },
-                appendChild(child) { el.children.push(child); el.textContent += child.textContent ?? ""; return child },
-            }
-            return el
-        },
-    })
     let wf
     const lens = createWitnessLens(cm6, { jumpVisit: (seq, witness) => wf.selectVisit(seq, { direct: true, witness }) })
     const blockedProg = [

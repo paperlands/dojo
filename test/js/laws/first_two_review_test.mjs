@@ -128,9 +128,13 @@ test("a position definition reaches the visible identity, it does not shadow it"
 // R4 — the opening relationship silently becomes a scalar. (id:laws-first-two-spelling)
 test("unsupported function binders refuse; explicit distance binds a law, never a scalar", () => {
     for (const src of ["let angle(A,B)=5", "let norm(A)=5"]) {
-        const refusal = parseProgram(src).at(-1)
-        assert.equal(refusal.type, "Error", src)
-        assert.match(refusal.meta.expected, /name after 'let'/)
+        const scheduler = buildWorld({})
+        const host = scheduler.hotSwapChild("host", fork("host", src))
+        drive(scheduler)
+        assert.match(host.error.message, /Unknown function/, src)
+        assert.equal(host.error.span.line, 1)
+        assert.equal(scheduler.laws.active().length, 0)
+        assert.equal(scheduler.readouts.size, 0)
     }
     const pair = parseProgram("let A\nlet B\nlet distance(A,B)=5").at(-1)
     assert.equal(pair.type, 'Law')

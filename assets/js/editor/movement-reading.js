@@ -11,7 +11,10 @@ export function singleMovement(witness, moves, member) {
         if (move) return null
         move = row
     }
-    if (!move) return null
+    return move ? movementReading(move, member, witness) : null
+}
+
+export function movementReading(move, member = null, witness = null) {
     const word = canonicalCommandName(move.nodeValue)
     if (!move.sweep && !LINEAR_COMMANDS.has(word)) return null
     const kind = move.sweep ? 'turn' : move.drew ? 'draw' : 'back'
@@ -31,7 +34,7 @@ function carries(witness, move, binding) {
 
 function measureOf(step, member, witness) {
     const { move, kind, value, word } = step
-    if (kind === 'draw' && (member.application || !carries(witness, move, member.write))) {
+    if (member && kind === 'draw' && (member.application || !carries(witness, move, member.write))) {
         if (!member.application && !member.moves.includes(move) && !member.moves.some(r => r.condition != null)) return null
         if (!finiteScalar(member.term.value)) return null
         const name = member.write?.name ?? member.term.name ?? member.application?.rule.name

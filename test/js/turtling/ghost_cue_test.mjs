@@ -1,6 +1,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Group, Vector3 } from '../../../assets/js/utils/three-entry.js'
+import { Group, PerspectiveCamera, Vector3 } from '../../../assets/js/utils/three-entry.js'
+import { createViewSnapshot, pointProjector, segmentProjector, worldToViewOf } from '../../../assets/js/turtling/view_snapshot.js'
 import { createCompositor } from '../../../assets/js/turtling/compositor.js'
 import { createFocus } from '../../../assets/js/turtling/focus.js'
 import { createMaterialCache } from '../../../assets/js/turtling/render/line/material-cache.js'
@@ -228,7 +229,7 @@ describe('Ghost Cue — play-cues composition for Pause ribbons, time-beads, and
         for (let t = 10; t <= 370; t += 10) compositor.advance(t)
         const lease = holdPlay(turtle, playOf(turtle, 'host'))
         assert.notEqual(lease, null)
-        assert.equal(scheduler.root._obsTime, 370)
+        assert.equal(scheduler.time.current, 370)
         assert.equal(compositor.held, true)
 
         const peek = scheduler.peekReading(A)
@@ -561,6 +562,55 @@ describe('Ghost Cue — gesture fences and one visible truth', () => {
         assert.deepEqual(dismissed, [], 'Esc restores the magnet, it does not exhale the moon')
         assert.deepEqual(endHandHoldGhosts(stub, capture, { cancelled: false, docked: true, armed: true }), [])
         assert.deepEqual(dismissed, [7, 8], 'a real dock still retires the standing ghosts')
+    })
+
+    test('scrubbing recovers movement time through clipping and perspective', () => {
+        const camera = new PerspectiveCamera(60, 4 / 3, 0.1, 10000)
+        camera.position.z = 500
+        camera.updateMatrixWorld()
+        const view = createViewSnapshot({
+            status: 'ready', width: 320, height: 240, dpr: 2,
+            worldToView: worldToViewOf(camera), projection: camera.projectionMatrix,
+        })
+        const point = pointProjector(view)
+        const overlay = { left: 40, top: 20 }
+        const projectPoint = p => {
+            const q = point(p)
+            return q && [q.x + overlay.left, q.y + overlay.top]
+        }
+        const project = segmentProjector(view, overlay)
+        function ribbon(positions, live = []) {
+            const ghosts = createGhostLedger()
+            const epoch = sampledPoseEpoch(positions.map((position, i) => ({ position, tMs: i * 1000 })))
+            ghosts.add({ mode: 'previous-walk', origin: 'hand', epoch })
+            const cue = makeGhostCue({
+                ghosts, readClock: () => ({ nowMs: 0, held: true }),
+                readLiveInk: { signature: () => 'ink', segments: () => live },
+            })
+            cue.paint({ view, overlay, project, projectPoint, sink: spySink().sink, now: 300 })
+            return cue
+        }
+        for (const [a, b, at] of [
+            [[-500, 0, 0], [1500, 0, 0], 250],
+            [[-100, 0, 0], [900, 0, 0], 100],
+            [[-100, 0, 250], [100, 0, -250], 500],
+            [[-500, 0, 250], [500, 0, -250], 500],
+            [[-100, 0, 600], [100, 0, 0], 500],
+        ]) {
+            const hit = ribbon([a, b]).pickTime([200, 140], 1)
+            assert.ok(Math.abs(hit?.tMs - at) < 1e-6, `${a} → ${b}: expected ${at}, got ${hit?.tMs}`)
+        }
+        const bend = ribbon([[-200, 0, 0], [0, 1000, 0], [200, 0, 0]])
+        assert.equal(bend.pickTime([200, 21], 2), null)
+        assert.equal(bend.pickTime([200, 140], 2), null)
+        assert.ok(bend.pickTime(projectPoint([-160, 200, 0]), 2))
+
+        const split = ribbon([[-500, 0, 0], [500, 0, 0]], [[[-100, 0, 0], [100, 0, 0]]])
+        assert.equal(split.pickTime([200, 140], 1), null)
+        for (const x of [-200, 200]) {
+            const hit = split.pickTime(projectPoint([x, 0, 0]), 1)
+            assert.ok(Math.abs(hit?.tMs - (x + 500)) < 1e-6)
+        }
     })
 
     test('a clipped knot splits the track so picking cannot buy a hidden chord', () => {
@@ -1222,8 +1272,6 @@ describe('Ghost Cue — delta-only previous-walk projection against live composi
         for (const ambient of scheduler.registry.values()) {
             if (ambient.parent === scheduler.root) {
                 ambient.origin = rotated
-                ambient._worldDirty = true
-                ambient._worldCache = null
                 break
             }
         }

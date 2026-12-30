@@ -295,6 +295,8 @@ defmodule Dojo.LifecycleTest do
       Table.publish(table, {Dojo.Turtle, nil, turtle}, :hatch)
 
       assert_eventually(fn -> Cache.get!({Table, :last, rk, :hatch}) != nil end)
+      assert Cache.get!({Table, :last, rk, :hatch}) == %{path: "/local", state: :hatch, time: 7}
+      assert %{commands: [:fd]} = Table.last({rk, :partisan.node()}, :hatch)
 
       # The local owner is answered from the projection, no RPC.
       assert %{path: "/local", time: 7} = Table.last_meta({rk, :partisan.node()}, :hatch)

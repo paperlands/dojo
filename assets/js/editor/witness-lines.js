@@ -28,7 +28,7 @@ export function overviewRoom(held, preview) {
     for (let i = 0; i < Math.min(REEL_SIZE, held.samples.length); i++) {
         const visit = preview(i)
         if (!visit) return null
-        for (const [line, text] of effectLines(visit)) {
+        for (const [line, text] of effectLines(visit).effects) {
             if (line !== held.line && text.length > (room.get(line)?.length ?? 0)) room.set(line, text)
         }
     }
@@ -36,22 +36,26 @@ export function overviewRoom(held, preview) {
 }
 
 export function witnessLines(held, links) {
-    const uses = []
-    const effects = effectLines(visibleVisit(held), links, uses)
-    const reserve = held.overview?.room ?? (held.probe && held.visitIndex == null ? effectLines(held) : null)
+    const anchor = effectLines(held, links)
+    const context = held.probe ? effectLines(held.probe, links) : anchor
+    const { effects, uses } = context
+    if (context !== anchor) {
+        if (anchor.effects.has(held.line)) effects.set(held.line, anchor.effects.get(held.line))
+        else effects.delete(held.line)
+    }
+    const reserve = held.overview?.room ?? (held.probe && held.visitIndex == null ? anchor.effects : null)
     if (held.overview && !held.probe)
         for (const line of held.overview.series) effects.delete(line)
     if (reserve) for (const line of reserve.keys()) if (!effects.has(line)) effects.set(line, "")
-    return { effects, reserve, uses }
+    return { effects, reserve, uses, endpoint: anchor.endpoint }
 }
 
-function effectLines(spec, links, uses) {
-    const effects = new Map()
+function effectLines(spec, links) {
+    const effects = new Map(), uses = []
+    let endpoint = null
     for (const test of spec.tests ?? []) {
-        const variable = !test.termsTruncated && test.terms?.find(t => t.write)
-        const input = variable && Number.isSafeInteger(variable.value)
-            ? variable.write.name + " = " + number(variable.value) + " · " : ""
-        const word = input + test.condition
+        const { input, condition } = test
+        const word = input ? input.write.name + " = " + number(input.value) + " · " + condition : String(condition)
         effects.set(test.line, effects.has(test.line) ? effects.get(test.line) + " · " + word : word)
     }
     if (spec.action?.kind === "back" && spec.action.resume == null) effects.set(spec.action.line, "back")
@@ -62,9 +66,10 @@ function effectLines(spec, links, uses) {
         while (path.length > 1 && path.join(" › ").length > 21) path.shift()
         effects.set(line, (lengths.length > path.length ? "… › " : "") + path.join(" › "))
     }
-    for (const { line, from, values, reads, received } of spec.effects ?? []) {
-        if (line === spec.line && spec.visitCount === 1 && values.length === 1 && values[0] === spec.value) continue
-        if (uses && reads) uses.push(...reads)
+    for (const effect of spec.effects ?? []) {
+        const { line, from, to, values, reads, received } = effect
+        if (line === spec.line && from != null && from === spec.term?.from && to === spec.term.to) continue
+        if (reads) uses.push(...reads)
         if (typeof values[0] === "boolean") {
             if (!effects.has(line)) effects.set(line, procession(values))
             continue
@@ -72,8 +77,9 @@ function effectLines(spec, links, uses) {
         if (line === spec.route?.line || reads?.some(read => read.argument) ||
             links?.some(link => link.from === from)) continue
         const result = procession(values) + (received == null ? "" : " → " + number(received))
+        if (line === spec.line) endpoint = effects.has(line) ? null : effect
         effects.set(line, effects.has(line) ? effects.get(line) + ", " + result : "→ " + result)
     }
-    return effects
+    return { effects, uses, endpoint }
 }
 

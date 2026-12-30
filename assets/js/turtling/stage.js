@@ -12,7 +12,7 @@ import { DojoOrbitControls, normalizeInput } from './orbit.js'
 import Render from "./render/index.js"
 import { createMaterialCache } from "./render/line/material-cache.js"
 import { surfaceOfCanvas, observeSurface, contentRectOf, projectClient } from "./viewport.js"
-import { applyViewCommand } from "./camera_command.js"
+import { applyViewCommand, DESK_DISTANCE } from "./camera_command.js"
 import { createViewSnapshot, worldToViewOf, renderViewPass } from "./view_snapshot.js"
 
 import { SE3, AXIS_Z } from "./se3.js"
@@ -38,7 +38,7 @@ export function createStage(canvas, bridge, instruments = {}, input = null) {
     const aspect = surface && surface.width > 0 && surface.height > 0 ? surface.width / surface.height : 1
     const camera = new PerspectiveCamera(60, aspect, 0.1, 10000000)
     camera.lookAt(0, 0, 0)
-    camera.position.set(0, 0, 500)
+    camera.position.set(0, 0, DESK_DISTANCE)
     camera.updateProjectionMatrix()
 
     const controls = new DojoOrbitControls(camera, canvas, policy)

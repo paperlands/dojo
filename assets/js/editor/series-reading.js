@@ -1,4 +1,4 @@
-import { kindOf, sameValue, tupleText } from '../turtling/mafs/value.js'
+import { isTraversal, kindOf, sameValue, traversalText, tupleText } from '../turtling/mafs/value.js'
 import { finiteScalar } from '../turtling/mafs/number.js'
 const peaks = new WeakMap()
 
@@ -22,6 +22,7 @@ export function sameReading(a, b) {
 export function formatReading(value) {
     if (value == null) return ''
     if (value.refusal) return 'no ' + value.refusal.op
+    if (isTraversal(value)) return traversalText(value, formatReading, 8)
     if (Array.isArray(value)) {
         return tupleText(value, (_, i) => displayed(value, i))
     }
@@ -50,7 +51,7 @@ export function procession(values) {
 const observations = new WeakMap()
 
 export function observeVisit(state, comparison = null) {
-    if (!state || state.phase === 'idle' || state.phase === 'stale') return null
+    if (!state || state.phase === 'idle' || state.phase === 'stale' || comparison?.unaligned) return null
     const series = comparison ?? state
     const cached = observations.get(state)
     if (cached?.series === series) return cached.observation

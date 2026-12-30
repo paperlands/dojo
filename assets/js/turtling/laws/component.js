@@ -1,5 +1,73 @@
 import { sub, len, unit, finite3, directionBetween, INVALID } from "./vec3.js"
-import { boundReferences, placementPoint, indexByIdentities } from "./authored.js"
+import { boundReferences, placementPoint } from "./authored.js"
+import { activeLawIndex } from "./replacement.js"
+
+const arrayCache = new WeakMap()
+const legacyStoreCache = new WeakMap()
+
+const isLawStore = (laws) => laws != null && !Array.isArray(laws) && typeof laws.active === 'function'
+
+function addEntry(index, id, law) {
+    let list = index.get(id)
+    if (!list) {
+        list = []
+        index.set(id, list)
+    }
+    list.push(law)
+}
+
+function buildEndpointIndex(laws) {
+    const index = new Map()
+    for (let i = 0; i < laws.length; i++) {
+        const law = laws[i]
+        const eps = law.endpoints
+        if (!eps || eps.length === 0) continue
+        if (eps.length === 1) {
+            addEntry(index, eps[0], law)
+        } else if (eps.length === 2) {
+            const a = eps[0], b = eps[1]
+            addEntry(index, a, law)
+            if (b !== a) addEntry(index, b, law)
+        } else {
+            const seen = new Set()
+            for (let j = 0; j < eps.length; j++) {
+                const id = eps[j]
+                if (seen.has(id)) continue
+                seen.add(id)
+                addEntry(index, id, law)
+            }
+        }
+    }
+    return index
+}
+
+export function endpointIndex(laws) {
+    if (laws != null && typeof laws === 'object' && !Array.isArray(laws) && typeof laws.endpointSnapshot === 'function') {
+        return laws.endpointSnapshot()
+    }
+    if (isLawStore(laws)) {
+        const version = laws.version
+        if (typeof version !== 'number') return buildEndpointIndex(laws.active())
+        let entry = legacyStoreCache.get(laws)
+        if (!entry || entry.version !== version) {
+            entry = { version, byFrame: buildEndpointIndex(laws.active()) }
+            legacyStoreCache.set(laws, entry)
+        }
+        return entry.byFrame
+    }
+    if (Array.isArray(laws)) {
+        if (!Object.isFrozen(laws)) return buildEndpointIndex(laws)
+        const indexed = activeLawIndex(laws, "endpoint")
+        if (indexed) return indexed
+        let byFrame = arrayCache.get(laws)
+        if (!byFrame) {
+            byFrame = buildEndpointIndex(laws)
+            arrayCache.set(laws, byFrame)
+        }
+        return byFrame
+    }
+    return buildEndpointIndex(laws ?? [])
+}
 
 export function componentOf(laws, seedIds) {
     return componentLookup(laws)(seedIds)
@@ -16,7 +84,7 @@ export function motionScope(laws, seedIds) {
 }
 
 export function componentLookup(laws, fixed) {
-    const byFrame = indexByIdentities(laws, law => law.endpoints ?? [])
+    const byFrame = endpointIndex(laws)
     return seeds => connected(byFrame, seeds, fixed)
 }
 

@@ -56,6 +56,15 @@ export const world = (name, scheduler) => {
 
 export const nz = (v) => v.map((n) => (n === 0 ? 0 : n))   // fold -0 from rotateVec
 
+export function settleThrough(s, t) {
+    for (let i = 0; i < 32; i++) {
+        s.tick(t)
+        for (const f of s.registry.values()) f.channel.drain()
+        if (s.isSettledThrough(t)) break
+    }
+    return { errors: s.errors, settled: s.isSettledThrough(t) }
+}
+
 // Drive ticks, draining each child's channel into a per-name trace.
 export function drive(scheduler, { maxTicks = 40, after, collect } = {}) {
     const trace = new Map()

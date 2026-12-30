@@ -10,7 +10,7 @@ function copyPose({ rotation: q, position }) {
 
 export function strokeSite(body, state, opts) {
     if (state.motionProtocol || state.trialBudget || state.witnessObserver || state.fwOccurrences ||
-        state.breakLine != null || state.rebase !== undefined || opts.transform || state.strict || state.rehearsal ||
+        (state.breakOwner ?? state).breakLine != null || state.rebase !== undefined || opts.transform || state.strict || state.rehearsal ||
         !state.pen.down || !instant(state.pace)) return null
 
     const scope = opts.scope ?? {}
@@ -47,6 +47,7 @@ export function saveStroke(state, site, path) {
     state.localStroke = {
         ...site, admission: state.sourceAdmission, tag: state.callTag,
         commands: state.commandCount, reductions: state.reductions, recurses: state.recurseCount,
+        walkSteps: state.walkSteps,
         transform: copyPose(state.transform), lines: [...state.beatLines],
         points: Object.freeze(path.points.map(point => Object.freeze([...point]))),
         tags: path.tags && Object.freeze(path.tags.slice()),
@@ -69,6 +70,8 @@ export function replayStroke(state, site, stroke) {
         points, state.deps.space.sample().toWorldPoint, saved.spans))) return false
     state.transform = copyPose(saved.transform)
     state.commandCount = saved.commands
+    state.walkSteps = saved.walkSteps
+    if (state.breakOwner) state.breakOwner.walkSteps += saved.walkSteps
     state.reductions = saved.reductions
     state.recurseCount = saved.recurses
     state.traceSpan = saved.traceSpan

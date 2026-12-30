@@ -4,7 +4,9 @@ import { getOperator } from "./operators.js"
 import { isOpenType, isCloseType, closerTypeFor, openerTypeFor, glyphOf } from "./delimiters.js"
 import { finiteScalar, isNumericLiteral, readNumber } from "./number.js"
 import { TOWER_BUILTINS, SHADOWABLE_BUILTINS } from "./tower.js"
-import { mapTuple } from "./value.js"
+import { mapTuple, snapshotValue } from "./value.js"
+import { readParameterFacet } from "../bindings.js"
+import { isBeing } from "../reference.js"
 import { ruleIn } from "./rule.js"
 
 import { CALLABLE_ARITY } from "../geometry.js"
@@ -18,12 +20,18 @@ const startsExpression = (token) => token.type === 'OPERATOR'
 const nothingToClose = (token) =>
     new Error(`Nothing to close: '${token.value}' has no opening '${glyphOf(openerTypeFor(token.type))}'`)
 
-export function heldValue(value) {
-    if (Array.isArray(value)) return mapTuple(value, heldValue)
-    if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
-        return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, heldValue(v)]))
-    }
-    return value
+export function heldValue(value, path) {
+    if (!value || typeof value !== 'object') return value
+    if (isBeing(value)) throw new Error('cannot capture a being in a numeric function; use explicit inputs')
+    const tuple = Array.isArray(value)
+    if (!tuple && Object.getPrototypeOf(value) !== Object.prototype) return value
+    path ??= new Set()
+    if (path.has(value)) throw new Error('cannot capture a cyclic value in a numeric function')
+    path.add(value)
+    const held = tuple ? mapTuple(value, part => heldValue(part, path))
+        : Object.fromEntries(Object.entries(value).map(([key, part]) => [key, heldValue(part, path)]))
+    path.delete(value)
+    return held
 }
 
 const operandNames = (ast, names = new Set()) => {
@@ -47,6 +55,12 @@ function bindOperands(ast, values, ctx, params) {
         const subject = ast.value.slice(0, dot)
         const formal = params.includes(subject) || (ast.type === 'operand' && params.includes(ast.value))
         if (dot > 0 && !formal && Object.hasOwn(ctx, subject)) {
+            const held = Object.getOwnPropertyDescriptor(ctx, subject)?.value
+            if (ast.type === 'operand' && Array.isArray(held)) {
+                ast.type = 'literal'
+                ast.value = heldValue(readParameterFacet(held, ast.value.slice(dot + 1)))
+                return
+            }
             throw new Error(`cannot capture qualified binding '${subject}' in a numeric function; use explicit inputs`)
         }
     }
@@ -276,8 +290,9 @@ export class Parser {
 
     signatureOf(signature) {
         if (this.lastSignature && this.lastSignature.text === signature) return this.lastSignature
-        const { name, params } = this.extractSignature(this.parseSignature(signature))
-        return this.lastSignature = Object.freeze({ text: signature, name, params: Object.freeze(params) })
+        const head = this.parseSignature(signature)
+        const { name, params } = this.extractSignature(head)
+        return this.lastSignature = Object.freeze({ text: signature, name, params: Object.freeze(params), bare: head.type === 'operand' })
     }
 
     defineFunction(signature, expression, ctx) {
@@ -287,11 +302,13 @@ export class Parser {
             throw new Error(`Cannot override built-in function ${name}`);
         }
 
-        const body = finiteScalar(expression) ? new ASTNode('literal', expression)
-            : this.captureBody(expression, params, ctx ?? {})
+        const body = typeof expression === 'string'
+            ? this.captureBody(expression, params, ctx ?? {})
+            : new ASTNode('literal', snapshotValue(expression))
         this.userspace.set(this.makeKey(name, params.length), [body, params])
 
         this.epoch++;
+        this.onDefinitionsChanged?.()
     }
 
     captureBody(expression, params, ctx) {
@@ -395,6 +412,7 @@ export class Parser {
         this.userspace = new Map();
         this.lastSignature = null
         this.epoch++;
+        this.onDefinitionsChanged?.()
     }
 }
 export class ReadingParser extends Parser {

@@ -1,0 +1,43 @@
+main{width:min(1020px,94%)}
+header p,aside p{font:20px/1.45 Georgia,serif}
+#tools{margin:18px auto 24px}
+#tools span{font:italic 20px Georgia,serif}
+#tools button{font-size:20px;min-width:66px;padding:6px 16px}
+article{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+section,aside{border:1px solid var(--rule);border-radius:18px;padding:20px;min-width:0}
+section{background:#fffdf7}
+section .top{min-height:40px;margin-bottom:8px}
+section p{margin:10px 0}
+figure svg{width:100%;max-height:none;background:none}
+#plant{cursor:grab;touch-action:pan-y}
+#plant:active{cursor:grabbing}
+figure svg text{font:600 12px system-ui,sans-serif;stroke-width:3.5px}
+figure label,#methods{display:flex;gap:10px;align-items:center;justify-content:center;font-size:14px;margin:6px 0}
+#methods{flex-wrap:wrap}
+#reverse[aria-pressed=true]{background:#ad402b;border-color:#ad402b}
+input{accent-color:var(--blue);width:55%;cursor:pointer}
+#methods button,#wrap{font-size:14px;padding:7px 13px}
+#travel,#answer{text-align:center;font:19px/1.35 Georgia,serif;min-height:2.7em;display:grid;align-content:center;margin:14px auto}
+.fine{font-size:14px;text-align:center;color:#4b6469;margin:10px 0 0}
+#sky{display:flex;background:#173845;border-radius:14px;padding:8px;gap:2px;margin:14px 0}
+#sky button{color:#cee3de;flex:1;min-width:0;padding:12px 0 6px;border-radius:10px;border-color:transparent;background:none;font:14px system-ui}
+#sky button:hover,#sky button[aria-pressed=true]{border-color:#d9ede9;background:#315661}
+#sky button:before{content:"";display:block;border-radius:50%;width:9px;height:9px;border:1px solid #64818a;margin:1px auto 10px}
+#sky .lit:before{background:#ffe18c;border-color:#ffe18c;box-shadow:0 0 14px #fdcb65,0 0 5px #ffdc72}
+#sky :focus-visible{outline-color:white}
+aside{background:#f9f2df;margin:18px 0}
+aside p{font-size:18px;margin-top:8px}
+details{border-bottom:1px solid var(--rule);padding:14px 0}
+details p{max-width:78ch;margin-top:14px}
+summary{font-size:18px}
+#error{color:var(--red)}
+@media(max-width:760px){
+article{grid-template-columns:1fr}
+section,aside{padding:12px}
+#tools{gap:6px}
+#tools button{min-width:44px;padding:6px 10px}
+figure svg{max-height:none}
+#travel,#answer{min-height:0}
+header p{font-size:18px}
+#methods{gap:6px}
+}

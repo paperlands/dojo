@@ -1,4 +1,5 @@
 import { Versor } from "./mafs/versors.js"
+import { snapshotVec3 } from "./vec3.js"
 
 export const AXIS_X = Object.freeze({ x: 1, y: 0, z: 0 })
 export const AXIS_Y = Object.freeze({ x: 0, y: 1, z: 0 })
@@ -24,32 +25,30 @@ export const identicalPose = (a, b) => a && b &&
     a.position[0] === b.position[0] && a.position[1] === b.position[1] && a.position[2] === b.position[2] &&
     SO3.eq(a.rotation, b.rotation)
 
+function rotateAdd(r, vx, vy, vz, ox, oy, oz) {
+    if (typeof r.rotateAdd === "function") return r.rotateAdd(vx, vy, vz, ox, oy, oz)
+    const [rx, ry, rz] = r.rotateVec(vx, vy, vz)
+    return [ox + rx, oy + ry, oz + rz]
+}
+
 export const SE3 = {
     identity() {
         return { rotation: Versor.raw(1, 0, 0, 0), position: [0, 0, 0] }
     },
 
     compose(a, b) {
-        const [bx, by, bz] = a.rotation.rotateVec(b.position[0], b.position[1], b.position[2])
+        const ap = a.position, bp = b.position
         return {
             rotation: a.rotation.multiply(b.rotation),
-            position: [
-                a.position[0] + bx,
-                a.position[1] + by,
-                a.position[2] + bz
-            ]
+            position: rotateAdd(a.rotation, bp[0], bp[1], bp[2], ap[0], ap[1], ap[2])
         }
     },
 
     translateLocal(t, dx, dy, dz) {
-        const [wx, wy, wz] = t.rotation.rotateVec(dx, dy, dz)
+        const tp = t.position
         return {
             rotation: t.rotation,
-            position: [
-                t.position[0] + wx,
-                t.position[1] + wy,
-                t.position[2] + wz
-            ]
+            position: rotateAdd(t.rotation, dx, dy, dz, tp[0], tp[1], tp[2])
         }
     },
 
@@ -64,13 +63,16 @@ export const SE3 = {
         const dx = point[0] - t.position[0]
         const dy = point[1] - t.position[1]
         const dz = point[2] - t.position[2]
-        return Versor.raw(t.rotation.w, -t.rotation.x, -t.rotation.y, -t.rotation.z)
-            .rotateVec(dx, dy, dz)
+        const r = t.rotation
+        return typeof r.unrotateVec === "function"
+            ? r.unrotateVec(dx, dy, dz)
+            : Versor.raw(r.w, -r.x, -r.y, -r.z).rotateVec(dx, dy, dz)
     },
 
     invert(t) {
-        const qi = Versor.raw(t.rotation.w, -t.rotation.x, -t.rotation.y, -t.rotation.z)
-        const [px, py, pz] = qi.rotateVec(t.position[0], t.position[1], t.position[2])
+        const r = t.rotation, tp = t.position
+        const qi = Versor.raw(r.w, -r.x, -r.y, -r.z)
+        const [px, py, pz] = qi.rotateVec(tp[0], tp[1], tp[2])
         return { rotation: qi, position: [-px, -py, -pz] }
     },
 
@@ -82,9 +84,20 @@ export const SE3 = {
         }
     },
 
+    snapshot(t) {
+        const p = t?.position
+        if (!Array.isArray(p) || p.length !== 3) throw new TypeError('cannot publish an invalid pose')
+        const pose = {
+            position: snapshotVec3(p),
+            rotation: Object.freeze(cloneQuat(SO3.canonical(t.rotation))),
+        }
+        if (!SE3.isValid(pose)) throw new TypeError('cannot publish an invalid pose')
+        return Object.freeze(pose)
+    },
+
     apply(t, point) {
-        const [rx, ry, rz] = t.rotation.rotateVec(point[0], point[1], point[2])
-        return [t.position[0] + rx, t.position[1] + ry, t.position[2] + rz]
+        const tp = t.position
+        return rotateAdd(t.rotation, point[0], point[1], point[2], tp[0], tp[1], tp[2])
     },
 
     isValid(t) {

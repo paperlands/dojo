@@ -82,6 +82,8 @@ __pycache__/
 # the generated ladder/dream corpora are local art, not release source
 /scripts/bestiary/
 /video/
+# operator design scratch (sketches, exports) — local, not release source
+/design/
 # play rungs are tracked, never ignored: scripts/play/rungs/README.org cites
 # them and focused tests read them. An ignored rung is invisible to `git add`
 # and only fails on a clean checkout (the CI-only red of PR 36).

@@ -1,0 +1,15 @@
+hide
+jmpto -10 0
+let seed
+jmpto 78 80
+let tip
+let k = 1/2
+fn home(p) (seed.x,seed.y,seed.z)
+fn spoke(p) (p.x,p.y,p.z)-home(p)
+fn change(p) home(p)+k*spoke(p)
+
+color steelblue
+bold 3
+let petal = path(seed.position,(3,32),(20,58),(46,74),tip.position,(61,45),(44,24),(20,11),seed.position,(33,35),tip.position)
+color coral
+let image = path(change,petal)

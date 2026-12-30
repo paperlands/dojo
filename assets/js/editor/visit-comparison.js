@@ -1,11 +1,22 @@
+import { handTrace } from '../turtling/profile/hand_trace.js'
 import { keepsAttention, recordTerms } from './term-focus.js'
 import { answer } from './expression-question.js'
 import { sameReading } from './series-reading.js'
-import { enclosingValues } from './witness-field.js'
+import { enclosingValues } from './term-passage.js'
 
 export { alignedReadings, scrubWitness } from './expression-question.js'
 
+function singleEdit(changes, scrub) {
+    if (!scrub || !changes?.iterChanges) return false
+    let count = 0, matches = false
+    changes.iterChanges((from, to, _, __, text) => {
+        count++
+        matches = from === scrub.from && to === scrub.to && text.toString() === scrub.insert
+    }, true)
+    return count === 1 && matches
+}
 export function createVisitComparison() {
+    const answers = new WeakMap()
     let reference = null, captured = null, sincePause = null
     let selected = null, source = null, baseline = null, preview = null, plot = null
 
@@ -70,18 +81,35 @@ export function createVisitComparison() {
         },
         preview(candidate, witness, changes = null, scrub = null) {
             const prior = preview
+            const reusable = selected && candidate && witness?.experiment?.source === candidate &&
+                Object.isFrozen(witness) && singleEdit(changes, scrub)
+            const held = reusable && answers.get(witness)
+            if (held && held.selected === selected && held.baseline === baseline && held.source === source &&
+                held.from === scrub.from && held.to === scrub.to && held.insert === scrub.insert) {
+                preview = held.preview
+                plot = held.plot
+                handTrace?.flow?.answer(witness, plot, true)
+                return preview !== prior
+            }
             const result = candidate && selected
-                ? answer(selected, source, candidate, changes, () => witness === undefined ? recordTerms(candidate) : witness)
+                ? answer(selected, source, candidate, changes,
+                    () => witness === undefined ? recordTerms(candidate) : witness,
+                    scrub ? { allowChild: true } : undefined)
                 : null
             const operand = scrub && selected?.term && selected.term.from === scrub.from && selected.term.to === scrub.to
             preview = result ? {
                 values: result.values,
                 output: operand ? enclosingValues(result.rows, result.term) : null,
                 scrub: scrub && result.rows ? { witness: result.witness, visits: result.rows,
-                    term: result.term, family: result.family, back: changes?.invertedDesc } : null,
+                    term: result.term, family: result.family, back: changes?.invertedDesc,
+                    change: scrub, map: result.map } : null,
             } : candidate && selected?.family && scrub
-                ? { unaligned: true, holding: true, preview: true, values: selected.values } : null
+                ? { unaligned: true } : null
             plot = project()
+            if (candidate && selected) handTrace?.flow?.answer(witness, plot, false)
+            if (reusable && preview?.scrub) answers.set(witness, {
+                selected, baseline, source, from: scrub.from, to: scrub.to, insert: scrub.insert, preview, plot,
+            })
             return preview !== prior
         },
         read(state) {

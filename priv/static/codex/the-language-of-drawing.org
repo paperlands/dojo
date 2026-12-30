@@ -1,0 +1,179 @@
+* THE LANGUAGE OF DRAWING
+:PROPERTIES:
+:ID: frag-the-language-of-drawing
+:TYPE: pattern
+:INVARIANCE: tentative
+:THEME: Form Movement
+:STATE: interwoven
+:TOWARD: [[id:codex-vision-movement]]
+:GROUND: Myron Barnstone, The Language of Drawing [OhqMBvC48g4], 02:47–08:41
+:END:
+#+title: The Language of Drawing
+#+FILETAGS: :codex:fragment:form:movement:drawing:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+“Draw me a boat,” said the sailor. “I want to see what sort of day it is.”
+
+Nine studies after Myron Barnstone. Play one at a time.
+
+** 1 · Where?
+
+#+BEGIN_SRC paperlang
+hide
+jmpto -90 0
+let A
+jmpto 90 0
+let B
+#+END_SRC
+
+Cover B. A tells you /where/. Uncover B. Which way does the line run?
+
+Who drew it?
+
+** 2 · Rest, stand, charge
+
+#+BEGIN_SRC paperlang
+hide
+lt 0
+jmp -90
+fw 180
+#+END_SRC
+
+Try =lt 90=, then =lt 30=. Same length, same middle. Which would you
+sleep on? Which would you carry into battle as a lance?
+
+** 3 · A family
+
+#+BEGIN_SRC paperlang
+hide
+jmpto -75 0
+lt 24
+loop span in stops(100,180,60) do
+  fw span
+  jmp -span
+  rt 90
+  jmp 20
+  lt 90
+end
+#+END_SRC
+
+Three strokes of different lengths. One wind.
+
+Change the last =lt 90= to =lt 80=. The second stroke misses by ten
+degrees. How far off is the third?
+
+** 4 · Which way leads?
+
+#+BEGIN_SRC paperlang
+hide
+fn arm 16
+jmp -90
+fw 180
+jmp -90
+rt 90
+jmp -arm
+fw 2*arm
+#+END_SRC
+
+A short upright picks out the middle of the long horizontal.
+Grow =arm= through 90 to 140. When does the horizontal become the crossbar?
+
+** 5 · What can a curve hold?
+
+#+BEGIN_SRC paperlang
+hide
+let P = (0,-40)
+jmpto -90 0
+roll 0
+rt 90
+arc 90 180
+#+END_SRC
+
+A bowl with a pea in it. Roll it to 180. Now who’s under the roof?
+
+Stop halfway, at 90. The arc looks straight. Its two ends haven’t budged.
+How could you tell it from the stroke in the second study?
+
+** 6 · Give a line breadth
+
+#+BEGIN_SRC paperlang
+hide
+fn breadth 24
+jmpto -90 (-breadth/2)
+loop 2 do
+  fw 180
+  lt 90
+  fw breadth
+  lt 90
+end
+#+END_SRC
+
+Make the plank stand on end without turning it. At what breadth does it
+lose its long direction altogether?
+
+** 7 · Lift the middle
+
+#+BEGIN_SRC paperlang
+hide
+jmpto 0 120
+let P
+let base = path((-90,0),(90,0))
+let left = path((-90,0),P.position)
+let right = path(P.position,(90,0))
+#+END_SRC
+
+Pull P down to the base. Three strokes can look like one.
+
+Lift P again, a little to one side. Without marking the middle of the base,
+how can you tell when P is directly above it? Compare the two slopes.
+
+** 8 · Walk round the tent
+
+#+BEGIN_SRC paperlang
+hide
+speed 1800
+jmpto 0 80
+rt 90
+dive 18
+loop 12 do
+  lt 30
+  fw 180
+  jmp -180
+  rt 30
+  roll 180
+end
+#+END_SRC
+
+Twelve trips from the peak. Only two ribs! Each half-turn sends the next
+rib to the opposite foot.
+
+Change just =roll 180= to =roll 30=. The ribs of a cone appear.
+Run a finger round their feet. Who drew the circle?
+
+** 9 · The sailor’s weather
+
+#+BEGIN_SRC paperlang
+hide
+rt 0
+as hull do
+  hide
+  jmp -90
+  roll 60
+  rt 90
+  arc 90 180
+end
+lt 90
+fw 120
+rt 150
+fw 120
+#+END_SRC
+
+“Fine day,” said the sailor.
+
+Try =rt 25= in place of =rt 0=. Now draw the same boat twice: once for
+someone who loves the quiet, once for someone who loves the wind.
+Which stroke will you exaggerate? Which can you leave out?
+
+And what’s holding up the mast? Find the deck between the two ends of
+the hull. Look for the stroke that drew it.

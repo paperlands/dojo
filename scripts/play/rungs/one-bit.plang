@@ -1,0 +1,70 @@
+hide
+
+def hold do
+  goto x y
+end
+
+def lift do
+  jmpto x y
+end
+
+def thread next do
+  hide
+  jmpto -76 28
+  loop 24 do
+    when count > 0 do
+      next
+    end
+    goto 76 28
+    goto -76 28
+  end
+end
+
+def place q first do
+  when first do
+    jmpto q
+  end
+  when first == 0 do
+    goto q
+  end
+end
+
+fn turn(t) [cos(t/2),sin(t/2),0]*[1,0,0]
+
+def open ink angle do
+  hide
+  fn anchor [x,y,z]
+  fn k -1
+  loop p in ink do
+    fn k k+p.start
+    place (anchor+act(turn(k*angle),p)) p.start
+  end
+end
+
+jmpto 60 -111
+let hand
+let hand.y = -111
+let hand.z = 0
+let hand.x >= 0
+let hand.x <= 180
+let angle = hand.x/4
+
+color silver
+let rail = path((0,-111),(180,-111))
+color coral
+bold 5
+let grip = path((hand.x,-117),(hand.x,-105))
+bold 1
+
+color transparent
+let one = thread hold
+let many = thread lift
+
+jmpto -100 0
+color coral
+let held = open one.path angle
+
+jmpto 100 0
+color teal
+let free = open many.path angle
+

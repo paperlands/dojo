@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import {
     encounterIndex, hasDistinctTimes, instantSlice, stepEncounter, visitIndexAtTime,
     collectSightingSwatches, createWitnessCollector, formatSightingLabel, nearestSighting,
-    sightingEpoch, sightingsAtLine, summarizeLine,
+    sightingEpoch, sightingsAtLine, summarizeLine, witnessCapped, witnessClosed, witnessUnfinished,
 } from '../../../assets/js/turtling/witness.js'
 import { asKind, kindOf } from '../../../assets/js/turtling/mafs/tower.js'
 
@@ -197,6 +197,24 @@ test('a displaced sighting is measured to its point, not to an invented segment'
     assert.ok(Math.abs(near.distance - 5) < 1e-9)
 })
 
+test('only an admitted full sighting asks for the scope, and keeps no live reader', () => {
+    const current = { n: 42 }
+    let calls = 0
+    const readScope = () => { calls++; return current }
+    const recorder = createWitnessCollector({ lines: [2], maxSightings: 1 })
+    const readings = createWitnessCollector({ readingsOnly: true })
+    for (const line of [1, 2, 2]) {
+        recorder.observe(raw({ line, readScope }))
+        readings.observe(raw({ line, readScope }))
+    }
+    current.n = 9
+    const { sightings, filtered, dropped } = recorder.seal()
+    assert.deepEqual([calls, filtered, dropped], [1, 1, 1])
+    assert.deepEqual(sightings[0].vars, { n: 42 })
+    assert.ok(!('readScope' in sightings[0]))
+    assert.equal(readings.seal().sightings.length, 3)
+})
+
 test('the cap drops honestly rather than silently', () => {
     const witness = createWitnessCollector({ maxSightings: 2 })
     for (let i = 0; i < 4; i++) witness.observe(raw({ seq: i }))
@@ -204,6 +222,23 @@ test('the cap drops honestly rather than silently', () => {
     assert.equal(sealed.sightings.length, 2)
     assert.equal(sealed.dropped, 2)
     assert.equal(sealed.truncated, true)
+})
+
+test('capture truncation, filtering and an unfinished execution are three distinct facts', () => {
+    const finished = { truncated: false, filtered: 0, experiment: { extent: 'finished' } }
+    const capped = { truncated: true, filtered: 0, experiment: { extent: 'finished' } }
+    const filtered = { truncated: false, filtered: 2, experiment: { extent: 'finished' } }
+    const bounded = { truncated: false, filtered: 0, experiment: { extent: 'bounded' } }
+    assert.equal(witnessUnfinished(finished), false)
+    assert.equal(witnessClosed(finished), true)
+    assert.equal(witnessCapped(finished), false)
+    assert.equal(witnessClosed(capped), false)
+    assert.equal(witnessCapped(capped), true)
+    assert.equal(witnessClosed(filtered), false)
+    assert.equal(witnessCapped(filtered), false)
+    assert.equal(witnessUnfinished(bounded), true)
+    assert.equal(witnessClosed(bounded), false)
+    assert.equal(witnessCapped(bounded), true)
 })
 
 test('a line filter keeps only what was asked for', () => {

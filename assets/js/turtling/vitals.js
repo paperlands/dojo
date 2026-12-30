@@ -27,43 +27,56 @@ export function frameVitals(scheduler, name) {
     }
 }
 
+const progressByWait = new WeakMap()
+
+function measure(scheduler, seat) {
+    let commands = 0, ambients = 0, run = null
+    function seeRun(frame) {
+        if (frame.run != null && (run == null || frame.run > run)) run = frame.run
+    }
+    function count(frame) {
+        commands += commandsOf(frame)
+        if (frame !== scheduler.root && !frame.done) ambients++
+    }
+    function walk(frame) {
+        count(frame)
+        for (const child of frame.children?.values() ?? []) walk(child)
+    }
+    if (seat === scheduler.root) {
+        for (const top of seat.children.values()) seeRun(top)
+        for (const frame of scheduler.registry.values()) count(frame)
+    } else {
+        seeRun(seat)
+        walk(seat)
+    }
+    return { commands, ambients, run }
+}
+
 export function worldProgress(scheduler, seats = null) {
     if (!scheduler) return { phase: 'settled', lines: 0, commands: 0, ambients: 0, run: null }
 
+    const { root, waitProof } = scheduler
+    let cache = waitProof && progressByWait.get(waitProof)
+    if (waitProof && !cache) progressByWait.set(waitProof, cache = new Map())
     const lines = scheduler.stock?.resident ?? 0
-    let commands = 0
-    let ambients = 0
-    let run = null
-    const seeRun = (seat) => {
-        if (seat.run != null && (run == null || seat.run > run)) run = seat.run
+    let commands = 0, ambients = 0, run = null
+    function include(seat) {
+        let counts = cache?.get(seat)
+        if (!counts) {
+            counts = measure(scheduler, seat)
+            cache?.set(seat, counts)
+        }
+        commands += counts.commands
+        ambients += counts.ambients
+        if (counts.run != null && (run == null || counts.run > run)) run = counts.run
     }
-    const count = (frame) => {
-        commands += commandsOf(frame)
-
-        if (frame !== scheduler.root && !frame.done) ambients++
+    if (seats == null) include(root)
+    else for (const key of seats) {
+        const seat = root?.children?.get(key)
+        if (seat) include(seat)
     }
-
-    if (seats == null) {
-        for (const seat of scheduler.root.children.values()) seeRun(seat)
-        for (const frame of scheduler.registry.values()) count(frame)
-
-        const phase = (scheduler.building || ambients > 0) ? 'building' : 'settled'
-        return { phase, lines, commands, ambients, run }
-    }
-
-    for (const seat of seats) {
-        const top = scheduler.root?.children?.get(seat)
-        if (!top) continue
-        seeRun(top)
-        walkFrame(top, count)
-    }
-
-    return { phase: ambients > 0 ? 'building' : 'settled', lines, commands, ambients, run }
-}
-
-function walkFrame(frame, fn) {
-    fn(frame)
-    for (const child of frame.children?.values() ?? []) walkFrame(child, fn)
+    const phase = (seats == null && scheduler.building || ambients > 0) ? 'building' : 'settled'
+    return { phase, lines, commands, ambients, run }
 }
 
 export function livingFamily(scheduler, pattern) {

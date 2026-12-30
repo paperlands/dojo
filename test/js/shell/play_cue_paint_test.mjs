@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { createGuideLayer } from "../../../assets/js/turtling/render/line/cue-guide-material.js"
-import { kindleEnvelope, exhaleEnvelope, pulseEnvelope } from "../../../assets/js/turtling/cue_light.js"
+import { kindleEnvelope, exhaleEnvelope, pulseEnvelope, readingEnvelope, restingGuideEnvelope } from "../../../assets/js/turtling/cue_light.js"
 import {
     canvas2dSink,
     makeStrokeLayer,
@@ -408,6 +408,107 @@ test("one head per stop: turns stacked on an arrival vertex bloom once, facing t
         "the head wears the arrival pose, past the last turn at that vertex")
 })
 
+test("the rested guide releases its glow once without stretching the stroke, turn or arrow", () => {
+    const head = { position: [70, 0, 0], forward: [1, 0, 0], up: [0, 0, 1] }
+    const turn = { ...head, position: [0, 0, 0], start: [0, 1, 0], tangent: head.forward,
+        end: head.forward, angleRad: -Math.PI / 2, rollOnly: false }
+    const guideLight = restingGuideEnvelope(100)
+    const cue = makeWalkHighlightCue({
+        accent: 'moon', segments: [{ from: turn.position, to: head.position }], heads: [head], turns: [turn], guideLight,
+    })
+    function sample(now) {
+        const bands = [], points = []
+        const sink = {
+            strokePolyline(lines, layers) {
+                if (layers.length > 1) { points.push(lines); bands.push(layers) }
+            },
+            fillDisc() {},
+            fillPoly(contour, { beforeStrokes, afterStrokes }) {
+                if (beforeStrokes?.length) { points.push(contour); bands.push([...beforeStrokes, ...afterStrokes]) }
+            },
+        }
+        cue.paint({ ...ortho, now, sink, palette: { light: false, sun: '#ff9900', moon: '#ffeedd' } })
+        return { bands, points }
+    }
+    const early = sample(160), peak = sample(100 + 1000 * Math.PI / 15), settled = sample(500)
+    assert.ok(settled.bands.length >= 3)
+    assert.deepEqual(early.points, settled.points)
+    assert.deepEqual(peak.points, settled.points)
+    for (const [i, bands] of settled.bands.entries()) {
+        assert.ok(early.bands[i][0].width < bands[0].width)
+        assert.ok(Math.abs(peak.bands[i][0].width / bands[0].width - 1.055) < .001)
+        assert.equal(peak.bands[i].at(-1).width, bands.at(-1).width)
+        assert.ok(peak.bands[i].at(-1).paint.alpha < bands.at(-1).paint.alpha)
+    }
+    assert.equal(cue.animating(500), false)
+    assert.deepEqual(sample(700), settled)
+    const still = restingGuideEnvelope(100, true)
+    assert.equal(still.animating(100), false)
+    assert.equal(still.intensity(100), 1)
+    assert.equal(still.spread, undefined)
+})
+test("Watch starts legible and settles without fading its stroke or keeping the clock awake", () => {
+    let measurements = 0
+    const leg = { from: [0, 0, 0], to: [50, 0, 0] }
+    const cue = makeWalkHighlightCue({
+        accent: 'watch', segments: [leg], measure: { ...leg, value: 50 },
+        reducedMotion: true, measureLight: readingEnvelope(100),
+    })
+    const alpha = [], stroke = []
+    const ctx = {
+        ...mockCtx(), measureText() { measurements++; return { width: 18 } }, roundRect() {},
+        fillText() { alpha.push(this.globalAlpha) },
+    }
+    const sink = { strokePolyline(_, bands) { stroke.push(bands.at(-1).paint.alpha) } }
+    for (const now of [100, 190, 280, 1200]) {
+        cue.paint({ ...ortho, now, drawCtx: () => ctx, sink,
+            overlay: { left: 0, top: 0, right: 300 }, view: { height: 200 } })
+        assert.equal(cue.animating(now), now < 280)
+    }
+    assert.deepEqual(alpha, [.75, .875, 1, 1])
+    assert.equal(measurements, 1)
+    assert.ok(stroke[0] > 0 && stroke.every(a => a === stroke[0]))
+    const still = readingEnvelope(100, true)
+    assert.equal(still.animating(100), false)
+    assert.equal(still.intensity(100), 1)
+})
+test("a covered Watch keeps one steady box through zero and pending input, without replaying the guide", () => {
+    const labels = [], widths = []
+    const ctx = {
+        ...mockCtx(), measureText: text => ({ width: text.length * 9 }),
+        roundRect(x, y, width) { widths.push(width) },
+        fillText(text) { labels.push([text, this.fillStyle, this.globalAlpha]) },
+    }
+    for (const [value, lastValue] of [[192], [99], [0], [null, 0], [null]]) {
+        const leg = { from: [0, 0, 0], to: [value ?? 99, 0, 0] }
+        const cue = makeWalkHighlightCue({
+            accent: 'watch', segments: [leg], measure: { ...leg, value, lastValue }, reducedMotion: true,
+        })
+        cue.paintCallout({ ...ortho, now: 100, drawCtx: () => ctx, palette: { sun: '#ff9900', moon: '#ffeedd' },
+            overlay: { left: 0, top: 0, right: 400 }, view: { height: 200 },
+            sink: { strokePolyline() { assert.fail('covered guide') } } })
+    }
+    assert.deepEqual(labels, ['192', '99', '0', '0', '…'].map(text => [text, '#ff9900', 1]))
+    assert.deepEqual(widths, [41, 41, 41, 41, 41])
+})
+test("Watch lights the canvas value and its outline together", () => {
+    const palette = { moon: '#ffeedd', sun: '#ff9900', base: '#050009' }
+    const leg = { from: [0, 0, 0], to: [50, 0, 0] }
+    for (const accent of ['moon', 'watch']) {
+        const labels = []
+        const ctx = {
+            ...mockCtx(), measureText: () => ({ width: 18 }), roundRect() {},
+            fillText(text) { labels.push([text, this.fillStyle, this.strokeStyle]) },
+        }
+        const cue = makeWalkHighlightCue({
+            accent, segments: [leg], measure: { ...leg, value: 50 }, reducedMotion: true,
+        })
+        cue.paint({ ...ortho, palette, now: 0, drawCtx: () => ctx, sink: { strokePolyline() {} },
+            overlay: { left: 0, top: 0, right: 300 }, view: { height: 200 } })
+        const ink = accent === 'watch' ? palette.sun : palette.moon
+        assert.deepEqual(labels, [['50', ink, ink]])
+    }
+})
 test("a witnessed read keeps the response visible without outshining the spark", () => {
     const heads = [{ position: [0, -65, 0], forward: [0, -1, 0], up: [0, 0, 1] }]
     const segments = [{ from: [0, 0, 0], to: heads[0].position }]
@@ -416,8 +517,8 @@ test("a witnessed read keeps the response visible without outshining the spark",
     const plain = makeWalkHighlightCue({ heads, segments, reducedMotion: true })
     for (const kind of ['head-layer', 'stroke-layer']) {
         const level = cue => cue.layers.find(layer => layer.kind === kind).envelope.intensity(0)
-        assert.ok(level(visit) > 0 && level(visit) < visit.focusLight(0))
-        assert.equal(level(plain), plain.focusLight(0))
+        assert.ok(level(visit) > 0 && level(visit) < visit.envelope.intensity(0))
+        assert.equal(level(plain), plain.envelope.intensity(0))
     }
 })
 
@@ -531,14 +632,14 @@ test("a scrub and a slot project the same change, not the whole unedited prefix"
     assert.deepEqual(proposal.snapshotForExhale(100).segments, [moved])
     for (const view of [proposal, makeAuditionCue(options)]) {
         assert.deepEqual(view.segments, cue.segments)
-        assert.deepEqual(view.layers.map(layer => layer.tone), ["ash", "continuation"])
+        assert.deepEqual(view.layers.map(layer => layer.tone), ["ash", "wet"])
         const lines = []
         const sink = { strokePolyline(runs) { lines.push(...runs) } }
         view.paint({ ...ortho, sink, now: 300, palette: { light: true, moon: "#778899", sun: "#f5a552" } })
         assert.deepEqual(lines, [ortho.project(old.from, old.to), ortho.project(moved.from, moved.to)])
     }
 })
-test("makeProposalCue paints strokes, glides, turns with directional beam, heads, stale ghost tone, and gentle exhale", () => {
+test("makeProposalCue paints strokes, glides, turns with directional beam, heads, quieter stale ink, and gentle exhale", () => {
     const palette = { light: false, sun: "#f5a552", moon: "#fce8d4", ack: "#fee685", ink: "#5d4e6d" }
     const cueData = {
         segments: [{ from: [0, 0, 0], to: [30, 0, 0] }],
@@ -571,7 +672,7 @@ test("makeProposalCue paints strokes, glides, turns with directional beam, heads
 
     const fresh = makeProposalCue({ cue: cueData, startedAt: 0, immediate: true })
     assert.equal(fresh.kind, "proposal")
-    assert.equal(fresh.tone, "continuation")
+    assert.equal(fresh.tone, "wet")
     assert.equal(fresh.animating(0), false, "immediate proposal starts settled with zero flicker")
 
     const freshRec = recordSink()
@@ -581,11 +682,12 @@ test("makeProposalCue paints strokes, glides, turns with directional beam, heads
     assert.ok(freshRec.ops.polys.length >= 2, "turn sector and terminal head render")
 
     const stale = makeProposalCue({ cue: cueData, stale: true, startedAt: 0, reducedMotion: true })
-    assert.equal(stale.tone, "ghost")
+    assert.equal(stale.tone, "wet")
+    assert.ok(stale.envelope.intensity(0) < fresh.envelope.intensity(0))
 
     const snap = fresh.snapshotForExhale(100)
     assert.ok(snap)
-    assert.equal(snap.tone, "continuation")
+    assert.equal(snap.tone, "wet")
     assert.equal(snap.fromIntensity, 1)
 
     const exhaling = makeProposalCue({ cue: null, exhaling: snap, startedAt: 100 })

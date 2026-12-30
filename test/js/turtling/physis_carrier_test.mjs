@@ -5,6 +5,7 @@ import { createCompositor } from '../../../assets/js/turtling/compositor.js'
 import { createFocus } from '../../../assets/js/turtling/focus.js'
 import { createMaterialCache } from '../../../assets/js/turtling/render/line/material-cache.js'
 import { SE3 } from '../../../assets/js/turtling/se3.js'
+import { Versor } from '../../../assets/js/turtling/mafs/versors.js'
 import { createCurveFlow, createEpochFlow } from '../../../assets/js/turtling/flow.js'
 import { createCarrierStore } from '../../../assets/js/turtling/carrier.js'
 import { buildWorld, fork } from '../laws/harness.mjs'
@@ -14,11 +15,14 @@ import {
     createFreeRotorSystem,
     createGravityPort,
     createInertiaIntervention,
+    createImpulseIntervention,
     createKnot,
     createPortsIntervention,
     createRigidRotorSystem,
     integrateRotorEpoch,
 } from '../../../assets/js/turtling/dynamics.js'
+import { createPlayCatch } from '../../../assets/js/turtling/catch.js'
+import { transitionLaw } from '../../../assets/js/turtling/laws/transition.js'
 
 const ROTOR_MODEL = Object.freeze({ ...RIGID_ROTOR_MODEL, toFlow: createEpochFlow })
 const INERTIA = [2, 2, 1]
@@ -74,6 +78,81 @@ function poseOf(scheduler, frame) {
 }
 
 describe('Pillar 2 & 3 — pure carrier mechanism, admitted intervention, and detached ghosts', () => {
+    test('a newly bound rotor has no past, even when a settled seek did no work', t => {
+        for (const neighbor of ['', 'as C do\n speed 10\n fw 100\nend\n', 'as C do\n wait 0.6\nend\n']) {
+            for (const tail of ['wait 2', '']) {
+                for (const flush of [false, true]) {
+                    const { scheduler: s, compositor: c, B } = world('let B\n' + neighbor + tail)
+                    t.after(() => c.dispose())
+                    const end = s.end
+                    assert.ok(c.seekTo(800))
+                    if (flush) c.flush()
+                    if (end != null) assert.equal(s.end, end)
+                    const times = []
+                    const off = s.onAcceptedChange(r => times.push(r.at))
+                    assert.equal(s.proposePlace(['host', 'B'], [0, 7, 0], s.motionRevision).kind, 'accept')
+                    off()
+                    const result = s.carriers.bind(B, {
+                        model: ROTOR_MODEL, system: createFreeRotorSystem({ inertia: INERTIA }),
+                        Lb: Lb0, chunkSec: 0.25, untilMs: 5000,
+                    })
+                    assert.ok(result.ok, result.reason)
+                    assert.deepEqual([times, B.inFlight.t0, B.inFlight.t1], [[800], 800, 1050], JSON.stringify({ neighbor, tail, flush }))
+                    c.flush()
+                    assert.equal(s.peekReading(B).reading.rotation.w, 1)
+                }
+            }
+        }
+    })
+
+    test('drawing a caught play cannot admit an intervention beyond the breakpoint', t => {
+        const { scheduler: s, compositor: c, A } = world('let A\nlet B\nwait 0.08\nfw 1\nwait 2')
+        t.after(() => c.dispose())
+        assert.ok(s.carriers.bind(A, {
+            model: ROTOR_MODEL, system: createFreeRotorSystem({ inertia: INERTIA }), Lb: Lb0,
+            at: 0, chunkSec: 0.25, untilMs: 5000,
+        }).ok)
+        const stop = createPlayCatch({ scheduler: s, compositor: c }, {
+            seat: 'host', line: 4, hold: () => { c.setHeld(true); return { id: 1 } }, release: () => c.setHeld(false),
+        })
+        stop.arm()
+        assert.ok(c.hold({ id: 71, witness: () => true }))
+        assert.equal(c.seekTo(180, { lease: 71, quiet: true }), false)
+        assert.equal(c.playhead, 0)
+        c.setHeld(false)
+        assert.ok(c.seekTo(40))
+        assert.equal(s.peekReading(A).basis.landedT, 40)
+        assert.ok(c.seekTo(180))
+        assert.equal(stop.read().instant, 80)
+        assert.equal(c.playhead, 180)
+        assert.equal(c.observedAt, 80)
+        c.flush()
+        assert.equal(s.time.current, 80)
+        const future = s.peekReading(A, 180)
+        assert.equal(s.validateReadingBasis(future.basis).valid, false)
+        const { basis } = s.peekReading(A)
+        assert.equal(basis.landedT, 80)
+        assert.ok(s.carriers.admitIntervention(A, { basis, intervention: gravity() }).ok)
+        assert.equal(A.inFlight.t0, 80)
+        stop.cancel()
+    })
+
+    test('an unserviced held horizon never changes which phase is admissible', t => {
+        const { scheduler: s, compositor: c, A } = bound({ chunkSec: 0.25 })
+        t.after(() => c.dispose())
+        c.seekTo(120)
+        const { basis } = s.peekReading(A)
+        assert.equal(basis.landedT, 120)
+        c.hold({ id: 7, witness: () => true })
+        c.scrubTo(180)
+        c.flush()
+        c.advance(300)
+        assert.equal(c.playhead, 180)
+        assert.equal(s.validateReadingBasis(basis).valid, true)
+        assert.ok(c.seekTo(180, { lease: 7, quiet: true }))
+        assert.equal(s.peekReading(A).basis.landedT, 180)
+        assert.equal(s.validateReadingBasis(basis).valid, false)
+    })
     test('fork attribution: change the horizon, then change the inertia', t => {
         const inertia = [1, 2, 3]
         function arm(ghostHorizonSec, variantInertia, chunkSec = 0.010) {
@@ -141,7 +220,7 @@ describe('Pillar 2 & 3 — pure carrier mechanism, admitted intervention, and de
                 chunkIndex: witness.chunkIndex,
                 knot: [...witness.knot.Lb],
                 rotation: [witness.knot.R.w, witness.knot.R.x, witness.knot.R.y, witness.knot.R.z],
-                frontier: scheduler.root._frontier,
+                frontier: scheduler.time.frontier,
                 method: witness.method,
             }
         }
@@ -173,7 +252,7 @@ describe('Pillar 2 & 3 — pure carrier mechanism, admitted intervention, and de
         const registrySize = scheduler.registry.size
         const peek = scheduler.peekReading(A)
         assert.equal(peek.ok, true)
-        assert.equal(peek.basis.landedT, scheduler.root._obsTime)
+        assert.equal(peek.basis.landedT, scheduler.time.current)
 
         const admitted = scheduler.carriers.admitIntervention(A, {
             basis: peek.basis,
@@ -197,7 +276,7 @@ describe('Pillar 2 & 3 — pure carrier mechanism, admitted intervention, and de
         assert.equal(admitted.exchange.deltaT, 0)
         assert.deepEqual([...admitted.exchange.deltaLb], [0, 0, 0])
 
-        const heldAt = scheduler.root._obsTime
+        const heldAt = scheduler.time.current
         const first = scheduler.ghosts.sample(heldAt)
         const second = scheduler.ghosts.sample(heldAt)
         assert.deepEqual(first, second)
@@ -211,10 +290,10 @@ describe('Pillar 2 & 3 — pure carrier mechanism, admitted intervention, and de
         assert.ok(Math.abs(first[0].reading.Lb[1] - ghostLb[1]) < 1e-12)
 
         resumeTo(compositor, 368, 2000, 16)
-        assert.equal(scheduler.root._obsTime, 2368)
-        const live = scheduler.ghosts.sample(scheduler.root._obsTime)
+        assert.equal(scheduler.time.current, 2368)
+        const live = scheduler.ghosts.sample(scheduler.time.current)
         assert.equal(live.length, 1)
-        const tSec = scheduler.root._obsTime / 1000
+        const tSec = scheduler.time.current / 1000
         const controlLb = offline.control.sample(tSec).Lb
         const variantLb = offline.variant.sample(tSec).Lb
         const ghostGap = Math.abs(live[0].reading.Lb[0] - controlLb[0]) + Math.abs(live[0].reading.Lb[1] - controlLb[1])
@@ -233,7 +312,7 @@ describe('Pillar 2 & 3 — pure carrier mechanism, admitted intervention, and de
 
         const ghostId = first[0].id
         assert.equal(scheduler.ghosts.dismiss(ghostId), true)
-        assert.equal(scheduler.ghosts.sample(scheduler.root._obsTime).length, 0)
+        assert.equal(scheduler.ghosts.sample(scheduler.time.current).length, 0)
         assert.equal(scheduler.carriers.has(A), true)
         assert.equal(scheduler.carriers.witness(A).system.inertia[0], INERTIA[0])
         assert.deepEqual(scheduler.carriers.admitIntervention(A, { basis: peek.basis, intervention: gravity() }), {
@@ -267,7 +346,7 @@ describe('Pillar 2 & 3 — pure carrier mechanism, admitted intervention, and de
         }, before)
 
         resumeTo(compositor, 120, 143)
-        assert.equal(scheduler.root._obsTime, 263)
+        assert.equal(scheduler.time.current, 263)
         const peek2 = scheduler.peekReading(A)
         assert.ok(peek2.basis.landedT >= 250, `second chunk must be live, obs ${peek2.basis.landedT}`)
         const kept = scheduler.carriers.admitIntervention(A, {
@@ -277,13 +356,242 @@ describe('Pillar 2 & 3 — pure carrier mechanism, admitted intervention, and de
             ghostMode: 'retained-suffix',
         })
         assert.equal(kept.ok, true, JSON.stringify(kept))
-        const ghosts = scheduler.ghosts.sample(scheduler.root._obsTime)
+        const ghosts = scheduler.ghosts.sample(scheduler.time.current)
         assert.equal(ghosts.length, 1)
         assert.equal(ghosts[0].origin, 'restricted-suffix')
         assert.equal(ghosts[0].mode, 'retained-suffix')
         assert.equal(ghosts[0].witness.basisSampleKind, 'dense')
     })
 
+    test('one cut distinguishes transfer, duplication and loss before publication, independently of exchange receipts', t => {
+        const { scheduler: s, compositor, A, B } = world('let A\nlet B\nas B do\n let A.distance = 5\nend\nwait 2')
+        t.after(() => compositor.dispose())
+        const model = {
+            ...ROTOR_MODEL,
+            toFlow({ epoch, ...args }) {
+                const sample = t => ({ ...epoch.sample(t), Ls: [0, 0, 0], H: 0 })
+                return createEpochFlow({ ...args, epoch: { ...epoch, sample } })
+            },
+            applyIntervention(args) {
+                const applied = ROTOR_MODEL.applyIntervention(args)
+                return { ...applied, exchange: { deltaH: 0, deltaLs: [0, 0, 0] } }
+            },
+        }
+        for (const frame of [A, B]) assert.ok(s.carriers.bind(frame, {
+            model, system: createFreeRotorSystem({ inertia: INERTIA }), Lb: [0, 0, frame === A ? 1 : 0],
+        }).ok)
+        driveTo(compositor, 0, 120)
+        compositor.setHeld(true)
+        const law = transitionLaw({ before: [A.id, B.id], balances: [
+            { quantity: 'Ls', exchange: [0, 0, 0] }, { quantity: 'H' },
+        ] })
+        const revision = s.motionRevision, flights = [A.inFlight, B.inFlight]
+        const basis = [s.peekReading(A).basis, s.peekReading(B).basis]
+        const receipts = []
+        t.after(s.onAcceptedChange(receipt => receipts.push(receipt)))
+        const propose = (a, b) => s.carriers.admitInterventions([A, B].map((frame, i) => ({
+            frame, basis: basis[i], ghostHorizonSec: 0.1,
+            intervention: createImpulseIntervention({ targetLb: [0, 0, i ? b : a] }),
+        })).reverse(), law)
+        const duplicate = propose(1, 1)
+        assert.equal(duplicate.reason, 'balance-conflict')
+        assert.deepEqual(duplicate.balances.map(b => b.residual), [[0, 0, 1], 0.5])
+        const loss = propose(0.5, 0.5)
+        assert.equal(loss.reason, 'balance-conflict')
+        assert.deepEqual(loss.balances.map(b => b.residual), [[0, 0, 0], -0.25])
+        assert.equal(s.motionRevision, revision)
+        assert.equal(s.ghosts.size, 0)
+        assert.equal(A.inFlight, flights[0])
+        assert.equal(B.inFlight, flights[1])
+        assert.equal(receipts.length, 0)
+        const transfer = propose(0, 1)
+        assert.ok(transfer.ok, transfer.reason)
+        assert.deepEqual(transfer.transitions[0].retained, [A.id, B.id])
+        assert.deepEqual(transfer.transitions[0].balances.map(b => b.residual), [[0, 0, 0], 0])
+        assert.equal(s.motionRevision, revision + 1)
+        assert.equal(s.ghosts.size, 2)
+        assert.equal(receipts.length, 1)
+    })
+
+    test('one participant must match the declared boundary and the declared external impulse', t => {
+        const { scheduler: s, compositor, A, B } = bound({ Lb: [0, 0, 0] })
+        t.after(() => compositor.dispose())
+        const spec = { basis: s.peekReading(A).basis, intervention: createImpulseIntervention({ targetLb: [0, 0, 1] }) }
+        const open = before => transitionLaw({ before, balances: [
+            { quantity: 'Ls', exchange: [0, 0, 1] }, { quantity: 'H', exchange: 0.5 },
+        ] })
+        assert.equal(s.carriers.admitIntervention(A, spec, open([A.id, B.id])).reason, 'participant-mismatch')
+        assert.equal(s.carriers.admitIntervention(A, spec, {}).reason, 'invalid-transition')
+        const result = s.carriers.admitIntervention(A, spec, open([A.id]))
+        assert.ok(result.ok, result.reason)
+        assert.ok(Object.isFrozen(result.transitions[0].balances[0].residual))
+    })
+
+    test('standing balances follow the bound cohort across chunks, not the caller or a later namesake', t => {
+        const { scheduler: s, compositor, A, B, C } = world()
+        t.after(() => compositor.dispose())
+        const { carriers } = s
+        const bind = frame => carriers.bind(frame, {
+            model: ROTOR_MODEL, system: createFreeRotorSystem({ inertia: INERTIA }), Lb: [0, 0, frame === A ? 1 : 0],
+        })
+        for (const frame of [A, B, C]) assert.ok(bind(frame).ok)
+        const closed = transitionLaw({ before: [A.id, B.id], balances: [{ quantity: 'Ls', exchange: [0, 0, 0] }] })
+        assert.ok(carriers.keep(closed).ok)
+        driveTo(compositor, 0, 370)
+        compositor.setHeld(true)
+        const move = (frame, z) => ({
+            frame, basis: s.peekReading(frame).basis, ghostHorizonSec: 0.1,
+            intervention: createImpulseIntervention({ targetLb: [0, 0, z] }),
+        })
+        const duplicate = () => [move(A, 1), move(B, 1)]
+        assert.equal(carriers.admitIntervention(A, move(A, 0)).reason, 'participant-mismatch')
+        const inject = transitionLaw({ before: closed.before, balances: [{ quantity: 'Ls', exchange: [0, 0, 1] }] })
+        assert.equal(carriers.keep(inject).reason, 'open-balance')
+        assert.equal(carriers.admitInterventions(duplicate(), inject).reason, 'balance-conflict')
+        assert.ok(carriers.admitIntervention(C, move(C, 2)).ok)
+        assert.ok(carriers.admitInterventions([move(C, 3), move(B, 1), move(A, 0)]).ok)
+        assert.equal(carriers.admitInterventions(duplicate()).reason, 'balance-conflict')
+        assert.ok(carriers.release(closed))
+        assert.equal(carriers.release(closed), false)
+        assert.ok(carriers.admitInterventions(duplicate(), inject).ok)
+        assert.ok(carriers.keep(closed).ok)
+        assert.ok(carriers.unbind(B))
+        assert.equal(carriers.release(closed), false)
+        assert.ok(bind(B).ok)
+        assert.ok(carriers.admitIntervention(A, move(A, 2)).ok)
+        assert.ok(carriers.keep(closed).ok)
+        s.hotSwapChild('host', fork('host', 'let A\nlet B\nwait 2'), { fresh: true })
+        assert.equal(carriers.release(closed), false)
+        assert.equal(carriers.keep(closed).reason, 'participant-mismatch')
+    })
+
+    test('a tilted top, gravity and the question turn together; fixing only the question changes admission', t => {
+        const tilt = Versor.fromAxisAngle({ x: 1, y: 0, z: 0 }, 27)
+        const run = degrees => {
+            const room = Versor.fromAxisAngle({ x: 0, y: 1, z: 0 }, degrees)
+            const along = room.rotateVec(0, 0, 1)
+            const { scheduler: s, compositor, A } = bound({
+                model: { ...ROTOR_MODEL, seedKnot: ({ tSec, spec }) => createKnot({ t: tSec, R: room.multiply(tilt), Lb: spec.Lb }) },
+                system: createRigidRotorSystem({
+                    inertia: [1.2, 2, 2.6], ports: [createGravityPort({ strength: 3, spaceAxis: along })],
+                }),
+            })
+            t.after(() => compositor.dispose())
+            driveTo(compositor, 0, 135)
+            compositor.setHeld(true)
+            const { reading, basis } = s.peekReading(A)
+            const delta = reading.rotation.unrotateVec(...room.rotateVec(3, 0, 2))
+            const targetLb = reading.phase.Lb.map((x, i) => x + delta[i])
+            const spec = { basis, intervention: createImpulseIntervention({ targetLb }), ghostHorizonSec: 0.1 }
+            const ask = axis => s.carriers.admitIntervention(A, spec, transitionLaw({
+                before: [A.id], balances: [{ quantity: 'Ls', along: axis, exchange: 2, tolerance: 1e-12 }],
+            }))
+            if (degrees) assert.equal(ask([0, 0, 1]).reason, 'balance-conflict')
+            const accepted = ask(along)
+            assert.ok(accepted.ok, accepted.reason)
+            return { H: reading.phase.H, deltaH: accepted.exchange.deltaH, targetLb }
+        }
+        const a = run(0), b = run(90)
+        assert.ok(Math.abs(a.H - b.H) < 1e-12)
+        assert.ok(Math.abs(a.deltaH - b.deltaH) < 1e-12)
+        assert.ok(a.targetLb.every((x, i) => Math.abs(x - b.targetLb[i]) < 1e-12))
+    })
+
+    test('equal local impulses do not cancel in differently oriented birth frames', t => {
+        const { scheduler: s, compositor, A, B } = world('let A\nrt 90\nlet B\nwait 2')
+        t.after(() => compositor.dispose())
+        for (const frame of [A, B]) assert.ok(s.carriers.bind(frame, {
+            model: ROTOR_MODEL, system: createFreeRotorSystem({ inertia: INERTIA }), Lb: [0, 0, 0],
+        }).ok)
+        const closed = transitionLaw({ before: [A.id, B.id], balances: [{ quantity: 'Ls', exchange: [0, 0, 0] }] })
+        assert.ok(s.carriers.keep(closed).ok)
+        const edit = s.carriers.admitInterventions([A, B].map(frame => ({
+            frame, basis: s.peekReading(frame).basis, ghostHorizonSec: 0.1,
+            intervention: createImpulseIntervention({ targetLb: [frame === A ? 1 : -1, 0, 0] }),
+        })))
+        assert.equal(edit.reason, 'balance-conflict')
+        assert.ok(Math.abs(Math.hypot(...edit.balances[0].residual) - Math.SQRT2) < 1e-12)
+    })
+
+    test('one law-connected change is prepared in full and observed once, never as two swaps', t => {
+        const { scheduler: s, compositor, A, B, C } = world('let A\nlet B\nlet C\nas B do\n let A.distance = 5\nend\nwait 2')
+        t.after(() => compositor.dispose())
+        const { carriers } = s
+        for (const frame of [A, B, C]) {
+            const bound = carriers.bind(frame, {
+                model: ROTOR_MODEL, system: createFreeRotorSystem({ inertia: INERTIA }), Lb: Lb0, untilMs: 500,
+            })
+            assert.equal(bound.ok, true)
+        }
+        driveTo(compositor, 0, 120)
+        compositor.setHeld(true)
+        const revision = s.motionRevision
+        const change = frame => ({ frame, basis: s.peekReading(frame).basis, intervention: gravity(), ghostHorizonSec: 0.1 })
+        const a = change(A), b = change(B)
+        const flights = [A.inFlight, B.inFlight, C.inFlight]
+        const seen = []
+        const inspect = () => seen.push([s.motionRevision, A.inFlight.t0, B.inFlight.t0, s.ghosts.size,
+            carriers.witness(A).system.ports.length, carriers.witness(B).system.ports.length])
+        A.transform.watch('pair', inspect)
+        B.transform.watch('pair', inspect)
+        const off = s.ghosts.watch(inspect)
+        const receipts = []
+        const unsubscribe = s.onAcceptedChange(receipt => { receipts.push(receipt); inspect() })
+        assert.equal(carriers.admitIntervention(A, a).reason, 'incomplete-cohort')
+        assert.equal(carriers.admitInterventions([a, a]).reason, 'duplicate-frame')
+        const bad = createInertiaIntervention({ inertia: [0.001, 0.002, 0.0025] })
+        assert.equal(carriers.admitInterventions([a, { ...b, intervention: bad }]).reason, 'integration-failed')
+        assert.deepEqual(seen, [])
+        assert.equal(s.motionRevision, revision)
+        assert.equal(s.ghosts.size, 0)
+        assert.equal(A.inFlight, flights[0])
+        assert.equal(B.inFlight, flights[1])
+        const outcome = carriers.admitInterventions([b, a])
+        assert.equal(outcome.ok, true, outcome.reason)
+        assert.deepEqual(outcome.members.map(m => m.carrier.frameId), [B.id, A.id])
+        assert.deepEqual(seen, Array(4).fill([revision + 1, 120, 120, 2, 1, 1]))
+        assert.equal(receipts.length, 1)
+        assert.deepEqual(receipts[0].subjects, [B.id, A.id])
+        assert.ok(Object.isFrozen(receipts[0].subjects))
+        assert.equal(C.inFlight, flights[2])
+        assert.equal(carriers.admitInterventions([a, b]).ok, false)
+        off()
+        unsubscribe()
+    })
+    test('a rotating reference is not a fixed point just because its frame has a fixed pivot', t => {
+        for (const source of [
+            'as A do\n jmpto 10 0\n let B\n jmpto 0 0\n let distance(B, [5,0,0]) = 5\nend',
+            'let B\nas A do\n let B.tilt = 30\nend',
+        ]) {
+            const { scheduler: s, compositor, A } = world(source + '\nwait 2')
+            t.after(() => compositor.dispose())
+            assert.equal(s.laws.count(), 1)
+            const before = s.motionRevision
+            const result = s.carriers.bind(A, {
+                model: ROTOR_MODEL, system: createFreeRotorSystem({ inertia: INERTIA }), Lb: Lb0,
+            })
+            assert.equal(result.reason, 'unsupported-cohort')
+            assert.equal(s.carriers.has(A), false)
+            assert.equal(A.inFlight, null)
+            assert.equal(s.motionRevision, before)
+        }
+    })
+    test('a shelf listener cannot unbind the new flight out from under the next listener', t => {
+        const { scheduler, compositor, A } = bound()
+        t.after(() => compositor.dispose())
+        driveTo(compositor, 0, 120)
+        compositor.setHeld(true)
+        const { basis } = scheduler.peekReading(A)
+        const log = []
+        const first = scheduler.ghosts.watch(() => log.push(scheduler.carriers.unbind(A)))
+        const second = scheduler.ghosts.watch(() => log.push(scheduler.carriers.witness(A)?.status))
+        const result = scheduler.carriers.admitIntervention(A, { basis, intervention: gravity() })
+        first()
+        second()
+        assert.equal(result.ok, true)
+        assert.deepEqual(log, [false, 'active'])
+        assert.equal(scheduler.carriers.unbind(A), true)
+    })
     test('D063 refuses a stale basis, a foreign frame, and an invalid intervention without mutating', () => {
         const { scheduler, compositor, A, B, C } = bound()
         driveTo(compositor, 0, 200)
@@ -297,7 +605,7 @@ describe('Pillar 2 & 3 — pure carrier mechanism, admitted intervention, and de
             b: poseOf(scheduler, B),
             knot: [...scheduler.carriers.witness(A).knot.Lb],
             index: scheduler.carriers.witness(A).chunkIndex,
-            ghosts: scheduler.ghosts.sample(scheduler.root._obsTime).length,
+            ghosts: scheduler.ghosts.sample(scheduler.time.current).length,
             revision: scheduler.motionRevision,
         })
         const before = facts()
@@ -335,12 +643,12 @@ describe('Pillar 2 & 3 — pure carrier mechanism, admitted intervention, and de
         })
         assert.equal(admitted.ok, true)
         const ghostId = admitted.ghostId
-        assert.equal(scheduler.ghosts.sample(scheduler.root._obsTime)[0].subjectRetired, false)
+        assert.equal(scheduler.ghosts.sample(scheduler.time.current)[0].subjectRetired, false)
 
         scheduler.removeChild('host')
         assert.equal(scheduler.carriers.has(A), false)
         assert.equal(scheduler.carriers.witness(A), null)
-        const retired = scheduler.ghosts.sample(scheduler.root._obsTime)
+        const retired = scheduler.ghosts.sample(scheduler.time.current)
         assert.equal(retired.length, 1)
         assert.equal(retired[0].id, ghostId)
         assert.equal(retired[0].subjectRetired, true)
@@ -359,7 +667,7 @@ describe('Pillar 2 & 3 — pure carrier mechanism, admitted intervention, and de
         assert.equal(boundStandalone.ok, true)
         assert.equal(standalone.scheduler.done, false)
         driveTo(standalone.compositor, 0, 368)
-        const livePose = standalone.scheduler.poseAt(standalone.A, standalone.scheduler.root._obsTime)
+        const livePose = standalone.scheduler.poseAt(standalone.A, standalone.scheduler.time.current)
         const expectedLanded = [livePose.position[0], livePose.position[1], livePose.position[2], livePose.rotation.w, livePose.rotation.x, livePose.rotation.y, livePose.rotation.z]
         assert.equal(standalone.scheduler.carriers.unbind(standalone.A), true)
         assert.equal(standalone.scheduler.carriers.unbind(standalone.A), false)
@@ -440,7 +748,7 @@ describe('Pillar 2 & 3 — pure carrier mechanism, admitted intervention, and de
         assert.equal(Object.isFrozen(witness), true)
         assert.equal(JSON.stringify(JSON.parse(JSON.stringify(witness))), JSON.stringify(witness))
 
-        const ghosts = scheduler.ghosts.sample(scheduler.root._obsTime)
+        const ghosts = scheduler.ghosts.sample(scheduler.time.current)
         for (const entry of ghosts) {
             assert.equal(Object.isFrozen(entry), true)
             assert.equal(JSON.stringify(JSON.parse(JSON.stringify(entry))), JSON.stringify(entry))
@@ -569,7 +877,7 @@ describe('Pillar 2 & 3 — pure carrier mechanism, admitted intervention, and de
         assert.equal(scheduler.carriers.witness(A).method, 'analytic-harmonic')
 
         resumeTo(compositor, 368, 500)
-        const obsMs = scheduler.root._obsTime
+        const obsMs = scheduler.time.current
         const dt = obsMs / 1000 - tCut
         const expectedSolidX = xCut * Math.cos(4 * dt) + (vCut / 4) * Math.sin(4 * dt)
         const expectedGhostX = 10 * Math.cos(2 * (obsMs / 1000))

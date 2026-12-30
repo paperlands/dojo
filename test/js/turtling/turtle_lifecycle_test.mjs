@@ -1,6 +1,8 @@
 import { describe, test } from "node:test"
 import assert from "node:assert/strict"
 import { registerHooks } from "node:module"
+import { createCapture } from "../../../assets/js/turtling/capture.js"
+import { startObservatory } from "../../../assets/js/turtling/profile/observatory.js"
 
 const events = []
 const stageStubs = []
@@ -137,6 +139,7 @@ function installGlobals() {
     const winListeners = new Map()
     const rafQueue = new Map()
     const timers = new Map()
+    const delays = new Map()
     const cancelledRafs = []
     const clearedTimers = []
     let nextRaf = 1
@@ -166,14 +169,16 @@ function installGlobals() {
         cancelledRafs.push(id)
         rafQueue.delete(id)
     }
-    globalThis.setTimeout = (fn) => {
+    globalThis.setTimeout = (fn, delay) => {
         const id = nextTimer++
         timers.set(id, fn)
+        delays.set(id, delay)
         return id
     }
     globalThis.clearTimeout = (id) => {
         clearedTimers.push(id)
         timers.delete(id)
+        delays.delete(id)
     }
 
     return {
@@ -181,6 +186,13 @@ function installGlobals() {
         winListeners,
         rafQueue,
         timers,
+        delays,
+        fireTimer(id) {
+            const fn = timers.get(id)
+            timers.delete(id)
+            delays.delete(id)
+            fn()
+        },
         cancelledRafs,
         clearedTimers,
         stepRaf(timestamp) {
@@ -203,6 +215,295 @@ function installGlobals() {
 
 const { Turtle } = await import("../../../assets/js/turtling/turtle.js")
 
+function settledCanvas(t, source = "fw 1") {
+    const env = installGlobals()
+    let now = 1000
+    const errors = t.mock.method(console, "error", () => {})
+    t.mock.method(performance, "now", () => now)
+    const turtle = new Turtle({})
+    t.after(() => {
+        turtle.dispose()
+        env.restore()
+    })
+    const caps = createCapture()
+    const starts = []
+    Object.defineProperty(turtle.stage, "hatching", { get: () => caps.hatching })
+    turtle.stage.picture = caps.picture
+    turtle.stage.hatch = () => {
+        if (caps.hatching) return caps.active().promise
+        starts.push(now)
+        return caps.begin({ body: { now } }).promise
+    }
+    turtle.upsertAmbient("tab-1", "a", source)
+    Object.defineProperty(turtle.scheduler, "done", { value: true, configurable: true })
+    const set = at => { now = at }
+    const frame = at => {
+        set(at)
+        env.stepRaf(at)
+        assert.deepEqual(errors.mock.calls.map(call => call.arguments), [])
+    }
+    const alarm = () => [...env.delays].filter(([,delay]) => delay < 10000)
+    const wake = at => {
+        const timers = alarm()
+        assert.equal(timers.length, 1)
+        set(at)
+        env.fireTimer(timers[0][0])
+        assert.equal(env.rafQueue.size, 1)
+    }
+    return { env, turtle, caps, starts, set, frame, alarm, wake }
+}
+
+describe("sleeping between draws", () => {
+    test("first light waits for drawing; an early alarm and a late edit both recheck the floor", t => {
+        const { env, turtle, caps, starts, set, frame, alarm, wake } = settledCanvas(t)
+        frame(2000)
+        assert.equal(env.rafQueue.size, 0)
+        assert.equal(alarm()[0][1], 500)
+        wake(2499)
+        frame(2499)
+        assert.deepEqual(starts, [])
+        assert.equal(alarm()[0][1], 1)
+        wake(2500)
+        assert.deepEqual(starts, [])
+        frame(2506)
+        assert.deepEqual(starts, [2506])
+        assert.equal(env.rafQueue.size, 0)
+        assert.equal(alarm().length, 0)
+        caps.finish(caps.active(), "first")
+
+        set(2600)
+        turtle.reflectChanged()
+        frame(2610)
+        assert.equal(alarm()[0][1], 490)
+        const stale = env.timers.get(alarm()[0][0])
+        set(3000)
+        turtle.attentionMoved()
+        frame(3005)
+        stale()
+        assert.equal(env.rafQueue.size, 0)
+        assert.equal(alarm()[0][1], 495)
+        wake(3500)
+        set(3501)
+        turtle.reflectChanged()
+        frame(3502)
+        assert.deepEqual(starts, [2506])
+        wake(4001)
+        frame(4001)
+        assert.deepEqual(starts, [2506,4001])
+        assert.equal(env.rafQueue.size, 0)
+    })
+
+    test("the gate, session and arena own the wake, not an old timer", t => {
+        const { env, turtle, starts, frame, alarm, wake } = settledCanvas(t)
+        frame(1000)
+        wake(1500)
+        turtle.reflectGate(false)
+        frame(1501)
+        assert.deepEqual(starts, [])
+        assert.equal(alarm().length, 0)
+        turtle.reflectGate(true)
+        frame(1502)
+        assert.deepEqual(starts, [1502])
+        turtle.reflectChanged()
+        turtle._handFlash = { at:1502, followed:[] }
+        turtle.requestRender()
+        frame(1503)
+        const stale = env.timers.get(alarm()[0][0])
+        turtle.reset()
+        frame(1510)
+        stale()
+        assert.equal(env.rafQueue.size, 0)
+        assert.equal(alarm().length, 0)
+        turtle.upsertAmbient("tab-2","b","fw 1")
+        turtle.compositor.held = true
+        frame(1520)
+        const late = env.timers.get(alarm()[0][0])
+        turtle.dispose()
+        late()
+        assert.equal(env.timers.size, 0)
+        assert.equal(env.rafQueue.size, 0)
+    })
+
+    test("an explicit picture before the floor also pays the parked reflection", async t => {
+        const { turtle, env, caps, frame, alarm, starts, set } = settledCanvas(t)
+        frame(1000)
+        assert.equal(alarm().length,1)
+        set(1010)
+        const shot = turtle.snap()
+        frame(1020)
+        caps.finish(caps.active(), "early")
+        assert.equal((await shot).path, "early")
+        assert.deepEqual(starts,[1020])
+        assert.equal(env.rafQueue.size,0)
+        assert.equal(alarm().length,0)
+    })
+    test("a busy cut wakes the next explicit picture once, even on failure", async t => {
+        const { turtle, env, caps, frame, alarm, starts } = settledCanvas(t)
+        const first = turtle.hatch()
+        const shot = turtle.snap()
+        frame(1001)
+        turtle.requestRender()
+        frame(1002)
+        assert.deepEqual(starts, [1000])
+        assert.equal(env.rafQueue.size, 0)
+        assert.equal(alarm().length, 0)
+        caps.fail(caps.active())
+        assert.equal(await first, null)
+        frame(1010)
+        assert.deepEqual(starts, [1000,1010])
+        caps.finish(caps.active(), "second")
+        assert.equal((await shot).path, "second")
+        assert.equal(env.rafQueue.size, 0)
+    })
+
+    test("an edit during capture sleeps until due, then waits for completion, not another frame", async t => {
+        const { turtle, env, caps, frame, wake, starts, set } = settledCanvas(t)
+        frame(1000)
+        wake(1500)
+        frame(1500)
+        set(1600)
+        turtle.reflectChanged()
+        frame(1600)
+        wake(2100)
+        frame(2100)
+        assert.equal(env.rafQueue.size, 0)
+        assert.deepEqual(starts,[1500])
+        caps.finish(caps.active(),"first")
+        await Promise.resolve()
+        frame(2120)
+        assert.deepEqual(starts,[1500,2120])
+        turtle.snap()
+        frame(2121)
+        turtle.dispose()
+        caps.close()
+        await Promise.resolve()
+        assert.equal(env.rafQueue.size, 0)
+    })
+
+    test("a held span sleeps until expiry; releasing it starts the remaining fade", t => {
+        const { turtle, frame, env, alarm } = settledCanvas(t, "let A")
+        turtle.scheduler.tick(0)
+        turtle.scheduler.tick(1000)
+        const point = turtle.scheduler.root.children.get("tab-1").children.get("A")
+        assert.ok(point)
+        assert.equal(turtle._stateOf(point).interaction.offered, true)
+        turtle.stage.project = ([x,y]) => ({ x,y })
+        turtle._handle = { grabbed:{ frame:point } }
+        turtle._handFlash = { id:point.id, at:1000, landed:[0,0,0], requested:[10,10,0], followed:[] }
+        frame(1000)
+        assert.equal(env.rafQueue.size,0)
+        assert.equal(alarm()[0][1],360)
+        turtle._handle = null
+        turtle.requestRender()
+        frame(1100)
+        assert.equal(turtle._pinsFading,true)
+        assert.equal(env.rafQueue.size,1)
+        assert.equal(alarm().length,0)
+        frame(1360)
+        assert.equal(turtle._pinsFading,false)
+        assert.equal(env.rafQueue.size,0)
+        assert.equal(alarm()[0][1],140)
+    })
+    test("only a projected follower fades; expiry clears the mark then sleeps until the hatch", t => {
+        const { turtle, env, frame, alarm, wake } = settledCanvas(t)
+        const id = turtle.scheduler.root.children.get("tab-1").id
+        turtle._handFlash = { at:1000, followed:[{id,landed:[1,2,0]}] }
+        frame(1000)
+        assert.equal(turtle._pinsFading,true)
+        assert.equal(alarm().length,0)
+        frame(1200)
+        assert.equal(env.rafQueue.size,1)
+        frame(1360)
+        assert.equal(turtle._handFlash,null)
+        assert.equal(env.rafQueue.size,0)
+        assert.equal(alarm()[0][1],140)
+        wake(1500)
+        frame(1500)
+        turtle._handFlash = { at:1500, followed:[{id:-1,landed:[1,2,0]}] }
+        turtle.requestRender()
+        frame(1501)
+        assert.equal(env.rafQueue.size,0)
+        assert.equal(alarm()[0][1],359)
+        wake(1860)
+        frame(1860)
+        assert.equal(turtle._handFlash,null)
+        assert.equal(env.rafQueue.size,0)
+    })
+
+    test("clock-only passes yield to a deadline, a request, a pre-draw hook and a recording", t => {
+        const { turtle, frame, env, starts, caps } = settledCanvas(t)
+        Object.defineProperty(turtle.scheduler, "done", { value:false })
+        const clocks = []
+        turtle.compositor.advanceWait = at => { clocks.push(at); return true }
+        const renders = () => turtle.stage.renderCalls
+        frame(1000)
+        frame(1016)
+        assert.equal(renders(),1)
+        assert.deepEqual(clocks,[16])
+        turtle.requestRender()
+        frame(1100)
+        let before
+        turtle.beforeDraw(() => { before = renders() })
+        frame(1116)
+        assert.equal(before,2)
+        assert.equal(renders(),3)
+        frame(1499)
+        assert.equal(renders(),3)
+        frame(1500)
+        assert.deepEqual(starts,[1500])
+        assert.equal(renders(),4)
+        frame(1516)
+        assert.equal(renders(),4)
+        caps.finish(caps.active(),"first")
+        turtle.stage.recorder = { isRecording:true, captureFrame() {} }
+        frame(1532)
+        frame(1548)
+        assert.equal(renders(),6)
+        assert.deepEqual(clocks,[16,499,516])
+        turtle.dispose()
+        assert.equal(env.rafQueue.size,0)
+    })
+    test("controls wake on input and retire on the first unchanged update, not a grace period", t => {
+        const { turtle, frame, env, alarm } = settledCanvas(t)
+        const { controls } = turtle.stage
+        const signal = type => { for (const fn of controls.listeners.get(type)) fn({ type }) }
+        frame(1000)
+        const firstAlarm = alarm()
+        const recorder = startObservatory(turtle,{ local:true })
+        t.after(recorder.stop)
+        signal("start")
+        signal("end")
+        frame(1010)
+        assert.equal(env.rafQueue.size,0)
+        assert.deepEqual(alarm(),firstAlarm)
+        let changes = 2
+        controls.update = () => changes-- > 0
+        signal("change")
+        frame(1020)
+        frame(1036)
+        frame(1052)
+        assert.equal(env.rafQueue.size,0)
+        assert.equal(alarm()[0][1],448)
+        const { events, gaps } = recorder.read()
+        const decisions = events.filter(e => e.stage === "cadence")
+        assert.deepEqual(gaps,[])
+        assert.deepEqual(decisions.map(d=>d.status),["park","again","again","park"])
+        assert.deepEqual(decisions[0].arrivals,{controls:2})
+        assert.deepEqual(decisions[1].reasons,["controls"])
+        assert.deepEqual(decisions[3].reasons,[])
+    })
+    test("an animation owns the cadence until it rests; a due reflection still rides its frame", t => {
+        const { turtle, env, frame, starts, alarm } = settledCanvas(t)
+        turtle.stage.recorder = { isRecording:true, captureFrame() {} }
+        frame(1000)
+        assert.equal(alarm().length,0)
+        frame(1500)
+        assert.deepEqual(starts,[1500])
+        turtle.stage.recorder.isRecording = false
+        frame(1516)
+        assert.equal(env.rafQueue.size,0)
+    })
+})
 describe("Turtle arena lifecycle and single-shot arena.raf() coalescing", () => {
     test("coalesces repeated requestRender calls into one rAF and stops immediately when settled", () => {
         const env = installGlobals()
@@ -227,6 +528,41 @@ describe("Turtle arena lifecycle and single-shot arena.raf() coalescing", () => 
             turtle.dispose()
             assert.equal(turtle._disposed, true)
             assert.equal(env.cancelledRafs.length, 0, "completed rAF self-retired before dispose")
+        } finally {
+            env.restore()
+        }
+    })
+
+    test("one frame admits pending work before drawing and defers work queued during admission", () => {
+        const env = installGlobals()
+        stageStubs.length = 0
+        try {
+            const turtle = new Turtle({})
+            const draws = []
+            turtle.requestRender()
+            turtle.beforeDraw(() => {
+                draws.push(stageStubs[0].renderCalls)
+                cancel()
+                turtle.requestRender()
+                turtle.beforeDraw(() => draws.push(stageStubs[0].renderCalls))
+            })
+            const cancel = turtle.beforeDraw(() => draws.push("cancelled"))
+            assert.equal(env.rafQueue.size, 1)
+            env.stepRaf(100)
+            assert.deepEqual(draws, [0])
+            assert.equal(env.rafQueue.size, 1)
+            env.stepRaf(116)
+            assert.deepEqual(draws, [0, 1])
+            assert.equal(env.rafQueue.size, 0)
+            turtle.beforeDraw(() => turtle.dispose())
+            turtle.beforeDraw(() => draws.push("disposed"))
+            env.stepRaf(132)
+            assert.deepEqual(draws, [0, 1])
+            assert.equal(stageStubs[0].renderCalls, 2)
+            const release = turtle.beforeDraw(() => draws.push("late"))
+            assert.equal(turtle._beforeDraw.size, 0)
+            release()
+            assert.equal(env.rafQueue.size, 0)
         } finally {
             env.restore()
         }

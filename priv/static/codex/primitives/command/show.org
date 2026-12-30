@@ -1,0 +1,29 @@
+* show — BRING THE HEAD BACK
+:PROPERTIES:
+:ID: prim-show
+:TYPE: primitive
+:PRIMITIVE: state
+:OF: codex-prim-arrowhead
+:PART_OF: [[id:codex-prim-arrowhead]]
+:LINEAGE: [[id:turtle-prim-commands]]
+:GROUND: =deck.ex:26= · [[id:turtle-prim-commands]]
+:END:
+#+title: show — Show the Head
+#+FILETAGS: :codex:primitive:command:form:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*Bring the little arrow back into view — so you can see where you are and which way you're facing
+again.*
+
+=show= is the other half of [[id:prim-hide]]. Hide the head to admire a finished figure; show it again
+the moment you want to know where the walk will go next.
+
+#+BEGIN_SRC paperlang
+hide
+fw 100      # we walk unseen...
+show        # ...and here is our arrow again, ready for the next step
+#+END_SRC
+
+/changes./ [[id:prim-head]] (brings the arrow back into view).
+/will serve./ Part of /the pen and the head/, the companion of [[id:prim-hide]].

@@ -27,10 +27,10 @@ export function replay(root, resolve, { evaluator, memo, domain, inputs = null, 
         let bound
         if (source?.kind === 'local') {
             if (!slots) throw fail('unresolved')
-            const held = parameterSlot(slots, source.index, domain)
-            bound = source.property ? readParameterFacet(held, source.property, domain) : held
+            bound = parameterSlot(slots, source.index, domain)
         } else if (source) bound = resolve(source)
-        if (source && !body) return bound
+        if (node.pointKind && bound != null) return asKind(bound, node.pointKind)
+        if (source && !body) return source.property ? readParameterFacet(bound, source.property, domain) : bound
         if (!body) return readOperation(node, read, evaluator, domain, operation)
         const args = readArguments(children, read, domain)
         if (args.some(x => x == null)) return null
@@ -70,11 +70,11 @@ export function readOperation(node, read, evaluator, domain, operation) {
     if (type === 'point' || type === 'vector')
         return domain?.tuple ? domain.tuple(node, read) : asKind(children.map(read), type)
     if (type === 'operator') {
-        const left = read(children[0]), right = read(children[1])
+        const left = read(children[0], 0), right = read(children[1], 1)
         return operation ? operation(value, left, right) : evaluator.applyOperator(value, left, right, domain)
     }
     if (type === 'unary_operator') {
-        const operand = read(children[0])
+        const operand = read(children[0], 0)
         return operation ? operation(value, operand) : evaluator.applyUnaryOperator(value, operand, domain)
     }
     throw new Error(`Unsupported expression: ${type}`)
@@ -98,6 +98,11 @@ export function stabilityOf(use) {
 
 function finish(reads, term, frame, result) {
     const { type, children, body } = term
+    if (type === 'construction') {
+        reads.requiresConstruction = true
+        term.stability = false
+        return
+    }
     if (type === 'string' && children.length)
         recordSource(reads, children.every(child => fixed(child.stability)) ? { kind: 'constant', value: result } : { kind: 'unavailable' })
     if (!term.source && !body &&

@@ -22,7 +22,6 @@ function display(source = WALK) {
         scene: new Group(), camera: { position: new Vector3(0, 0, 1000) },
         materials: createMaterialCache(), requestRender() {}, viewOffset: () => SE3.identity(),
     }, { focus: createFocus(scheduler), createText() { throw Error("fixture has no labels") } })
-    scheduler.root._onSeatChange = () => compositor.verifyHold()
     scheduler.hotSwapChild("A", fork("A", source), { fresh: true, deferStart: true })
     compositor.beginPlay()
     compositor.seekTo(1400)
@@ -77,7 +76,6 @@ describe("a paused edit freezes the walk, restarts the clock, and arrives", () =
             scene: new Group(), camera: { position: new Vector3(0, 0, 1000) },
             materials: createMaterialCache(), requestRender() {}, viewOffset: () => SE3.identity(),
         }, { focus: createFocus(scheduler), createText() { throw Error("fixture has no labels") } })
-        scheduler.root._onSeatChange = () => compositor.verifyHold()
         const old = scheduler.hotSwapChild("A", fork("A", "let A\njmp 0"), { fresh: true })
         scheduler.launchFlow(createLinearFlow({
             t0: 0, t1: 1400, q0: [0, 0, 0], q1: [14, 0, 0],

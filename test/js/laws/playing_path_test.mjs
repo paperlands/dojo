@@ -8,8 +8,9 @@ const paper = readFileSync(new URL('../../../scripts/play/rungs/find-the-nib.pla
 
 function marks(w,t) {
     w.advance(t)
-    w.s.syncDisplayAt(t)
-    return new Map(takeSync(w.host).filter(m => m.type === 'pathmark').map(m => [m.name,m.runs]))
+    const projected = w.s.projectDisplayAt(t).get(w.host)
+    const changes = [...takeSync(w.host), ...(projected?.values() ?? [])]
+    return new Map(changes.filter(m => m.type === 'pathmark').map(m => [m.name, m.runs]))
 }
 
 test('a carried pin, a moving bar and its blend agree throughout the turn, not just on arrival', () => {
@@ -21,15 +22,19 @@ test('a carried pin, a moving bar and its blend agree throughout the turn, not j
     const revision = w.s.motionRevision
     for (const t of [500,1000,1375,3000,5000,7999,8000]) {
         const events = marks(w,t)
-        const [p,q] = events.get('bar')[0]
+        const visible = t < 8000 ? events : new Map([...w.host.sheet.marks.values()].map(m => [m.name,m.runs]))
+        const [p,q] = visible.get('bar')[0]
         near(p,frameWorldTransform(a.children.get('pin'),t).position)
         near(q,frameWorldTransform(b.children.get('pin'),t).position)
-        const [left,right] = events.get('marker')[0]
+        const [left,right] = visible.get('marker')[0]
         near(left.map((v,i) => (v+right[i])/2),frameWorldTransform(nib,t).position)
         if (t < 8000) {
             assert.deepEqual([...events.keys()].sort(),['bar','marker'])
             assert.equal(w.s.motionRevision,revision)
-        } else assert.deepEqual(events.get('bar'),initial.get('bar'))
+        } else {
+            assert.equal(events.has('bar'), false)
+            assert.deepEqual(visible.get('bar'),initial.get('bar'))
+        }
     }
     const [wheel,floor] = [...nib.plots].map(trace => trace.read().runs[0])
     assert.ok(wheel.length>100 && floor.length>100)
@@ -48,11 +53,9 @@ test('the moving placement of a stationary child matters even when its own head 
 end`)
     const wheel = w.point('wheel')
     w.advance(0)
-    takeSync(wheel)
     w.advance(500)
-    w.s.syncDisplayAt(500)
     assert.ok(!wheel.children.get('pin').inFlight)
-    const mark = takeSync(wheel).find(m => m.name === 'spoke')
+    const mark = [...w.s.projectDisplayAt().get(wheel).values()].find(m => m.name === 'spoke')
     near(mark.runs[0][1],[30/Math.sqrt(2),30/Math.sqrt(2),0])
 })
 

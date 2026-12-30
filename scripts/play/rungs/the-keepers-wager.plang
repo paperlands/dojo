@@ -1,0 +1,147 @@
+hide
+fn lesson 0
+fn river 1
+fn turn 30
+fn gift 75
+fn hops 1
+fn spokes 12
+fn stride 360/spokes
+fn tolerance 0.00001
+fn gap(a,m) -1000*sin(6*a)*(1-m+m*cos(3*(a-45)))
+fn here(a) gap(a,lesson)
+fn there(a) gap(a-turn,river)
+fn rim(x,r,a) (x+r*cos(a),r*sin(a))
+fn west(a) rim(-78,sqrt(3100+here(a)),a)
+fn east(a) rim(78,sqrt(3100+there(a)),a)
+fn lip(x,a) rim(x,sqrt(3100),a)
+fn ringA(a) lip(-78,a)
+fn ringB(a) lip(78,a)
+
+color silver
+let oldRing = path(ringA,steps(0..360,96))
+let newRing = path(ringB,steps(0..360,96))
+
+def stroke x a lo hi do
+  jmpto rim(x,lo,a)
+  goto rim(x,hi,a)
+end
+
+let pencil = when "remember" a do
+  hide
+  bold 3
+  color goldenrod
+  stroke -78 a 36 66
+end
+
+fn blind 1
+def survey x shift do
+  bold 2
+  loop spokes do
+    fn ray shift+stride*count
+    when x<0 do
+      fn depth here(ray)
+    end
+    when x>0 do
+      fn depth there(ray)
+    end
+    shout "ray" ray
+    shout "baseline" 0+depth*(abs(depth)>tolerance)
+    fn blind blind*(abs(depth)<=tolerance)
+    color slategray
+    when abs(depth)>tolerance do
+      color coral
+    end
+    stroke x ray 52 59
+  end
+end
+
+def predict x a do
+  color steelblue
+  bold 3
+  stroke x a 30 69
+  shout "predict" a
+  wait 1
+end
+
+def answer x a depth do
+  shout "read" depth
+  color coral
+  when depth>tolerance do
+    color teal
+  end
+  bold 6
+  stroke x a 65 70
+end
+
+survey -78 0
+fn hits 0
+loop spokes do
+  when blind*(hits<2) do
+    wait 0.25
+    fn sight stride*(count+1/2)
+    fn depth here(sight)
+    shout "try" sight
+    shout "sample" depth
+    color slategray
+    bold 1
+    stroke -78 sight 39 42
+    when depth>tolerance do
+      shout "remember" sight
+      fn hits hits+1
+    end
+  end
+end
+wait 0.125
+fn marks 0
+fn first 0
+fn last 0
+fn pending 0
+loop p in pencil.path do
+  when p.start do
+    fn dx p.x+78
+    fn dy p.y
+    fn pending 1
+  end
+  when pending*(1-p.start) do
+    fn pending 0
+    fn last mod(atan2(dy,dx)+360,360)
+    when marks==0 do
+      fn first last
+    end
+    fn marks marks+1
+  end
+end
+
+when marks==2 do
+  fn step mod(last-first+360,360)
+  let spacing = step
+  fn trial mod(last+step,360)
+  predict -78 trial
+  fn check here(trial)
+  answer -78 trial check
+  color coral
+  bold 1
+  let learned = path(west,steps(0..360,192))
+
+  when check>tolerance do
+    wait 1
+    survey 78 turn
+    fn found there(gift)
+    shout "gift" found
+    when blind*(found>tolerance) do
+      color goldenrod
+      bold 3
+      stroke 78 gift 36 66
+      wait 0.5
+      fn target mod(gift+hops*step,360)
+      let forecast = target
+      predict 78 target
+      fn seen there(target)
+      let result = seen
+      answer 78 target seen
+      color coral
+      bold 1
+      let reveal = path(east,steps(0..360,192))
+    end
+  end
+end

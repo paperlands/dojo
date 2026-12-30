@@ -81,6 +81,20 @@ export function createScenePlayback(turtle, { law, grantOf }) {
             authority: (play) => admission(play) != null,
             source: (play) => admission(play)?.code,
             sourceBasis: (play) => admission(play)?.options.source ?? null,
+            choices(play = null) {
+                const addr = selectedAddr()
+                const slot = slotOf(place, addr)
+                if (slot == null) return null
+                const frame = turtle?.scheduler?.root?.children?.get(slot) ?? null
+                if (!frame) return null
+                const record = play ? admission(play) : admissions.get(slot)
+                if (play && !record) return null
+                const held = record?.addr === addr && record.place === place ? record.options.choices : null
+                const local = turtle.handLocalChoices?.(slot)
+                if (!held?.inputs?.length && !local?.length) return null
+                const captured = captureChoices(held, [{ root: "document", slot }], () => local)
+                return captured?.inputs?.length ? captured : null
+            },
             admitted(live) {
                 const addr = selectedAddr()
                 const line = live?.line ?? live?.selections?.[0]?.line

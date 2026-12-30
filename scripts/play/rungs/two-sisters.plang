@@ -1,0 +1,34 @@
+hide
+let sister
+jmpto 0 60
+let star
+home
+
+as witness do
+  faceto star
+  as oath do
+    color coral
+    fw 32
+  end
+end
+
+let sister.facing = star
+as sister do
+  as lance do
+    color gold
+    fw 25
+    wait 1
+    speed 5
+    fw 20
+  end
+end
+
+beColour steelblue
+let tip = trace lance world
+beColour teal
+let reach = trace lance lance
+as star do
+  wait 1
+  speed 20
+  fw 80
+end

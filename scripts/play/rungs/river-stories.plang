@@ -1,0 +1,29 @@
+hide
+let river
+let river.x = 0
+let river.z = 0
+let river.y >= -10
+let river.y <= 24
+color steelblue
+let water = path((-116,river.y),(116,river.y))
+
+jmpto -68 57
+let bird
+let bird.z = 0
+let bird.y >= 36
+let bird.y <= 82
+fn across(thing) flip([0,1],thing,river)
+let fish = across(bird)
+
+color goldenrod
+let flight = trace bird
+color teal
+let then = trace fish
+color coral
+let now = across(flight)
+
+bold 3
+color goldenrod
+let wings = path((bird.x-13,bird.y+6),(bird.x-6,bird.y+5),bird.position,(bird.x+6,bird.y+5),(bird.x+13,bird.y+6))
+color teal
+let fins = path((fish.x+10,fish.y),(fish.x,fish.y+5),(fish.x-12,fish.y-4),(fish.x-12,fish.y+4),(fish.x,fish.y-5),(fish.x+10,fish.y))

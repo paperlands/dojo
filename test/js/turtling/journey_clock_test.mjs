@@ -68,6 +68,19 @@ test('a quarter turn stays a quarter turn at a small angular rate', () => {
     }
 })
 
+test('one gentle bend and two half bends climb the same distance', () => {
+    for (const [radius, degrees] of [[1e18, 1e-7], [1e22, 1e-9], [1e22, -1e-9]]) {
+        const arc = angle => `arc ${radius} ${angle}`
+        const rise = Math.sign(degrees) * radius * (degrees * Math.PI / 180) ** 2 / 2
+        const whole = finish(start(arc(degrees), 1e10))
+        const half = arc(degrees / 2)
+        const pair = finish(start(`${half}\n${half}`))
+        assert.ok(whole.length > 2)
+        near([whole.at(-1)[1], pair.at(-1)[1]], [rise, rise])
+        near([whole[(whole.length - 1) / 2][1]], [rise / 4])
+    }
+})
+
 test('a clock shift cannot coarsen the pencil or change the admitted sweep', () => {
     const direct = finish(start(quarter))
     assert.ok(direct.length > 5)

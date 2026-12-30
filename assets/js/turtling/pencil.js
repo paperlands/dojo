@@ -119,15 +119,42 @@ function retainTurns({ from, points, parameters }, end) {
     }
     points.length = parameters.length = kept
 }
+const rotationAgreement = Math.cos(TURN_STEP / 64)
+const quatDot = (a, b) => a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z
+
+function followsChord(a, m, b) {
+    if (len(sub(m.position, scale(add(a.position, b.position), 0.5))) > CHORD_GAP) return false
+    const x = a.rotation, y = m.rotation, z = b.rotation
+    if (!x || !y || !z) return !x && !y && !z
+    const d = quatDot(x, z)
+    const alignment = quatDot(x, y) + (d < 0 ? -1 : 1) * quatDot(z, y)
+    return Math.abs(alignment) >= rotationAgreement * Math.sqrt(2 + 2 * Math.abs(d))
+}
+
 export function timedSamples(read, knots) {
-    const samples = []
-    const column = { key: 0, timed: true, points: samples }
-    const at = sharedSample(t => new Map([[0, read(t)]]))
-    const from = knots[0], to = knots.at(-1)
-    samples.push(at(from).get(0))
-    const last = pencilInteriors(at, [column], knots, from, to)
-    if (column.unresolved) return null
-    samples.push(last.get(0))
+    const first = read(knots[0])
+    if (!first) return null
+    const samples = [first]
+    function refine(a, b, depth) {
+        const t = (a.tMs + b.tMs) / 2
+        if (a.tMs < t && t < b.tMs) {
+            const mid = read(t)
+            if (!mid) return false
+            if (!followsChord(a, mid, b))
+                return depth > 0 && refine(a, mid, depth - 1) && refine(mid, b, depth - 1)
+        }
+        samples.push(b)
+        return true
+    }
+    const step = (knots.at(-1) - knots[0]) / DEFAULT_CURVE_SEGMENTS
+    for (let i = 1; i < knots.length; i++) {
+        const start = knots[i - 1], end = knots[i]
+        const n = step > 0 ? Math.max(1, Math.ceil((end - start) / step)) : 1
+        for (let j = 1; j <= n; j++) {
+            const next = read(j === n ? end : start + (end - start) * j / n)
+            if (!next || !refine(samples.at(-1), next, MAX_DEPTH)) return null
+        }
+    }
     return samples
 }
 
@@ -158,16 +185,13 @@ function pencilInteriors(sample, columns, segments, from, to) {
         for (const column of targets) {
             const reading = row.get(column.key)
             if (reading.denied) column.deniedAt = Math.min(column.deniedAt, u)
-            if (column.timed) column.points.push(reading)
-            else {
-                column.points.push(reading.position)
-                column.parameters.push(u)
-            }
+            column.points.push(reading.position)
+            column.parameters.push(u)
         }
     }
     function refine(lo, a, hi, b, active, depth) {
         if (!active.length || hi <= from + eps || lo >= to - eps) return
-        if (!depth && !active.some(c => c.spec || c.timed)) return
+        if (!depth && !active.some(c => c.spec)) return
         const u = (lo + hi) / 2, mid = sample(u)
         const bent = active.filter(column => {
             const id = column.key
@@ -179,11 +203,6 @@ function pencilInteriors(sample, columns, segments, from, to) {
             }
             const x = left.position, y = middle.position, z = right.position
             const split = boundaryBetween(left.region, middle.region) ?? boundaryBetween(middle.region, right.region)
-            if (column.timed) {
-                const bent = len(sub(y, scale(add(x, z), 0.5))) > CHORD_GAP
-                if (!depth && bent) column.unresolved = true
-                return depth && bent
-            }
             if (depth) return x && y && z ? split || misses(x, y, z) : !!(x || y || z)
             if (column.spec && x && z && (!y || split || misses(x, y, z, false))) {
                 const region = lo < from ? column.region : left.region

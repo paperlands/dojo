@@ -1,0 +1,70 @@
+hide
+
+color silver
+let water = path (-80,-78) (80,-78)
+let mast = path (100,-60) (100,60)
+let rail = path (-100,90) (100,90)
+
+color teal
+jmpto 0 -78
+let boat
+let boat.y = -78
+let boat.z = 0
+let boat.x >= -80
+let boat.x <= 80
+let hull = path (boat.x-9,-80) (boat.x-5,-85) (boat.x+5,-85) (boat.x+9,-80) (boat.x-9,-80)
+
+color coral
+jmpto 100 20
+let sky
+let sky.x = 100
+let sky.z = 0
+let sky.y >= -60
+let sky.y <= 60
+
+color goldenrod
+jmpto 0 90
+let bead
+let bead.y = 90
+let bead.z = 0
+
+fn at(f,p) f(p)
+fn east(p) p.x/100
+fn wind(g) g.y*east
+
+def remember station saved do
+  let current = at(wind,sky)
+  let oldAtMark = at(saved,station)
+  let nowAtMark = at(current,station)
+  let oldAtBoat = at(saved,boat)
+  let nowAtBoat = at(current,boat)
+
+  color steelblue
+  let anchor = path (station.x-4,-73) (station.x,-77) (station.x+4,-73)
+  let old = path (-100,at(saved,[-100,0,0])) (100,at(saved,[100,0,0]))
+  bold 3
+  let buoy = path (station.x,oldAtMark) (station.x,nowAtMark)
+  color coral
+  bold 1
+  let today = path (-100,at(current,[-100,0,0])) (100,at(current,[100,0,0]))
+  color teal
+  bold 3
+  let sail = path (boat.x,oldAtBoat) (boat.x,nowAtBoat)
+
+  let gap = (nowAtBoat-oldAtBoat)-(nowAtMark-oldAtMark)
+  let bead.x >= -abs(gap)
+  let bead.x <= abs(gap)
+  color goldenrod
+  let freedom = path (-abs(gap),86) (abs(gap),86)
+end
+
+jmpto 0 0
+let glass = when "bell" report do
+  remember boat.position report
+end
+wait 0
+shout "bell" at(wind,sky)
+loop 3 do
+  wait 8
+  shout "bell" at(wind,sky)
+end

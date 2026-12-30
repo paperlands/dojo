@@ -36,6 +36,7 @@ export function reactiveReading(initial, evaluate, interpret = value => value) {
     return {
         initial: { question: questionOf(initial), value: interpret(initial.value) },
         projection: projectionOfReading(initial, evaluate.mathEvaluator, interpret),
+        bound: evaluate.bound,
         capture: (_, renewal) => {
             let index = 0
             const reading = evaluate(name => {

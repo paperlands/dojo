@@ -1,18 +1,25 @@
 import { flowKnots, flowPoseAt, fullSweep, sweepGrid } from './flow.js'
-import { historyLocalPoseAt, localPoseFromSamples, movingBases, placementHeads } from './frame_tree.js'
+import { historyLocalPoseAt, localPoseFromSamples, movingBases, placementDomain } from './frame_tree.js'
 import { cloneQuat } from './se3.js'
 import { cloneVec3 } from './vec3.js'
 import { unavailable } from './trace_passage.js'
+import { prefixLength } from './timeline.js'
 
 export const HISTORY_LIMIT = 512
 
+
 export function rememberPlacement(frame, t, before) {
-    if (!(t > frame.logicalBirth)) return
-    if (!frame.children?.size && !Array.from(placementHeads(frame)).some(head => head.inFlight || head._flowHistory?.length)) return
+    const prior = frame._poseCuts
+    const last = prior?.cuts.at(-1)?.tMs
+    const through = Math.max(last ?? 0, frame._flowHistory?.at(-1)?.t1 ?? 0)
+    if (t < through) {
+        frame._poseCuts = { floor: Math.max(prior?.floor ?? 0, through), cuts: [] }
+        return
+    }
+    if (t === last || t <= (prior?.floor ?? 0) || !(t > frame.logicalBirth)) return
     const history = frame._poseCuts ??= { floor: 0, cuts: [] }
     const { cuts } = history
-    if (cuts.at(-1)?.tMs === t) return
-    cuts.push(localSample(t, before))
+    cuts.push(Object.freeze({ tMs: t, position: before.position, rotation: before.rotation }))
     if (cuts.length > HISTORY_LIMIT) history.floor = cuts.shift().tMs
 }
 
@@ -75,22 +82,14 @@ export function clockKnots(flow, spans, t1 = flow.t1, t0 = flow.t0, parameters =
 }
 
 export function* placementIntervals(target, from, to, { also = [], idle = false, boundaries } = {}) {
-    const heads = new Set(placementHeads(target))
-    for (const other of also) for (const head of placementHeads(other)) heads.add(head)
-    const chain = new Set([target, ...heads])
-    let floor = 0
-    for (const frame of chain) {
-        from = Math.max(from, frame.logicalBirth ?? 0)
-        floor = Math.max(floor, frame._poseCuts?.floor ?? 0)
-        if (frame._flowHistoryTruncated) floor = Math.max(floor, frame._flowHistory[0].t0)
-    }
-    if (floor > from) {
-        yield { t0: from, t1: Math.min(floor, to), missing: true }
-        from = floor
-    }
+    const { heads, birth, floor } = placementDomain(target, also)
+    from = Math.max(from, birth)
     if (!(to > from)) return
+    let changed = floor > from
+    let terminal = changed && floor === to
 
     const times = new Set([from, to]), starts = new Map()
+    if (changed && floor < to) times.add(floor)
     const schedule = (head, span) => {
         if (span.t1 <= from || span.t0 >= to) return
         const start = Math.max(from, span.t0)
@@ -99,13 +98,19 @@ export function* placementIntervals(target, from, to, { also = [], idle = false,
         if (!starts.has(start)) starts.set(start, new Map())
         starts.get(start).set(head, span)
     }
-    for (const span of movingBases(target, from, to)) schedule(span.head, span)
-    for (const other of also) for (const span of movingBases(other, from, to)) schedule(span.head, span)
-    let changed = false
-    for (const frame of chain) for (const { tMs } of frame._poseCuts?.cuts ?? []) {
-        if (tMs <= from || tMs > to) continue
-        if (heads.has(frame)) changed = true
-        times.add(tMs)
+    for (const span of movingBases(heads, Math.max(from, floor), to)) schedule(span.head, span)
+    const chain = new Set([target, ...heads])
+    for (const frame of chain) {
+        const cuts = frame._poseCuts?.cuts
+        if (!cuts?.length) continue
+        const end = cuts.at(-1).tMs <= to ? cuts.length : prefixLength(cuts, cut => cut.tMs <= to)
+        for (let i = end - 1; i >= 0; i--) {
+            const { tMs } = cuts[i]
+            if (tMs <= from || tMs < floor) break
+            if (idle || heads.has(frame)) changed = true
+            if (tMs === to) terminal = true
+            times.add(tMs)
+        }
     }
     for (const t of boundaries ?? []) if (from <= t && t <= to) {
         changed = true
@@ -123,7 +128,15 @@ export function* placementIntervals(target, from, to, { also = [], idle = false,
         const t0 = knots[i - 1], t1 = knots[i]
         for (const [head, span] of active) if (span.t1 <= t0) active.delete(head)
         for (const [head, span] of starts.get(t0) ?? []) active.set(head, span)
-        if (idle && (!active.size || active.has(target))) continue
+        if (idle && active.has(target)) continue
+        if (t0 < floor) {
+            yield { t0, t1, missing: true }
+            continue
+        }
+        if (idle && !active.size) {
+            yield { t0, t1, resting: true }
+            continue
+        }
         const poses = new Map()
         for (const f of chain) {
             if (active.has(f) || (f === target && !idle && !heads.has(f))) continue
@@ -131,6 +144,7 @@ export function* placementIntervals(target, from, to, { also = [], idle = false,
         }
         yield { t0, t1, poses, spans: [...active.values()] }
     }
+    if (idle && terminal && floor <= to) yield { t0: to, t1: to, resting: true }
 }
 
 export function placementAt(poses, spans, t) {

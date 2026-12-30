@@ -1,4 +1,4 @@
-import { readCuePalette, resolveColorRgb, rgbStr } from '../palette.js'
+import { readCuePalette, resolveColorRgb, rgbStr, rgbaStr } from '../palette.js'
 
 const TAU = Math.PI * 2
 
@@ -6,8 +6,8 @@ const DOT_REST = 2.5
 const DOT_HELD = 3.5
 const FACING_MIN = 4
 const ARM_MIN = 4
-const LAMP_ALPHA = 0.45
-const LAMP_WEIGHT = 0.3
+const LAMP_ALPHA = 0.68
+const LAMP_WEIGHT = 0.55
 const liftAlpha = (alpha, lit) => alpha + (1 - alpha) * LAMP_ALPHA * lit
 const liftWidth = (width, lit) => width + LAMP_WEIGHT * lit
 let tripleCache = null
@@ -91,17 +91,18 @@ export function nameBox(ctx, { cx, cy, right = 0, lines = [], gap = 0, dy = 0 })
         : Object.freeze({ x0: x, y0: top, x1: x + width, y1: bottom, flip })
 }
 
-export function drawPin(ctx, options, label = pinLabelGeometry(options)) {
+export function drawPin(ctx, options, label = pinLabelGeometry(options), box) {
     const { cx, cy, right = 0, kind = 'point', active = false,
         touchable = false, held = false, facing = null, ink = null,
         lampIntensity = 0, lampColor = null, palette = null, labelDy = 0 } = options
     const lit = lampIntensity > 0 ? Math.min(1, lampIntensity) : 0
     const baseInk = ink || palette?.ink || paper()
-    let markInk = baseInk, nameInk = baseInk
+    let markInk = baseInk, nameInk = baseInk, rimLight = null
     if (lit > 0) {
         const cues = palette ?? readCuePalette()
         const baseRgb = resolveColorRgb(baseInk, cues.inkRgb)
         const lampRgb = resolveColorRgb(lampColor ?? cues.sun, cues.sunRgb)
+        if (!cues.light) rimLight = rgbaStr(lampRgb, lit)
         markInk = rgbStr(baseRgb.map((c, i) => Math.round(c + (lampRgb[i] - c) * .3 * lit)))
         nameInk = rgbStr(baseRgb.map((c, i) => Math.round(c + (lampRgb[i] - c) * .72 * lit)))
     }
@@ -122,7 +123,7 @@ export function drawPin(ctx, options, label = pinLabelGeometry(options)) {
         ctx.strokeStyle = inkAt(ctx, markInk, liftAlpha(active ? 0.5 : 0.22, lit))
         ctx.lineWidth = liftWidth(1, lit)
         ctx.stroke()
-        drawName(ctx, { cx, cy: label.cy, right, ink: baseInk, gap: label.gap, dy: labelDy, lines })
+        drawName(ctx, { cx, cy: label.cy, right, ink: baseInk, gap: label.gap, dy: labelDy, lines, box })
         ctx.restore()
         return label
     }
@@ -149,7 +150,12 @@ export function drawPin(ctx, options, label = pinLabelGeometry(options)) {
     ctx.arc(cx, cy, radius, 0, TAU)
     ctx.strokeStyle = inkAt(ctx, markInk, liftAlpha(touchable ? (held ? 0.85 : 0.5) : 0.28, lit))
     ctx.lineWidth = liftWidth(touchable && held ? 1.6 : 1, lit)
+    if (rimLight) {
+        ctx.shadowColor = rimLight
+        ctx.shadowBlur = 6
+    }
     ctx.stroke()
+    if (rimLight) ctx.shadowBlur = 0
 
     if (!headed) {
         ctx.beginPath()
@@ -168,7 +174,7 @@ export function drawPin(ctx, options, label = pinLabelGeometry(options)) {
 
     drawName(ctx, {
         cx, cy: label.cy, right, ink: baseInk, gap: label.gap, dy: labelDy,
-        lines,
+        lines, box,
     })
     ctx.restore()
     return label
@@ -183,10 +189,10 @@ export function nameAnchor(from, to, pad = 12) {
     return { x: to.x + dx / len * pad, y: to.y + dy / len * pad }
 }
 
-export function drawName(ctx, { cx, cy, right = 0, lines = [], ink = null, gap = 0, dy = 0 }) {
+export function drawName(ctx, { cx, cy, right = 0, lines = [], ink = null, gap = 0, dy = 0, box }) {
     if (!lines.some((line) => line?.text)) return null
     ctx.save()
-    const box = nameBox(ctx, { cx, cy, right, lines, gap, dy })
+    box ??= nameBox(ctx, { cx, cy, right, lines, gap, dy })
     ctx.textAlign = box.flip ? 'right' : 'left'
     ctx.textBaseline = 'alphabetic'
     lines.forEach(({ text, alpha = 0.52, ink: lineInk }, index) => {
@@ -273,6 +279,7 @@ export function drawSpan(ctx, from, to, { alpha, mark = false, ink = null } = {}
         ctx.stroke()
     }
     ctx.restore()
+    return true
 }
 
 export function drawHeldSpokes(ctx, project, truthSpokes, scopePosition, pinPosition) {

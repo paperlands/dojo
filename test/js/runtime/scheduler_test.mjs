@@ -95,6 +95,55 @@ describe("scheduler basics", () => {
         assert.equal(scheduler.channel.drain().length, 0)
     })
 
+    test("only a finished tree can skip the next completion walk", () => {
+        const scheduler = createScheduler(genFromEvents([]))
+        const child = createFrame("end", genFromEvents([]), { parent: scheduler.root })
+        child.done = true
+        let visits = 0
+        Object.defineProperty(child, "compareOwed", { get() { visits++; return false } })
+        scheduler.root.children.set("end", child)
+        scheduler.tick(0)
+        assert.equal(scheduler.done, true)
+        assert.ok(visits > 0)
+        visits = 0
+        scheduler.tick(10)
+        scheduler.tick(20)
+        assert.equal(visits, 0)
+        scheduler.done = true
+        scheduler.tick(30)
+        assert.ok(visits > 0, "a caller's assertion of completion is not a proof")
+    })
+
+    test("a parked installation is quiescent, not finished, and does not add commands", () => {
+        const scheduler = createScheduler(genFromEvents([]))
+        const guest = createFrame("guest", genFromEvents([]), { parent: scheduler.root })
+        const on = { present: false }
+        guest.commandCount = 100
+        guest.suspension = { kind: "presence", on }
+        guest.resumeAt = 200
+        scheduler.root.installations = new Map([["site", { frame: guest }]])
+        scheduler.tick(0)
+        assert.equal(scheduler.done, true)
+        assert.equal(scheduler.commandCount, scheduler.root.commandCount || 0)
+        on.present = true
+        scheduler.tick(10)
+        assert.equal(scheduler.done, false)
+        assert.equal(scheduler.end, null)
+    })
+
+    test("a finished tick still processes new work after a seat change", () => {
+        const scheduler = createScheduler(genFromEvents([]), { createDeps: mockDeps })
+        scheduler.tick(0)
+        const child = scheduler.hotSwapChild("slot", spawnEvent("slot", parseProgram("wait 1")))
+        assert.equal(scheduler.done, false)
+        scheduler.tick(10)
+        assert.equal(scheduler.done, false)
+        assert.equal(child.done, false)
+        scheduler.tick(2000)
+        assert.equal(scheduler.done, true)
+        assert.equal(child.done, true)
+    })
+
     test("tick returns false when already done", () => {
         const scheduler = createScheduler(genFromEvents([]))
         scheduler.tick(0)

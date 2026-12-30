@@ -1,7 +1,5 @@
-import { Matrix4, Quaternion } from '../../utils/three-entry.js'
-import { Versor } from '../mafs/versors.js'
-import { recenterPose } from '../view.js'
-import { sameViewProjection } from '../view_snapshot.js'
+import { experience } from '../profile/world_flow.js'
+import { sameViewProjection, viewPose } from '../view_snapshot.js'
 import { ambientFacets } from '../ambient_facets.js'
 
 const descriptor = {
@@ -16,18 +14,16 @@ export function createViewPlug() {
         const ambient = host.mountAmbient('view', descriptor)
         let prior
         const publish = view => {
-            if (view?.status !== 'ready') {
+            if (sameViewProjection(prior, view)) return
+            const pose = viewPose(view)
+            if (!pose) {
                 if (prior) ambient.update(false)
                 prior = null
                 return
             }
-            if (sameViewProjection(prior, view)) return
             prior = view
-            const pose = new Matrix4().fromArray(view.worldToView).invert()
-            const q = new Quaternion().setFromRotationMatrix(pose)
             ambient.update({
-                position: pose.elements.slice(12, 15),
-                rotation: Versor.raw(q.w, q.x, q.y, q.z).multiply(recenterPose().rotation),
+                ...pose,
                 extra: {
                     status: view.status, width: view.width, height: view.height,
                     worldToView: view.worldToView, projection: view.projection,
@@ -35,6 +31,11 @@ export function createViewPlug() {
             })
         }
         publish(host.viewSnapshot())
-        host.arena.add(host.onViewFrame(({ view }) => publish(view)))
+        const deliver = ({ view }) => {
+            const input = experience(host.scheduler)
+            if (input) input.feedback(view?.frame, () => publish(view))
+            else publish(view)
+        }
+        host.arena.add(host.onViewFrame(deliver))
     }
 }

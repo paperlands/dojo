@@ -1,0 +1,39 @@
+# Drag C across x=60. A and B stay fixed under the two reflections, not necessarily under either one.
+hide
+let r = 60
+jmpto 36 0
+let C
+let C.y = 0
+let C.z = 0
+let C.x >= 0
+let C.x <= 120
+jmpto 36 60
+let S
+let S.z = 0
+let distance(S,C) = r
+jmpto -54 48
+let P
+let P.z = 0
+let P.x <= -15
+
+let I = (C.x,C.y,C.z) + r*r*inverse(P.position-C.position)
+let H = (0,I.y,I.z)
+let J
+let H.position-I.position = J.position-H.position
+
+let m = r*r-C.x*C.x
+let h = sqrt((abs(m)+m)/2)
+let k = sqrt((abs(m)-m)/2)
+let A = (k,h,0)
+let B = (-k,-h,0)
+
+beColour steelblue
+let glass = path((0,-98,0),(0,98,0))
+fn section(t) (C.x+r*cos(t),r*sin(t),0)
+beColour teal
+let ring = path(section,0..360)
+let spoke = path(C.position,S.position)
+beColour goldenrod
+let ray = path(C.position,P.position,I.position)
+beColour coral
+let fold = path(I.position,H.position,J.position)

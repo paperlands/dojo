@@ -42,6 +42,30 @@ function snapshot(items) {
     if (!items?.length) return empty
     return Object.isFrozen(items) ? items : Object.freeze([...items])
 }
+const onSegment = (point, seg) => {
+    const dx = seg.to[0] - seg.from[0], dy = seg.to[1] - seg.from[1], dz = seg.to[2] - seg.from[2]
+    const len2 = dx * dx + dy * dy + dz * dz
+    if (!(len2 > 1e-12)) return false
+    const px = point[0] - seg.from[0], py = point[1] - seg.from[1], pz = point[2] - seg.from[2]
+    const t = (px * dx + py * dy + pz * dz) / len2
+    if (t < -1e-4 || t > 1 + 1e-4) return false
+    const cx = seg.from[0] + dx * t - point[0], cy = seg.from[1] + dy * t - point[1], cz = seg.from[2] + dz * t - point[2]
+    return cx * cx + cy * cy + cz * cz <= 1e-6
+}
+const styled = (added, source) => {
+    if (!added?.length || !source?.length) return added
+    let copied = false
+    const out = added.map(piece => {
+        const owner = source.find(seg => onSegment(piece.from, seg) && onSegment(piece.to, seg) &&
+            Object.keys(seg).some(key => key !== 'from' && key !== 'to'))
+        if (!owner) return piece
+        copied = true
+        const style = {}
+        for (const key of Object.keys(owner)) if (key !== 'from' && key !== 'to') style[key] = owner[key]
+        return Object.freeze({ ...piece, ...style })
+    })
+    return copied ? Object.freeze(out) : added
+}
 
 export function previewAttention({ cue, diff, measure, pivotPose, stale, partial, scrubbing }) {
     const delta = !stale && !partial && diff?.status === 'ready' ? diff : null
@@ -61,7 +85,7 @@ export function previewAttention({ cue, diff, measure, pivotPose, stale, partial
     const form = scrubbing && !stale && !held && (ink ? ink.changed : walk.segments.length > 0)
     const changed = delta?.previewTails ?? walk
     const removed = ink?.removed ?? empty
-    const actions = form ? { segments: walk.segments }
+    const actions = form ? { segments: ink ? styled(ink.added, walk.segments) : walk.segments }
         : held ? { segments: changed.segments, glides: changed.glides }
         : { ...changed, anchors }
     const answer = held?.meeting?.answer
@@ -77,17 +101,24 @@ export function previewAttention({ cue, diff, measure, pivotPose, stale, partial
     }
 }
 
-export function changeAttention(coverage, pose, passage) {
+export function changeAttention(coverage, poses, passage) {
     const ink = coverage?.status === 'ready' ? coverage : null
     const added = ink?.added ?? []
-    if (passage) return { added, removed: [], measure: passage.measure, head: passage.measure?.head }
-
-    const removed = ink?.removed ?? []
-    if (pose?.status !== 'ready' || !pose.changed) return { added, removed }
-    const glide = pose.moved && !added.length && !removed.length
-        ? { from: pose.before.position, to: pose.after.position } : null
-    if (pose.turned) return { added, removed, glide, turn: poseToTurn(pose) }
-    return { added, removed, glide, head: pose.after }
+    const removed = passage ? [] : ink?.removed ?? []
+    const glides = [], turns = [], heads = [], arrivals = []
+    const measure = passage?.measure
+    if (measure?.head) heads.push(measure.head)
+    for (const pose of passage ? [] : poses) {
+        if (pose.status !== 'ready' || !pose.changed) continue
+        if (pose.moved && !added.length && !removed.length) {
+            glides.push({ from: pose.before.position, to: pose.after.position })
+        }
+        if (pose.turned) {
+            turns.push(poseToTurn(pose))
+            if (pose.moved) arrivals.push(pose.after)
+        } else heads.push(pose.after)
+    }
+    return { added, removed, glides, turns, heads, arrivals, measure }
 }
 
 function poseToTurn(pose) {

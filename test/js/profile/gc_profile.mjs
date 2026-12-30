@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { chromium } from '../../../vendor/node_modules/@playwright/test/index.mjs'
+import { chromium } from '../../../scripts/vendor/node_modules/@playwright/test/index.mjs'
 import {
     launchProfileBrowser,
     pasteEditor,

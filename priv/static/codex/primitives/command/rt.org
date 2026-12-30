@@ -1,0 +1,29 @@
+* rt — TURN RIGHT
+:PROPERTIES:
+:ID: prim-rt
+:TYPE: primitive
+:PRIMITIVE: gesture
+:OF: codex-prim-se3
+:PART_OF: [[id:codex-prim-se3]]
+:LINEAGE: [[id:turtle-prim-commands]]
+:GROUND: =deck.ex:11= · [[id:turtle-prim-commands]]
+:END:
+#+title: rt — Turn Right
+#+FILETAGS: :codex:primitive:command:movement:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*Turn your head to the right. Your feet stay where they are. The page stays empty. And yet your next
+step will go a new way.*
+
+That is the whole of a turn. It changes the way you face, and nothing else. You do not move; only your
+next step does. Step, turn a little, step again. Do you feel the new way open?
+
+#+BEGIN_SRC paperlang
+fw 50
+rt 90
+fw 50
+#+END_SRC
+
+/changes./ [[id:prim-heading]] (it sets which way you face; the next step spends it).
+/will serve./ A /constant/ turn between steps is the secret of every curve drawn line by line; many equal turns, said once with [[id:prim-loop]], bring a path all the way home into a closed shape.

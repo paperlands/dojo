@@ -106,20 +106,21 @@ let separation=bird-shadow
 let middle=shadow+separation/2
 let named=path(middle,steps(0..4,4))
 let inline=path(shadow+(bird-shadow)/2,steps(0..4,4))
+let summed=path(bird+shadow,steps(0..4,4))
 let passed=sweep(middle)`)
     const expected = [0,1,2,3,4].map(t => [t,t,0])
-    for (const name of ['named','inline','passed']) assert.deepEqual(scalar(w,name).runs, [expected])
+    for (const name of ['named','inline','passed','summed']) assert.deepEqual(scalar(w,name).runs, [expected])
 })
 
-test('an invalid affine sum is refused at application, not when its argument is still unknown', () => {
+test('an invalid point scale is refused at application, not when its argument is still unknown', () => {
     const s = buildWorld({clock: () => 0})
     const host = s.hotSwapChild('host',fork('host',`${points}
-let bad=bird+shadow
+let bad=bird*2
 fw 3
 fw bad(2)`))
     drive(s)
     near(host.transform.deref().position,[3,0,0])
-    assert.match(s.errors[0]?.message ?? '', /point.*point/)
+    assert.match(s.errors[0]?.message ?? '', /point.*number/)
 })
 
 test('a lifted calculation retains the same numerical, exact and proposed reading', () => {

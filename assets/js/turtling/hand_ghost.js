@@ -1,6 +1,7 @@
 import { linearContinuation, screwSegments } from './flow.js'
 import { walkRunsAt } from './trace_evidence.js'
 import { frameExtent } from './frame.js'
+import { servicedAt } from './play_time.js'
 import { cloneQuat, SE3 } from './se3.js'
 import { localPoseAt, placementHeads, worldTransform } from './frame_tree.js'
 import { motionScope } from './laws/component.js'
@@ -279,7 +280,7 @@ function carriedContinuation(scheduler, id, remainders, t0) {
 
 export function collectFlowContinuations(scheduler, tMs, { focusId = null } = {}) {
     if (!scheduler?.registry) return Object.freeze([])
-    const nowMs = Number.isFinite(tMs) ? tMs : (Number.isFinite(scheduler.lastTickTime) ? scheduler.lastTickTime : 0)
+    const nowMs = Number.isFinite(tMs) ? tMs : servicedAt(scheduler) ?? 0
     const out = []
     const seen = new Set()
     const projections = new Map()
@@ -365,15 +366,16 @@ function* stillPicture(scheduler, frames, nowMs, durationSec, primary = null) {
 }
 
 export function captureHandHoldGhosts(scheduler, frame, tMs, { fallbackSpecs = null } = {}) {
-    const nowMs = Number.isFinite(tMs) ? tMs : (scheduler.lastTickTime ?? 0)
+    const nowMs = Number.isFinite(tMs) ? tMs : servicedAt(scheduler) ?? 0
     const prePose = clonePose(localPoseAt(frame, nowMs))
+    const origin = Object.freeze([...scheduler.poseAt(frame, nowMs).position])
     const compIds = motionScope(scheduler.laws.active(), [frame.id]).frames
     const standingIds = scheduler.ghosts.ungrouped()
         .filter(g => g.mode === 'counterfactual' && !g.subjectRetired && compIds.has(g.subjectFrameId))
         .map(g => g.id)
     const holdIds = [], promoteSpecs = []
     const capture = () => Object.freeze({
-        frame, prePose, holdIds: Object.freeze(holdIds), promoteSpecs: Object.freeze(promoteSpecs),
+        frame, run: frame.runIncarnation, prePose, origin, holdIds: Object.freeze(holdIds), promoteSpecs: Object.freeze(promoteSpecs),
         standingIds: Object.freeze(standingIds), preserving: standingIds.length > 0,
     })
     if (standingIds.length) return capture()
@@ -445,9 +447,34 @@ export function freezeMoonlightForReplay(scheduler, options = {}) {
     }
     return ghosts.ungroupedSize
 }
+
+function captureWalk(target, now, shiftMs) {
+    const entries = target._flowHistory?.slice() ?? []
+    const live = captureFlowSegment(target, target.inFlight, now)
+    if (live) {
+        const owner = target.inFlight.owner ?? target
+        const coverage = (owner.batch ?? owner.actorState)?.traceBuilder?.coverage()
+        entries.push({ ...live, coverage })
+    }
+    if (exposed(target) || target.plots?.size || entries.some(entry => !entry.basisOnly)) {
+        entries.push(...carriedIntervals(target, 0, now))
+        entries.sort((a, b) => a.t0 - b.t0)
+    }
+    const epoch = flowHistoryEpoch(entries, { shiftMs })
+    if (!epoch) return null
+    const missingPrefix = target._flowHistoryTruncated === true || epoch.missingPrefix
+    const first = entries.find(entry => !entry.rest)
+    const fromBirth = !missingPrefix && !(first.coverage?.start > 0)
+    const covered = []
+    for (const { basisOnly, coverage } of entries) {
+        if (!basisOnly && coverage && coverage.start < coverage.end) covered.push(coverage)
+    }
+    return { epoch, covered, missingPrefix, fromBirth }
+}
+
 export function capturePreviousWalkSpecs(scheduler, { tMs = null, durationSec = 2, targetBirthMs = null } = {}) {
     if (!scheduler?.registry) return Object.freeze([])
-    const nowMs = Number.isFinite(tMs) ? tMs : (Number.isFinite(scheduler.lastTickTime) ? scheduler.lastTickTime : 0)
+    const nowMs = Number.isFinite(tMs) ? tMs : servicedAt(scheduler) ?? 0
     const specs = []
     const covered = new Map()
     let shiftMs = 0
@@ -460,30 +487,16 @@ export function capturePreviousWalkSpecs(scheduler, { tMs = null, durationSec = 
     }
     for (const f of scheduler.registry.values()) {
         if (!f) continue
-        const entries = f._flowHistory?.slice() ?? []
-        const live = captureFlowSegment(f, f.inFlight, nowMs)
-        if (live) {
-            const owner = f.inFlight.owner ?? f
-            const coverage = (owner.batch ?? owner.actorState)?.traceBuilder?.coverage()
-            entries.push({ ...live, coverage })
-        }
-        if (exposed(f) || f.plots?.size) {
-            entries.push(...carriedIntervals(f, 0, nowMs))
-            entries.sort((a, b) => a.t0 - b.t0)
-        }
-        if (!entries.length) continue
-        const epoch = flowHistoryEpoch(entries, { shiftMs })
-        if (!epoch) continue
-        for (const { coverage, basisOnly } of entries) {
-            if (basisOnly || !coverage || coverage.start >= coverage.end) continue
+        const walk = captureWalk(f, nowMs, shiftMs)
+        if (!walk) continue
+        const { epoch, missingPrefix, fromBirth } = walk
+        for (const coverage of walk.covered) {
             if (!covered.has(coverage.source)) covered.set(coverage.source, [])
             covered.get(coverage.source).push(coverage)
         }
-        const missingPrefix = f._flowHistoryTruncated === true || entries[0].basisOnly === true
-        const afterTrace = (entries[0].coverage?.start ?? 0) > 0
         specs.push(Object.freeze({
             mode: 'previous-walk', origin: exposed(f) && !hasBody(f) ? 'point' : 'hand', epoch,
-            anchor: missingPrefix || afterTrace ? null : 'from-birth',
+            anchor: fromBirth ? 'from-birth' : null,
             meta: Object.freeze({ frameId: f.id, missingPrefix, extent: frameExtent(f) }),
         }))
     }

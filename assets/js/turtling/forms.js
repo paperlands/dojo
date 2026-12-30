@@ -742,9 +742,11 @@ const lineStartsOf = (text, lines) => {
     return starts
 }
 
+const onlyIndentBefore = ({ lineText, col }) => !lineText.slice(0, col).trim()
+
 function checkedWrapTarget(lines, start, end) {
     const fromLine = start.lineIndex
-    const toLine = end.col === 0 && end.lineIndex > fromLine ? end.lineIndex - 1 : end.lineIndex
+    const toLine = end.lineIndex > fromLine && onlyIndentBefore(end) ? end.lineIndex - 1 : end.lineIndex
     const rows = classify(lines, toLine + 1)
     for (let line = fromLine; line <= toLine; line++) {
         if (rows[line]?.role !== ROLE.code) return null
@@ -758,8 +760,8 @@ export function controlWrapTarget(docText, from, to) {
     const start = lineInfoAt(docText, from)
     const end = lineInfoAt(docText, Math.max(from, to))
     if (!docText.slice(start.at, end.at).trim()) return null
-    if (start.lineText.slice(0, start.col).trim()) return null
-    if (end.col && !/^[ \t]*(?:#.*)?$/.test(end.lineText.slice(end.col))) return null
+    if (!onlyIndentBefore(start)) return null
+    if (!onlyIndentBefore(end) && !/^[ \t]*(?:#.*)?$/.test(end.lineText.slice(end.col))) return null
     return checkedWrapTarget(start.lines, start, end)
 }
 

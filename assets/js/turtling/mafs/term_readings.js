@@ -1,5 +1,5 @@
 export { ReadingParser } from './parse.js'
-import { Evaluator, finiteScalar, represented } from './evaluate.js'
+import { Evaluator, finiteScalar, isTermValue, represented } from './evaluate.js'
 
 const LIMIT = 64
 
@@ -147,7 +147,7 @@ export class ReadingEvaluator extends Evaluator {
             }
             if (rule) this.finishCall(reading, frame.args, value)
         }
-        if (location && location.tokens === this.tokens && finiteScalar(value)) {
+        if (location && location.tokens === this.tokens && isTermValue(value)) {
             const write = this.parser.writeOf(node) ?? (node.type === 'operand' ? this.parameter(context, node.value) : undefined)
             const operation = node.type === 'operator' ? this.operation(node) : null
             for (const { from, to } of location.spans) {
@@ -219,7 +219,7 @@ export class ReadingEvaluator extends Evaluator {
 
     endArgument(scalar) {
         const { site, entry } = this
-        if (site && finiteScalar(scalar)) {
+        if (site && isTermValue(scalar)) {
             const samples = entry.terms
             let captured = false
             for (let i = this.start; i < (samples?.length ?? 0); i++) {

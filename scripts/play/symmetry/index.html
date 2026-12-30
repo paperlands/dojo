@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Swifts · Seventeen ways to repeat</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:1500px;background:#faf6ea;color:#173641;font:16px/1.45 system-ui,sans-serif;padding:2.5vw 4vw}header,footer,section,nav,fieldset{display:flex;gap:.7rem;align-items:center;flex-wrap:wrap}header,footer{justify-content:space-between}h1,h2,p,fieldset{margin:0}h1{font:italic clamp(34px,4.8vw,74px)/1 Georgia,serif;letter-spacing:-.04em}h2{font:32px Georgia,serif}small,legend{font:600 11px/1.5 system-ui,sans-serif;text-transform:uppercase;letter-spacing:.14em}button,a{color:inherit}button{font:inherit;cursor:pointer;background:none;border:1px solid #b2b6a8;border-radius:4px;padding:.27rem .66rem}button:hover{border-color:#193944}button[aria-pressed=true]{background:#173641;color:#fff6de;border-color:#173641}nav{margin:1.6rem 0;gap:1.1rem}fieldset{border:0;padding:0;gap:.25rem}legend{padding:0 0 .3rem}fieldset button{font:16px monospace}main{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,26%);gap:2rem}article{min-width:0}aside{border-top:2px solid;display:flex;flex-direction:column;gap:1rem;padding-top:.8rem}figure{margin:0;background:#ffefcf;overflow:hidden;aspect-ratio:90/61}svg{width:100%;height:100%;display:block}section{margin-top:.7rem;font-size:14px}label{display:flex;gap:.35em;align-items:center}input{accent-color:#176360}input[type=range]{width:105px}pre{font-size:14px;margin:0;white-space:pre-wrap}dl{margin:0;font-size:14px}dt,dd{padding:.3rem 0;border-bottom:1px solid #d7dacb}dt{float:left;clear:left;border:0}dd{text-align:right;font-weight:600}#compare{align-self:start}#reason{font:italic 21px/1.25 Georgia,serif}footer{border-top:1px solid #a3ae9f;margin-top:1.5rem;padding-top:.8rem;font-size:14px}.axes{color:#bb351e}.glides{color:#3046ab}.note{font-size:14px}#status{padding:2em}#answer{color:#ae432c}button:focus-visible,input:focus-visible{outline:3px solid #ce7935;outline-offset:3px}@media(max-width:870px){main{grid-template-columns:1fr;gap:1rem}nav{gap:.65rem;margin:1rem 0}fieldset button{font-size:14px;padding:.2rem .45rem}body{padding:4vw}aside{gap:.65rem}}
+[hidden]{display:none}
+</style>
+<header><h1>Seventeen ways to fly</h1><small>Dojo &nbsp; / &nbsp; Pólya’s plane groups</small></header>
+<nav aria-label="Wallpaper group"></nav>
+<main>
+<article>
+<figure aria-label="Periodic pattern"><p id="status">Tracing the first bird…</p></figure>
+<section>
+<label><input type="checkbox" id="guides">Axes &amp; turns</label>
+<label><input type="checkbox" id="cell">One cell</label>
+<label><input type="checkbox" id="dots">Only marks</label>
+<label><input type="checkbox" id="colour" checked>Colour by direction</label>
+<label id="join"><input type="checkbox" id="tile" checked>Interlock</label>
+</section>
+<section><label>Wingtip <input id="tip" type="range" min="12" max="34" value="21"></label>
+<label>Zoom <input id="zoom" type="range" min="55" max="140" value="87"></label>
+<a id="save" download="swifts.svg" href="#">Save print</a></section>
+</article>
+<aside aria-live="polite">
+<small>Read from three marks per bird</small>
+<h2><span id="answer"></span> · <span id="type"></span></h2>
+<dl><dt>Rotation orders</dt><dd id="orders"></dd><dt>Mirror directions</dt><dd id="mirrors"></dd><dt>Glide-only directions</dt><dd id="slides"></dd><dt>Birds per cell</dt><dd id="count"></dd></dl>
+<p id="reason"></p><button id="compare"></button>
+<small>Repeat by both unit steps, then close under</small>
+<pre id="rules"></pre>
+<p class="note">A <b class="axes">solid line</b> fixes its points. A <b class="glides">dashed line</b> needs a slide. Gold ovals, triangles, squares and hexagons mark turns of order 2, 3, 4 and 6.</p>
+</aside>
+</main>
+<footer><span>Classify the marks, ignoring decorative colour. Coordinates are fractions of the two lattice steps.</span><a href="../rungs/swifts.plang">Paperlang score ↗</a></footer>
+<script type="module">
+import { instrument } from '../footprints/mirror.mjs'
+import { recipes } from './wallpaper.mjs'
+import { flight, picture } from './print.mjs'
+const $ = id=>document.getElementById(id)
+const field = document.querySelector('figure')
+const cloth = instrument(await (await fetch('../rungs/swifts.plang')).text())
+let current, print, url
+const rivals = { p1:'p2', p2:'p1', pm:'pg', pg:'pm', cm:'pm', pmm:'cmm', cmm:'pmm', pmg:'pgg', pgg:'pmg',
+    p4:'p4g', p4m:'p4g', p4g:'p4m', p3:'p6', p3m1:'p31m', p31m:'p3m1', p6:'p6m', p6m:'p6' }
+const tests = {
+    p1:'Only a whole step fits. Can you find a half-turn?', p2:'A half-turn fits. No reflection does.',
+    pm:'One mirror direction. Look between the mirrors: no other axis is needed.', pg:'Turn over a bird and slide it half a step. A flip alone never fits.',
+    cm:'Mirrors alternate with glide axes. The conventional rectangle has an extra lattice point at its centre.',
+    pmm:'Every half-turn centre lies where mirrors cross.', pmg:'One direction reflects. The perpendicular direction needs a slide.',
+    pgg:'Two perpendicular glide directions. Not one mirror.', cmm:'Some half-turn centres lie on no mirror. Others sit at crossings.',
+    p4:'Four quarter-turns close the wheel. No bird turns over.', p4m:'Every quarter-turn centre lies on mirrors.', p4g:'No mirror goes through a quarter-turn centre. Try the diagonals.',
+    p3:'A third-turn fits. No bird changes handedness.', p3m1:'All three kinds of third-turn centre sit on mirrors.', p31m:'Two of the three third-turn centres per cell miss every mirror.',
+    p6:'Six turns, no flips. Look for the smaller two- and three-fold centres.', p6m:'Six mirror directions meet at the six-fold centre.'
+}
+const buttons = new Map()
+for (const [type,list] of [['Oblique','p1 p2'],['Rectangular','pm pg pmm pmg pgg'],['Centred','cm cmm'],['Square','p4 p4m p4g'],['Hexagonal','p3 p3m1 p31m p6 p6m']]) {
+    const row=document.createElement('fieldset')
+    row.innerHTML=`<legend>${type}</legend>`
+    for (const name of list.split(' ')) {
+        const b=document.createElement('button')
+        b.textContent=name
+        b.onclick=()=>select(name)
+        buttons.set(name,b)
+        row.append(b)
+    }
+    document.querySelector('nav').append(row)
+}
+function select(name) {
+    current=name
+    for (const [n,b] of buttons) b.setAttribute('aria-pressed',n===name)
+    $('join').hidden=name!=='p4g'
+    const next = rivals[name]
+    $('compare').textContent='Compare '+next+' →'
+    $('compare').onclick=()=>{
+        $('guides').checked=true
+        $('tile').checked=false
+        $('colour').checked=false
+        select(next)
+    }
+    const [basis, ...rules]=recipes[name]
+    const steps=basis.map(v=>'['+v.map(x=>x===Math.sqrt(3)/2?'sqrt(3)/2':x).join(',')+']').join('  ')
+    $('rules').textContent=[steps,...rules.map((s,i)=>`fn ${i?'b':'a'}(p) ${s}`)].join('\n')
+    print=flight(current,cloth.runs('swift'),$('tile').checked)
+    const {name:found,type,mirrors,axes,hubs}=print.signature
+    $('answer').textContent=found
+    $('type').textContent=type
+    $('count').textContent=print.birds.length
+    $('reason').textContent=tests[found]
+    $('orders').textContent=[...new Set(hubs.map(h=>h.order))].sort().join(', ') || 'none'
+    $('mirrors').textContent=mirrors
+    $('slides').textContent=axes.length-mirrors
+    draw()
+}
+function draw(){
+    const svg=picture(print,{zoom:+$('zoom').value/100,colour:$('colour').checked,guides:$('guides').checked,cell:$('cell').checked,dots:$('dots').checked})
+    field.innerHTML=svg
+    URL.revokeObjectURL(url)
+    $('save').href=url=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}))
+    $('save').download=`swifts-${current}.svg`
+}
+for(const id of ['zoom','colour','guides','cell','dots']) $(id).oninput=draw
+$('tile').onchange=()=>select(current)
+$('tip').onchange=()=>{
+    cloth.move({tip:[26,-Number($('tip').value)]})
+    select(current)
+}
+select('p4g')
+</script>
+</html>

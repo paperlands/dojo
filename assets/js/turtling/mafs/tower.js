@@ -1,6 +1,7 @@
 import { dyadicParts } from './dyadic.js'
 import { isRatio, ratioSquares, ratioCompare } from './rational.js'
-import { asKind, kindOf, snapshotValue, tupleKind } from './value.js'
+import { asKind, Multivector, Translation, kindOf, snapshotValue, tupleKind } from './value.js'
+import { installClifford, multivectorKinds } from './clifford.js'
 import { Rule } from './rule.js'
 import { formatRgb, formatRgba, formatHsl, formatHsla, formatOklch, formatOklcha, mixOklab } from '../color_ink.js'
 
@@ -206,8 +207,16 @@ export const COLOR_BUILTIN_SPECS = Object.freeze([
 
 export const COLOR_BUILTINS = Object.freeze(COLOR_BUILTIN_SPECS.map((b) => b.name))
 
-export const TOWER_BUILTINS = Object.freeze([
+export const MATH_BUILTINS = Object.freeze([
     ...SCALAR_BUILTINS,
+    ...['dot', 'cross'].map(name => builtin(name, 2, undefined, true)),
+    ...['act', 'flip'].map(name => builtin(name, [2,3], undefined, true)),
+    builtin('cast', [2,3,4], undefined, true),
+    builtin('inverse', 1, undefined, true),
+])
+
+export const TOWER_BUILTINS = Object.freeze([
+    ...MATH_BUILTINS,
     ...COLOR_BUILTIN_SPECS,
 ])
 
@@ -304,6 +313,7 @@ const squareUnits = (x) => {
     return (significand * significand) << (2n * shift)
 }
 
+const pointKinds = ['point', '-point']
 export const affineOperators = Object.freeze([
     ['*', 'number', 'vector', 'vector'],
     ['*', 'vector', 'number', 'vector'],
@@ -318,8 +328,8 @@ export const affineOperators = Object.freeze([
     ['-', 'vector', undefined, 'vector'],
 ].map(Object.freeze))
 
-export function liftComponents(tower, op, types, kind = 'vector') {
-    const tuples = types.map(type => type === 'vector' || type === 'point')
+export function liftComponents(tower, op, types, kind = 'vector', componentOp = op) {
+    const tuples = types.map(type => type === 'vector' || pointKinds.includes(type))
     if (!tuples.includes(true)) throw new TypeError('a component operation needs a point or vector')
     function apply(args, cells) {
         let size
@@ -338,7 +348,8 @@ export function liftComponents(tower, op, types, kind = 'vector') {
                 if (Array.isArray(value)) throw new DomainRefusal(op, 'rank-one vectors', 'a vector element')
                 return value
             })
-            return cells?.operation ? cells.operation(op, ...lane) : tower.applyIn(cells, op, ...lane)
+            if (typeof componentOp === 'function') return componentOp(cells, ...lane)
+            return cells?.operation ? cells.operation(componentOp, ...lane) : tower.applyIn(cells, componentOp, ...lane)
         }
         if (cells?.lanes) return cells.lanes(size, component, kind === 'vector' ? undefined : kind)
         const values = Array.from({ length: size }, (_, i) => component(i))
@@ -347,8 +358,91 @@ export function liftComponents(tower, op, types, kind = 'vector') {
     tower.define(op, types, (...args) => apply(args), { perComponent: apply })
 }
 
+const MAX_AREA_COMPONENTS = 100_000
+
+function vectorProduct(tower, op, scalars) {
+    function apply([a,b], cells) {
+        const n = a.length
+        if (!n || n !== b.length) throw new DomainRefusal(op, 'equal nonempty lengths', `${n} and ${b.length}`)
+        if (op === 'cross' && n !== 3) throw new DomainRefusal(op, 'two 3D vectors', `dimension ${n}`)
+        if (op === '^' && n*(n-1)/2 > MAX_AREA_COMPONENTS)
+            throw new DomainRefusal(op, 'at most ' + MAX_AREA_COMPONENTS + ' area components', `dimension ${n}`)
+
+        const scalar = (operator, x, y) => cells?.operation
+            ? cells.operation(operator, x, y) : tower.applyIn(cells, operator, x, y)
+        const components = vector => {
+            const values = new Array(n)
+            for (let i = 0; i < n; ++i) {
+                const x = vector[i]
+                const type = tower.typeOf(x)
+                if (!scalars.includes(type)) throw new DomainRefusal(op, 'rank-one vectors of scalars', type)
+                values[i] = x
+            }
+            cells?.carry?.(vector, values)
+            return values
+        }
+        const left = components(a), right = a === b ? left : components(b)
+        const lane = (v, i) => cells?.select ? cells.select(v, i) : v[i]
+        const product = (i, j) => scalar('*', lane(left, i), lane(right, j))
+        const area = (i, j) => scalar('-', product(i,j), product(j,i))
+        if (op === 'dot') {
+            let sum = product(0,0)
+            for (let i = 1; i < n; ++i) sum = scalar('+', sum, product(i,i))
+            return sum
+        }
+        if (op === 'cross') {
+            const axis = i => area((i+1)%3, (i+2)%3)
+            return cells?.lanes ? cells.lanes(3, axis) : [axis(0), axis(1), axis(2)]
+        }
+        const coefficients = []
+        for (let i = 0; i < n; ++i) {
+            for (let j = i+1; j < n; ++j) coefficients.push(area(i,j))
+        }
+        return new Multivector('bivector', n, coefficients)
+    }
+    tower.define(op, ['vector','vector'], (a,b) => apply([a,b]), { perComponent: apply })
+}
+
+
+function installProducts(tower, scalars) {
+    for (const op of ['dot', 'cross', '^']) vectorProduct(tower, op, scalars)
+    installClifford(tower, scalars, DomainRefusal)
+    for (const s of scalars) {
+        liftComponents(tower, '^', [s, 'vector'], 'vector', '*')
+        liftComponents(tower, '^', ['vector', s], 'vector', '*')
+    }
+}
+
+function installPointActions(tower) {
+    const add = (a,b) => tower.apply('+', a,b)
+    const sub = (a,b) => tower.apply('-', a,b)
+    const half = t => tower.apply('/', t.offset, 2)
+
+    const apply = (cells,op,a,b) => cells?.operation ? cells.operation(op,a,b) : tower.applyIn(cells,op,a,b)
+    const midpoint = (cells,a,b) => apply(cells,'/',apply(cells,'+',a,b),2)
+    const backwards = (cells,a,b) => apply(cells,'-',b,a)
+    for (const a of pointKinds) {
+        for (const b of pointKinds) {
+            const same = a === b
+            liftComponents(tower, same ? '+' : '-', [a,b], 'point', midpoint)
+            if (a === 'point' && b === 'point') continue
+            liftComponents(tower, same ? '-' : '+', [a,b], 'vector', a === 'point' ? '-' : backwards)
+        }
+    }
+    for (const op of ['act','flip'])
+        tower.define(op, ['point','point'], (a,p) => add(a, sub(a,p)))
+    tower.define('act', ['translation','point'], (t,p) => add(p,t.offset))
+    tower.define('*', ['point','point'], (a,b) => new Translation(tower.apply('*', 2, sub(a,b))))
+    tower.define('*', ['translation','point'], (t,p) => add(p,half(t)))
+    tower.define('*', ['point','translation'], (p,t) => sub(p,half(t)))
+    tower.define('*', ['translation','translation'], (a,b) => new Translation(add(a.offset,b.offset)))
+    tower.define('inverse', ['point'], p => p)
+    tower.define('inverse', ['translation'], t => new Translation(tower.apply('-', t.offset)))
+}
 export function installAffineFloor(tower, scalars = ['number']) {
-    tower.kind('point', value => Array.isArray(value) && tupleKind(value) === 'point')
+    for (const kind of pointKinds) tower.kind(kind, value => Array.isArray(value) && tupleKind(value) === kind)
+    installProducts(tower, scalars)
+    installPointActions(tower)
     for (const [op, a, b, kind] of affineOperators) {
         const types = b === undefined ? [a] : [a, b]
         const slot = types.indexOf('number')
@@ -420,6 +514,12 @@ export function installVectorFloor(tower, scalars) {
 
     const sameCoordinates = (a, b) => a.length === b.length && a.every((x, i) => equal(x, b[i]))
     for (const [op, want] of [['==', true], ['===', true], ['!=', false], ['!==', false]]) {
+        for (const kind of multivectorKinds) {
+            tower.define(op, [kind, kind], (a,b) => {
+                const left = captureFiniteVector(op, a.coefficients), right = captureFiniteVector(op, b.coefficients)
+                return (a.dimension === b.dimension && sameCoordinates(left, right)) === want ? 1 : 0
+            })
+        }
         tower.define(op, ['vector', 'vector'], (a, b) => {
             vectorShape(op, a)
             vectorShape(op, b)

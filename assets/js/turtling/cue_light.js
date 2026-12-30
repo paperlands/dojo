@@ -3,6 +3,35 @@ const progressFrom = (start, duration) => now =>
     duration <= 0 || now >= start + duration ? 1 : clamp01((now - start) / duration)
 const fade = t => (1 - t) ** 1.85
 
+function rise(startedAt, durationMs, from) {
+    const progress = progressFrom(startedAt, durationMs)
+    return Object.freeze({
+        startedAt, durationMs, progress,
+        active: () => true,
+        animating: now => progress(now) < 1,
+        intensity(now) {
+            const t = progress(now)
+            return from + (1 - from) * t * t * (3 - 2 * t)
+        },
+    })
+}
+
+export const guideEnvelope = (startedAt, reducedMotion = false) => rise(startedAt, reducedMotion ? 0 : 400, 0)
+
+export function restingGuideEnvelope(startedAt, reducedMotion = false) {
+    const light = guideEnvelope(startedAt, reducedMotion)
+    if (reducedMotion) return light
+    return Object.freeze({
+        ...light,
+        spread(now) {
+            const t = Math.max(0, now - startedAt) / 1000
+            if (t >= .4) return 1
+            const pull = Math.exp(-11 * t) * (Math.cos(15 * t) + 11 / 15 * Math.sin(15 * t))
+            return 1 - .55 * pull
+        },
+    })
+}
+export const readingEnvelope = (startedAt, reducedMotion = false) => rise(startedAt, reducedMotion ? 0 : 180, .75)
 export function kindleEnvelope(startedAt, { riseMs = 240, reducedMotion = false } = {}) {
     const durationMs = reducedMotion ? 0 : riseMs
     const progress = progressFrom(startedAt, durationMs)
@@ -17,14 +46,14 @@ export function kindleEnvelope(startedAt, { riseMs = 240, reducedMotion = false 
     })
 }
 
-export function exhaleEnvelope(startedAt, { fadeMs = 220, from = 1, reducedMotion = false } = {}) {
+export function exhaleEnvelope(startedAt, { yieldTo, fadeMs = yieldTo?.durationMs ?? 220, from = 1, reducedMotion = false } = {}) {
     const start = reducedMotion ? 0 : clamp01(from)
-    const progress = progressFrom(startedAt, fadeMs)
+    const progress = yieldTo?.intensity ?? progressFrom(startedAt, fadeMs)
     const active = now => start > 0 && progress(now) < 1
     return Object.freeze({
         startedAt, durationMs: reducedMotion ? 0 : fadeMs,
         progress, active, animating: active,
-        intensity: now => start * fade(progress(now)),
+        intensity: now => start * (yieldTo ? 1 - progress(now) : fade(progress(now))),
     })
 }
 

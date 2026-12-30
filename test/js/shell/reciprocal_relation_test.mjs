@@ -5,6 +5,7 @@ import { paper, whichTurn } from '../../../scripts/play/challenges/which-turn.mj
 import { bindLaw } from '../../../assets/js/turtling/laws/replacement.js'
 import { checkAffineCombination } from '../../../assets/js/turtling/laws/affine_proof.js'
 import { makeLiveWalkLampCue } from '../../../assets/js/turtling/play_cue_paint.js'
+import { preparePointRead } from '../../../assets/js/turtling/laws/point_state.js'
 import { near } from '../laws/walk.mjs'
 
 const rung = name => readFileSync(new URL(`../../../scripts/play/rungs/${name}.plang`, import.meta.url), 'utf8')
@@ -71,10 +72,45 @@ test('each bare turn lights its own two halves, not the neighbouring births or r
         assert.deepEqual(hem.read().pins, ids(stops[0], stops[4], point('G'), point('O')))
         assert.deepEqual(whole.read().spans, [...halves, ...hem.read().spans])
         assert.deepEqual(select('let q').read().spans, [])
-        assert.deepEqual(select('fn tip t.position').read().spans, [])
+        assert.deepEqual(select('fn tip() t.position').read().spans, [])
     }
     s.removeChild('host')
     for (const call of [...calls, hem, whole]) assert.equal(call.read(), null)
+})
+
+test('a private peg answers a direct reading with one bead, not a new handle or a guessed arrow', () => {
+    const { s, select, point, pull } = paper(pegs)
+    const turn = 'let a.position-p.position'
+    const observer = select(turn, 'a.position')
+    const lamp = makeLiveWalkLampCue({ read: () => observer.read({ includeSegments: false }), reducedMotion: true })
+    function beads() {
+        const centers = []
+        lamp.paint({ now: 0, gpuStrokesActive: true, palette: { light: false },
+            projectPoint: p => p.slice(0,2), sink: {
+                strokePolyline: () => assert.fail('a point is not a displacement'),
+                fillDisc(center, radius, {paint}) { if (!paint.radial) centers.push(center) },
+            } })
+        return centers
+    }
+    for (const [x,y] of [[-100,40], [-110,30]]) {
+        pull('B', x, y)
+        const copy = point('copy'), read = preparePointRead(s)
+        const pegs = ['P','Q','R'].map(n => copy.children.get(n))
+        const revision = s.motionRevision
+        assert.deepEqual(observer.read().pins, ids(...pegs))
+        assert.deepEqual(beads(), pegs.map(p => read(p).at.slice(0,2)))
+        for (const p of pegs) {
+            assert.ok(read(p).private)
+            assert.equal(read(p).interaction.offered, false)
+        }
+        assert.equal(lamp.hasStrokes, false)
+        assert.equal(s.motionRevision, revision)
+        assert.equal(select(turn, '=').read().anchors, undefined)
+        assert.equal(select('let copy =').read().anchors, undefined)
+        assert.equal(select('let O.position-A.position', 'A.position').read().anchors, undefined)
+    }
+    s.removeChild('host')
+    assert.deepEqual(beads(), [])
 })
 
 test('coincident paths keep separate authors; a mark called P does not necessarily read the peg P', () => {

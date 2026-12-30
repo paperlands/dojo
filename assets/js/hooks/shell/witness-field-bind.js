@@ -3,8 +3,10 @@ import { handTrace } from "../../turtling/profile/hand_trace.js"
 import { observeVisit, REEL_SIZE } from "../../editor/series-reading.js"
 import { overviewRoom } from "../../editor/witness-lines.js"
 import { evaluateCandidate } from "../../turtling/detached_eval.js"
-import { exhaleTurns, visitCue } from "../../turtling/visit_cue.js"
+import { exhaleVisit, visitCue, visitMeasure } from "../../turtling/visit_cue.js"
+import { guideEnvelope, readingEnvelope, restingGuideEnvelope } from "../../turtling/cue_light.js"
 import { seatSource } from "../../turtling/cue_ledger.js"
+import { createReceiptClock } from "./witness-clock.js"
 
 function labelRequest(turtle, admitted, witness, sighting) {
     const inscription = sighting?.inscription
@@ -19,6 +21,14 @@ function labelRequest(turtle, admitted, witness, sighting) {
     }
 }
 
+function lensFor(frame) {
+    const held = frame?.lens ?? null
+    const probe = frame?.probe
+    if (!probe?.lens || probe.source === "link") return held
+    if (probe.source === "canvas") return probe.lens
+    return held && { ...held, probe: probe.lens }
+}
+
 export function createWitnessField({
     turtle,
     admitted = null,
@@ -30,29 +40,43 @@ export function createWitnessField({
     onRevealLine = null,
     onStateChange = null,
     onPreviewChange = null,
+    now = () => performance.now(),
 } = {}) {
     let alive = true
     let state = initialWitnessField()
     let revealingLine = null
     let syncing = false
     let projected = null
+    const light = createReceiptClock({ stateOf: () => state, readCut, viewOf, now })
+    const previews = new WeakMap()
 
-    function receiptAge(owner, atMs) {
-        const { following, followKey, witness } = owner
-        if (!following || followKey == null || !readCut || globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return null
-        return () => {
-            if (!alive || state !== owner) return null
-            const cut = readCut()
-            return cut && cut.key === followKey && cut.witness === witness ? cut.tMs - atMs : null
-        }
+    function entrance(envelope) {
+        return envelope(now(), globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)
     }
-    function project(state, series) {
-        const { highlight, prior, lens } = projectWitnessView(state, series)
-        const target = labelRequest(turtle, admitted, state.witness, highlight?.sighting)
-        const spark = highlight && lens?.waitTether?.spark
-        const sampled = highlight?.figure ?? spark
-        const receiver = sampled && state.following ? { age: receiptAge(state, sampled.atMs) } : null
-        return { state, series, lens, receiver, cue: visitCue(highlight, prior, target, spark, receiver) }
+    function project(targetState, series, clock) {
+        const held = series?.preview && previews.get(series)
+        const view = held?.state === targetState ? held.view : projectWitnessView(targetState, series)
+        if (series?.preview) handTrace?.flow?.project(series, view, held?.state === targetState)
+        if (series?.preview && !held) previews.set(series, { state: targetState, view })
+        const { highlight, prior, lens } = view
+        const target = labelRequest(turtle, admitted, targetState.witness, highlight?.sighting)
+        const receipt = lens?.receipt ?? null
+        const sparks = highlight ? (lens?.waitTether?.spark ? [lens.waitTether.spark] : null) : (receipt?.sparks ?? null)
+        const spark = sparks?.[0] ?? null
+        const sampled = highlight?.figure ?? (highlight ? spark : null)
+        const receiver = clock?.receive(targetState, sampled, receipt) ?? null
+        const accent = !lens?.term ? null : lens.watching ? 'watch' : 'moon'
+        const guideLight = projected ? projected.guideLight
+            : targetState.glance && !targetState.following
+                ? entrance(targetState.rested ? restingGuideEnvelope : guideEnvelope) : null
+        const measureLight = lens?.watching ? projected?.measureLight ?? entrance(readingEnvelope) : null
+        const holding = targetState.phase === "holding" && targetState.watching && !targetState.question?.onTime
+        const previous = holding && projected?.cue?.measure
+        const lastValue = previous && targetState.checking ? previous.value ?? previous.lastValue : null
+        const callout = view.trialMovement ? visitMeasure(view.trialMovement)
+            : previous ? { ...previous, value: null, lastValue } : null
+        const cue = visitCue(highlight, { prior, labelTarget: target, sparks, receiver, accent, guideLight, measureLight, callout })
+        return { state: targetState, series, lens, cue, guideLight, measureLight }
     }
     function preview(index) {
         const cached = projected.previews?.[index]
@@ -64,27 +88,18 @@ export function createWitnessField({
         if (index < REEL_SIZE) (projected.previews ??= [])[index] = visit
         return visit
     }
-    function paintCue(departing = null) {
-        const shown = projected?.probe ?? projected
-        turtle?.setCue?.("witness", shown?.cue ?? departing)
-    }
-
-    let lit = null
-    function paintReceipt() {
-        const age = alive ? projected?.receiver?.age?.() : null
-        const style = age != null && age >= 0 && age < 360 ? viewOf?.()?.dom?.style : null
-        if (lit && style !== lit) lit.removeProperty('--witness-receipt-age')
-        lit = style
-        if (lit) lit.setProperty('--witness-receipt-age', String(Math.round(age)))
-    }
-    function paintLens(payload) {
+    function publish(departing = null) {
+        const frame = projected
+        turtle?.setCue?.("witness", (frame?.probe ?? frame)?.cue ?? departing)
+        if (frame !== projected || !alive) return false
         const view = viewOf?.()
-        if (!view || !witnessLens?.paint) return
-        const probe = projected?.probe?.lens
-        if (projected?.probe?.source === "link") witnessLens.paint(view, payload)
-        else if (projected?.probe?.source === "canvas" && probe) witnessLens.paint(view, probe)
-        else witnessLens.paint(view, probe && payload ? { ...payload, probe } : payload)
-        handTrace?.stage("editorMs")
+        if (view && witnessLens?.paint) {
+            witnessLens.paint(view, lensFor(frame))
+            handTrace?.stage("editorMs")
+        }
+        if (frame !== projected || !alive) return false
+        light.paint()
+        return true
     }
 
     function syncView(targetState, exhale = false) {
@@ -93,19 +108,18 @@ export function createWitnessField({
         syncing = true
         try {
             const visible = targetState.phase !== "idle" && !isSuppressed?.()
-            const departing = exhale ? exhaleTurns((projected?.probe ?? projected)?.cue, performance.now()) : null
+            const departing = exhale ? exhaleVisit((projected?.probe ?? projected)?.cue, now()) : null
             const series = visible ? comparison?.read(targetState) : null
             if (!alive || state !== targetState) return
-            if (!visible) projected = null
-            else if (projected?.state !== targetState || projected.series !== series) {
-                projected = project(targetState, series)
+            if (!visible) {
+                light.reset()
+                projected = null
+            } else if (projected?.state !== targetState || projected.series !== series) {
+                projected = project(targetState, series, light)
                 const overview = overviewRoom(projected.lens, i => preview(i)?.lens)
                 if (overview) projected.lens = { ...projected.lens, overview }
             }
-            paintCue(departing)
-            if (!alive || state !== targetState) return
-            paintLens(projected?.lens ?? null)
-            paintReceipt()
+            publish(departing)
         } finally {
             syncing = prevSyncing
         }
@@ -145,14 +159,14 @@ export function createWitnessField({
             comparison?.select(next, viewOf?.()?.state?.doc)
             syncView(next, event.exhale)
         } else if (reply.consumed && projected?.probe) {
-            projected.probe = null
+            projected = { ...projected, probe: null }
             syncView(next)
             if (alive && state === next) onPreviewChange?.()
         }
         if (!alive || state !== next) return reply.consumed
         runActions(reply.effects, next)
         if (!alive || state !== next) return reply.consumed
-        if (next !== prev) onStateChange?.(next)
+        if (next !== prev) onStateChange?.(next, projected?.cue ? projected.guideLight : null)
         return reply.consumed
     }
 
@@ -165,8 +179,8 @@ export function createWitnessField({
         inspectWitness(witness, line, docRevision = null, term = null, anchor = null, question = null, play = null) {
             return dispatch({ type: "inspect", witness, line, docRevision, term, anchor, question, following: !!play, playKey: play?.key })
         },
-        attend(witness, line, head, docRevision, term = null, play = null) {
-            return dispatch({ type: "attend", witness, line, head, docRevision, term, play })
+        attend(witness, line, head, docRevision, term = null, play = null, rested = false) {
+            return dispatch({ type: "attend", witness, line, head, docRevision, term, play, rested })
         },
         rewatch(witness, line, docRevision, term, family) {
             return dispatch({ type: "rewatch", witness, line, docRevision, head: term.from, term: family ? null : term })
@@ -205,18 +219,15 @@ export function createWitnessField({
             if (!alive || !projected || state.term !== term || state.following || isSuppressed?.()) return
             if (index == null) {
                 if (projected.probe?.source !== source) return
-                projected.probe = null
+                projected = { ...projected, probe: null }
             } else {
                 if (!Number.isInteger(index) || index < 0 || index >= state.values.length) return
                 if (projected.probe?.state.visitIndex === index && projected.probe.source === source) return
                 const visit = preview(index)
                 if (!visit) return
-                projected.probe = { ...visit, source }
+                projected = { ...projected, probe: { ...visit, source } }
             }
-            paintCue()
-            if (!alive || projected?.state !== state) return
-            paintLens(projected.lens)
-            onPreviewChange?.()
+            if (publish()) onPreviewChange?.()
         },
         selectVisit(seq, opts) {
             return dispatch({
@@ -236,12 +247,13 @@ export function createWitnessField({
                 ...(Number.isFinite(maxDist) ? { maxDist } : {}),
             })
         },
-        pickScreenPoint(screenPoint, project, { maxDistPx, tieEpsPx } = {}) {
+        pickScreenPoint(screenPoint, project, { maxDistPx, tieEpsPx, projectSegment } = {}) {
             if (typeof project !== "function") return false
             return dispatch({
                 type: "pickPoint",
                 screenPoint,
                 project,
+                projectSegment,
                 ...(Number.isFinite(maxDistPx) ? { maxDistPx } : {}),
                 ...(Number.isFinite(tieEpsPx) ? { tieEpsPx } : {}),
             })
@@ -256,14 +268,15 @@ export function createWitnessField({
         clear({ exhale = false } = {}) {
             return dispatch({ type: "clear", exhale })
         },
-        paintReceipt,
+        paintReceipt: light.paint,
         dispose() {
             if (!alive) return
             alive = false
+            light.reset()
             projected = null
             turtle?.setCue?.("witness", null)
-            paintLens(null)
-            paintReceipt()
+            const view = viewOf?.()
+            if (view) witnessLens?.paint?.(view, null)
             state = initialWitnessField()
         },
     }

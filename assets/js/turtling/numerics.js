@@ -1,7 +1,7 @@
 import { notice } from "./report.js"
 import { isBeing } from "./frame.js"
 import { projected, represented } from "./mafs/number.js"
-import { tupleText } from "./mafs/value.js"
+import { isTraversal, traversalText, tupleText } from "./mafs/value.js"
 export { finiteScalar, represented, compare, projected } from "./mafs/number.js"
 export { tagTuple, tupleKind, tupleText, valueKey } from "./mafs/value.js"
 
@@ -85,7 +85,7 @@ export function measure(value, options) {
 const BUDGET = 12
 
 export function format(value) {
-
+    if (isTraversal(value)) return traversalText(value, format)
     if (Array.isArray(value)) return tupleText(value, format)
     if (typeof value !== "number" || Number.isInteger(value)) return String(represented(value))
     if (!Number.isFinite(value)) return Number.isNaN(value) ? "not a number" : value < 0 ? "-infinity" : "infinity"

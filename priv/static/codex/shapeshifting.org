@@ -1,0 +1,59 @@
+* SHAPESHIFTING *
+:PROPERTIES:
+:ID: frag-shapeshifting
+:TYPE: pattern
+:INVARIANCE: progress
+:THEME: Change
+:STATE: interwoven
+:TOWARD: [[id:codex-vision-movement]]
+:LINEAGE: [[id:codex-corpus-darcy]] [[id:codex-movement-begetting]] [[id:codex-vision-movement]]
+:END:
+#+title: Shapeshifting
+#+FILETAGS: :codex:fragment:change:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+A caterpillar becomes a butterfly. A tadpole becomes a frog. One fish's body, stretched just so, is
+almost another's. Nothing in nature holds still. It slowly turns into something else.
+
+A family of shapes can all be the same, only turned
+([[id:frag-the-endless-chain][The Endless Chain]]). That is lovely and tidy. What if, as it repeats,
+the family slowly changed, grew, leaned, melted from one shape into another, so the whole thing
+seemed to flow?
+
+Let more than one number change at once. Grow the shape and turn it each time. The family stops
+being a ring and starts being a journey.
+
+#+BEGIN_SRC paperlang
+def morph x do
+  loop 3 do
+    fw x
+    rt 120
+  end
+  rt 10
+  wait 0.02
+  morph x+4
+end
+
+morph 5
+#+END_SRC
+
+A little triangle. Each time round it grows by four and leans by ten degrees. The triangles march
+outward in a curling fan, no two alike, the shape pouring across the page.
+
+A family becomes a transformation when the change drifts, when two numbers climb together. *Change
+one number and a shape grows. Change two at once and it flows into something new.* Nature turns one
+form into another not by starting over, but by letting the numbers drift. What is preserved under
+that drift is still an open thread for the Weaver. Tonight you only feel the flow.
+
+- One at a time. Freeze the growth (=fw 50= fixed) and keep only the turn, back to a tidy ring
+  ([[id:frag-the-endless-chain]]). Freeze the turn and keep only the growth, a
+  [[id:frag-spiral][spiral]]. Shapeshifting is both at once.
+- Let one number wobble. =fw 50*sin[x]=. The flow breathes instead of runs ([[id:frag-waves][Waves]]).
+- Go backwards. =morph x-4= from a big start. Does it shrink toward nothing, and then?
+- The pour does not stop itself. The End of a self-calling walk is taught on
+  [[id:frag-spiral][Spiralling to the End]].
+
+The fan on the page is not twelve drawings. It is one rule whose numbers would not sit still.
+
+Made of [[id:frag-the-endless-chain]] and [[id:frag-spiral]] changing together. · [[id:frag-waves]].

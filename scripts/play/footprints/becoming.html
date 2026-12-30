@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Time as material · Dojo</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+:root{--ink:#173f3d;--fine:#d0d6ca;--page:#f5f3eb;--teal:#04786c;--red:#c34430;--gold:#a16d00;--blue:#326fa7}
+body{margin:0 auto;padding:24px clamp(16px,4vw,60px);max-width:1160px;background:var(--page);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+header,nav,.player,.top,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,footer,.top{justify-content:space-between}
+header{border-bottom:1px solid var(--ink);padding-bottom:14px}
+small,header strong,output,summary{font:600 12px/1.4 ui-monospace,monospace;letter-spacing:.07em;text-transform:uppercase}
+header strong{letter-spacing:.14em}
+nav a{padding:5px 8px;text-decoration:none;border-bottom:2px solid transparent;font-size:14px}
+nav a[aria-current]{border-color:var(--teal);color:var(--teal);font-weight:650}
+a{color:inherit;text-underline-offset:4px}
+main{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(300px,1fr);gap:clamp(20px,4vw,56px);margin:32px 0}
+figure{background:#fffef8;margin:0;border:1px solid var(--fine);border-radius:4px;align-self:start;overflow:hidden}
+svg{width:100%;display:block;background-image:radial-gradient(#dedfd6 .7px,transparent .8px);background-size:16px 16px}
+.player{padding:14px;border-top:1px solid var(--fine);flex-wrap:nowrap;gap:8px}
+button,select{font:inherit;color:var(--ink);background:#fffef8;border:1px solid #a0b5aa;border-radius:4px;padding:7px 10px;cursor:pointer}
+button:hover,select:hover{border-color:var(--teal)}
+#play{color:white;background:var(--teal);border-color:var(--teal);width:78px}
+#seek{min-width:32px;flex:1;accent-color:var(--teal)}
+output{text-align:right;width:68px}
+section{align-self:center}
+h1{font:normal clamp(36px,4vw,54px)/1.02 Georgia,serif;letter-spacing:-.04em;margin:14px 0}
+#question{font-size:19px;margin:0 0 18px}
+#knobs{display:flex;flex-wrap:wrap;gap:12px;margin:20px 0}
+label{display:grid;gap:5px;font-size:13px;font-weight:600;flex:1}
+select{font:16px ui-monospace,monospace;width:100%}
+#note,footer{font-size:14px;color:#43605a}
+table{width:100%;border-collapse:collapse;font:14px ui-monospace,monospace;font-variant-numeric:tabular-nums}
+th,td{border-bottom:1px solid var(--fine);padding:8px 0;text-align:right}
+th:first-child{text-align:left}
+th{font:600 13px system-ui,sans-serif}
+td strong{color:var(--teal)}
+caption{text-align:left;font-size:12px;margin-top:6px;caption-side:bottom}
+footer{padding-top:16px;border-top:1px solid var(--fine)}
+summary{cursor:pointer}
+pre{background:#fffef8;border:1px solid var(--fine);padding:14px;overflow:auto;font-size:14px}
+:focus-visible{outline:3px solid #bf8421;outline-offset:3px}
+@media(max-width:760px){main{grid-template-columns:1fr;margin:18px 0} section{display:contents}.intro{grid-row:1}h1{margin:6px 0}#knobs,#question{margin:10px 0}nav{gap:3px}nav a{padding:4px}svg{max-height:46vh}.player{padding:10px}}
+</style>
+<header><strong>Dojo / Time as material</strong>
+<nav aria-label="Study">
+<a href="#invisible-velocity">01 Velocity</a>
+<a href="#living-river">02 River</a>
+<a href="#dividing-wheel">03 Wheel</a>
+</nav></header>
+<main>
+<figure>
+<svg viewBox="-144 -130 288 260" role="img" aria-label="Sampled geometry from the current PaperLang score"></svg>
+<div class="player"><button id="play">Play</button><button id="back" aria-label="Previous sample">−</button>
+<input id="seek" aria-label="Time" type="range" min="0" max="40" value="0">
+<button id="next" aria-label="Next sample">+</button><output for="seek"></output></div>
+</figure>
+<section>
+<div class="intro">
+<div class="top"><small id="status">Reading the score…</small><button id="reset">Reset</button></div>
+<h1></h1><p id="question"></p>
+<div id="knobs"></div>
+</div>
+<div><div id="readings"></div><p id="note"></p></div>
+</section>
+</main>
+<footer><details><summary>Read this score</summary></details><a id="save" download>Save PaperLang ↓</a></footer>
+<pre hidden></pre>
+<script type="module">
+import { studies, perform, arcs, seams } from './becoming.mjs'
+
+const $ = selector => document.querySelector(selector)
+const svg = $('svg'), play = $('#play'), seek = $('#seek')
+const ink = '#173f3d', gold = '#ba8105', teal = '#04786c', blue = '#326fa7', red = '#d04b35', grey = '#a3afa7'
+const format = n => n == null ? '—' : String(+n.toFixed(3))
+const labels = { drift:'Common shift', spread:'Spread', shear:'Shear', stepsOut:'Steps / leg', returnSign:'Second leg', squeeze:'Strain', limit:'Threshold' }
+const notes = {
+    'invisible-velocity': 'The two tips on the rail are the walkers. Gold plots the change in their distance, teal the change in their midpoint. The dashed line marks two seconds. Add the common shift to both speeds; spread subtracts from A and adds to B. Try 0 and 10.',
+    'living-river': 'The teal raft takes a half step east–west, a full step north–south, then the other half. Coral takes both components at once. They start together on the right. The gold arrow shows the forward field, even on the return. Double the step count and compare the miss.',
+    'dividing-wheel': 'Each bead responds to two neighbours. The lower bars accumulate compression on two pairs of opposite seams. When one fills, those seams exchange partners and the strain stops. Try reversing the strain, then setting it to zero.'
+}
+const papers = Object.fromEntries(await Promise.all(Object.keys(studies).map(async name => {
+    const response = await fetch('../rungs/'+name+'.plang')
+    if (!response.ok) throw Error('Cannot load '+name)
+    return [name, await response.text()]
+})).catch(error => {
+    $('#status').textContent = error.message
+    throw error
+}))
+
+let run, playing = 0
+function paint(points, color, width=1.3, dash='') {
+    return '<polyline fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="'+color+'" stroke-width="'+width+'" stroke-dasharray="'+dash+'" points="'+points.map(([x,y])=>x+','+(-y)).join(' ')+'"/>'
+}
+function dot([x,y], color, r=2.6) {
+    return '<circle cx="'+x+'" cy="'+(-y)+'" r="'+r+'" fill="'+color+'" stroke="#fffef8" stroke-width=".85"/>'
+}
+function table(rows, caption='') {
+    $('#readings').innerHTML = '<table><caption>'+caption+'</caption>'+rows.map(([key,...values]) =>
+        '<tr><th scope="row">'+key+'</th>'+values.map(value => '<td>'+value+'</td>').join('')+'</tr>').join('')+'</table>'
+}
+function show(i) {
+    const { name } = run
+    seek.value = i
+    const f = run.frames[i], history = key => run.frames.slice(0,i+1).map(r=>r[key])
+    const line = (key,...style) => paint(f[key], ...style)
+    $('output').textContent = format(f.t/1000)+' s'
+    let scene = ''
+    if (run.rates) {
+        for (const k of ['rail','base','floorLine']) scene += line(k,grey,.7)
+        scene += line('seam',grey,.8,'3 3')+line('link',gold,2)+line('leftMark',red,2.4)+line('rightMark',blue,2.4)+line('centre',teal,2)
+        for (const [key,color] of [['gap',gold],['middle',teal]]) scene += paint(history(key),color,1.8)+dot(f[key],color)
+        table([['Rate at 2 s','Left','At','Right'], ...Object.entries(run.rates).map(([k,row],j) =>
+            ['<span style="color:'+ [red,blue,gold,teal][j]+'">'+({gap:'Distance',middle:'Midpoint'}[k]??k)+'</span>', ...row.map(format)])], '— means no two-sided derivative. Rates use both legs of the recorded walk.')
+    } else if (name==='living-river') {
+        scene = line('bank',grey,.7,'2 2')+line('gate',grey)+paint(history('foam'),red,1.1)+paint(history('A'),blue,1.2)+line('raft',teal,1.8)+line('flag',gold,1.6)
+        for (const k of ['A','B','C','D']) scene += dot(f[k],teal)
+        scene += dot(f.foam,red,2)
+        table([['Raft area',format(f.area)],['Teal distance from start',format(Math.hypot(f.A[0]-60,f.A[1]))],['Coral distance from start',format(Math.hypot(f.foam[0]-60,f.foam[1]))],['Separation',format(f.driftError)]])
+    } else {
+        for (const k of seams) scene += line(k,ink,1.3,'3 2')
+        arcs.forEach((k,j) => {
+            const color = [red,blue,teal,gold][j]
+            scene += line(k,color,1.8)+f[k].map(p=>dot(p,color,3.4)).join('')
+        })
+        scene += line('gauge',grey,1)+line('loadX',red,3)+line('loadY',blue,3)
+        table([['Beat',i],['Circuits',f.whole ? '1 × 16':'2 × 8'],['Flank load',format((f.loadX.at(-1)[0]+90)/3)],['Crown load',format((f.loadY.at(-1)[0]+90)/3)]])
+    }
+    svg.innerHTML = scene
+}
+function stop() {
+    cancelAnimationFrame(playing)
+    playing = 0
+    play.textContent = Number(seek.value)===Number(seek.max) ? 'Replay' : 'Play'
+}
+function start() {
+    const origin = performance.now() - (seek.value===seek.max ? 0 : Number(seek.value)*run.dt)
+    play.textContent = 'Pause'
+    function frame(t) {
+        const i = Math.min(run.frames.length-1,Math.max(0,Math.floor((t-origin)/run.dt)))
+        if (Number(seek.value)!==i) show(i)
+        if (i===run.frames.length-1) stop()
+        else playing = requestAnimationFrame(frame)
+    }
+    playing = requestAnimationFrame(frame)
+}
+function render(name) {
+    stop()
+    try {
+        const values = [...$('#knobs').querySelectorAll('select')].map(s => [s.name,Number(s.value)])
+        run = perform(name, papers[name], Object.fromEntries(values))
+        const [x,y] = run.extent
+        svg.setAttribute('viewBox', [-x,-y,2*x,2*y].join(' '))
+        seek.max = run.frames.length-1
+        $('pre').textContent = run.paper
+        $('#save').href = 'data:text/plain;charset=utf-8,'+encodeURIComponent(run.paper)
+        $('#save').download = name+'.plang'
+        $('#status').textContent = 'PaperLang / '+run.frames.length+' samples'
+        show(run.frames.length-1)
+        stop()
+    } catch (error) {
+        run = null
+        svg.replaceChildren()
+        $('#readings').replaceChildren()
+        $('pre').textContent = ''
+        $('#save').removeAttribute('href')
+        $('#status').textContent = error.message
+    }
+}
+function open() {
+    stop()
+    const key = location.hash.slice(1)
+    const name = Object.hasOwn(studies,key) ? key : 'invisible-velocity'
+    const study = studies[name]
+    for (const a of document.querySelectorAll('nav a')) {
+        if (a.hash==='#'+name) a.setAttribute('aria-current','page')
+        else a.removeAttribute('aria-current')
+    }
+    $('h1').textContent = study.title
+    $('#question').textContent = study.question
+    $('#note').textContent = notes[name]
+    $('#knobs').replaceChildren()
+    $('#status').textContent = 'Reading the score…'
+    for (const [key,values] of Object.entries(study.controls)) {
+        const label = document.createElement('label'), select = document.createElement('select')
+        label.textContent = labels[key]
+        select.name = key
+        for (const value of values) select.add(new Option(key==='returnSign' ? (value===1?'Forward':'Reverse') : value,value))
+        select.onchange = () => render(name)
+        label.append(select)
+        $('#knobs').append(label)
+    }
+    render(name)
+}
+function go(i) { if (run) { show(Math.max(0,Math.min(i,run.frames.length-1))); stop() } }
+play.onclick = () => { if (run) playing ? stop() : start() }
+seek.oninput = () => go(Number(seek.value))
+$('#back').onclick = () => go(Number(seek.value)-1)
+$('#next').onclick = () => go(Number(seek.value)+1)
+$('#reset').onclick = open
+$('details').ontoggle = e => $('pre').hidden = !e.target.open
+window.onhashchange = open
+open()
+</script>
+</html>

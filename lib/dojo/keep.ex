@@ -103,18 +103,18 @@ defmodule Dojo.Keep do
         with :ok <- note_root(cols.root, clan, author_id, at),
              :ok <- note_receipt(clan, cols.id, at, node) do
           put_source(source)
-          put_keep(cols, clan, at, node, image)
+          {inserted, _} = put_keep(cols, clan, at, node, image)
           put_evidence(cols.id, evidence)
-          {:ok, :kept}
+          {:ok, inserted}
         end
       end)
 
     case outcome do
-      {:ok, :kept} ->
-        case fact_of(cols.id) do
-          %{} = fact -> fact
-          nil -> silence()
-        end
+      {:ok, 1} ->
+        fact(%{id: cols.id, at: at, node: node, target: cols.target, image: image})
+
+      {:ok, 0} ->
+        fact_of(cols.id) || silence()
 
       {:error, why} ->
         note_refuse(cols.id, why)
@@ -216,14 +216,18 @@ defmodule Dojo.Keep do
              }
            )
          ) do
-      %{image: image} = fact ->
-        fact
-        |> Map.delete(:image)
-        |> Map.put(:image_digest, if(is_binary(image), do: hash(image)))
+      %{} = row ->
+        fact(row)
 
       _ ->
         nil
     end
+  end
+
+  defp fact(%{image: image} = row) do
+    row
+    |> Map.delete(:image)
+    |> Map.put(:image_digest, if(is_binary(image), do: hash(image)))
   end
 
   @selectors [:target, :root]

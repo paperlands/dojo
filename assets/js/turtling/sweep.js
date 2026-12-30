@@ -16,11 +16,14 @@ export function constructPath(evaluator, ast, context, frame = null) {
     const term = evaluator.reads?.captured && evaluator.reads.node
     if (term) term.construct = args => geometryCall('path', args.length === 2 ? [args[1], args[0]] : args)
     function answer(question, build) {
-        const prior = paths.get(ast)
-        if (prior && sameValue(question, prior.question)) return prior.answer
-        const value = build()
-        paths.set(ast, { question, answer: value })
-        return value
+        let callers = paths.get(ast)
+        if (!callers) paths.set(ast, callers = new WeakMap())
+        const site = evaluator.pathSite ?? ast
+        const previous = callers.get(site)
+        if (previous && sameValue(question, previous.question)) return previous.answer
+        const answer = build()
+        callers.set(site, { question, answer })
+        return answer
     }
     if (ast.children.length === 2) {
         const source = evaluator.run(traversal, context, false, frame)
@@ -42,7 +45,7 @@ export function constructPath(evaluator, ast, context, frame = null) {
                 return sweepPathOf(route, capture, traceMax)
             }
             return answer([value, source, traceMax, ...(capture?.inputs ?? [])], () =>
-                sweepPathOf(source, capture, traceMax))
+                sweepPathOf(source, capture, traceMax, evaluator.sweeps))
         }
         if (value instanceof Rule) throw new DomainRefusal('path', 'a traversal (span, stops or path)', typeof source)
         const places = [value, source]
@@ -77,7 +80,29 @@ function project(value) {
     return toSpace(value)
 }
 
-function sweepPathOf(source, capture, limit) {
+function sweepPathOf(source, capture, limit, sweeps) {
+    if (!sweeps || !capture?.formula || sweeps.next.length >= sweeps.limit || isPath(source))
+        return drawSweep(source, capture, limit)
+    const route = source.kind === 'span' ? [source.start, source.end] : source.values
+    if (route.length >= sweeps.remaining || !route.every(Number.isFinite)) return drawSweep(source, capture, limit)
+    const formula = capture.formula(sweeps.remaining - route.length)
+    if (!formula) return drawSweep(source, capture, limit)
+    const cost = formula.length + route.length
+    const question = [limit, source.kind, formula, [...route]]
+    const matches = item => sameValue(item.question, question)
+    const current = sweeps.next.find(matches)
+    if (current) return current.answer
+    const match = sweeps.prior.find(matches)
+    const answer = match?.answer ?? drawSweep(source, capture, limit)
+    const size = cost + answer.runs.reduce((n, run) => n + run.length, 0)
+    if (size <= sweeps.remaining) {
+        sweeps.next.push(match ?? { question, answer })
+        sweeps.remaining -= size
+    }
+    return answer
+}
+
+function drawSweep(source, capture, limit) {
     function sample(input, partitionAt) {
         const domain = numericDomain()
         const result = capture.apply(input, { domain })

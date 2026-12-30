@@ -21,6 +21,8 @@ export function argumentStops(template, change, names = []) {
 }
 
 const within = (range, stop) => range.from >= stop.from && range.to <= stop.to
+const seated = (range, stop) => within(range, stop) &&
+    (range.from !== range.to || (range.from > stop.from && range.to < stop.to))
 const active = path => path != null && path.index < path.stops.length - 1
 
 function advance(path, tr, inserted) {
@@ -29,7 +31,7 @@ function advance(path, tr, inserted) {
     if (!active(path)) return start()
     const { stops } = path
     if (!tr.docChanged) {
-        const index = stops.findIndex(s => !s.exit && within(tr.newSelection.main, s))
+        const index = stops.findIndex(s => !s.exit && seated(tr.newSelection.main, s))
         return index < 0 ? null : { stops, index }
     }
     const { index } = path

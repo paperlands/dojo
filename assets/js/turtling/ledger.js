@@ -1,4 +1,4 @@
-import { report } from "./report.js"
+import { failRun } from "./coroutine.js"
 
 export const MAX_RUN_SEGMENTS = 1_000_000
 export const MAX_STAGE_SEGMENTS = 3_000_000
@@ -31,10 +31,7 @@ export function setResident(frame, stock, n) {
 }
 
 export function woundInk(ctx, message, span = null) {
-    ctx.done = true
-    ctx.generator = null
-    ctx.error = report({ kind: 'ink', message, span })
-    ctx.channel.put({ type: 'error', ...ctx.error, ambientId: ctx.id })
+    failRun(ctx, { kind: 'ink', message, span })
 }
 
 export function chargeInk(ctx, value, stock) {

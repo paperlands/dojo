@@ -1,0 +1,35 @@
+* path — THE LINE YOU REMEMBER
+:PROPERTIES:
+:ID: prim-path
+:TYPE: primitive
+:PRIMITIVE: member
+:OF: codex-prim-arrowhead
+:TOWARD: [[id:codex-vision-movement]]
+:PART_OF: [[id:codex-prim-arrowhead]]
+:LINEAGE: [[id:codex-corpus-conway]]
+:GROUND: =stroke.js= /(=Stroke — path accumulator state machine=; the points pushed as the head moves)/ · [[id:gettingstarted]] (=gs-arrowhead=).
+:END:
+#+title: path — The Line You Remember
+#+FILETAGS: :codex:primitive:state:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*Look behind you. The line trailing back the way you came is your path. It is the memory of the walk,
+kept for you, one step at a time.*
+
+You never draw the path. You /walk/ it, and it remembers. Step, and it grows. Jump, and it waits: you
+move, but it keeps no memory of that hop. Step again, and it remembers once more, leaving a clean gap
+behind:
+
+#+BEGIN_SRC paperlang
+fw 50      # the line grows — it remembers this step
+jmp 30     # lift the pen: you move, but the path keeps no memory of it
+fw 50      # and it remembers again, a clear gap between the two marks
+#+END_SRC
+
+The figure on the page is nothing more than the path made visible. That is the whole wager: you do
+not draw shapes, you walk them, and the path is what is left behind.
+
+/extended by./ [[id:prim-fw]] (a step adds to it) · /left untouched by./ [[id:prim-jmp]] (pen up) · /wiped by./ [[id:prim-erase]].
+/will serve./ Reading a path backwards — /which walk laid this curve?/ — the bicycle-track question and the linewise curve read in reverse.
+/See also./ [[id:prim-state]] · [[id:gettingstarted]].

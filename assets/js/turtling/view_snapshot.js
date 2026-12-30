@@ -1,5 +1,8 @@
 import { Matrix4, Quaternion, Vector3 } from '../utils/three-entry.js'
 import { snapshotFact } from './observation.js'
+import { cloneQuat, SE3 } from './se3.js'
+import { recenterPose } from './view.js'
+import { finite3 as spatial, planeReflection } from './laws/vec3.js'
 
 const CLIP_EPSILON = 1e-9
 const finite3 = (v) => Array.isArray(v) && v.length >= 3
@@ -12,17 +15,23 @@ const elementsOf = (matrix) => {
     return copy.every(Number.isFinite) ? copy : null
 }
 
-function reframeMatrix(reframe) {
-    if (!reframe) return null
-    const r = reframe.rotation, p = reframe.position
-    if (!r || !finite3(p)) return null
-    const [x, y, z, w] = [r.x, r.y, r.z, r.w]
-    if (![x, y, z, w].every(Number.isFinite)) return null
-    return new Matrix4().compose(
-        new Vector3(p[0], p[1], p[2]),
-        new Quaternion(x, y, z, w),
-        new Vector3(1, 1, 1),
-    )
+function affineMatrix(linear, shift) {
+    return new Matrix4().fromArray([
+        ...linear([1,0,0]), 0, ...linear([0,1,0]), 0, ...linear([0,0,1]), 0, ...shift, 1,
+    ])
+}
+
+export function poseMatrix(pose) {
+    if (!SE3.isValid(pose)) return null
+    const rotation = cloneQuat(pose.rotation)
+    return affineMatrix(v => rotation.rotateVec(...v), pose.position)
+}
+
+export function mirrorMatrix(origin, normal) {
+    const flip = planeReflection(normal)
+    if (!flip || !spatial(origin)) return null
+    const shift = flip([0,0,0], origin)
+    return spatial(shift) ? affineMatrix(flip, shift) : null
 }
 
 export function worldToViewOf(camera, reframe = null) {
@@ -31,7 +40,7 @@ export function worldToViewOf(camera, reframe = null) {
     const determinant = world.determinant()
     if (!Number.isFinite(determinant) || determinant === 0) return null
     const view = new Matrix4().copy(world).invert()
-    const local = reframeMatrix(reframe)
+    const local = poseMatrix(reframe)
     if (reframe && !local) return null
     if (local) view.multiply(local)
     return view
@@ -44,19 +53,66 @@ export function createViewSnapshot({
     const matrix = elementsOf(worldToView), lens = elementsOf(projection)
     const measured = Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0
     const ready = status === 'ready' && measured && matrix && lens
-    return snapshotFact({
+    return Object.freeze({
         kind: 'view',
         status: ready ? 'ready' : (status === 'ready' ? 'unavailable' : status ?? 'unavailable'),
-        reason: reason ?? (status === 'ready' && !ready ? 'invalid-view' : null),
-        frame, time,
+        reason: snapshotFact(reason ?? (status === 'ready' && !ready ? 'invalid-view' : null)),
+        frame: snapshotFact(frame), time: snapshotFact(time),
         width: ready ? width : 0,
         height: ready ? height : 0,
         dpr: Number.isFinite(dpr) && dpr > 0 ? dpr : 1,
-        worldToView: ready ? matrix : null,
-        projection: ready ? lens : null,
+        worldToView: ready ? Object.freeze(matrix) : null,
+        projection: ready ? Object.freeze(lens) : null,
     })
 }
 
+function metadata({ frame, time, dpr }) {
+    return {
+        frame: typeof frame === 'string' || Number.isFinite(frame) ? frame : null,
+        time: Number.isFinite(time) ? time : null, dpr,
+    }
+}
+
+export function unavailableView(reason, opts) {
+    return createViewSnapshot({ ...metadata(opts), status: 'unavailable', reason })
+}
+
+export function cameraSnapshot(camera, opts, bounds, shear = null) {
+    const projection = shear
+        ? new Matrix4().makeOrthographic(...bounds).multiply(new Matrix4().makeShear(0, 0, 0, 0, ...shear))
+        : new Matrix4().makePerspective(...bounds)
+    const det = projection.determinant()
+    if (!det || !Number.isFinite(det)) return unavailableView('invalid-projection', opts)
+    return createViewSnapshot({
+        ...metadata(opts), status: 'ready', width: opts.width, height: opts.height,
+        worldToView: poseMatrix(camera).invert(), projection,
+    })
+}
+
+export function reflectView(view, origin, normal) {
+    if (view?.status !== 'ready') return unavailableView(view?.reason ?? 'invalid-view', view ?? {})
+    const reflection = mirrorMatrix(origin, normal)
+    if (!reflection) return unavailableView('invalid-mirror-plane', view)
+    const worldToView = new Matrix4().fromArray(view.worldToView).multiply(reflection)
+    return createViewSnapshot({ ...view, worldToView })
+}
+
+export function reframeView(view, base) {
+    const worldToView = new Matrix4().fromArray(base.worldToView).multiply(new Matrix4().fromArray(view.worldToView))
+    return createViewSnapshot({ ...view, worldToView })
+}
+
+export function viewPose(view) {
+    if (view?.status !== 'ready') return null
+    const world = new Matrix4().fromArray(view.worldToView).invert()
+    const position = new Vector3(), rotation = new Quaternion()
+    world.decompose(position, rotation, new Vector3())
+    const pose = {
+        position: position.toArray(),
+        rotation: cloneQuat(rotation).multiply(recenterPose().rotation),
+    }
+    return SE3.isValid(pose) ? pose : null
+}
 function combined(view) {
     if (!view || view.status !== 'ready') return null
     if (!view.worldToView || !view.projection) return null
@@ -117,29 +173,45 @@ export function pointProjector(view) {
 }
 
 
-export function segmentProjector(view) {
+export function segmentProjector(view, offset) {
+    return clippedProjector(view, offset, (start, end) => [start, end])
+}
+
+export function spanProjector(view, offset) {
+    return clippedProjector(view, offset, (start, end, lo, hi, w0, w1) => ({ start, end, lo, hi, w0, w1 }))
+}
+
+function clippedProjector(view, { left = 0, top = 0 } = {}, emit) {
     const matrix = combined(view)
     if (!matrix || !(view.width > 0) || !(view.height > 0)) return () => null
     const m = matrix.elements
-    const clip = p => [0, 1, 2, 3].map(i => m[i] * p[0] + m[i + 4] * p[1] + m[i + 8] * p[2] + m[i + 12])
+    const clip = ([x, y, z]) => [
+        m[0] * x + m[4] * y + m[8] * z + m[12],
+        m[1] * x + m[5] * y + m[9] * z + m[13],
+        m[2] * x + m[6] * y + m[10] * z + m[14],
+        m[3] * x + m[7] * y + m[11] * z + m[15],
+    ]
+    const pixel = (a, b, t, w) => {
+        const s = 1 - t
+        return [left + view.width * (1 + (s * a[0] + t * b[0]) / w) / 2,
+            top + view.height * (1 - (s * a[1] + t * b[1]) / w) / 2]
+    }
     return (from, to) => {
         if (!finite3(from) || !finite3(to)) return null
         const a = clip(from), b = clip(to)
         if (!a.every(Number.isFinite) || !b.every(Number.isFinite)) return null
         let lo = 0, hi = 1
-        for (let i = 0; i < 3; i++) for (const sign of [-1, 1]) {
+        for (let i = 0; i < 3; i++) for (let sign = -1; sign <= 1; sign += 2) {
             const p = a[3] + sign * a[i], q = b[3] + sign * b[i]
             if (p < 0 && q < 0) return null
             if (p < 0) lo = Math.max(lo, p / (p - q))
             if (q < 0) hi = Math.min(hi, p / (p - q))
         }
         if (lo >= hi) return null
-        const pixel = t => {
-            const [x, y, , w] = a.map((v, i) => (1 - t) * v + t * b[i])
-            return w > 0 ? [view.width * (1 + x / w) / 2, view.height * (1 - y / w) / 2] : null
-        }
-        const start = pixel(lo), end = pixel(hi)
-        return start && end ? [start, end] : null
+        const w0 = (1 - lo) * a[3] + lo * b[3]
+        const w1 = (1 - hi) * a[3] + hi * b[3]
+        if (!(w0 > 0 && w1 > 0)) return null
+        return emit(pixel(a, b, lo, w0), pixel(a, b, hi, w1), lo, hi, w0, w1)
     }
 }
 

@@ -1,9 +1,9 @@
 import { classify, ROLE, blockDelta, splitLines } from './parse.js'
 import { scopeAtSlot, scopeBefore } from './scope.js'
-import { SCALAR_BUILTINS, COLOR_BUILTINS } from './mafs/tower.js'
+import { MATH_BUILTINS, COLOR_BUILTINS } from './mafs/tower.js'
 import { Evaluator } from './mafs/evaluate.js'
 import { compare as compareScalar, finiteScalar } from './mafs/number.js'
-import { tupleText, valueKey } from './mafs/value.js'
+import { Multivector, tupleText, valueKey } from './mafs/value.js'
 import { Parser } from './mafs/parse.js'
 import { elevationOf, headingOf } from './laws/relations.js'
 import { FORM_LIST, argumentNames, previewTextOf, insertionOf, branchSlotAt, pickMatchingParam, requiredSlotsOf } from './forms.js'
@@ -52,6 +52,12 @@ const CALL_EXAMPLES = Object.freeze({
     exp: example({ power: '1' }),
     abs: example({ number: '-3' }),
     atan2: example({ y: '10', x: '10' }),
+    dot: example({ u: '[3, 4]', v: '[3, 4]' }),
+    cross: example({ u: '[1, 0, 0]', v: '[0, 1, 0]' }),
+    act: example({ g: '[1, 0]', v: '[3, 4]' }),
+    flip: example({ mirror: '(0, 0)', point: '(3, 4)' }),
+    cast: example({ eye: '(0, 0, 10)', point: '(2, 1, 5)' }),
+    inverse: example({ g: '[3, 4]' }),
     round: example({ number: '3.7' }),
     mod: example({ dividend: '10', divisor: '3' }),
     mix: example({ from: 'coral', to: 'indigo', amount: '0.5' }),
@@ -303,6 +309,7 @@ const formatValue = (value) => {
     if (typeof value === 'string') return `'${value}'`
     if (typeof value === 'boolean' || value == null) return String(value)
     if (Array.isArray(value)) return tupleText(value, formatValue)
+    if (value instanceof Multivector) return String(value)
     return JSON.stringify(value)
 }
 
@@ -696,7 +703,7 @@ export function buildCompletions(docText, offset, {
             }
         }
 
-        for (const builtin of SCALAR_BUILTINS) {
+        for (const builtin of MATH_BUILTINS) {
             const { args, names } = CALL_EXAMPLES[builtin.name]
             const preview = `${builtin.name}(${args.join(', ')})`
             const snippet = callSnippet(builtin.name, args)
@@ -716,8 +723,8 @@ export function buildCompletions(docText, offset, {
                 snippet,
                 previewText: preview,
                 applySpec,
-                readout: value === undefined ? null : `→ ${formatNumber(value)}`,
-                boost: 0,
+                readout: value === undefined ? null : `→ ${formatValue(value)}`,
+                boost: builtin.fn ? 0 : -1,
             })
         }
 

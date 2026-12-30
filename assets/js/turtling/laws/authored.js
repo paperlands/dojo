@@ -1,3 +1,7 @@
+import { methodEpoch, methodTable } from './authority.js'
+import { isEquality } from './equality.js'
+import { circleFold } from './fold.js'
+import { placement, sharedEquation } from './freedom.js'
 import { affineResidual, affineProject, affineCoefficients, balancedWeights } from "./affine.js"
 import { AXES, wrapDegrees, realizeBearing } from "./relationships.js"
 import { forwardOf, DEG, headingOf, compassOf, wrapPositive, upOf } from "./relations.js"
@@ -14,8 +18,9 @@ const missing = (law, what) => ({ status: "cannot-measure", law, reason: `the ${
 const unreadable = (law) => ({ status: "cannot-measure", law, reason: `cannot measure the ${law.feature}` })
 const violation = (law, residual) => ({ status: "violation", law, residual })
 
+const VALID = Object.freeze({ status: "valid" })
 const verdict = (law, residual) => !Number.isFinite(residual) ? unreadable(law)
-    : Math.abs(residual) > ACCEPT_TOL ? violation(law, residual) : { status: "valid" }
+    : Math.abs(residual) > ACCEPT_TOL ? violation(law, residual) : VALID
 const residualOf = (row, law, got, want) => row.residual ? row.residual(got, want, law) : got - want
 const assess = (row, law, got, want) => (got == null || want == null)
     ? unreadable(law) : verdict(law, residualOf(row, law, got, want))
@@ -75,16 +80,19 @@ function asLaw(row, spec) {
 
 const boundLaw = (row, spec) => spec.law ?? asLaw(row, spec)
 
+function measureValue(row, law, ctx, term, sampledAt) {
+    if (!term) return { status: "cannot-measure", law, reason: `the ${law.feature} has no bound term` }
+    const at = ctx.worldOf(term.references[0])
+    if (!at) return missing(law, "reference")
+    const got = row.read(law, at, ctx)
+    const want = sampledAt === methodEpoch ? term.value : expectedOf(row, law, ctx)
+    return assess(row, law, got, want)
+}
+
 function defaults(row) {
     return {
         ...row,
-        measure: row.measure ?? ((law, ctx) => {
-            const t = boundTerm(law)
-            if (!t) return { status: "cannot-measure", law, reason: `the ${law.feature} has no bound term` }
-            const at = ctx.worldOf(t.references[0])
-            if (!at) return missing(law, "reference")
-            return assess(row, law, row.read(law, at, ctx), expectedOf(row, law, ctx))
-        }),
+        measure: row.measure ?? ((law, ctx) => measureValue(row, law, ctx, boundTerm(law))),
         propose: row.propose ?? ((spec, candidates) => {
             const bound = boundLaw(row, spec)
 
@@ -163,7 +171,7 @@ export function inputFrames(law) {
 function checkedDistanceTerm(law) {
     const term = law?.expression
     return term?.type === 'distance' && Array.isArray(term.references) && term.references.length === 2 &&
-        term.references.every(distanceInputOk) &&
+        distanceInputOk(term.references[0]) && distanceInputOk(term.references[1]) &&
         Number.isFinite(term.radius) && term.radius >= 0 ? term : null
 }
 
@@ -201,7 +209,9 @@ function expectedOf(row, law, ctx) {
 }
 
 export function boundTerm(law) {
-    return AUTHORED[law?.feature]?.term?.(law) ?? null
+    const row = catalog.read(law?.feature)
+    const term = methodOf(row, 'term')
+    return term == null ? null : Reflect.apply(term, row, [law]) ?? null
 }
 
 export function boundParticipants(law) {
@@ -211,6 +221,7 @@ export function boundParticipants(law) {
 export function boundReferences(law) {
     return AUTHORED[law?.feature]?.references?.(law) ?? []
 }
+
 
 const distance = {
     name: "distance",
@@ -243,7 +254,8 @@ const distance = {
         const a = inputPosition(term.references[0], ctx)
         const b = inputPosition(term.references[1], ctx)
         if (!a || !b) return missing(law, 'participant')
-        return spanVerdict(law, spanDistance(a, b) - term.radius)
+        const residual = spanDistance(a, b) - term.radius
+        return term.references[0] === term.references[1] ? spanVerdict(law, term, residual) : verdict(law, residual)
     },
     propose({ law, reachPolicy, operation, pinWorld, tie, ...ctx }) {
         const term = checkedDistanceTerm(law)
@@ -320,7 +332,7 @@ function lengthTerm(law) {
 }
 
 function spanDistance(a, b) {
-    return finite3(a) && finite3(b) ? len(sub(a, b)) : NaN
+    return finite3(a) && finite3(b) ? Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) : NaN
 }
 
 function spanLength(refs, read) {
@@ -333,10 +345,11 @@ function spanLength(refs, read) {
 }
 
 // A sum of self-spans is exactly zero, regardless of numeric tolerance. (D058)
-function staticSpanVerdict(law) {
-    const term = boundTerm(law)
+function staticSpanVerdict(law, term = boundTerm(law)) {
     if (!term) return null
-    for (const [a, b] of pairs(term.references)) if (!identityToken(a) || a !== b) return null
+    const refs = term.references
+    for (let i = 0; i < refs.length; i += 2)
+        if (refs[i] !== refs[i + 1] || !identityToken(refs[i])) return null
     const want = payloadOf(law.feature, term)
     if (want === 0) return { status: 'tautology' }
     const reason = law.feature === 'distance' ? 'self-distance is zero, not a positive radius'
@@ -348,8 +361,8 @@ function spanTautology(law) {
     return staticSpanVerdict(law)?.status === 'tautology'
 }
 
-function spanVerdict(law, residual) {
-    return Number.isFinite(residual) && staticSpanVerdict(law)?.status === 'contradiction'
+function spanVerdict(law, term, residual) {
+    return Number.isFinite(residual) && staticSpanVerdict(law, term)?.status === 'contradiction'
         ? violation(law, residual) : verdict(law, residual)
 }
 
@@ -490,7 +503,7 @@ const length = {
         const t = lengthTerm(law)
         if (!t) return unreadable(law)
         const residual = spanLength(t.references, ref => inputPosition(ref, ctx)) - t.value
-        return spanVerdict(law, residual)
+        return spanVerdict(law, t, residual)
     },
     propose(spec) {
         if (length.measure(spec.law, spec).status === 'valid') return sourcePlacement(spec)
@@ -525,7 +538,7 @@ const length = {
         const moving = spec.operation?.movable[0]
         const moved = spec.worlds ?? (spec.world == null ? null : new Map([[moving, spec.world]]))
         const residual = t ? spanLength(t.references, ref => moved?.get(ref) ?? inputPosition(ref, spec)) - t.value : NaN
-        return spanVerdict(spec.law, residual).status === 'valid' ? { ok: true, residual }
+        return spanVerdict(spec.law, t, residual).status === 'valid' ? { ok: true, residual }
             : { ok: false, reason: 'the candidate does not keep the route length' }
     },
 }
@@ -733,8 +746,14 @@ function fixedCoordinateVerdict(candidate, _pinOf, surviving = []) {
     return null
 }
 
-const position = defaults({
+const bindingKeys = ['address', 'payload', 'inputs', 'reference', 'spanSum', 'symmetric']
+const revisionKeys = [...bindingKeys, 'replacePayload']
+const pinKeys = ['measure', 'term', 'propose', 'validate', 'fixedVerdict', 'staticVerdict', 'proposalSnapshot',
+    'name', 'payload', 'reachPolicy', 'reachPolicies']
+
+const positionDefinition = {
     name: "position",
+    proposalSnapshot: 'participants',
     family: "spatial", kind: "point",
     guard: { finite3: true }, bounds: null,
     properties: ["position"],
@@ -788,7 +807,12 @@ const position = defaults({
         return { pinned: true, ...(set ? { set } : {}) }
     },
     points: (law) => [law.endpoints[0]],
+}
+
+const positionMethods = methodTable(defaults(positionDefinition), {
+    binding: bindingKeys, revision: revisionKeys, gate: pinKeys, reading: ['measure', 'term'],
 })
+const position = positionMethods.api
 
 function fixedDistanceVerdict(candidate, pinOf, surviving = []) {
     const term = boundTerm(candidate)
@@ -852,7 +876,111 @@ const radial = defaults({
     },
     variation: () => ({ guard: true }),
 })
-const coordinate = defaults({
+export function pairSections(writer, laws, follows, ctx) {
+    const shared = laws.filter(sharedEquation)
+    if (shared.length !== 1 || shared[0].endpoints.length !== 2 || !shared[0].endpoints.includes(writer)) return null
+    const partner = shared[0].endpoints.find(id => id !== writer)
+    if (partner == null || !follows(partner)) return null
+    const local = laws.filter(l => l !== shared[0])
+    if (local.some(l => l.feature === 'affine' || l.endpoints.includes(writer) && l.endpoints.includes(partner) ||
+        l.endpoints.some(id => id !== writer && id !== partner && follows(id)))) return null
+    const a = pointQuery(writer, local, { ...ctx, writerId: writer })
+    const b = pointQuery(partner, local, { ...ctx, writerId: partner })
+    if (!a.complete || !b.complete || a.unavailable.length || b.unavailable.length) return null
+    const term = shared[0].expression
+    const first = meetAll(a.sets), second = meetAll(b.sets)
+    const fold = first.kind === 'circle' ? circleFold(term, writer, partner, first, second)
+        : circleFold(term, partner, writer, second, first)
+    return { fold, term, partner, cuts: a.sets, other: second }
+}
+
+function seatFold(spec, joint) {
+    const ids = spec.operation.movable
+    if (ids.length !== 2) return null
+    const fold = pairSections(ids[0], joint, id => ids.includes(id), spec)?.fold
+    if (!fold) return null
+    const at = spec.worldOf(fold.ring)
+    return fold.project(fold.ring, at, at)
+}
+const equationMethods = methodTable(defaults({
+    name: 'equation', kind: 'scalar', guard: {}, meet: true, autoMovers: true,
+    endpoints: targetOnly,
+    address: (ids, law) => [ids, law.owner?.line, ...(law.expression?.source?.calls ?? [])],
+    participants: law => law.endpoints,
+    points: law => law.endpoints,
+    references: law => law.endpoints.map(id => ({ id, aspect: 'position' })),
+    normalizeTerm: ({ endpoints, predicate, source }) =>
+        makeValueTerm('equation', { references: endpoints, value: predicate, source }),
+    term(law) {
+        const t = law?.expression
+        return t?.type === 'equation' && isEquality(t.value) && Array.isArray(t.references) &&
+            t.references.length === t.value.blocks.length && [...t.references].every(identityToken) ? t : null
+    },
+    ...payloadSlot('value'),
+    read(law, at, ctx) {
+        const t = boundTerm(law)
+        if (!t) return null
+        const positions = t.references.map((id,i) => i === 0 && at ? at : ctx?.worldOf(id))
+        return positions.every(finite3) ? t.value.residual(positions) : null
+    },
+    measure(law, ctx) {
+        const residual = equation.read(law, null, ctx)
+        return residual == null ? unreadable(law) : verdict(law, residual)
+    },
+    propose(spec) {
+        const { law, operation, retained, worldOf } = spec
+        if (!sharedEquation(law)) {
+            const near = meetNearest(equation.set(law), worldOf(spec.target))
+            return near.ok ? { ok: true, world: near.at } : { ok: false, kind: 'unresolved', reason: 'no equation locus' }
+        }
+        const joint = retained.filter(row => row.endpoints.some(id => operation.movable.includes(id)))
+        const together = spec.separateInputs && seatFold(spec, joint)
+        if (!together && !spec.provisional && equation.measure(law, pictured(spec)).status === 'valid')
+            return { ok: true, worlds: new Map() }
+        const plan = { joint, project: (ctx, responds = () => true) =>
+            placement(joint, operation.movable.filter(responds), ctx.worldOf) }
+        const worlds = together || (equation.measure(law, spec).status === 'valid'
+            ? new Map(operation.movable.map(id => [id, worldOf(id)]))
+            : plan.project(spec) ?? seatFold(spec, joint))
+        return worlds ? { ok: true, worlds, plan }
+            : { ok: false, kind: 'unresolved', reason: 'no bounded joint placement for this equality' }
+    },
+    validate(spec) {
+        const { law, world, worlds, worldOf } = spec
+        const fallback = spec.acceptedOf ?? worldOf
+        const result = equation.measure(law, { worldOf: id => worlds?.get(id) ?? world ?? fallback(id) })
+        return result.status === 'valid' ? { ok: true }
+            : { ok: false, kind: 'unresolved', reason: 'the proposal does not satisfy the equality' }
+    },
+    set(law, ctx) {
+        const t = boundTerm(law)
+        return t?.value.locus ?? (t && ctx ? t.value.slice(t.references, ctx) : null)
+    },
+    tautology: law => equation.set(law) === SPACE,
+    staticVerdict(law) {
+        const set = equation.set(law)
+        if (set === EMPTY) return { status: 'contradiction', reason: 'the two sides differ by a nonzero constant' }
+        return set === SPACE ? { status: 'tautology' } : null
+    },
+    constraint(law, ctx) {
+        if (sharedEquation(law)) {
+            if (!ctx) return null
+            const others = law.endpoints.filter(id => id !== ctx.writerId)
+            const spokes = others.map(ctx.worldOf).filter(finite3)
+            const set = others.every(id => ctx.heldOf?.(id)) ? equation.set(law, ctx) : null
+            return { feature: 'equation', shared: true, spokes, set }
+        }
+        const set = equation.set(law)
+        return set?.kind === 'plane' ? { feature: 'equation', set } : null
+    },
+    variation(law) {
+        const set = equation.set(law)
+        return set?.kind === 'plane' ? { gradient: set.normal, second: 0 } : null
+    },
+}), { reading: ['measure', 'read', 'term'] })
+const equation = equationMethods.api
+
+const coordinateMethods = methodTable(defaults({
     name: "coordinate",
     family: null, kind: "scalar",
     drive: true,
@@ -913,7 +1041,8 @@ const coordinate = defaults({
         return coordinateOp(law) === '=' ? { gradient: set.normal, second: 0 } : { guard: true }
     },
     points: (law) => [law.endpoints[0]],
-})
+}), { binding: bindingKeys, revision: revisionKeys, reading: ['measure', 'measureAt', 'read', 'term', 'residual'] })
+const coordinate = coordinateMethods.api
 
 const tilt = defaults({
     name: "tilt",
@@ -1019,7 +1148,35 @@ const bearing = defaults({
     points: (law) => [law.endpoints[0]],
 })
 
-export const AUTHORED = { distance, radial, position, coordinate, tilt, bearing, length, affine }
+const catalog = methodTable({ distance, radial, position, coordinate, equation, tilt, bearing, length, affine },
+    { position: ['position'], coordinate: ['coordinate'], equation: ['equation'] })
+export const AUTHORED = catalog.api
+
+function methodOf(row, key) {
+    if (row === position) return positionMethods.read(key)
+    if (row === coordinate) return coordinateMethods.read(key)
+    if (row === equation) return equationMethods.read(key)
+    return row?.[key]
+}
+
+export function measureBound(law, ctx, sampleOf) {
+    const sample = sampleOf?.(law)
+    if (sample && catalog.position() && positionMethods.reading())
+        return measureValue(positionDefinition, law, ctx, sample, methodEpoch)
+    const row = catalog.read(law.feature)
+    if (!methodOf(row, 'measure')) return null
+    return Reflect.apply(methodOf(row, 'measure'), row, [law, ctx])
+}
+
+export function nativePlacement(feature, revision = false) {
+    const methods = feature === 'position' ? positionMethods : feature === 'coordinate' ? coordinateMethods : null
+    return !!methods && catalog[feature]() && (revision ? methods.revision() : methods.binding())
+}
+
+export const nativePin = () => catalog.position() && positionMethods.gate()
+
+export const nativePointReadings = () => catalog.position() && positionMethods.reading() &&
+    catalog.coordinate() && coordinateMethods.reading() && catalog.equation() && equationMethods.reading()
 
 export function relationSpans(law, ctx, vectors = []) {
     const directed = law.kind === 'vector'
@@ -1037,8 +1194,9 @@ export function relationSpans(law, ctx, vectors = []) {
 
 export const placementTerm = law => law.feature === 'position' || law.feature === 'coordinate'
 
+export const pointCut = law => law.feature === 'coordinate' || (law.feature === 'equation' && !law.shared && !sharedEquation(law))
 export function prescribedPoint(constraints) {
-    const sets = constraints.filter(c => (c.pinned || c.feature === 'coordinate') && c.set).map(c => c.set)
+    const sets = constraints.filter(c => (c.pinned || pointCut(c)) && c.set).map(c => c.set)
     const locus = sets.length && meetAll(sets)
     return locus?.kind === 'point' ? locus.at : null
 }
@@ -1046,7 +1204,7 @@ export function prescribedPoint(constraints) {
 export function placementPoint(laws, id) {
     const constraints = []
     for (const law of laws) {
-        if (!placementTerm(law) || law.endpoints[0] !== id) continue
+        if (!(law.feature === 'position' || pointCut(law)) || law.endpoints[0] !== id) continue
         const constraint = AUTHORED[law.feature].constraint(law)
         if (constraint) constraints.push(constraint)
     }
@@ -1112,7 +1270,7 @@ export function symmetricOf(feature) {
     return AUTHORED[feature]?.symmetric === true
 }
 
-export function bindWorld(getFrame, { live, placement, ...extras } = {}) {
+export function bindWorld(getFrame, { live, placement, position, ...extras } = {}) {
     if (typeof live !== 'function' || typeof placement !== 'function') {
         throw new Error('bindWorld needs a live and a placement reader')
     }
@@ -1127,7 +1285,7 @@ export function bindWorld(getFrame, { live, placement, ...extras } = {}) {
     return {
         livePoseOf: (frameOrId) => read(live, frameOrId),
 
-        worldOf: (frameOrId) => read(live, frameOrId)?.position ?? null,
+        worldOf: position ? id => read(position, id) : id => read(live, id)?.position ?? null,
         placementOf: (frameOrId) => read(placement, frameOrId),
         frameOf,
         ...extras,

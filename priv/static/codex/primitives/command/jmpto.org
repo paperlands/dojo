@@ -1,0 +1,39 @@
+* jmpto — LEAP DARK TO A STAR
+:PROPERTIES:
+:ID: prim-jmpto
+:TYPE: primitive
+:PRIMITIVE: member
+:OF: codex-prim-se3
+:TOWARD: [[id:codex-vision-movement]]
+:PART_OF: [[id:codex-prim-se3]]
+:LINEAGE: [[id:codex-corpus-barnstone]] [[id:turtle-prim-commands]]
+:GROUND: forms.json (jmpto) · commands.js (jmpto x y)
+:END:
+#+title: jmpto — Leap Dark to a Star
+#+FILETAGS: :codex:primitive:command:motion:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+Lift the pen, vanish from where you stand, and set down on a named spot across the floor — leaving the
+dark unmarked between.
+
+Just as =jmp= is =fw= with its pen held up, =jmpto= is =goto= with its pen held up. You arrive at the
+new spot without dragging a thread behind you, and without turning your head. That is how one walker
+can set down two separate constellations on the same night sky without tying them together.
+
+#+BEGIN_SRC paperlang
+jmpto -60 40
+goto 20 40
+jmpto -60 -40
+goto 20 -40
+#+END_SRC
+
+Two quiet bars floating in the dark, with clean air between them. Change the =jmpto= coordinates to
+begin any figure wherever on the floor you choose — or call =jmpto 0 0= to return silently to the
+origin.
+
+/changes./ [[id:prim-position]] — leaves [[id:prim-path]] and [[id:prim-heading]] untouched.
+/inked twin./ [[id:prim-goto]] — the same leap, with a line pulled taut behind you.
+/will serve./ Setting several figures onto one stage without crossing trails, and returning cleanly to
+home on the [[id:prim-grid][grid]].
+/See also./ [[id:prim-jmp]] · [[id:prim-position]].

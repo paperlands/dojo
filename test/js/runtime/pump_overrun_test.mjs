@@ -34,7 +34,7 @@ function rig(source, { budgetMs = -1, capacity = 512, admitAsync, admit } = {}) 
         for (const frame of scheduler.registry.values()) {
             if (frame.channel.__counted) continue
             const drain = frame.channel.drain.bind(frame.channel)
-            frame.channel.drain = () => { stats.drains++; return drain() }
+            frame.channel.drain = (...args) => { stats.drains++; return drain(...args) }
             frame.channel.__counted = true
         }
     }

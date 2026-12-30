@@ -3,6 +3,39 @@ import assert from 'node:assert/strict'
 import { takeSync } from '../../../assets/js/turtling/scheduler.js'
 import { buildWorld, fork } from './harness.mjs'
 
+test('a replacement callback can transfer the seat, but cannot leave a second occupant behind', () => {
+    const s = buildWorld()
+    s.hotSwapChild('host', fork('host', 'let Old'))
+    let inner
+    const outer = s.hotSwapChild('host', fork('host', 'let A'), {
+        beforeReplace() {
+            inner = s.hotSwapChild('host', fork('host', 'let B\nlet B.x=3\nlet v=[80,B.x,0]'))
+        },
+    })
+    s.tick(1)
+    assert.ok(s.root.children.get('host') === inner)
+    assert.equal(outer, null)
+    s.removeChild('host')
+    s.tick(2)
+    assert.equal(s.registry.size, 1)
+    assert.equal(s.laws.count(), 0)
+    assert.equal(s.readouts.size, 0)
+})
+
+test('neither route to installation retirement can revoke an occupant in another world', () => {
+    const s = buildWorld(), other = buildWorld()
+    s.hotSwapChild('host', fork('host', 'let A'))
+    const src = s.hotSwapChild('src', fork('src', 'def attach receiver do\n as receiver do\n  wait 1\n  jmp 10\n end\nend\nattach A'))
+    s.tick(0)
+    const [record] = s.installationsOf(src)
+    assert.ok(record)
+    assert.equal(other.retireInstallation(src, record.site), false)
+    assert.equal(other.retireOccupant(record), false)
+    assert.ok(s.installationsOf(src)[0] === record)
+    s.removeChild('src')
+    assert.ok(record.frame.channel.closed)
+    assert.equal(s.registry.has(record.frame.id), false)
+})
 test('retirement crosses settled children and severs an installation from its surviving receiver', () => {
     const scheduler = buildWorld({ clock: () => 0 })
     const base = scheduler.hotSwapChild('base', fork('base', 'let R'))
@@ -34,9 +67,9 @@ end`), { deferStart: true })
         assert.equal(scheduler.registry.has(frame.id), false)
         assert.equal(frame.channel.closed, true, frame.name)
     }
-    child._worldDirty = false
+    assert.equal(child._basis, null)
     parent.transform.swap(pose => ({ ...pose }))
-    assert.equal(child._worldDirty, false, 'the parent no longer invalidates the dead child')
+    assert.equal(child._basis, null, 'moving a retired parent cannot restore the child’s placement memo')
     assert.equal(scheduler.retireOccupant(record), false)
     assert.equal(scheduler.registry.get(receiver.id), receiver)
     assert.equal(receiver.channel.closed, false)

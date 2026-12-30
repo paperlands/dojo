@@ -1,0 +1,27 @@
+jmpto 0 -40 0
+let A
+let B = (0,40,0)
+jmpto -40 0 0
+let rail
+
+beColour coral
+let first = path((0,A.y,-5),(0,A.y,12))
+beColour teal
+let second = path((0,B.y,-5),(0,B.y,18))
+beColour goldenrod
+let bar = path((-40,-90,rail.z),(-40,90,rail.z))
+
+fn unit(v) v / sqrt(dot(v,v))
+let middle = A+B
+let camera = middle + (B.y-A.y)*unit([-40,0,rail.z+5])
+let camera.facing = middle
+let eye = camera
+
+as A do
+  speed 5
+  goto 0 -60 0
+end
+as rail do
+  speed 10
+  goto -40 0 40
+end

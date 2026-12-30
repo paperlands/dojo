@@ -229,11 +229,11 @@ test("a retained slot whose node is still in the tree but left the registry is p
         const a = host.children.get("a"), r = host.children.get("r")
         near(a.transform.deref().position, [5, 0, 0])
         move(s, a, [5, 3, 0])
-        if (unregister) s.registry.delete(a.id)
+        if (unregister) s.root._registry.delete(a.id)
         // A pending seat makes the next slice productive, so settlement prunes globally.
         s.hotSwapChild("probe", fork("probe", "wait 1"))
         s.tick(1000)                    // participation is not liveness
-        if (unregister) s.registry.set(a.id, a)
+        if (unregister) s.root._registry.set(a.id, a)
         move(s, r, [5, 0, 0])           // a's driven baseline moves; prepare replays the input
         drive(s)
         return a.transform.deref().position

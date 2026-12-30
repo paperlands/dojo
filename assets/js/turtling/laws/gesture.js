@@ -56,9 +56,7 @@ export function createGesture(deps) {
         onAccepted = null,
         revision,
         wake,
-        project,
-        rayAt,
-        facing,
+        view = () => deps,
         capture,
         release,
         setControls,
@@ -103,7 +101,7 @@ export function createGesture(deps) {
         return true
     }
 
-    const hitAt = (here, candidate, at = null) => {
+    const hitAt = (here, candidate, project, at = null) => {
 
         if (!at && !canTouch(candidate.frame)) return null
 
@@ -123,11 +121,12 @@ export function createGesture(deps) {
 
         pointerDown({ pointerId, x, y }) {
             if (grab) return { claimed: false }
+            const { project, rayAt, facing } = view()
             const previousTap = lastTap
             lastTap = null
             const here = { x, y }
             for (const candidate of candidates()) {
-                const found = hitAt(here, candidate)
+                const found = hitAt(here, candidate, project)
                 if (!found) continue
                 const { anchor, gate } = found
                 if (!gate.ok) {
@@ -187,6 +186,7 @@ export function createGesture(deps) {
 
         pointerMove({ pointerId, x, y }) {
             if (!grab || grab.pointerId !== pointerId) return { moved: false }
+            const { project, rayAt } = view()
 
             const accepted = poseOf(grab.frame)
             const gate = eligibility({
@@ -278,8 +278,10 @@ export function createGesture(deps) {
 
         hoveredAt({ x, y }) {
             const here = { x, y }
+            let mapping
             for (const candidate of hoverCandidates()) {
-                if (hitAt(here, candidate, candidate.at ?? null)?.gate.ok) return true
+                const project = candidate.at ? null : (mapping ??= view()).project
+                if (hitAt(here, candidate, project, candidate.at)?.gate.ok) return true
             }
             return false
         },

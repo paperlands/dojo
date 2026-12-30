@@ -3,7 +3,7 @@ import { finite3 } from './laws/vec3.js'
 import { SPACE, toSpace } from './space.js'
 import { numericDomain, projectedPosition } from './mafs/projection.js'
 
-export function readConfiguration(readings, supplied) {
+export function readConfiguration(readings, supplied, onProject) {
     const poses = new Map(supplied)
     for (const [key, pose] of poses) {
         if (typeof key !== 'number' && !finite3(pose?.position)) poses.delete(key)
@@ -12,7 +12,8 @@ export function readConfiguration(readings, supplied) {
     const regions = new Map(), denied = new Set(), clearance = new Map()
     const parts = new WeakMap()
 
-    function read({ target, position, projection, scalar, guards, unsupported, upstream }) {
+    function read(reading) {
+        const { target, position, projection, scalar, guards, unsupported, upstream } = reading
         if (position) return { position }
         if (unsupported || upstream.some(input => denied.has(input.target) || !poses.has(input.target))) {
             denied.add(target)
@@ -20,6 +21,7 @@ export function readConfiguration(readings, supplied) {
         }
         for (const input of projection.inputs) if (get(input) == null) return null
         const domain = numericDomain(parts)
+        onProject?.(reading)
         const value = projection.project(input => {
             domain.include(regions.get(input))
             return get(input)
@@ -41,6 +43,7 @@ export function readConfiguration(readings, supplied) {
                 : AUTHORED.coordinate.measureAt(law, at, want, clearance).status === 'valid'
             if (!ok) {
                 denied.add(target)
+                onProject?.(reading, law)
                 return null
             }
         }

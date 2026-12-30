@@ -6,6 +6,7 @@ import { SE3, AXIS_X, AXIS_Y, AXIS_Z } from '../../../assets/js/turtling/se3.js'
 import {
     createViewSnapshot,
     isParallelProjection,
+    poseMatrix,
     projectPoint,
     renderViewPass,
     sameViewProjection,
@@ -207,6 +208,14 @@ describe('core optical relations (optics.js)', () => {
         }
     })
 
+    test('the matrix acts on distant points exactly as the authored quarter turn does', () => {
+        for (const axis of [AXIS_X, AXIS_Y, AXIS_Z]) {
+            const turn = SE3.rotateLocal(SE3.identity(), axis, 90)
+            const point = [1e15, -1e15, 1e15]
+            const applied = new Vector3(...point).applyMatrix4(poseMatrix(turn))
+            assert.deepEqual(applied.toArray(), SE3.apply(turn, point))
+        }
+    })
     test('reflectView composes an exact Householder involution (det = -1) onto any ready ViewSnapshot', () => {
         const origin = [-40, 20, 0]
         const normal = [Math.sqrt(3) / 2, -0.5, 0]

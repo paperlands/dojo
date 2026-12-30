@@ -1,0 +1,32 @@
+hide
+jmpto 0 65
+let fly
+let fly.z = 0
+let fly.y >= -12
+let fly.y <= 85
+jmpto -54 -36
+as fox do
+  faceto fly
+end
+
+jmpto 54 -36
+let owl
+let owl.facing = fly
+
+fn glance(x,a) path((x,-36),(x+28*sin(a),-36+28*cos(a)))
+fn blink(x,a) path((x+4*sin(a),-34+4*cos(a)),(x+4*sin(a),-33+4*cos(a)))
+color coral
+let ears = path((-77,-30),(-78,-8),(-61,-17),(-47,-17),(-30,-8),(-31,-30),(-54,-57),(-77,-30))
+let stare = glance(-54,fox.heading)
+color teal
+fn roundFace(t) (54+24*cos(t),-36+24*sin(t))
+let face = path(roundFace,steps(0..360,36))
+let gaze = glance(54,owl.heading)
+color goldenrod
+bold 4
+let glow = path((fly.x-4,fly.y),(fly.x,fly.y+4),(fly.x+4,fly.y),(fly.x,fly.y-4),(fly.x-4,fly.y))
+color steelblue
+let leftFox = blink(-64,fox.heading)
+let rightFox = blink(-44,fox.heading)
+let leftOwl = blink(44,owl.heading)
+let rightOwl = blink(64,owl.heading)

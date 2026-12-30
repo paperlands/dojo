@@ -1,0 +1,51 @@
+* position — WHERE YOU ARE
+:PROPERTIES:
+:ID: prim-position
+:TYPE: primitive
+:PRIMITIVE: member
+:OF: codex-prim-se3
+:TOWARD: [[id:codex-vision-movement]]
+:PART_OF: [[id:codex-prim-se3]]
+:LINEAGE: [[id:codex-prim-communication]] [[id:codex-prim-frame-target]]
+:GROUND: =se3.js= /(=position: [x, y, z]= — the translation part of the transform)/ · =deck.ex= (=goto=, =jmpto=) · [[id:gettingstarted]] (=gs-place=).
+:END:
+#+title: position — Where You Are
+#+FILETAGS: :codex:primitive:state:
+#+STARTUP: overview indent hidestars
+#+OPTIONS: toc:nil num:nil ^:{} tags:not-in-toc
+
+*Where did your walk begin, and where has it carried you now? That spot, the one you are standing on
+this very moment, is your position.*
+
+Watch it move under your feet. You start at the *origin*, your home. Each step carries you to a new
+spot. The corner appears exactly where one step ended and the next began:
+
+#+BEGIN_SRC paperlang
+fw 50
+rt 90
+fw 50      # follow where each step leaves you — that landing spot is your position
+#+END_SRC
+
+A turn alone never changes where you are. It changes only which way you'll go next. It takes a step to
+carry you somewhere new. Where can you reach? Anywhere, by stepping and turning enough times.
+
+
+*The counterpart — the third part of a look.* A look has three parts, though you usually
+say two: /whom you look at, what of them, and the counterpart the property takes/. Write
+the third and the meaning moves with it. The property decides what its counterpart is:
+
+| property                  | counterpart | it supplies                            |
+|---------------------------+-------------+----------------------------------------|
+| spatial (=x=, =position=) | a chart     | the frame's placement — a room          |
+| relational (=distance=)   | an endpoint | the other walker, at its live pose      |
+| temporal (=time=)         | none        | refused — a clock ticks where it stands |
+
+=bird.x= answers in /your/ chart; =bird.x.world= answers the same x in the world's.
+=bird.distance= is measured from you, =bird.distance.owl= from the owl — and the
+counterpart need not be a friend, for the door finds any frame in the tree. =here= is
+=position= under another name: the same place, the same meaning, but bound to the world's
+chart, so =here= answers where everyone shares it.
+
+/moved by./ [[id:prim-fw]] (a step carries it) · [[id:prim-jmp]] (a hop, no line) · [[id:prim-goto][=goto=]], [[id:prim-jmpto][=jmpto=]] (straight to a star) · /read by./ [[id:prim-faceto][=faceto=]] (to aim at where another /is/).
+/will serve./ The coordinate ground where positions get numbers; reading /where a sibling is/ live — =bird.x=, or how far off they stand, =bird.distance= — and the chase where one walker aims at another's position.
+/See also./ [[id:prim-state]] · [[id:gettingstarted]].

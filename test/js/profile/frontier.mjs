@@ -8,7 +8,7 @@ export function stage(source, options = {}) {
 }
 
 export function countLookups(scheduler, drive) {
-    const registry = scheduler.registry
+    const registry = scheduler.root._registry
     const own = Object.getOwnPropertyDescriptor(registry, 'get')
     const get = registry.get
     const byId = new Map()

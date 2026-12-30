@@ -28,7 +28,7 @@ const makeScheduler = () => createScheduler(metaRoot(), {
 })
 
 describe("storageSpace memo tracks worldTransform cache identity", () => {
-    test("moving a receiver frame invalidates _worldCache identity so storageSpace.sample() sees the move", () => {
+    test("moving a receiver frame invalidates the committed basis identity so storageSpace.sample() sees the move", () => {
         const scheduler = makeScheduler()
         const parent = scheduler.hotSwapChild("buf", {
             name: "parent",
@@ -44,7 +44,6 @@ describe("storageSpace memo tracks worldTransform cache identity", () => {
         assert.ok(child, "child frame exists")
         // Carried child (origin: null) derives its worldTransform from parent.transform.deref().
         child.origin = null
-        child._worldDirty = true
 
         const space = storageSpace(() => worldTransform(child))
         const p = [3, 4, 5]
@@ -54,8 +53,6 @@ describe("storageSpace memo tracks worldTransform cache identity", () => {
         // Re-sampling without moving hits the identity memo.
         assert.equal(space.sample(), firstSample)
 
-        // Move the parent frame; watcher must dirty child._worldDirty so worldTransform
-        // allocates a fresh _worldCache object (never mutating in place).
         const moved = {
             position: [100, -50, 25],
             rotation: Versor.fromAxisAngle(AXIS_Z, 90),

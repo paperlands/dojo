@@ -1,0 +1,9 @@
+[
+    { "id": "r1", "name": "Across at dawn", "left": 1, "op": "!=", "right": 3 },
+    { "id": "r2", "name": "Through at dawn", "left": 2, "op": "!=", "right": 4 },
+    { "id": "r3", "name": "First turn", "left": "r1", "op": "and", "right": "r2" },
+    { "id": "r4", "name": "Across at dusk", "left": 7, "op": "!=", "right": 9 },
+    { "id": "r5", "name": "Through at dusk", "left": 8, "op": "!=", "right": 10 },
+    { "id": "r6", "name": "Second turn", "left": "r4", "op": "and", "right": "r5" },
+    { "id": "r7", "name": "Same kind of journey", "left": "r3", "op": "==", "right": "r6" }
+]

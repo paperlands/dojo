@@ -1,14 +1,14 @@
+import { dueAt } from './play_time.js'
+import { allDone } from './frame_tree.js'
+import { isWalkBlock } from './walk_cursor.js'
+
 function siteIn(frame, line) {
     const stack = [...(frame?.seed?.ast ?? [])]
     while (stack.length > 0) {
         const node = stack.pop()
-        if (!node || typeof node !== 'object') continue
-        if (Array.isArray(node)) { stack.push(...node); continue }
-        if (node.type === 'Loop') {
-            for (const key of ['body', 'children']) if (Array.isArray(node[key])) stack.push(...node[key])
-            continue
-        }
-        if (node.type && node.span?.line === line) return node
+        if (!node?.type || node.type === 'Empty' || node.type === 'Error') continue
+        if (node.span?.line === line && node.type !== 'Loop') return node
+        if (isWalkBlock(node) && node.span?.line < line && line < node.span.endLine) stack.push(...node.children)
     }
     return null
 }
@@ -19,11 +19,12 @@ export function catchSite(turtle, seat, line) {
     return node ? { line: node.span.line, type: node.type } : null
 }
 
-export function createPlayCatch(turtle, { seat, line, inspectPlace = null, hold = null, release = null, witness = null } = {}) {
+export function createPlayCatch(turtle, { seat, line, lines = [line], inspectPlace = null, hold = null, release = null, witness = null } = {}) {
     const schedulerOf = () => turtle?.scheduler ?? null
     const compositorOf = () => turtle?.compositor ?? null
     let state = 'off'
     let site = null
+    const sites = new Map()
     let frame = null
     let run = null
     let instant = null
@@ -31,6 +32,7 @@ export function createPlayCatch(turtle, { seat, line, inspectPlace = null, hold 
     let lastEligible = null
     let receipt = null
     let unwatch = null
+    let unresolve = null
     let boundScheduler = null
     let boundCompositor = null
     let pendingBreak = false
@@ -39,15 +41,14 @@ export function createPlayCatch(turtle, { seat, line, inspectPlace = null, hold 
     const frontier = () => {
         const scheduler = schedulerOf()
         if (!scheduler) return Infinity
-        let next = Infinity
+        let next = scheduler.resolutionDue ?? Infinity
         for (const f of scheduler.registry.values()) {
             if (f === scheduler.root || f.done) continue
-            if (f.resumeAt < next) next = f.resumeAt
+            next = Math.min(next, dueAt(f))
         }
         return next
     }
 
-    const nodeAt = target => siteIn(target, line)
     const clearArm = () => {
         if (arm && armedBatch?.breakRequest === arm) {
             armedBatch.breakRequest = null
@@ -60,6 +61,7 @@ export function createPlayCatch(turtle, { seat, line, inspectPlace = null, hold 
 
     const teardown = () => {
         if (unwatch) { unwatch(); unwatch = null }
+        if (unresolve) { unresolve(); unresolve = null }
         if (receipt != null) {
             const held = receipt
             receipt = null
@@ -87,6 +89,15 @@ export function createPlayCatch(turtle, { seat, line, inspectPlace = null, hold 
 
     const checkStale = () => (stale() ? detach('stale') : false)
 
+    const hit = event => {
+        site = sites.get(event.line)
+        preNode = event.arm === arm ? event.preNode ?? null : null
+        matched = true
+        pendingBreak = true
+        instant = event.instant ?? lastEligible
+        state = 'waiting'
+    }
+
     const handle = {
         get armed() { return (state === 'armed' || state === 'waiting') && receipt == null },
         get instant() { return instant },
@@ -94,7 +105,7 @@ export function createPlayCatch(turtle, { seat, line, inspectPlace = null, hold 
             if (checkStale()) return Infinity
             if (matched) { lastEligible = instant; return instant }
             const next = frontier()
-            if (!Number.isFinite(next) && schedulerOf()?.done) { detach('unreachable'); return Infinity }
+            if (!Number.isFinite(next) && schedulerOf()?.done && !unresolve) detach('unreachable')
             lastEligible = next
             return next
         },
@@ -103,15 +114,11 @@ export function createPlayCatch(turtle, { seat, line, inspectPlace = null, hold 
         get breakpointHit() { return pendingBreak },
         sink(ambient, event) {
             if (checkStale()) return
-            if (!handle.armed || matched || ambient !== frame) return
-            if (event?.type !== 'breakpoint' || event.line !== line) return
+            if (!handle.armed || matched) return
+            if (event?.type !== 'breakpoint' || !sites.has(event.line)) return
             if (!arm || armedBatch?.breakRequest !== arm) return
-            if (event.arm !== arm && (event.arm != null || arm.path != null)) return
-            preNode = event.arm === arm ? event.preNode ?? null : null
-            matched = true
-            pendingBreak = true
-            instant = event.instant ?? lastEligible
-            state = 'waiting'
+            if (event.arm !== arm && (ambient !== frame || event.arm != null || arm.path != null)) return
+            hit(event)
         },
 
         settle() {
@@ -135,10 +142,17 @@ export function createPlayCatch(turtle, { seat, line, inspectPlace = null, hold 
             frame = scheduler.root.children.get(seat) ?? null
             if (!frame) { state = 'unreachable'; return handle.read() }
             run = frame.run
-            site = nodeAt(frame)
-            if (!site) { state = 'unreachable'; return handle.read() }
-            const batch = frame.batch
-            if (!batch || frame.done) { state = 'unreachable'; return handle.read() }
+            sites.clear()
+            const reactive = new Map()
+            for (const selected of lines) {
+                const node = siteIn(frame, selected)
+                if (!node) continue
+                sites.set(selected, node)
+                if (node.type === 'Declaration' || node.type === 'Law') reactive.set(node.span, node)
+            }
+            site = sites.values().next().value ?? null
+            const batch = frame.batch ?? frame.actorState
+            if (!site || !batch || (!reactive.size && frame.done && allDone(frame))) { state = 'unreachable'; return handle.read() }
             matched = false; instant = null; receipt = null; lastEligible = null
             state = 'armed'
             pendingBreak = false
@@ -146,7 +160,8 @@ export function createPlayCatch(turtle, { seat, line, inspectPlace = null, hold 
             const path = Array.isArray(inspectPlace) ? [...inspectPlace] : null
             arm = Object.freeze({ path: path?.every(key => typeof key === 'string') ? Object.freeze(path) : null })
             batch.breakRequest = arm
-            batch.breakLine = line
+            batch.breakLine = sites.size === 1 ? site.span.line : sites
+            if (reactive.size) unresolve = scheduler.watchResolution?.(reactive, arm, hit)
             unwatch = compositor.watchCatch(handle)
             turtle?.requestRender?.()
             return handle.read()

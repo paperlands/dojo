@@ -63,7 +63,8 @@ test("a place inherits the heading it was born with, and keeps it when the head 
 
 test("the canvas offers a hand only to an unanchored place", () => {
     const turtle = readFileSync(new URL("../../../assets/js/turtling/turtle.js", import.meta.url), "utf8")
-    assert.match(turtle, /pinOf\(frame, \{ world: worldTransform\(frame(?:, t)?\), head/,
+    assert.match(turtle, /const measured = getRead\(\)\.head\(frame\)/, "the pin uses the same observation as the state")
+    assert.match(turtle, /const world = frame\.profile === 'derived' \? worldTransform\(frame, t\) : null\s+const pin = pinOf\(frame, \{ world, head/,
         "a derived figure's pin marks its birth, and an ordinary place's its accepted world pose")
     assert.match(turtle, /head\.rotation\.rotateVec\(FACING_STEP, 0, 0\)/,
         "the arm is the place's own heading, not the paper's north")

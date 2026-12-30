@@ -1,0 +1,9 @@
+let lamp
+let lamp.z = 200
+jmpto 20 10 100
+beColour goldenrod
+fw 60
+rt 90
+fw 30
+beColour teal
+let shadow = cast(lamp, world)

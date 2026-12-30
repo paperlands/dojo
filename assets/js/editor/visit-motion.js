@@ -5,6 +5,17 @@ export function withinGrip(dx, dy) {
     return Math.max(Math.abs(dx), Math.abs(dy)) < threshold
 }
 
+export function gripPosition(grip, delta) {
+    const { visitIndex, visitCount, walk, origin, entry, restore } = grip
+    if (delta === 0 && (!walk || entry || restore)) return grip
+    if (!walk) {
+        const start = visitIndex ?? (delta > 0 ? -1 : visitCount)
+        return { visitIndex: clamp(start + delta, visitCount - 1) }
+    }
+    const offset = entry && delta > 0 ? delta - 1 : delta
+    const walkIndex = clamp(origin + offset, walk.steps.length - 1)
+    return { visitIndex: walk.steps[walkIndex].index, walkIndex }
+}
 function sample(raw, end) {
     const position = clamp(raw, end)
     const index = Math.round(position)

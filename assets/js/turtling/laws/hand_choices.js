@@ -79,3 +79,28 @@ export function captureChoices(held, bindings, localOf, resident = () => true) {
     }
     return { v: 1, inputs }
 }
+
+const zero = (v) => v === 0 ? 0 : v
+
+const cleanAction = (action) => {
+    switch (action.kind) {
+    case "translation": return { kind: "translation", by: action.by.map(zero) }
+    case "sphere": return {
+        kind: "sphere",
+        rotation: {
+            w: zero(action.rotation.w), x: zero(action.rotation.x),
+            y: zero(action.rotation.y), z: zero(action.rotation.z),
+        },
+    }
+    case "circle": return { ...copyAction(action), phaseVector: action.phaseVector.map(zero) }
+    case "cone": return { kind: "cone", angle: zero(action.angle), height: zero(action.height) }
+    }
+}
+
+export function choicesKey(choices) {
+    if (!choices?.inputs?.length) return ""
+    const rows = choices.inputs
+        .map(({ route, action }) => [routeKey(route), cleanAction(action)])
+        .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    return JSON.stringify(rows)
+}
