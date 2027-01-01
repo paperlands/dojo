@@ -65,7 +65,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # A workflow that fails to parse runs nothing: every job shows as skipped
       # and the failure looks like a hang. Lint the file itself first.
@@ -161,7 +161,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Erlang & Elixir
         uses: erlef/setup-beam@v1
@@ -171,7 +171,7 @@ jobs:
           version-type: strict
 
       - name: Cache deps
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             deps
@@ -190,7 +190,7 @@ jobs:
 
       - name: Restore assets
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: priv/static
           key: assets-${{ hashFiles('assets/**', 'mix.lock', 'config/*.exs') }}
@@ -204,7 +204,7 @@ jobs:
         run: test -f priv/static/cache_manifest.json
 
       - name: Upload assets
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: assets-static
           path: priv/static
@@ -227,7 +227,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Erlang & Elixir
         uses: erlef/setup-beam@v1
@@ -250,7 +250,7 @@ jobs:
           key: ${{ matrix.target }}
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "24"
 
@@ -263,7 +263,7 @@ jobs:
           tauri --version
 
       - name: Cache deps
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             deps
@@ -275,7 +275,7 @@ jobs:
       # restores the nearest one — incremental compile without a key that has
       # to guess which sources matter.
       - name: Cache build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: _build/local
           key: build-${{ matrix.name }}-${{ hashFiles('mix.lock') }}-${{ github.sha }}
@@ -324,7 +324,7 @@ jobs:
 
       - name: Download assets
         if: matrix.assets == 'download'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: assets-static
           path: priv/static
@@ -464,7 +464,7 @@ jobs:
           ls -lh dist
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: desktop-${{ matrix.name }}
           path: |
@@ -486,7 +486,7 @@ jobs:
 
     steps:
       - name: Download installer
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: desktop-windows-x86
           path: installer
@@ -695,10 +695,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
           pattern: desktop-*
@@ -870,13 +870,13 @@ jobs:
 
     steps:
       - name: Checkout release commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "24"
           registry-url: https://registry.npmjs.org
